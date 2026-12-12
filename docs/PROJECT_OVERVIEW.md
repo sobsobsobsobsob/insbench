@@ -1,77 +1,79 @@
-# insbench — Project Overview для ИИ-агента
+# insbench -- Project Overview for the AI agent
 
 Oct 8, 2026 · @InsaneDeveloper
 
-> **Правки от 2026-10-08** (согласованы с владельцем по итогам анализа этапа v0.0): ключ потока случайности включает домен (мир/выборка), сиды ограничены 2¹²⁸, инвариант 1 учитывает версию numpy, Python ≥ 3.11, компоненты η ортогонализуются, λ не округляется, экспозиция в днях, новые ручки `full_year_share` и `step_share`, Score считается относительно лучшей константы, восстановление коэффициентов проверяется совместным тестом Вальда. Причины — в `docs/decisions.md` (D-0xx), математика — в `docs/spec.md`.
+> **Revisions of 2026-10-08** (agreed with the owner after the analysis of stage v0.0): the key of a random stream includes the domain (world/sample), seeds are limited to 2¹²⁸, invariant 1 accounts for the numpy version, Python ≥ 3.11, the components of η are orthogonalised, λ is not rounded, exposure is in days, new knobs `full_year_share` and `step_share`, Score is computed relative to the best constant, coefficient recovery is checked with a joint Wald test. Reasons are in `docs/decisions.md` (D-0xx), the mathematics in `docs/spec.md`.
 
-## Как пользоваться этим документом
+> **Revisions of 2026-12-12** (approved by the owner after the design review of v0.1): the overview is in English; `lin` and `nonlin` are no longer orthogonalised, so the weights are nominal and the shares of the components are measured (D-016 now applies to `inter` only); main effects are monotone or U-shaped with guaranteed directions; interaction terms have random signs; the reference sample and the marginals of the features do not depend on `dependence_strength`; levels are defined by class ceilings instead of an expected winner, and baseline rankings are reported as results with learning curves. Reasons are in `docs/decisions.md`, the mathematics in `docs/spec.md`.
 
-Этот документ — единственный источник требований к проекту insbench. Агент реализует его по этапам из раздела «Дорожная карта и критерии приёмки», человек принимает решения и принимает этапы.
+## How to use this document
 
-- **Роль агента:** ведущий разработчик Python-библиотеки. Пишет код, тесты, документацию и отчёты по этапам.
-- **Роль человека:** владелец продукта. Отвечает на открытые вопросы, подтверждает публичные действия, принимает этапы.
-- **Приоритет при конфликте:** явные указания человека в текущей сессии → раздел «Жёсткие инварианты» → остальной документ → решения агента, записанные в `docs/decisions.md`.
-- **Ключевые слова:** «должен» — обязательно; «следует» — по умолчанию, отклонение записывается в журнал решений с причиной; «можно» — на усмотрение агента.
-- **Документ живой:** если реализация показывает, что спецификация неверна, агент не отступает молча, а предлагает правку человеку.
-- **Где хранить:** экспортировать в Markdown как `docs/PROJECT_OVERVIEW.md` в корне репозитория и сослаться на него из `AGENTS.md`.
+This document is the single source of requirements for the insbench project. The agent implements it in stages, following the section "Roadmap and acceptance criteria"; the human makes decisions and accepts stages.
 
-## Миссия и границы проекта
+- **Agent's role:** lead developer of a Python library. Writes the code, tests, documentation and stage reports.
+- **Human's role:** product owner. Answers open questions, confirms public actions, accepts stages.
+- **Priority on conflict:** the human's explicit instructions in the current session → the section "Hard invariants" → the rest of the document → the agent's decisions recorded in `docs/decisions.md`.
+- **Keywords:** "must" means mandatory; "should" is the default, and a deviation is recorded in the decision log with its reason; "may" is at the agent's discretion.
+- **Living document:** if the implementation shows that the specification is wrong, the agent does not deviate silently but proposes a change to the human.
+- **Where to keep it:** export to Markdown as `docs/PROJECT_OVERVIEW.md` in the repository root and link it from `AGENTS.md`.
 
-insbench — Python-библиотека, которая генерирует синтетические страховые датасеты с известной истиной и регулируемой сложностью и оценивает модели относительно оракула. Это генератор задач, а не один датасет.
+## Mission and scope
 
-**Проблема.** Публичных страховых данных по полисам мало, они старые, обезличены и выходят под разными лицензиями. На реальных данных истинная зависимость неизвестна, поэтому нельзя сказать, насколько модель далека от лучшего возможного прогноза.
+insbench is a Python library that generates synthetic insurance datasets with a known truth and adjustable difficulty and evaluates models against an oracle. It is a generator of tasks, not a single dataset.
 
-**Что строим.** Семейство «миров»: каждый мир задаётся уровнем сложности, ручками и `dgp_seed`. Для каждого полиса известны истинная частота λ и (с v0.2) истинная средняя тяжесть μ. Оценка модели встроена и считается относительно этой истины.
+**Problem.** Public policy-level insurance data are scarce and old, they are anonymised and released under different licences. On real data the true relationship is unknown, so one cannot say how far a model is from the best possible prediction.
 
-**Пользователи:** исследователи методов ценообразования, преподаватели и студенты актуарных программ, практики, тестирующие пайплайны, организаторы соревнований.
+**What we build.** A family of "worlds": each world is defined by a difficulty level, knobs and `dgp_seed`. For every policy the true frequency λ and (from v0.2) the true mean severity μ are known. Model evaluation is built in and is computed against this truth.
 
-**Не цели проекта:**
+**Users:** researchers of pricing methods, teachers and students of actuarial programmes, practitioners testing pipelines, organisers of competitions.
 
-- Расчёт реальных тарифов. Синтетика отражает допущения генератора, а не реальный риск.
-- Анонимизация реальных данных и универсальная генерация синтетики (это ниша SDV, CTGAN).
-- Обучение ядра на построчных реальных данных. Модуль подгонки под портфель возможен только после 1.0 и только как опция.
+**Non-goals:**
 
-**Отличие от существующих проектов.** [insurance-datasets](https://pypi.org/project/insurance-datasets/) (MIT) даёт один фиксированный британский мир с простым Пуассон-гамма DGP. [insurance-synthetic](https://pypi.org/project/insurance-synthetic/) подгоняет копулы под чужой портфель. insbench даёт семейство миров, ручки сложности, оценку относительно оракула и формат таблиц в стиле freMTPL2.
+- Computing real tariffs. Synthetic data reflect the generator's assumptions, not real risk.
+- Anonymisation of real data and general-purpose synthetic data generation (the niche of SDV, CTGAN).
+- Training the core on row-level real data. A module that fits a world to a portfolio is possible only after 1.0 and only as an option.
 
-## Жёсткие инварианты
+**Difference from existing projects.** [insurance-datasets](https://pypi.org/project/insurance-datasets/) (MIT) provides one fixed British world with a simple Poisson-gamma DGP. [insurance-synthetic](https://pypi.org/project/insurance-synthetic/) fits copulas to someone else's portfolio. insbench provides a family of worlds, difficulty knobs, evaluation against an oracle and tables in the format of freMTPL2.
 
-Эти правила действуют на всех этапах. Изменить любое из них можно только с явного согласия человека.
+## Hard invariants
 
-1. **Воспроизводимость.** Одна версия insbench + одинаковые параметры и сиды + numpy из поддерживаемого диапазона = одинаковые данные. Целочисленные и категориальные колонки совпадают побитово, вещественные — с `rtol=1e-10`. Проверяется golden-тестами на границах диапазона numpy; версия numpy записывается в карточку мира (D-007).
-2. **Именованные потоки случайности.** Каждый компонент (признаки, неоднородность, убытки, грязь, split) получает свой поток: `SeedSequence(entropy=seed, spawn_key=(domain, crc32(name), crc32(sub), ...))`, где `domain` = 0 для потоков мира и 1 для потоков выборки, а `sub` — необязательные подимена (например, отдельный поток на каждый признак). Сиды — целые числа из [0, 2¹²⁸): при больших значениях `SeedSequence` кодирует сид и ключ неоднозначно. Генератор битов — `PCG64DXSM`, указанный явно. Встроенный `hash()` Python запрещён, он рандомизирован. Добавление нового компонента не меняет выход существующих при значениях ручек по умолчанию (D-008).
-3. **Два сида.** `dgp_seed` выбирает мир (коэффициенты, функции, пары взаимодействий, эталонную выборку). `seed` выбирает выборку из мира. Их потоки не пересекаются: домен входит в ключ потока, поэтому это верно и при `dgp_seed == seed`.
-4. **Известная истина.** Для каждого полиса хранятся `lambda_true` (ожидаемая годовая частота при данных признаках) и с v0.2 `mu_true` (ожидаемая тяжесть одного убытка). Истина хранится отдельно от признаков и никогда не попадает в `X`.
-5. **Никаких реальных построчных данных.** Калибровка идёт только по агрегатам: опубликованным или посчитанным локально по открытым наборам. Сами реальные данные не коммитятся. Источник каждого числа указывается в `docs/calibration.md`.
-6. **Лицензии.** Код — MIT (по умолчанию, см. открытые вопросы). Сгенерированные данные — CC0, это явно указано в README и в карточке мира.
-7. **Зависимости ядра:** только `numpy`, `scipy`, `pandas`. Остальное идёт в extras (`baselines`, `polars`). Зависимости с некоммерческими лицензиями (например, SDV под BSL) запрещены.
-8. **Версионирование.** До 1.0 любое изменение данных при тех же сидах фиксируется в CHANGELOG. После 1.0 генерация в пределах мажорной версии не меняется.
-9. **Честные тесты.** Если ожидаемый порядок моделей на уровне не выполняется, чинится DGP или пресет уровня, а не порог теста.
+These rules apply at every stage. Any of them can be changed only with the human's explicit consent.
 
-## Модель генерации данных (DGP)
+1. **Reproducibility.** Same insbench version + same parameters and seeds + numpy within the supported range = same data. Integer and categorical columns match bit for bit, floating-point columns with `rtol=1e-10`. Checked by golden tests at the ends of the numpy range; the numpy version is recorded in the world card (D-007).
+2. **Named random streams.** Every component (features, heterogeneity, claims, corruption, split) gets its own stream: `SeedSequence(entropy=seed, spawn_key=(domain, crc32(name), crc32(sub), ...))`, where `domain` is 0 for world streams and 1 for sample streams, and `sub` are optional sub-names (for example, a separate stream for each feature). Seeds are integers in [0, 2¹²⁸): for larger values `SeedSequence` encodes the seed and the key ambiguously. The bit generator is `PCG64DXSM`, named explicitly. Python's built-in `hash()` is forbidden because it is randomised. Adding a new component does not change the output of the existing ones at the default knob values (D-008).
+3. **Two seeds.** `dgp_seed` selects the world (coefficients, functions, interaction pairs, reference sample). `seed` selects the sample from the world. Their streams do not overlap: the domain is part of the stream key, so this holds even when `dgp_seed == seed`.
+4. **Known truth.** For every policy, `lambda_true` (the expected annual frequency given the features) and, from v0.2, `mu_true` (the expected severity of one claim) are stored. The truth is stored separately from the features and never enters `X`.
+5. **No real row-level data.** Calibration uses aggregates only: published ones or ones computed locally on open datasets. The real data themselves are not committed. The source of every number is given in `docs/calibration.md`.
+6. **Licences.** Code: MIT (the default, see the open questions). Generated data: CC0, stated explicitly in the README and in the world card.
+7. **Core dependencies:** only `numpy`, `scipy`, `pandas`. Everything else goes into extras (`baselines`, `polars`). Dependencies with non-commercial licences (for example SDV under the BSL) are forbidden.
+8. **Versioning.** Before 1.0, any change of the data under the same seeds is recorded in the CHANGELOG. After 1.0, generation does not change within a major version.
+9. **Honest tests.** If a level does not meet its criteria, the generator (DGP) or the level preset is fixed, not the test threshold.
 
-Мир = распределения признаков + истинные функции частоты и тяжести. Данные сэмплируются из мира, истина сохраняется рядом в отдельной таблице.
+## Data generating process (DGP)
 
-### Признаки и экспозиция (v0.1)
+A world = feature distributions + true frequency and severity functions. Data are sampled from the world; the truth is stored next to them in a separate table.
 
-Признаки сэмплируются последовательно по фиксированному DAG условных распределений, без копул: так проще воспроизводить мир и описывать его в карточке. Диапазоны ниже — стартовые, уточняются при калибровке.
+### Features and exposure (v0.1)
 
-| Признак | Тип | Значения | Зависит от |
+Features are sampled sequentially along a fixed DAG of conditional distributions, without copulas: this makes the world easier to reproduce and to describe in the card. The ranges below are initial and are refined during calibration.
+
+| Feature | Type | Values | Depends on |
 | --- | --- | --- | --- |
 | `driver_age` | int | 18–90 | — |
 | `licence_years` | int | 0 … driver\_age − 18 | driver\_age |
-| `bonus_malus` | int | 50–230 | licence\_years, шум |
+| `bonus_malus` | int | 50–230 | licence\_years, noise |
 | `vehicle_age` | int | 0–30 | — |
-| `vehicle_power` | ordinal | 4–15 | driver\_age (слабо) |
-| `vehicle_brand` | category | 12 уровней | vehicle\_power |
+| `vehicle_power` | ordinal | 4–15 | driver\_age (weakly) |
+| `vehicle_brand` | category | 12 levels | vehicle\_power |
 | `fuel` | category | diesel, petrol, hybrid | vehicle\_age |
-| `region` | category | 20 уровней | — |
-| `density` | float | 1–30 000 чел./км², логнормальная | region |
-| `area` | ordinal | A–F | производная от density |
-| `exposure` | float | (0, 1\] лет, целое число дней / 365 | в v0.1 не зависит от признаков; расторжения и даты — с v0.3 |
+| `region` | category | 20 levels | — |
+| `density` | float | 1–30,000 people/km², lognormal | region |
+| `area` | ordinal | A–F | derived from density |
+| `exposure` | float | (0, 1\] years, a whole number of days / 365 | independent of the features in v0.1; cancellations and dates from v0.3 |
 
-Доля полных лет задаётся ручкой `full_year_share`, распределение неполных сроков фиксировано в `docs/spec.md`. Целевые значения хранятся в `docs/calibration.md`.
+The share of full years is set by the knob `full_year_share`; the distribution of partial terms is fixed in `docs/spec.md`. Target values are kept in `docs/calibration.md`.
 
-### Истинная частота
+### True frequency
 
 ```latex
 \begin{aligned}
@@ -81,75 +83,75 @@ N_i \mid x_i, \Theta_i &\sim \operatorname{Poisson}(e_i \lambda_i \Theta_i), \qq
 \end{aligned}
 ```
 
-- `z_k` — компоненты `lin`, `nonlin`, `inter`. Каждая центрирована и нормирована к sd = 1 на эталонной выборке.
-- `w_k` — доли дисперсии компонент, задаются уровнем. Чтобы доли были точными, компоненты ортогонализуются на эталонной выборке: `nonlin` — к пространству `lin`, `inter` — к `lin`, `nonlin` и аддитивным функциям своих признаков (D-016). `s` (`signal_strength`) — общий разброс log λ.
-- Эталонная выборка: 200 000 полисов из того же мира, отдельный поток `ref`. Нормировка не зависит от `n_policies`.
-- β₀ считается в закрытой форме, чтобы взвешенная по экспозиции средняя λ на эталонной выборке равнялась `target_freq`: β₀ = log(target\_freq) − log(Σ_ref e·exp(s·η̃) / Σ_ref e), где η̃ = η / sd_ref(η) (D-021).
-- Θ — ненаблюдаемая неоднородность со средним 1 и дисперсией φ (`frailty_var`). Оракул — это λᵢ, а не λᵢΘᵢ: Θ из признаков не восстановить.
-- λ перед сэмплированием счётчиков не округляется, `lambda_true` хранит ровно ту λ, по которой сэмплировали. Округление не защищает от различий платформ в последних битах (у границы округления они всё равно дают разный результат), а побитовое совпадение счётчиков проверяют golden-тесты (D-015).
+- `z_k` are the components `lin`, `nonlin`, `inter`. Each is centred and scaled to sd = 1 on the reference sample.
+- `w_k` are the nominal weights of the components, set by the level. `lin` and `nonlin` are not orthogonalised; `inter` is orthogonalised on the reference sample to the `lin` design, to `nonlin` and to every additive function of its own features, so it is a pure interaction (D-016 now applies to `inter` only). The shares of η (linear, non-linear additive, interaction) are measured on the reference sample and stored in the card. `s` (`signal_strength`) is the overall spread of log λ.
+- Reference sample: 200,000 policies from the same world, a separate stream `ref`. It is drawn with the default portfolio knobs (`dependence_strength` 1, `full_year_share` 0.25), so the world (the truth function) depends on neither `dependence_strength` nor `full_year_share`: other values change only the portfolio, and `target_freq` then holds on the reference sample, not exactly on the portfolio. The normalisation does not depend on `n_policies`.
+- β₀ is computed in closed form, so that the exposure-weighted mean λ on the reference sample equals `target_freq`: β₀ = log(target\_freq) − log(Σ_ref e·exp(s·η̃) / Σ_ref e), where η̃ = η / sd_ref(η) (D-021).
+- Θ is the unobserved heterogeneity with mean 1 and variance φ (`frailty_var`). The oracle is λᵢ, not λᵢΘᵢ: Θ cannot be recovered from the features.
+- λ is not rounded before the counts are sampled; `lambda_true` stores exactly the λ used for sampling. Rounding does not protect against platform differences in the last bits (near a rounding boundary they still give different results), and the golden tests check that the counts match bit for bit (D-015).
 
-**Компоненты:**
+**Components:**
 
-- **`lin`:** линейные эффекты числовых признаков и one-hot эффекты категориальных. Знаки правдоподобны (бонус-малус и плотность повышают риск), величины случайны по `dgp_seed`.
-- **`nonlin`:** якорные формы плюс случайные возмущения: U-образный возраст водителя, насыщение по возрасту авто, пороги. Реализация — B-сплайны со случайными коэффициентами вокруг якоря и случайными узлами, не совпадающими с узлами `PoissonGAM`, и ступенчатые функции. Доля ступенек задаётся ручкой `step_share`; на уровне 1 только гладкие формы (D-022).
-- **`inter`:** произведения нормированных функций для пар из белого списка правдоподобных пар, например driver\_age × vehicle\_power, density × vehicle\_age, bonus\_malus × driver\_age. Число пар и порядок (2 или 3) задаются уровнем.
+- **`lin`:** linear effects of the numeric features and one-hot effects of the categorical ones. The signs are plausible (bonus-malus and density raise the risk), the magnitudes are random per `dgp_seed`.
+- **`nonlin`:** anchored shapes with random perturbations constrained to the anchor's shape: increasing for bonus-malus and density, decreasing and saturating for vehicle age, U-shaped for driver age. Implementation: B-splines with random coefficients around the anchor and random knots that do not coincide with the knots of `PoissonGAM`, plus monotone step functions of vehicle age and bonus-malus. Every summand is standardised and saturated (D-027). The share of steps is set by the knob `step_share`; level 1 has smooth shapes only (D-022). The main effect of every numeric feature (its `lin` and `nonlin` parts together) has a guaranteed direction: non-decreasing in bonus-malus, density and vehicle power, non-increasing in vehicle age and licence years, non-increasing and then non-decreasing in driver age. On level 1 the U-shape of driver age is exaggerated relative to real portfolios, so that non-linear shapes carry a measurable share of the attainable Score: plausible monotone shapes are otherwise mostly captured by a log-linear model on the right transforms.
+- **`inter`:** products of normalised functions for pairs from a whitelist of plausible pairs, for example driver\_age × vehicle\_power, density × vehicle\_age, bonus\_malus × driver\_age. The sign of each term is random, except for a documented prior: power raises the risk more for young drivers. The number of pairs and the order (2 or 3) are set by the level.
 
-### Тяжесть (v0.2)
+### Severity (v0.2)
 
-- Средняя тяжесть: log μᵢ = γ₀ + s\_sev·η̃ᵢ^sev. Сигнал тяжести слабее частоты, `s_sev` по умолчанию 0.3.
-- Сумма убытка = μᵢ · Y · Θᵢ^ρ / E\[Θ^ρ\]. Y — смесь тела (гамма с формой κ или логнормальное с σ) и хвоста Парето (вероятность `tail_prob`, индекс `tail_alpha` > 1), аналитически нормированная к среднему 1.
-- ρ (`freq_sev_dependence`) связывает частоту и тяжесть через общую неоднородность.
-- Истина: `pp_true` = λᵢ μᵢ E\[Θ^(1+ρ)\] / E\[Θ^ρ\] — ожидаемая чистая премия за год; `mu_true` = pp\_true / λᵢ. Для гамма-Θ моменты считаются в закрытой форме.
+- Mean severity: log μᵢ = γ₀ + s\_sev·η̃ᵢ^sev. The severity signal is weaker than the frequency signal; `s_sev` is 0.3 by default.
+- Claim amount = μᵢ · Y · Θᵢ^ρ / E\[Θ^ρ\]. Y is a mixture of a body (gamma with shape κ or lognormal with σ) and a Pareto tail (probability `tail_prob`, index `tail_alpha` > 1), normalised analytically to mean 1.
+- ρ (`freq_sev_dependence`) links frequency and severity through the shared heterogeneity.
+- Truth: `pp_true` = λᵢ μᵢ E\[Θ^(1+ρ)\] / E\[Θ^ρ\] is the expected pure premium per year; `mu_true` = pp\_true / λᵢ. For gamma Θ the moments are computed in closed form.
 
-### Формат выхода
+### Output format
 
-- `policies`: policy\_id, признаки, exposure, claim\_count (как freMTPL2freq).
-- `claims` (с v0.2): policy\_id, claim\_id, amount (как freMTPL2sev).
-- `truth`: policy\_id, lambda\_true, mu\_true, pp\_true — отдельная таблица, в признаки не попадает.
+- `policies`: policy\_id, features, exposure, claim\_count (as in freMTPL2freq).
+- `claims` (from v0.2): policy\_id, claim\_id, amount (as in freMTPL2sev).
+- `truth`: policy\_id, lambda\_true, mu\_true, pp\_true; a separate table that never enters the features.
 
-## Оси сложности и уровни
+## Difficulty axes and levels
 
-Сложность задаётся ручками. Уровень — именованный пресет ручек, у которого есть ожидаемый победитель среди базовых моделей. Любую ручку можно переопределить через `overrides`, итоговые значения записываются в карточку мира.
+Difficulty is set by knobs. A level is a named preset of knobs with a defining structure and criteria on class ceilings (see "Class ceilings"). Any knob can be overridden through `overrides`; the final values are recorded in the world card.
 
-### Ручки
+### Knobs
 
-| Ручка | Ось | По умолчанию | С версии |
+| Knob | Axis | Default | Since |
 | --- | --- | --- | --- |
-| `target_freq` | масштаб | 0.10 в год | 0.1 |
-| `signal_strength` | сила сигнала (sd log λ) | 0.6 | 0.1 |
-| `weights` (lin, nonlin, inter) | форма эффектов, взаимодействия | по уровню | 0.1 |
-| `n_interactions`, `interaction_order` | взаимодействия | по уровню; порядок 2 | 0.1 |
-| `step_share` | доля ступенчатых функций в `nonlin` | по уровню | 0.1 |
-| `full_year_share` | доля полисов с полным годом экспозиции | 0.25 | 0.1 |
-| `frailty_var` | неоднородность | 0.3 | 0.1 |
-| `n_noise_features` | лишние признаки | 0 | 0.1 |
-| `dependence_strength` | связь признаков в DAG | 1.0 | 0.1 |
-| `severity_family`, `tail_prob`, `tail_alpha`, `freq_sev_dependence` | тяжесть | gamma, 0, 2.5, 0 | 0.2 |
-| `n_vehicle_models`, `n_postcodes`, `spatial_range` | кардинальность, география | выключено | 0.3 |
-| `covariate_drift`, `concept_drift`, `inflation` | время | 0 | 0.3 |
-| `missing_rate`, `missing_mechanism`, `error_rate`, `duplicate_rate` | качество данных | 0, MCAR, 0, 0 | 0.4 |
+| `target_freq` | scale | 0.10 per year | 0.1 |
+| `signal_strength` | signal strength (sd of log λ) | 0.6 | 0.1 |
+| `weights` (lin, nonlin, inter) | shape of the effects, interactions | per level | 0.1 |
+| `n_interactions`, `interaction_order` | interactions | per level; order 2 | 0.1 |
+| `step_share` | share of step functions in `nonlin` | per level | 0.1 |
+| `full_year_share` | share of policies with a full year of exposure | 0.25 | 0.1 |
+| `frailty_var` | heterogeneity | 0.3 | 0.1 |
+| `n_noise_features` | redundant features | 0 | 0.1 |
+| `dependence_strength` | share of policies whose features follow the DAG couplings; the others take their parents from independent draws of the same marginals; range [0, 1]; the marginals do not depend on it | 1.0 | 0.1 |
+| `severity_family`, `tail_prob`, `tail_alpha`, `freq_sev_dependence` | severity | gamma, 0, 2.5, 0 | 0.2 |
+| `n_vehicle_models`, `n_postcodes`, `spatial_range` | cardinality, geography | off | 0.3 |
+| `covariate_drift`, `concept_drift`, `inflation` | time | 0 | 0.3 |
+| `missing_rate`, `missing_mechanism`, `error_rate`, `duplicate_rate` | data quality | 0, MCAR, 0, 0 | 0.4 |
 
-Неизвестный ключ в `overrides` вызывает `ValueError` с подсказкой ближайшего имени. Ручка из будущей версии вызывает `NotImplementedError`, даже со значением по умолчанию. Допустимые диапазоны ручек — в `docs/spec.md`.
+An unknown key in `overrides` raises `ValueError` that suggests the closest name. A knob from a future version raises `NotImplementedError`, even at its default value. The valid ranges of the knobs are in `docs/spec.md`.
 
-### Уровни
+### Levels
 
-| Уровень | Мир | w: lin / nonlin / inter | Прочее | Ожидаемый победитель | С версии |
+| Level | World | w: lin / nonlin / inter | Other | Defining structure | Since |
 | --- | --- | --- | --- | --- | --- |
-| 0 | GLM-мир | 1 / 0 / 0 | φ = 0.1, без шумовых признаков | GLM ≈ оракул | 0.1 |
-| 1 | Гладкие нелинейности | 0.4 / 0.6 / 0 | φ = 0.3 | GAM | 0.1 |
-| 2 | Взаимодействия | 0.3 / 0.3 / 0.4 | φ = 0.3, 10 шумовых признаков | GBM | 0.1 |
-| 3 | Кардинальность и география | 0.3 / 0.3 / 0.4 | сотни моделей авто, индексы с пространственной корреляцией | модели с учётом иерархии или сглаживания бьют плоский GLM | 0.3 |
-| 4 | Как в жизни | как уровень 3 | тяжёлый хвост, дрейф, грязь | жёсткого победителя нет; проверяется устойчивость | 0.4 |
+| 0 | GLM world | 1 / 0 / 0 | φ = 0.1, no noise features | log-linear: a Poisson GLM on the linear design is correctly specified | 0.1 |
+| 1 | Smooth non-linearities | 0.4 / 0.6 / 0 | φ = 0.3 | monotone and U-shaped main effects that the linear design cannot follow; additive, no interactions | 0.1 |
+| 2 | Interactions | 0.3 / 0.3 / 0.4 | φ = 0.3, 10 noise features | pairwise interactions that no additive model can represent; monotone step functions | 0.1 |
+| 3 | Cardinality and geography | 0.3 / 0.3 / 0.4 | hundreds of vehicle models, postcodes with spatial correlation | high-cardinality hierarchy (brand → model) and spatially correlated risk | 0.3 |
+| 4 | Real life | as level 3 | heavy tail, drift, data defects | no single structure; robustness is checked | 0.4 |
 
-Веса и φ в таблице стартовые. В v0.1 агент настраивает их так, чтобы выполнялись критерии приёмки, и записывает итог в журнал решений.
+The weights and φ in the table are initial. In v0.1 the agent tunes the level weights and the signal strength so that the acceptance criteria hold and records the result in the decision log; the tuned presets are in `docs/spec.md`, §7.
 
-## Оценка относительно оракула
+## Evaluation against the oracle
 
-Модель оценивается по тому, насколько её прогноз λ̂ далёк от истинной λ, а не только по шумным наблюдённым убыткам. `evaluate` принимает прогноз годовой частоты λ̂ᵢ > 0 для каждого полиса теста, экспозицию учитывает сам.
+A model is judged by how far its prediction λ̂ is from the true λ, not only by the noisy observed claims. `evaluate` takes a prediction of the annual frequency λ̂ᵢ > 0 for each test policy and accounts for exposure itself.
 
-### Основная метрика: избыточная ожидаемая девианса
+### Main metric: expected excess deviance
 
-Девианса Пуассона — дивергенция Брегмана. Поэтому ожидаемый проигрыш прогноза относительно оракула равен девиансе, посчитанной с истинным средним вместо наблюдения. Это верно при любом распределении N со средним eλ, включая смесь с Θ, и в метрике нет шума от случайных убытков.
+The Poisson deviance is a Bregman divergence. Therefore the expected loss of a prediction relative to the oracle equals the deviance computed with the true mean in place of the observation. This holds for any distribution of N with mean eλ, including the mixture with Θ, and the metric carries no noise from random claims.
 
 ```latex
 \Delta_i = 2 e_i \left[ \lambda_i \log\frac{\lambda_i}{\hat\lambda_i} - \lambda_i + \hat\lambda_i \right],
@@ -157,62 +159,87 @@ N_i \mid x_i, \Theta_i &\sim \operatorname{Poisson}(e_i \lambda_i \Theta_i), \qq
 \mathrm{Excess} = \frac{\sum_i \Delta_i}{\sum_i e_i}
 ```
 
-С v0.2 тот же принцип даёт метрики для тяжести (гамма-девианса с `mu_true`) и чистой премии (Tweedie-девианса с `pp_true`).
+From v0.2 the same principle gives metrics for severity (gamma deviance with `mu_true`) and for the pure premium (Tweedie deviance with `pp_true`).
 
-### Нормированный скор
+### Normalised score
 
 ```latex
 \mathrm{Score} = 1 - \frac{\mathrm{Excess}(\text{model})}{\mathrm{Excess}(\text{null})}
 ```
 
-null — лучшая константа по истине на оцениваемой части: c\* = Σeλ / Σe; она минимизирует Excess среди всех констант и не требует обучающей части, которую `evaluate` не видит (D-017). Score = 1 у оракула и 0 у c\*, может быть отрицательным; базовая модель `Null`, обученная на train, получает Score чуть ниже нуля.
+null is the best constant on the truth over the evaluated part: c\* = Σeλ / Σe. It minimises Excess among all constants and needs no training part, which `evaluate` does not see (D-017). Score is 1 for the oracle and 0 for c\*, and it can be negative; the baseline model `Null`, fitted on train, gets a Score slightly below zero.
 
-### Дополнительные метрики в `Report`
+Score depends on the sample size, the frequency and the signal strength, so it is not comparable across levels or sample sizes. Between training draws at 200,000 policies the Score of a model varies with a standard deviation of about 0.01, so differences of about 0.02 on one seed are noise.
 
-| Поле | Что показывает |
+### Class ceilings
+
+The ceiling of a model class on a dataset is the largest Score that any predictor in the class can reach there: the Score of the Kullback-Leibler projection of the true rate on the class.
+
+```latex
+\mathrm{Ceiling}(C) = 1 - \frac{\min_{f \in C} \mathrm{Excess}(f)}{\mathrm{Excess}(c^*)}
+```
+
+- **linear:** the linear design of the GLM (the `lin` design, D-025);
+- **additive:** any function of each feature of the truth, summed over the features.
+
+At interaction order 2 the truth is a sum of pairwise functions, so a pairwise ceiling is 1 by construction and is not computed. `Task.ceilings(on=dataset)` computes the ceilings on a dataset of the task. Levels are defined by their ceilings. Baseline rankings are results, reported with learning curves over n, not acceptance criteria.
+
+### Additional metrics in `Report`
+
+| Field | What it shows |
 | --- | --- |
-| `observed_deviance`, `oracle_observed_deviance` | средняя девианса по наблюдённым N у модели и у оракула — то, что видит практик |
-| `gini_ratio` | Gini модели / Gini оракула; кривая концентрации: по оси X — накопленная экспозиция, по оси Y — накопленные ожидаемые убытки eᵢλᵢ, полисы отсортированы по убыванию λ̂, равные λ̂ объединяются в один отрезок (D-019) |
-| `calibration` | Σeλ̂ / Σeλ в целом и по децилям λ̂ (взвешенным по экспозиции), плюс максимальный модуль логарифма отношения по децилям |
+| `observed_deviance`, `oracle_observed_deviance` | mean deviance on the observed N for the model and for the oracle, which is what a practitioner sees |
+| `gini_ratio` | Gini of the model / Gini of the oracle; concentration curve: cumulative exposure on the X axis, cumulative expected claims eᵢλᵢ on the Y axis, policies sorted by decreasing λ̂, equal λ̂ merged into one segment (D-019) |
+| `calibration` | Σeλ̂ / Σeλ overall and by deciles of λ̂ (exposure-weighted), plus the largest absolute log ratio over the deciles |
 
-Восстановление коэффициентов не входит в `Report`: `evaluate` получает только прогноз. Его считает отдельная функция в `insbench.baselines` для GLM на уровне 0: оценённые коэффициенты против истинных из карточки, робастные стандартные ошибки и совместный тест Вальда (D-018).
+Coefficient recovery is not part of `Report`: `evaluate` receives only the prediction. It is computed by a separate function in `insbench.baselines` for the GLM at level 0: estimated coefficients against the true ones from the card, robust standard errors and a joint Wald test (D-018).
 
-### Базовые модели (`insbench[baselines]`)
+### Baseline models (`insbench[baselines]`)
 
-Все базовые модели реализуют `fit(Dataset) -> self` и `predict(Dataset) -> np.ndarray` с λ̂, как и пользовательские.
+All baseline models implement `fit(Dataset) -> self` and `predict(Dataset) -> np.ndarray` returning λ̂, like user models.
 
-- `Null` — константа.
-- `PoissonGLM` — statsmodels, offset log e, числовые признаки линейно, категориальные one-hot.
-- `PoissonGAM` — тот же GLM с B-сплайнами числовых признаков (patsy `bs`), без зависимости от pygam.
-- `LightGBMPoisson` — objective `poisson`, `init_score` = log e, фиксированные гиперпараметры.
-- `Oracle` — возвращает `lambda_true`. Служит проверкой метрик: Excess = 0, Score = 1.
+- `Null`: a constant.
+- `PoissonGLM`: statsmodels, offset log e, numeric features linear, categorical ones one-hot.
+- `PoissonGAM`: the same GLM with B-splines of the numeric features (patsy `bs`), without a dependency on pygam.
+- `LightGBMPoisson`: objective `poisson`, `init_score` = log e, fixed hyperparameters.
+- `Oracle`: returns `lambda_true`. Serves as a check of the metrics: Excess = 0, Score = 1.
 
-## Публичный API
+## Public API
 
-Публичный API минимален: `make_task`, `list_levels`, `Task`, `Dataset`, `Report`, `Card`. Всё остальное внутреннее и может меняться без предупреждения. До 0.1 сигнатуры можно уточнять, после 0.1 изменения публичного API согласуются с человеком.
+The public API is minimal: `make_task`, `list_levels`, `Task`, `Dataset`, `Report`, `Card`, `Ceilings`. Everything else is internal and may change without notice. Before 0.1 the signatures may be refined; after 0.1 changes of the public API are agreed with the human.
 
 ```python
 def make_task(level: int = 0, *, n_policies: int = 100_000, dgp_seed: int = 0,
               seed: int = 0, overrides: dict | None = None) -> Task: ...
 
-def list_levels() -> pd.DataFrame: ...   # уровни, их ручки и ожидаемые победители
+def list_levels() -> pd.DataFrame: ...   # levels, their knobs and defining structures
 
 class Task:
     def split(self, kind: str = "random", test_size: float = 0.2) -> tuple[Dataset, Dataset]: ...
     def evaluate(self, pred_rate: np.ndarray, *, on: Dataset) -> Report: ...
+    def ceilings(self, *, on: Dataset) -> Ceilings: ...  # class ceilings on the dataset
     def truth(self, on: Dataset) -> pd.DataFrame: ...   # policy_id, lambda_true (+ mu_true, pp_true)
-    def card(self) -> Card: ...                         # описание мира, сериализуется в JSON
+    def card(self) -> Card: ...                         # description of the world, serialised to JSON
 
 @dataclass(frozen=True)
 class Dataset:
     policy_id: np.ndarray
-    X: pd.DataFrame                  # только признаки, без истины
+    X: pd.DataFrame                  # features only, without the truth
     exposure: np.ndarray
     claim_count: np.ndarray
-    claims: pd.DataFrame | None      # с v0.2: policy_id, claim_id, amount
+    claims: pd.DataFrame | None      # from v0.2: policy_id, claim_id, amount
+
+@dataclass(frozen=True)
+class Ceilings:
+    linear: float                    # largest Score of the linear class
+    additive: float                  # largest Score of the additive class
+    best_constant_excess: float      # Excess(c*)
+    linear_excess: float             # smallest Excess in the linear class
+    additive_excess: float           # smallest Excess in the additive class
+    n_policies: int
 ```
 
-**Пример использования:**
+**Usage example:**
 
 ```python
 from insbench import make_task
@@ -225,233 +252,239 @@ model = PoissonGLM().fit(train)
 print(task.evaluate(model.predict(test), on=test))
 ```
 
-**Правила API:**
+**API rules:**
 
-- `split(kind=...)`: `"random"` с v0.1, `"out_of_time"` с v0.3. Разбиение детерминировано через поток `split`.
-- `evaluate` проверяет длину и положительность прогноза и выдаёт понятную ошибку при несоответствии.
-- Истина доступна через `truth()` осознанно: это синтетика для исследований. Честность лидерборда обеспечивают скрытые миры.
-- `Report` печатается как компактная таблица и имеет `to_dict()`.
-- `Card` содержит версии insbench и numpy, уровень, все ручки, оба сида, DAG признаков, веса и коэффициенты компонент, узлы и коэффициенты сплайнов, пары взаимодействий, β₀, цели калибровки и достигнутую статистику (средняя частота, доля полисов с убытками, Gini оракула). По карточке и той же версии пакета мир восстанавливается полностью.
-- CLI с v0.2: `insbench generate --level 2 --dgp-seed 7 --seed 42 --out data/` пишет `policies`, `claims` и `truth` в Parquet или CSV плюс `card.json`.
+- `split(kind=...)`: `"random"` from v0.1, `"out_of_time"` from v0.3. The split is deterministic through the stream `split`.
+- `evaluate` checks the length and the positivity of the prediction and gives a clear error on a mismatch.
+- The truth is available through `truth()` on purpose: these are synthetic data for research. Hidden worlds keep the leaderboard honest.
+- `Report` prints as a compact table and has `to_dict()`; `Ceilings` has a readable repr and `to_dict()`.
+- `Card` contains the versions of insbench and numpy, the level, all knobs, both seeds, the feature DAG, the weights and coefficients of the components and their measured shares, the spline knots and coefficients, the interaction pairs and their signs, β₀, the calibration targets and the achieved statistics (mean frequency, share of policies with claims, Gini of the oracle). The card and the same version of the package rebuild the world completely.
+- CLI from v0.2: `insbench generate --level 2 --dgp-seed 7 --seed 42 --out data/` writes `policies`, `claims` and `truth` to Parquet or CSV plus `card.json`.
 
-## Архитектура и стандарты
+## Architecture and standards
 
-Конвейер однонаправленный: параметры → мир → портфель → истина → убытки → грязь → задача → отчёт. `dgp_seed` питает только мир, `seed` — всё остальное.
+The pipeline is one-directional: parameters → world → portfolio → truth → claims → corruption → task → report. `dgp_seed` feeds only the world, `seed` everything else.
 
-Шаги конвейера: валидация параметров → мир по `dgp_seed` (коэффициенты, функции, эталонная выборка, нормировка, β₀) → портфель по `seed` (признаки, экспозиция) → истина λ → убытки (Θ, N) → грязь (с v0.4) → задача (split) → отчёт.
+Pipeline steps: parameter validation → world from `dgp_seed` (coefficients, functions, reference sample, normalisation, β₀) → portfolio from `seed` (features, exposure) → truth λ → claims (Θ, N) → corruption (from v0.4) → task (split) → report.
 
-Истина (λ, μ) вычисляется из мира и признаков без случайности. Модель пользователя получает только train и test без истины, а `metrics.py` сравнивает её λ̂ с оракулом.
+The truth (λ, μ) is computed from the world and the features without randomness. The user's model receives only train and test without the truth, and `metrics.py` compares its λ̂ with the oracle.
 
-### Структура репозитория
+### Repository structure
 
 ```text
 insbench/
   __init__.py       # make_task, list_levels, __version__
-  rng.py            # именованные потоки случайности
-  config.py         # ручки, пресеты уровней, валидация overrides
-  world.py          # сэмплирование мира по dgp_seed, калибровка β₀
-  portfolio.py      # признаки и экспозиция по DAG
+  rng.py            # named random streams
+  config.py         # knobs, level presets, validation of overrides
+  world.py          # sampling the world from dgp_seed, calibration of β₀
+  portfolio.py      # features and exposure along the DAG
   components/       # lin.py, nonlin.py, inter.py, highcard.py (v0.3)
-  claims.py         # счётчики, неоднородность, тяжесть (v0.2)
-  timeline.py       # даты, продления, дрейф (v0.3)
-  corruption.py     # грязь (v0.4)
+  claims.py         # counts, heterogeneity, severity (v0.2)
+  timeline.py       # dates, renewals, drift (v0.3)
+  corruption.py     # data defects (v0.4)
   task.py           # Task, Dataset, split
-  metrics.py        # Excess, Score, Gini, калибровка
-  card.py           # Card и JSON-сериализация
+  metrics.py        # Excess, Score, Gini, calibration
+  ceilings.py       # class ceilings (Task.ceilings)
+  card.py           # Card and JSON serialisation
   cli.py            # insbench generate (v0.2)
   baselines/        # null, glm, gam, lgbm, oracle
 tests/  benchmarks/  docs/  notebooks/
 ```
 
-### Стек
+### Stack
 
-- Python ≥ 3.11 (D-005). Ядро: numpy ≥ 2.1, < 3; scipy; pandas (D-006).
-- Сборка: hatchling, `pyproject.toml`. Extras: `baselines` (statsmodels, patsy, lightgbm), `polars`, `dev`.
-- Тесты: pytest + hypothesis. Линтер и форматтер: ruff. Типы: mypy, strict для публичного API.
-- Документация: mkdocs-material.
-- CI: GitHub Actions, Python 3.11–3.14 × Linux, macOS, Windows. Golden-тесты дополнительно гоняются на минимальной и последней поддерживаемой версии numpy.
+- Python ≥ 3.11 (D-005). Core: numpy ≥ 2.1, < 3; scipy; pandas (D-006).
+- Build: hatchling, `pyproject.toml`. Extras: `baselines` (statsmodels, patsy, lightgbm), `polars`, `dev`.
+- Tests: pytest + hypothesis. Linter and formatter: ruff. Types: mypy, strict for the public API.
+- Documentation: mkdocs-material.
+- CI: GitHub Actions, Python 3.11–3.14 × Linux, macOS, Windows. The golden tests also run on the minimum and the latest supported numpy version.
 
-### Стандарты кода
+### Code standards
 
-- Полная векторизация numpy, никаких Python-циклов по полисам.
-- Нет глобального состояния: генераторы случайности передаются явно из `rng.py`.
-- Аннотации типов и docstrings в стиле numpydoc для всего публичного.
-- Валидация параметров в `config.py` до начала генерации.
-- Производительность: 1 млн полисов (только частота) генерируется быстрее 10 с на одном ядре ноутбука и укладывается в 2 ГБ памяти.
+- Full numpy vectorisation, no Python loops over policies.
+- No global state: random generators are passed explicitly from `rng.py`.
+- Type annotations and numpydoc docstrings for everything public.
+- Parameter validation in `config.py` before generation starts.
+- Performance: 1 M policies (frequency only) are generated in less than 10 s on one laptop core and within 2 GB of memory.
 
-## Дорожная карта и критерии приёмки
+## Roadmap and acceptance criteria
 
-Этапы выполняются строго по порядку. Следующий начинается только после того, как человек принял предыдущий по его критериям приёмки. Ориентир для одного разработчика при 10 часах в неделю — 6–9 месяцев до 1.0.
+Stages are carried out strictly in order. The next one starts only after the human has accepted the previous one against its acceptance criteria. Guideline for one developer at 10 hours a week: 6–9 months to 1.0.
 
-### v0.0 — Фундамент (2–3 недели)
+### v0.0 -- Foundation (2–3 weeks)
 
-- [x] Проверить имя на PyPI и GitHub, предложить человеку варианты при занятости.
-- [x] Репозиторий: `pyproject.toml`, LICENSE (MIT), DATA\_LICENSE (CC0), README, CHANGELOG, CONTRIBUTING, `docs/decisions.md`, `docs/calibration.md`.
-- [x] CI: ruff, mypy, pytest на матрице из раздела «Стек».
-- [x] `rng.py` с именованными потоками и тестами их независимости.
-- [x] Каркас golden-тестов.
-- [x] `docs/spec.md`: перенести математику из этого документа и уточнить числа для v0.1.
+- [x] Check the name on PyPI and GitHub, propose alternatives to the human if it is taken.
+- [x] Repository: `pyproject.toml`, LICENSE (MIT), DATA\_LICENSE (CC0), README, CHANGELOG, CONTRIBUTING, `docs/decisions.md`, `docs/calibration.md`.
+- [x] CI: ruff, mypy, pytest on the matrix from the section "Stack".
+- [x] `rng.py` with named streams and tests of their independence.
+- [x] Golden-test scaffolding.
+- [x] `docs/spec.md`: move the mathematics from this document and refine the numbers for v0.1.
 
-**Приёмка:** CI зелёный; тест подтверждает, что новый именованный поток не меняет выход существующих.
+**Acceptance:** CI is green; a test confirms that a new named stream does not change the output of the existing ones.
 
-### v0.1 — Частота (6–8 недель)
+### v0.1 -- Frequency (6–8 weeks)
 
-- [x] `portfolio.py`: 10 признаков по DAG и экспозиция.
-- [x] Компоненты `lin`, `nonlin`, `inter` с нормировкой на эталонной выборке.
-- [x] `world.py`: сэмплирование мира, калибровка β₀, неоднородность Θ.
-- [x] `claims.py`: счётчики убытков.
-- [x] Уровни 0–2 и `overrides` с валидацией.
+- [x] `portfolio.py`: 10 features along the DAG and exposure.
+- [x] Components `lin`, `nonlin`, `inter` with normalisation on the reference sample.
+- [x] `world.py`: sampling of the world, calibration of β₀, heterogeneity Θ.
+- [x] `claims.py`: claim counts.
+- [x] Levels 0–2 and `overrides` with validation.
 - [x] `Task`, `Dataset`, `split("random")`, `evaluate`, `truth`, `card`.
-- [x] `metrics.py` и базовые модели `Null`, `PoissonGLM`, `PoissonGAM`, `LightGBMPoisson`, `Oracle`.
-- [x] README с quickstart и ноутбук «GLM, GAM и GBM на уровнях 0–2».
-- [ ] Релиз 0.1.0 на PyPI — только после подтверждения человеком.
+- [x] `metrics.py` and the baseline models `Null`, `PoissonGLM`, `PoissonGAM`, `LightGBMPoisson`, `Oracle`.
+- [x] README with a quickstart and the notebook "GLM, GAM and GBM on levels 0–2".
+- [x] Class ceilings (`Task.ceilings`), learning curves and the design-review revision (monotone shapes, interaction signs, `dependence_strength`).
+- [ ] Release 0.1.0 on PyPI, only after the human's confirmation.
 
-**Приёмка:**
+**Acceptance:**
 
-- Средняя наблюдённая частота на 1 млн полисов в пределах ±2% от `target_freq`.
-- Уровень 0: Score у `PoissonGLM` ≥ 0.95 на 200 000 полисов; коэффициенты восстанавливаются: робастный совместный тест Вальда даёт p ≥ 0.001 в каждом из 20 приёмочных миров. Исходная формулировка «все коэффициенты в пределах двух SE» при ~40 коэффициентах не выполнялась бы даже у идеального генератора (вероятность ≈ 13 %), D-018.
-- Уровни 1 и 2: ожидаемый победитель лучше остальных базовых моделей по Score минимум в 18 из 20 миров, разрыв медиан Score ≥ 0.05.
-- Приёмочные миры заранее зафиксированы: `dgp_seed` 1000–1019; пресеты настраиваются на `dgp_seed` 0–99 (D-023). Протокол — в `docs/spec.md`, §9.
-- Производительность из раздела «Стандарты кода» выполняется.
-- Человек проходит quickstart с нуля меньше чем за 10 минут.
+- The mean observed frequency on 1 M policies is within ±2% of `target_freq`.
+- Level 0, in each of the 20 acceptance worlds: the linear ceiling is 1 (≥ 1 − 10⁻⁶), `PoissonGLM` has Score ≥ 0.95, and the coefficients are recovered (the robust joint Wald test gives p ≥ 0.001). The original wording "all coefficients within two SE" would fail with ~40 coefficients even for a perfect generator (it holds with probability ≈ 13 %), D-018.
+- Level 1: additive ceiling ≥ 0.98 and additive minus linear ceiling ≥ 0.08 in each world.
+- Level 2: interactions carry ≥ 0.08 of the attainable Score (1 − additive ceiling ≥ 0.08) in each world.
+- The margin 0.08 is about four times the estimation cost of the 83-parameter `PoissonGAM` at the protocol size (200,000 policies; ceilings and Scores on the test part).
+- The acceptance worlds are fixed in advance: `dgp_seed` 1000–1019 with `seed` = `dgp_seed`; the presets are tuned on `dgp_seed` 0–99 with `seed` 0 (D-023). The protocol is in `docs/spec.md`, §9.
+- The performance requirements of the section "Code standards" are met.
+- The human goes through the quickstart from scratch in less than 10 minutes.
 
-### v0.2 — Тяжесть и чистая премия (4–6 недель)
+### v0.2 -- Severity and pure premium (4–6 weeks)
 
-- [ ] Таблица `claims`, семейства тяжести, хвост Парето, зависимость частоты и тяжести.
-- [ ] Аналитические `mu_true` и `pp_true`.
-- [ ] Метрики Excess и Score для тяжести и чистой премии.
-- [ ] Базовые модели: гамма-GLM и Tweedie LightGBM.
+- [ ] The `claims` table, severity families, Pareto tail, dependence between frequency and severity.
+- [ ] Analytical `mu_true` and `pp_true`.
+- [ ] Excess and Score metrics for severity and the pure premium.
+- [ ] Baseline models: gamma GLM and Tweedie LightGBM.
 - [ ] CLI `insbench generate`.
-- [ ] Отчёт о реализме: агрегаты против целей из `docs/calibration.md`.
+- [ ] Realism report: aggregates against the targets from `docs/calibration.md`.
 
-**Приёмка:** средняя тяжесть в пределах ±5% от цели при `tail_alpha` > 2; гамма-GLM на уровне 0 восстанавливает коэффициенты тяжести; при выключенной тяжести данные частоты совпадают с v0.1.
+**Acceptance:** the mean severity is within ±5% of the target at `tail_alpha` > 2; the gamma GLM at level 0 recovers the severity coefficients; with severity switched off, the frequency data equal those of v0.1.
 
-### v0.3 — Сложные признаки и время (6–8 недель)
+### v0.3 -- Complex features and time (6–8 weeks)
 
-- [ ] Иерархия «марка → модель» на сотни уровней.
-- [ ] Почтовые индексы на сетке с пространственно коррелированным риском (гауссовское случайное поле).
-- [ ] Уровень 3.
-- [ ] `timeline.py`: даты начала, продления, дрейф признаков и зависимостей, инфляция тяжести.
+- [ ] Hierarchy "brand → model" with hundreds of levels.
+- [ ] Postcodes on a grid with spatially correlated risk (Gaussian random field).
+- [ ] Level 3.
+- [ ] `timeline.py`: start dates, renewals, drift of features and dependencies, severity inflation.
 - [ ] `split("out_of_time")`.
 
-**Приёмка:** на уровне 3 модель с учётом иерархии или сглаживания бьёт плоский GLM минимум в 18 из 20 миров; при включённом дрейфе Score всех базовых моделей на out-of-time ниже, чем на random split.
+**Acceptance:** at level 3, at the protocol size (200,000 policies), a model that accounts for the hierarchy or uses smoothing beats a flat GLM in at least 18 of 20 worlds, and the comparison is reported with learning curves. The criterion stays a comparison of baselines because the benefit of a hierarchy or smoothing is an estimation effect at finite n: a flat GLM can represent one effect per level. With drift switched on, the Score of every baseline model is lower on the out-of-time split than on the random split.
 
-### v0.4 — Как в жизни (4–6 недель)
+### v0.4 -- Real life (4–6 weeks)
 
-- [ ] `corruption.py`: пропуски MCAR, MAR и MNAR, ошибки ввода, дубли, артефакты экспозиции.
-- [ ] Чистая истина хранится отдельно от испорченных данных.
-- [ ] Уровень 4.
+- [ ] `corruption.py`: missing values (MCAR, MAR and MNAR), input errors, duplicates, exposure artefacts.
+- [ ] The clean truth is stored separately from the corrupted data.
+- [ ] Level 4.
 
-**Приёмка:** при выключенной грязи данные совпадают с v0.3 при тех же сидах; метрики всегда считаются по чистой истине.
+**Acceptance:** with corruption switched off, the data equal those of v0.3 under the same seeds; metrics are always computed on the clean truth.
 
-### v1.0 — Замороженный бенчмарк (4–6 недель)
+### v1.0 -- Frozen benchmark (4–6 weeks)
 
-- [ ] Набор задач `suite-2027.1`: уровни × миры (например, 5 × 20), часть миров скрыта.
-- [ ] Скрытые миры — это неопубликованные `dgp_seed` в секретах CI; публикуются только признаки и экспозиция тестовой части. Скрытые сиды должны быть случайными 128-битными числами: код открыт, обучающая часть с убытками публикуется, и маленькое пространство сидов можно перебрать по правдоподобию.
-- [ ] Лидерборд: сабмит предсказаний через pull request, подсчёт в GitHub Actions, таблица на GitHub Pages.
-- [ ] Опубликованные результаты базовых моделей.
-- [ ] Черновик препринта с методологией; публикует человек.
-- [ ] Стабилизация API и переход на семантическое версионирование.
+- [ ] Task suite `suite-2027.1`: levels × worlds (for example 5 × 20), part of the worlds hidden.
+- [ ] Hidden worlds are unpublished `dgp_seed` values kept in CI secrets; only the features and the exposure of the test part are published. Hidden seeds must be random 128-bit numbers: the code is open, the training part with claims is published, and a small seed space could be searched by likelihood. The sample seed of a hidden world is secret too, so the claims of the test part cannot be regenerated.
+- [ ] Hidden seeds hide the world, not the generator family: before v1.0, widen the structural randomisation per world (interaction pairs from all feature pairs, shapes from a larger library, random subsets of active features) or run separate open and blind tracks.
+- [ ] Leaderboard: predictions are submitted by pull request, scored in GitHub Actions, and shown in a table on GitHub Pages.
+- [ ] Published results of the baseline models.
+- [ ] Draft preprint with the methodology; the human publishes it.
+- [ ] API stabilisation and the switch to semantic versioning.
 
-**Приёмка:** внешний участник сабмитит результат без помощи мейнтейнера; генерация всего набора воспроизводится в CI.
+**Acceptance:** an external participant submits a result without help from a maintainer; generation of the whole suite is reproduced in CI.
 
-## Тестирование и самопроверка
+## Testing and self-checks
 
-Тесты проверяют три вещи: что код корректен, что данные воспроизводимы и что генератор выполняет свои обещания. Покрытие ядра — не ниже 90%.
+Tests check three things: that the code is correct, that the data are reproducible, and that the generator keeps its promises. Coverage of the core is at least 90%.
 
-| Слой | Что проверяется | Когда запускается |
+| Layer | What is checked | When it runs |
 | --- | --- | --- |
-| Юнит-тесты | компоненты имеют среднее 0 и sd 1 на эталонной выборке и попарно ортогональны; β₀ даёт `target_freq`; Excess(oracle) = 0, Excess ≥ 0, Score(c\*) = 0 | каждый PR |
-| Property-тесты (hypothesis) | при любых допустимых `overrides`: exposure ∈ (0, 1\], счётчики ≥ 0, λ > 0, без NaN при выключенной грязи | каждый PR |
-| Golden-тесты | хэши целочисленных и категориальных колонок, вещественные с `rtol=1e-10`; 3 мира × 3 уровня × 5 000 полисов | каждый PR, вся матрица ОС и numpy |
-| Проверка метрики Монте-Карло | средняя разница наблюдённых девианс модели и оракула по 1 000 симуляций N сходится к аналитическому Excess | каждый PR, малая выборка |
-| Статистические (`@pytest.mark.slow`) | средняя частота, восстановление коэффициентов на уровне 0, порядок победителей на уровнях | ночной CI и перед релизом |
-| Производительность | время и память на 1 млн полисов | перед релизом, `benchmarks/` |
+| Unit tests | components have mean 0 and sd 1 on the reference sample; `inter` is orthogonal to `lin`, `nonlin` and the additive functions of its features; main effects have their guaranteed directions; β₀ gives `target_freq`; Excess(oracle) = 0, Excess ≥ 0, Score(c\*) = 0; ceilings: the linear ceiling is 1 at level 0, additive ≥ linear | every PR |
+| Property tests (hypothesis) | for any valid `overrides`: exposure ∈ (0, 1\], counts ≥ 0, λ > 0, no NaN with corruption switched off | every PR |
+| Golden tests | hashes of integer and categorical columns, floating-point columns with `rtol=1e-10`; 3 worlds × 3 levels × 5,000 policies | every PR, the whole OS and numpy matrix |
+| Monte Carlo check of the metric | the mean difference between the observed deviances of a model and of the oracle over 1,000 simulations of N converges to the analytical Excess | every PR, small sample |
+| Statistical (`@pytest.mark.slow`) | mean frequency, coefficient recovery at level 0, class ceilings per level | nightly CI and before a release |
+| Performance | time and memory for 1 M policies | before a release, `benchmarks/` |
 
-Статистические тесты используют фиксированные сиды, поэтому они детерминированы и не «мигают». Пороги берутся из критериев приёмки и не ослабляются задним числом: если тест падает, чинится генератор или пресет уровня.
+Statistical tests use fixed seeds, so they are deterministic and do not flake. Thresholds come from the acceptance criteria and are not relaxed after the fact: if a test fails, the generator or the level preset is fixed.
 
-## Правила работы агента
+## Agent working rules
 
-Агент работает короткими итерациями: одна задача из дорожной карты — одна ветка и один PR с зелёным CI.
+The agent works in short iterations: one roadmap task, one branch and one PR with green CI.
 
-### Цикл работы
+### Work cycle
 
-1. Перед этапом перечитать его раздел, журнал решений и открытые вопросы. Составить план задач и показать его человеку.
-2. По каждой задаче: ветка, код, тесты, docstrings, запись в CHANGELOG, PR.
-3. При неясности сначала проверить `docs/decisions.md`, затем спросить человека. Не блокироваться: параллельно можно делать задачи, которые от ответа не зависят.
-4. В конце этапа прогнать приёмочные проверки и написать отчёт.
+1. Before a stage, reread its section, the decision log and the open questions. Draw up a task plan and show it to the human.
+2. For each task: branch, code, tests, docstrings, CHANGELOG entry, PR.
+3. When something is unclear, first check `docs/decisions.md`, then ask the human. Do not block: tasks that do not depend on the answer can proceed in parallel.
+4. At the end of a stage, run the acceptance checks and write a report.
 
-### Спрашивать человека обязательно
+### Always ask the human
 
-- Изменение жёсткого инварианта или публичного API после 0.1.
-- Выбор или смена лицензии, финальное название.
-- Публикация на PyPI, создание релизов, публичные сообщения, обращения к авторам других проектов.
-- Новая зависимость в ядре.
-- Числа калибровки, для которых не найден источник.
+- Changing a hard invariant, or the public API after 0.1.
+- Choosing or changing a licence, the final name.
+- Publishing on PyPI, creating releases, public messages, contacting authors of other projects.
+- A new core dependency.
+- Calibration numbers for which no source has been found.
 
-### Решать самостоятельно (с записью в журнал)
+### Decide independently (with a log entry)
 
-- Внутренняя структура модулей и имена внутренних функций.
-- Конкретные значения ручек в пресетах уровней в пределах критериев приёмки.
-- Гиперпараметры базовых моделей.
+- The internal structure of modules and the names of internal functions.
+- Concrete knob values in the level presets, within the acceptance criteria.
+- Hyperparameters of the baseline models.
 
-Формат записи в `docs/decisions.md`: дата · решение · рассмотренные альтернативы · причина.
+Format of an entry in `docs/decisions.md`: date · decision · alternatives considered · rationale.
 
-### Определение готовности задачи
+### Definition of done
 
-Код покрыт тестами, публичное задокументировано, CHANGELOG обновлён, CI зелёный. Для публичного API есть пример в документации.
+The code is covered by tests, everything public is documented, the CHANGELOG is updated, CI is green. The public API has an example in the documentation.
 
-### Запрещено
+### Forbidden
 
-- Ослаблять пороги тестов под полученный результат.
-- Коммитить реальные данные, включая freMTPL2, в репозиторий или тесты.
-- Жертвовать воспроизводимостью ради скорости.
-- Публиковать что-либо от имени проекта без подтверждения.
+- Relaxing test thresholds to fit the result obtained.
+- Committing real data, including freMTPL2, to the repository or the tests.
+- Sacrificing reproducibility for speed.
+- Publishing anything on behalf of the project without confirmation.
 
-### Отчёт по этапу
+### Stage report
 
-Что сделано; что отклоняется от спецификации и почему; таблица Score базовых моделей по уровням; результаты приёмочных проверок; открытые вопросы к человеку.
+What was done; what deviates from the specification and why; a table of the Scores of the baseline models and the class ceilings by level, with learning curves; results of the acceptance checks; open questions to the human.
 
-## Риски, открытые вопросы, глоссарий
+## Risks, open questions, glossary
 
-### Риски
+### Risks
 
-| Риск | Мера |
+| Risk | Mitigation |
 | --- | --- |
-| numpy не гарантирует неизменность потоков методов `Generator` между версиями (NEP 19) | golden-тесты на матрице версий numpy, ограниченный диапазон numpy в зависимостях, версия numpy в карточке |
-| Критика «это игрушечные данные» | калибровка по агрегатам и ревью практикующими актуариями до 1.0 |
-| Методы подгоняются под семейство генератора | скрытые миры и периодические новые версии набора |
-| Уровни не дают ожидаемого победителя | менять веса и пресеты уровней, а не тесты |
-| Проект держится на одном человеке | маленькое ядро, со-мейнтейнеры с v0.2 |
-| Синтетику используют для реальных тарифов | дисклеймер в README и в карточке мира |
+| numpy does not guarantee that the streams of `Generator` methods stay the same between versions (NEP 19) | golden tests on a matrix of numpy versions, a bounded numpy range in the dependencies, the numpy version in the card |
+| The criticism "this is toy data" | calibration on aggregates and review by practising actuaries before 1.0 |
+| Methods are fitted to the generator family | hidden worlds, wider structural randomisation per world and new versions of the suite, separate open and blind tracks |
+| Levels do not meet their ceiling criteria | change the shapes or the presets, not the tests |
+| The project depends on one person | a small core, co-maintainers from v0.2 |
+| Synthetic data are used for real tariffs | a disclaimer in the README and in the world card |
 
-### Открытые вопросы к человеку
+### Open questions to the human
 
-- [ ] Финальное название (insbench — рабочее; свободно на PyPI, на GitHub есть только несвязанный неактивный `chasercodeio/INSBench`, проверено 2026-10-08).
-- [x] Лицензия кода: MIT (D-002).
-- [x] Язык кода, docstrings, README и документации — английский (D-003).
-- [ ] Цели калибровки (средняя частота, доля полисов с убытками, распределения признаков) и их источники.
-- [ ] Связываться ли с автором insurance-datasets до старта.
-- [ ] Где хранить скрытые сиды и хостить лидерборд.
+- [ ] Final name (insbench is a working name; it is free on PyPI, and on GitHub there is only the unrelated, inactive `chasercodeio/INSBench`, checked on 2026-10-08).
+- [x] Code licence: MIT (D-002).
+- [x] Language of the code, docstrings, README and documentation: English (D-003). This overview is in English too, by the owner's instruction of 2026-12-12.
+- [ ] Calibration targets (mean frequency, share of policies with claims, feature distributions) and their sources.
+- [ ] Whether to contact the author of insurance-datasets before the start.
+- [ ] Where to keep the hidden seeds and host the leaderboard.
 
-### Глоссарий
+### Glossary
 
-| Термин | Значение |
+| Term | Meaning |
 | --- | --- |
-| Мир | конкретная истинная зависимость, выбранная `dgp_seed` при заданных уровне и ручках |
-| DGP | data generating process, процесс генерации данных |
-| Ручка | параметр сложности |
-| Уровень | именованный пресет ручек с ожидаемым победителем |
-| Оракул | прогноз, равный `lambda_true` |
-| Экспозиция | срок действия полиса в годах, (0, 1\] |
-| Неоднородность Θ | ненаблюдаемый множитель риска со средним 1 |
-| Excess | избыточная ожидаемая девианса относительно оракула |
-| Score | 1 − Excess(модель) / Excess(константа) |
-| Карточка мира | JSON с полным описанием мира |
+| World | a specific true relationship selected by `dgp_seed` for the given level and knobs |
+| DGP | data generating process |
+| Knob | a difficulty parameter |
+| Level | a named preset of knobs with a defining structure and criteria on class ceilings |
+| Class ceiling | the largest Score that any predictor of a model class (linear, additive) can reach on a dataset |
+| Oracle | the prediction equal to `lambda_true` |
+| Exposure | the term of a policy in years, (0, 1\] |
+| Heterogeneity Θ | an unobserved risk multiplier with mean 1 |
+| Excess | expected excess deviance relative to the oracle |
+| Score | 1 − Excess(model) / Excess(constant) |
+| World card | JSON with a full description of the world |
 
-### Источники
+### Sources
 
-- [insurance-datasets на PyPI](https://pypi.org/project/insurance-datasets/) — синтетические британские данные с известным DGP, MIT.
-- [insurance-synthetic на PyPI](https://pypi.org/project/insurance-synthetic/) — синтетика на vine-копулах, подгоняемая под портфель.
-- [SDV на PyPI](https://pypi.org/project/sdv/) — лицензия Business Source License.
-- [freMTPL2freq на OpenML](https://api.openml.org/d/41214) и [CASdatasets на GitHub](https://github.com/dutangc/CASdatasets) — формат таблиц, на который ориентируется insbench.
+- [insurance-datasets on PyPI](https://pypi.org/project/insurance-datasets/): synthetic British data with a known DGP, MIT.
+- [insurance-synthetic on PyPI](https://pypi.org/project/insurance-synthetic/): synthetic data on vine copulas, fitted to a portfolio.
+- [SDV on PyPI](https://pypi.org/project/sdv/): Business Source License.
+- [freMTPL2freq on OpenML](https://api.openml.org/d/41214) and [CASdatasets on GitHub](https://github.com/dutangc/CASdatasets): the table format that insbench follows.

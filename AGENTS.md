@@ -1,7 +1,7 @@
 # Instructions for AI agents
 
 The single source of requirements is
-[docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md) (in Russian). Read it,
+[docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md) (in English). Read it,
 together with [docs/decisions.md](docs/decisions.md) and the open questions in
 the overview, before starting a roadmap stage. Priority on conflict: the
 owner's explicit instructions in the current session → the overview's hard
