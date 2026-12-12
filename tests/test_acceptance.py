@@ -2,29 +2,45 @@
 
 Every test here is marked slow: the statistical layer of the test strategy runs
 in the nightly CI and before a release (``pytest --runslow``), not on every
-push. Each acceptance world is generated once and each model is fitted once
-per test session (`_world_scores` and `_level_table` are cached), in this
-process and with fixed seeds, so the run is deterministic. A failure message
-prints the whole table of Scores by world of the level concerned, so that the
-CI log is enough to diagnose it.
+push. Each acceptance world is generated once per level and test session
+(`_world_row` and `_level_table` are cached), in this process and with fixed
+seeds, so the run is deterministic. A failure message prints the whole table of
+the level concerned (ceilings and Scores by world), so that the CI log is
+enough to diagnose it.
+
+The levels are defined by class ceilings (`insbench.ceilings`): the largest
+Score that a log-linear model on the linear design and an additive model can
+reach on the test part, computed from the truth. Level 0 must be log-linear;
+level 1 additive, with a non-linear part that the linear design cannot follow;
+level 2 must carry interactions that no additive model can represent. Which
+baseline scores best is a result, reported by ``benchmarks/score_table.py``
+and ``benchmarks/learning_curves.py``, not a criterion: the only model fitted
+here is `PoissonGLM` at level 0, for its two criteria. `Null` and `Oracle` are
+scored at every level as a check of the protocol itself (split, exposure,
+claim counts and evaluation).
 
 The acceptance worlds ``dgp_seed`` 1000-1019 are pre-registered (D-023): the
 presets are tuned on ``dgp_seed`` 0-99 only, and nothing in this module may be
-adjusted to the results it shows. The thresholds are those of spec §9; the
-expected winner and ``target_freq`` come from the level presets in
-`insbench.config`.
+adjusted to the results it shows. Every world draws its portfolio with its own
+sample seed, ``seed = dgp_seed``: sample streams depend on ``seed`` alone
+(spec §2), so worlds that share a sample seed share their policies, and with
+``seed = dgp_seed`` the acceptance worlds share none with each other or with
+the tuning worlds (which used ``seed`` 0). The thresholds are those of spec
+§9; ``target_freq`` comes from the level presets in `insbench.config`.
 
-Cost, measured on a laptop (one BLAS thread): 11 min 40 s for the module, of
-which level 2 takes the largest part (about 20 s per world). Peak memory is
-about 4.5 GB, set by one `PoissonGAM` fit at level 2 (200,000 policies, about
-165 design columns); `_world_scores` collects garbage after each world, because
-the fitted statsmodels objects hold reference cycles and the memory of several
-worlds would otherwise add up (9 GB was measured without the collection).
+Cost, measured on a laptop with two BLAS threads on tuning worlds (the
+acceptance worlds are run only to accept the final presets): per world about
+0.8 s at level 0 (generation, ceilings, one `PoissonGLM` fit on 160,000
+policies and its Wald test), 0.35 s at level 1 and 0.6 s at level 2
+(generation, ceilings and two trivial models); 0.3-0.8 s per level for the
+frequency check on 1,000,000 policies. The module takes about 40 s; peak
+memory is about 1.4 GB, set by the frequency check. `_world_row` collects
+garbage after each world, because the fitted statsmodels objects hold reference
+cycles and the memory of several worlds would otherwise add up.
 """
 
 import functools
 import gc
-import statistics
 import time
 from typing import Final
 
@@ -41,36 +57,78 @@ pytestmark = pytest.mark.slow
 # --- protocol and thresholds (docs/spec.md §9) -----------------------------------------
 
 N_POLICIES: Final = 200_000
-"""§9 Data: policies per acceptance world."""
-SEED: Final = 0
-"""§9 Data: sample seed of every acceptance world."""
+"""§9 Data: policies per acceptance world; the sample seed of a world is its ``dgp_seed``."""
 SPLIT_KIND: Final = "random"
-"""§9 Data: kind of split; Scores are computed on the test part."""
+"""§9 Data: kind of split; ceilings and Scores are computed on the test part."""
 TEST_SIZE: Final = 0.2
 """§9 Data: share of policies in the test part."""
 ACCEPTANCE_WORLDS: Final = tuple(range(1000, 1020))
 """§9 Worlds (D-023): the 20 pre-registered acceptance worlds, never used for tuning."""
+ACCEPTANCE_LEVELS: Final = (0, 1, 2)
+"""Levels of v0.1."""
 
+LEVEL_0_MIN_LINEAR_CEILING: Final = 1.0 - 1e-6
+"""§9 Level 0: linear ceiling in each acceptance world.
+
+The level-0 truth is log-linear in the 39 columns of the linear design (spec
+§8.4), so it is its own projection on the linear class and the ceiling is 1 up
+to rounding and the second-order error of the last Newton step: far below
+1e-9 (``tests/test_ceilings.py``). A world fails only if its truth has a part
+outside the linear class that carries more than 1e-6 of Excess(c*), that is
+if level 0 is not log-linear.
+"""
 LEVEL_0_MIN_GLM_SCORE: Final = 0.95
-"""§9 Level 0: PoissonGLM Score in each acceptance world."""
+"""§9 Level 0: PoissonGLM Score in each acceptance world.
+
+A correctly specified model with p = 39 parameters fitted on 160,000 policies
+has an expected summed test Excess of about p / 4 = 10 against a summed
+Excess(c*) of about 1,000 on the test part (spec §9, feasibility estimates):
+an expected Score of about 0.99.
+"""
 LEVEL_0_MIN_WALD_P: Final = 0.001
 """§9 Level 0 (D-018): p-value of the coefficient-recovery Wald test in each world."""
 
-WINNER_LEVELS: Final = (1, 2)
-"""§9 Levels 1 and 2: the levels whose expected winner is checked."""
-COMPETITORS: Final = ("PoissonGLM", "PoissonGAM", "LightGBMPoisson")
-"""§9 Levels 1 and 2: "the baselines" among which the expected winner must be best."""
-MIN_WORLDS_WON: Final = 18
-"""§9 Levels 1 and 2: worlds out of 20 in which the expected winner has the best Score."""
-MIN_MEDIAN_GAP: Final = 0.05
-"""§9 Levels 1 and 2: median Score of the winner minus the second-best median."""
+LEVEL_1_MIN_ADDITIVE_CEILING: Final = 0.98
+"""§9 Level 1: additive ceiling in each acceptance world.
+
+The level-1 truth is additive (``lin`` and ``nonlin``, each a sum of
+functions of one feature; no interactions, no steps). The additive class holds
+every function of the integer features and of the categorical features
+exactly, so it misses only what a cubic spline in log density with 20
+interior knots cannot follow of the density effect: at most 5e-6 of the
+Score on the tuning worlds ``dgp_seed`` 0-2 at the provisional preset. The
+criterion requires that at most 2 % of the attainable Score lies outside the
+additive class.
+"""
+MIN_STRUCTURE_MARGIN: Final = 0.08
+"""§9 Levels 1 and 2: smallest share of the attainable Score that a level adds.
+
+Level 1: additive ceiling minus linear ceiling; level 2: 1 minus the additive
+ceiling (the pairwise ceiling is 1 by construction at ``interaction_order``
+2). 0.08 is about four times the estimation cost of the 83-parameter
+`PoissonGAM` at the protocol size: a summed test Excess of about p / 4 = 21
+against a summed Excess(c*) of about 1,000 at s = 0.6 (spec §9), about 0.02 of
+the Score. The structure a level adds is then well above what fitting a
+flexible model costs, so its effect on the Scores is not hidden by estimation
+noise.
+"""
 
 FREQUENCY_N_POLICIES: Final = 1_000_000
 """§9 Frequency: policies of the frequency check."""
 FREQUENCY_DGP_SEED: Final = 1000
-"""§9 Frequency: world of the frequency check (its sample seed is `SEED`)."""
+"""§9 Frequency: world of the frequency check."""
+FREQUENCY_SEED: Final = 1000
+"""§9 Frequency: sample seed of the frequency check (``seed = dgp_seed``)."""
 FREQUENCY_TOLERANCE: Final = 0.02
-"""§9 Frequency: maximal relative deviation of sum(N) / sum(e) from ``target_freq``."""
+"""§9 Frequency: maximal relative deviation of sum(N) / sum(e) from ``target_freq``.
+
+β₀ makes the exposure-weighted mean of λ on the reference sample equal to
+``target_freq`` (spec §5.5); at the presets the portfolio follows the
+distribution of the reference sample. The relative standard deviation of
+sum(N) / sum(e) on 1,000,000 policies is about 0.5 % (Poisson and Θ noise,
+the sampling of the policies, and about 0.15 % from the finite reference
+sample), so ±2 % is a 4-sigma band.
+"""
 
 # --- sanity bounds of the table (not acceptance criteria) ------------------------------
 
@@ -81,131 +139,160 @@ NULL_SCORE_FLOOR: Final = -0.05
 Score(ĉ) = -[Excess(ĉ) - Excess(c*)] / Excess(c*) with
 Excess(ĉ) - Excess(c*) = 2 [ĉ - c* - c* log(ĉ / c*)] > 0 per unit exposure
 (spec §8.2, c* minimises Excess over constants). So the Score is negative
-whenever ĉ != c*, and for log-normal λ with log-sd s it is about
--(ĉ / c* - 1)² / s². The training part has about 8,800 expected claims, so the
-relative error of ĉ has a standard deviation of about 1.1 %. On the 400
-tuning-world runs of levels 1 and 2 (dgp_seed 0-99, s from 0.45 to 0.6) the
-lowest Null Score was -0.0077; the floor is 6.5 times further out. A Null that
-misestimates the mean frequency by 20 % (a broken split, exposure or count
-column) scores about -0.11 at s = 0.6 and fails.
+whenever ĉ != c*. With δ = ĉ / c* - 1 the numerator is about c* δ², and
+Excess(c*) is about c* s² for log-normal λ with log-sd s (larger for the
+heavier right tail of the generated λ), so the Score is about -δ² / s² or
+closer to 0. The training part has about 8,900 expected claims (Poisson
+noise of ĉ: 1.06 %); Θ and the difference between the mean λ of the training
+and of the test policies add about 0.5 %, so δ has a standard deviation of
+about 1.2 % (root mean square 1.15 % over levels 0-2 and ``dgp_seed`` 0-2 with
+``seed = dgp_seed``, where -δ² / s² matched the Null Score within 30 %). For
+s ≥ 0.3 (`NULL_FLOOR_MIN_SIGNAL`) the floor needs |δ| ≥ 0.3 * sqrt(0.05) =
+6.7 %, more than 5.5 standard deviations. A Null that misestimates the mean
+frequency by 20 % (a broken split, exposure or count column) scores about
+-0.08 to -0.1 at s = 0.6 and fails.
 """
-
-MODELS: Final = ("Null", "Oracle", *COMPETITORS)
-"""Columns of the Score table, in the order the models are fitted."""
+NULL_FLOOR_MIN_SIGNAL: Final = 0.3
+"""Smallest preset ``signal_strength`` for which the argument of `NULL_SCORE_FLOOR` holds."""
 
 
 # --- one world, one level --------------------------------------------------------------
 
 
-@functools.cache
-def _world_scores(level: int, dgp_seed: int) -> dict[str, float]:
-    """Run the §9 data protocol in one world and return the Scores of all models.
+def _models(level: int) -> tuple[str, ...]:
+    """Return the models scored in a world of `level`, in the order they are fitted."""
+    return ("Null", "Oracle", "PoissonGLM") if level == 0 else ("Null", "Oracle")
 
-    Level 0 adds the Wald p-value of the coefficient recovery of the fitted GLM
-    (``wald_p``). ``seconds`` is the wall time of the world, for the report only.
+
+@functools.cache
+def _world_row(level: int, dgp_seed: int) -> dict[str, float]:
+    """Run the §9 data protocol in one world and return its row of the level table.
+
+    Every level: the linear and additive ceilings of the test part
+    (``linear``, ``additive``), its Excess(c*) and the Scores of `Null` and
+    `Oracle`. Level 0 adds the Score of `PoissonGLM` and the Wald p-value of
+    its coefficient recovery (``wald_p``). ``seconds`` is the wall time of the
+    world, for the report only.
     """
-    pytest.importorskip("statsmodels")
-    pytest.importorskip("patsy")
-    pytest.importorskip("lightgbm")
+    if level == 0:
+        pytest.importorskip("statsmodels")
     start = time.perf_counter()
-    task = make_task(level, n_policies=N_POLICIES, dgp_seed=dgp_seed, seed=SEED)
+    task = make_task(level, n_policies=N_POLICIES, dgp_seed=dgp_seed, seed=dgp_seed)
     train, test = task.split(SPLIT_KIND, test_size=TEST_SIZE)
-    row: dict[str, float] = {}
-    for name in MODELS:
+    ceilings = task.ceilings(on=test)
+    row: dict[str, float] = {
+        "linear": ceilings.linear,
+        "additive": ceilings.additive,
+        "best_constant_excess": ceilings.best_constant_excess,
+    }
+    for name in _models(level):
         cls = getattr(insbench.baselines, name)
         model = cls(task) if name == "Oracle" else cls()
         model.fit(train)
         row[name] = task.evaluate(model.predict(test), on=test).score
-        if level == 0 and name == "PoissonGLM":
+        if name == "PoissonGLM":
             row["wald_p"] = insbench.baselines.coefficient_recovery(task, model).p_value
+        del model
     row["seconds"] = time.perf_counter() - start
-    del task, train, test, model
+    del task, train, test
     gc.collect()
     return row
 
 
 @functools.cache
 def _level_table(level: int) -> pd.DataFrame:
-    """Return the Scores of every model in every acceptance world of `level`.
+    """Return the ceilings and Scores of every acceptance world of `level`.
 
-    One row per ``dgp_seed``; column ``best`` names the competitor with the
-    highest Score.
+    One row per ``dgp_seed``; the derived columns ``1 - linear``,
+    ``additive - linear`` and ``1 - additive`` are the quantities of the
+    criteria.
     """
     table = pd.DataFrame(
-        [_world_scores(level, dgp_seed) for dgp_seed in ACCEPTANCE_WORLDS],
+        [_world_row(level, dgp_seed) for dgp_seed in ACCEPTANCE_WORLDS],
         index=pd.Index(ACCEPTANCE_WORLDS, name="dgp_seed"),
     )
-    table["best"] = table[list(COMPETITORS)].idxmax(axis=1)
+    table["1 - linear"] = 1.0 - table["linear"]
+    table["additive - linear"] = table["additive"] - table["linear"]
+    table["1 - additive"] = 1.0 - table["additive"]
     return table
 
 
 def _report(level: int) -> str:
-    """Format the Score table of `level` with its medians for a failure message."""
+    """Format the table of `level` with its medians for a failure message."""
     table = _level_table(level)
-    medians = table[list(MODELS)].median()
+    medians = table.median()
     lines = [
-        f"level {level}, expected winner {LEVELS[level].expected_winner}; "
-        f"{N_POLICIES:,} policies, seed {SEED}, split {SPLIT_KIND!r} {TEST_SIZE}",
-        table.to_string(float_format=lambda value: f"{value:.5f}"),
-        "median  " + "  ".join(f"{name} {medians[name]:.4f}" for name in MODELS),
+        f"level {level} ({LEVELS[level].name}): {N_POLICIES:,} policies, seed = dgp_seed, "
+        f"split {SPLIT_KIND!r} {TEST_SIZE}; ceilings and Scores on the test part",
+        table.to_string(float_format=lambda value: f"{value:.6g}"),
+        "median  " + "  ".join(f"{name} {medians[name]:.6g}" for name in table.columns),
     ]
     return "\n" + "\n".join(lines)
 
 
-def _winner(level: int) -> str:
-    """Return the expected winner of `level` from its preset, checked to be a competitor."""
-    winner = LEVELS[level].expected_winner
-    assert winner in COMPETITORS, f"level {level}: expected winner {winner!r} is not fitted"
-    return winner
+def _failing(table: pd.DataFrame, column: str, threshold: float) -> list[int]:
+    """Return the worlds whose `column` is below `threshold` (or undefined)."""
+    return table.index[~(table[column] >= threshold)].tolist()
 
 
 # --- level 0 ---------------------------------------------------------------------------
 
 
-def test_glm_scores_at_least_095_in_every_level_0_world() -> None:
+def test_level_0_linear_ceiling_is_one_in_every_world() -> None:
     table = _level_table(0)
-    failing = table.index[table["PoissonGLM"] < LEVEL_0_MIN_GLM_SCORE].tolist()
+    failing = _failing(table, "linear", LEVEL_0_MIN_LINEAR_CEILING)
+    assert not failing, (
+        f"linear ceiling < 1 - 1e-6 in {failing}: level 0 is not log-linear" + _report(0)
+    )
+
+
+def test_level_0_glm_scores_at_least_095_in_every_world() -> None:
+    table = _level_table(0)
+    failing = _failing(table, "PoissonGLM", LEVEL_0_MIN_GLM_SCORE)
     assert not failing, f"PoissonGLM Score < {LEVEL_0_MIN_GLM_SCORE} in {failing}" + _report(0)
 
 
-def test_wald_p_value_at_least_0001_in_every_level_0_world() -> None:
+def test_level_0_wald_p_value_at_least_0001_in_every_world() -> None:
     table = _level_table(0)
-    failing = table.index[table["wald_p"] < LEVEL_0_MIN_WALD_P].tolist()
+    failing = _failing(table, "wald_p", LEVEL_0_MIN_WALD_P)
     assert not failing, f"Wald p < {LEVEL_0_MIN_WALD_P} in {failing}" + _report(0)
 
 
-# --- levels 1 and 2 --------------------------------------------------------------------
+# --- level 1 ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("level", WINNER_LEVELS)
-def test_expected_winner_is_best_in_at_least_18_of_20_worlds(level: int) -> None:
-    winner = _winner(level)
-    table = _level_table(level)
-    others = [name for name in COMPETITORS if name != winner]
-    won = int((table[winner] > table[others].max(axis=1)).sum())
-    assert won >= MIN_WORLDS_WON, (
-        f"{winner} is best in {won} of {len(table)} worlds, needs {MIN_WORLDS_WON}" + _report(level)
+def test_level_1_additive_ceiling_at_least_098_in_every_world() -> None:
+    table = _level_table(1)
+    failing = _failing(table, "additive", LEVEL_1_MIN_ADDITIVE_CEILING)
+    message = f"additive ceiling < {LEVEL_1_MIN_ADDITIVE_CEILING} in {failing}"
+    assert not failing, message + _report(1)
+
+
+def test_level_1_additive_ceiling_exceeds_linear_by_008_in_every_world() -> None:
+    table = _level_table(1)
+    failing = _failing(table, "additive - linear", MIN_STRUCTURE_MARGIN)
+    assert not failing, (
+        f"additive - linear ceiling < {MIN_STRUCTURE_MARGIN} in {failing}" + _report(1)
     )
 
 
-@pytest.mark.parametrize("level", WINNER_LEVELS)
-def test_expected_winner_median_exceeds_second_best_by_005(level: int) -> None:
-    winner = _winner(level)
-    table = _level_table(level)
-    medians = {name: statistics.median(table[name]) for name in COMPETITORS}
-    second = max(median for name, median in medians.items() if name != winner)
-    gap = medians[winner] - second
-    assert gap >= MIN_MEDIAN_GAP, (
-        f"median Score of {winner} exceeds the second best by {gap:.4f}, needs {MIN_MEDIAN_GAP}"
-        + _report(level)
-    )
+# --- level 2 ---------------------------------------------------------------------------
+
+
+def test_level_2_interactions_carry_at_least_008_in_every_world() -> None:
+    table = _level_table(2)
+    failing = _failing(table, "1 - additive", MIN_STRUCTURE_MARGIN)
+    assert not failing, f"1 - additive ceiling < {MIN_STRUCTURE_MARGIN} in {failing}" + _report(2)
 
 
 # --- sanity of the table ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("level", [0, *WINNER_LEVELS])
+@pytest.mark.parametrize("level", ACCEPTANCE_LEVELS)
 def test_oracle_scores_one_and_null_slightly_below_zero(level: int) -> None:
+    preset = LEVELS[level].knobs
+    assert preset is not None
+    assert preset.signal_strength >= NULL_FLOOR_MIN_SIGNAL, "the Null floor assumes s >= 0.3"
     table = _level_table(level)
     assert (table["Oracle"] == 1.0).all(), "the Oracle must score exactly 1" + _report(level)
     null = table["Null"]
@@ -217,12 +304,16 @@ def test_oracle_scores_one_and_null_slightly_below_zero(level: int) -> None:
 # --- frequency -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("level", [0, *WINNER_LEVELS])
+@pytest.mark.parametrize("level", ACCEPTANCE_LEVELS)
 def test_observed_frequency_is_within_two_percent_of_target(level: int) -> None:
-    task = make_task(level, n_policies=FREQUENCY_N_POLICIES, dgp_seed=FREQUENCY_DGP_SEED, seed=SEED)
+    task = make_task(
+        level, n_policies=FREQUENCY_N_POLICIES, dgp_seed=FREQUENCY_DGP_SEED, seed=FREQUENCY_SEED
+    )
     data = task.data
     observed = float(np.sum(data.claim_count) / np.sum(data.exposure))
     target = task.knobs["target_freq"]
+    del task, data
+    gc.collect()
     preset = LEVELS[level].knobs
     assert preset is not None
     assert target == preset.target_freq
