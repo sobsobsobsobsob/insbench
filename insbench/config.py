@@ -191,10 +191,14 @@ class Knobs:
     n_noise_features : int
         Number of ``aux_*`` columns, from 0 to 200.
     dependence_strength : float
-        Share of policies whose features follow the couplings of the feature
-        DAG, in ``[0, 1]``; the other policies take each coupled feature's
-        parent from an independent draw of the parent's marginal, so the
-        marginals do not depend on it (spec §4).
+        In ``[0, 1]``: for each of the five coupled features of the DAG, the
+        probability that a policy's value follows its actual parent,
+        independently across features; otherwise the parent is a ghost drawn
+        from the parent's marginal. The marginals of the DAG features do not
+        depend on it; the covariance along one edge scales with ``d``, along a
+        chain of two edges with ``d**2`` (spec §4). It also sets the
+        correlation ``0.5 d`` of the odd noise features with their base
+        feature, and so their marginal shape (normal at ``d = 0``).
     full_year_share : float
         Probability that a policy has a full year of exposure, in ``[0, 1]``.
 
@@ -414,9 +418,9 @@ class LevelPreset:
 
 # Preset values of spec §7, tuned on dgp_seed 0-99 against the ceiling criteria of
 # spec §9 (D-023); this table is the only place where they live. Every level uses
-# target_freq 0.10, dependence_strength 1.0 and full_year_share 0.25. The level-1
-# values (signal_strength 0.6, weights 0.1 / 0.9 / 0) are provisional until that
-# tuning is done.
+# target_freq 0.10, dependence_strength 1.0 and full_year_share 0.25. Level 1 at
+# signal_strength 0.6 and weights 0.1 / 0.9 / 0 meets its criteria in all 100 tuning
+# worlds (tuning record in D-053).
 _PRESETS: Final[tuple[LevelPreset, ...]] = (
     LevelPreset(
         level=0,

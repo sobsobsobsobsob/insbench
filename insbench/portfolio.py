@@ -1,9 +1,12 @@
 """Portfolio sampler: features and exposure along a fixed DAG, and the linear design.
 
 The feature distributions are the same in every world (spec §4, D-020). The
-knob ``dependence_strength`` (called ``d`` below, in ``[0, 1]``) is the share of
-policies whose features follow the couplings of the DAG; it changes the joint
-distribution of the features, never their marginals (see `sample_features`).
+knob ``dependence_strength`` (called ``d`` below, in ``[0, 1]``) is, for each
+coupled feature separately, the probability that a policy's value follows its
+actual parent; it changes the joint distribution of the DAG features, never
+their marginals (see `sample_features`). The odd noise features are correlated
+``0.5 d`` with their base feature, so their marginal shape does depend on
+``d``.
 The same samplers draw the portfolio and the world's reference sample (which
 `insbench.world` always draws at ``d = 1``): the caller passes a
 `StreamFactory` that maps a sub-stream name to a generator::
@@ -537,8 +540,15 @@ def sample_features(stream: StreamFactory, n: int, *, dependence_strength: float
     n : int
         Number of policies, at least 1.
     dependence_strength : float
-        The knob ``d`` in ``[0, 1]``: the share of policies whose coupled
-        features follow their actual parents. With ``d = 1`` the output is that
+        The knob ``d`` in ``[0, 1]``: for each coupled feature, independently,
+        the probability that a policy's value follows its actual parent (a
+        chain of two edges, such as driver_age, vehicle_power and
+        vehicle_brand, therefore scales its covariance with ``d**2``). The
+        same policies stay coupled as ``d`` grows, but ``bonus_malus`` and
+        ``vehicle_brand`` are not paired across values of ``d``: the claim
+        count behind ``bonus_malus`` comes from one stream whose draws shift
+        when an earlier policy's rate changes, and a brand follows the power
+        actually drawn. With ``d = 1`` the output is that
         of the full DAG; with ``d = 0`` no coupled feature depends on its
         actual parent. The logical constraints ``licence_years <= driver_age -
         18`` and ``area`` derived from ``density``, and the delay between the

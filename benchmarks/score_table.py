@@ -3,10 +3,11 @@
 ``run`` applies the data protocol of the v0.1 acceptance test (docs/spec.md
 §9) to a range of worlds: ``make_task(level, n_policies=200_000,
 dgp_seed=..., seed=...)`` with ``seed = dgp_seed`` (``--seed`` fixes one
-sample seed for every world instead; ``--seed 0`` is the sampling of the v0.1
-tuning runs of D-028), then ``split("random", test_size=0.2)``. On the test part it
-computes the class ceilings (``Task.ceilings``: the largest Score of a linear
-and of an additive model, from the truth) and the Scores of `Null`,
+sample seed for every world instead; ``--seed 0`` is the sampling of the
+tuning runs, those of D-028 and those of the revision, D-053), then
+``split("random", test_size=0.2)``. On the test part it computes the class
+ceilings (``Task.ceilings``: the largest Score of a linear and of an additive
+model, from the truth) and the Scores of `Null`,
 `PoissonGLM`, `PoissonGAM` and `LightGBMPoisson`, fitted on the training part.
 ``--ceilings-only`` fits no model, which is what tuning the presets against
 the ceiling criteria needs (0.2-0.6 s per world instead of 5-25 s). Whenever

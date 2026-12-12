@@ -105,12 +105,16 @@ MIN_STRUCTURE_MARGIN: Final = 0.08
 
 Level 1: additive ceiling minus linear ceiling; level 2: 1 minus the additive
 ceiling (the pairwise ceiling is 1 by construction at ``interaction_order``
-2). 0.08 is about four times the estimation cost of the 83-parameter
-`PoissonGAM` at the protocol size: a summed test Excess of about p / 4 = 21
-against a summed Excess(c*) of about 1,000 at s = 0.6 (spec §9), about 0.02 of
-the Score. The structure a level adds is then well above what fitting a
-flexible model costs, so its effect on the Scores is not hidden by estimation
-noise.
+2). At level 1, 0.08 is about four times the estimation cost of the
+83-parameter `PoissonGAM` at the protocol size: a summed test Excess of about
+p / 4 = 21 against a summed Excess(c*) of about 1,000 at s = 0.6 (spec §9),
+about 0.02 of the Score. The structure the level adds is then well above what
+fitting a flexible model costs, so its effect on the Scores is not hidden by
+estimation noise. At level 2 the `PoissonGAM` has 173 columns (it also
+splines the ten noise features) and costs about 0.05 of the Score, so there
+0.08 is only about 1.6 times its cost; the criterion then states that
+interactions carry a visible share of the attainable Score, and the level-2
+preset is far above it on the tuning worlds (spec §9).
 """
 
 FREQUENCY_N_POLICIES: Final = 1_000_000
@@ -140,17 +144,19 @@ Score(ĉ) = -[Excess(ĉ) - Excess(c*)] / Excess(c*) with
 Excess(ĉ) - Excess(c*) = 2 [ĉ - c* - c* log(ĉ / c*)] > 0 per unit exposure
 (spec §8.2, c* minimises Excess over constants). So the Score is negative
 whenever ĉ != c*. With δ = ĉ / c* - 1 the numerator is about c* δ², and
-Excess(c*) is about c* s² for log-normal λ with log-sd s (larger for the
-heavier right tail of the generated λ), so the Score is about -δ² / s² or
-closer to 0. The training part has about 8,900 expected claims (Poisson
-noise of ĉ: 1.06 %); Θ and the difference between the mean λ of the training
-and of the test policies add about 0.5 %, so δ has a standard deviation of
-about 1.2 % (root mean square 1.15 % over levels 0-2 and ``dgp_seed`` 0-2 with
-``seed = dgp_seed``, where -δ² / s² matched the Null Score within 30 %). For
-s ≥ 0.3 (`NULL_FLOOR_MIN_SIGNAL`) the floor needs |δ| ≥ 0.3 * sqrt(0.05) =
-6.7 %, more than 5.5 standard deviations. A Null that misestimates the mean
-frequency by 20 % (a broken split, exposure or count column) scores about
--0.08 to -0.1 at s = 0.6 and fails.
+Excess(c*) is about c* s² for log-normal λ with log-sd s and larger for the
+heavier right tail of the generated λ (at level 1 it is 1.6 to 2 times c* s²),
+so the Score is about -δ² / s² or closer to 0 (0.6 to 1 times it on tuning
+worlds). The training part has about 8,900 expected claims (Poisson noise of
+ĉ: 1.06 %); Θ and the difference between the mean λ of the training and of
+the test policies add about 0.5 %, so δ has a standard deviation of about
+1.2 % (root mean square 1.15 % over levels 0-2 and ``dgp_seed`` 0-2 with
+``seed = dgp_seed``). For s ≥ 0.3 (`NULL_FLOOR_MIN_SIGNAL`) the floor needs
+|δ| ≥ 0.3 * sqrt(0.05) = 6.7 %, more than 5.5 standard deviations, so it does
+not fail by chance. It is a sanity bound for gross errors, not a calibration
+test: a Null that misestimates the mean frequency by 20 % (a broken split,
+exposure or count column) scores -0.04 to -0.13 depending on the level and
+world, so the floor catches errors from about 25 % upward.
 """
 NULL_FLOOR_MIN_SIGNAL: Final = 0.3
 """Smallest preset ``signal_strength`` for which the argument of `NULL_SCORE_FLOOR` holds."""

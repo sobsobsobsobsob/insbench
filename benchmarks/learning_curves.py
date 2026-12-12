@@ -21,10 +21,16 @@ processes (spawn context), each limited to one BLAS/OpenMP thread; every
 fitted model is deleted and garbage collected before the next fit.
 
 A Score is comparable between models at the same n, not across n, levels or
-signal strengths. The ceilings say what the best model of the linear and of
-the additive class could reach on the same test part: a model of a class stays
-below its ceiling by its estimation cost, which shrinks as n grows; a model
-outside a class (boosting) may exceed it.
+signal strengths. The ceilings are the in-sample optima of the linear and of
+the additive class on the same test part. A model of a class stays below its
+ceiling by its estimation cost, which shrinks as n grows, plus its
+approximation error against the class, which does not (for `PoissonGAM`, the
+fixed-knot clamped splines: 0.001-0.011 at 200,000 policies on tuning worlds);
+a model outside a class (boosting) may exceed it. At small n the test part is
+small too, and the in-sample optimum is optimistic: the additive ceiling
+exceeds the Score of the additive class's best model fitted on 200,000
+policies by 0.05-0.08 at n = 10,000 (2,000 test policies), 0.01-0.014 at
+n = 50,000 and about 0.003 at n = 200,000 (level 2, tuning worlds).
 
 ``summary`` prints, for each level, sample seeds and overrides, a Markdown
 table of the median Score of each model and the median ceilings by n, with
@@ -253,6 +259,7 @@ def run(
     sampling = sampling_key(seed)
     done = {resume_key(row) for row in read_rows(path)}
     seeds = list(dgp_seeds)
+    sizes = list(sizes)
     jobs = [
         (level, dgp_seed, n_policies, seed, overrides)
         for level in levels
