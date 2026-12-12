@@ -23,9 +23,12 @@ import pandas as pd
 
 from insbench import metrics
 from insbench.card import Card
+from insbench.ceilings import Ceilings, class_ceilings
 from insbench.claims import sample_claim_counts
 from insbench.config import LEVELS, check_n_policies, resolve_knobs
 from insbench.portfolio import (
+    CATEGORICAL_FEATURES,
+    NUMERIC_FEATURES,
     feature_dag,
     sample_exposure,
     sample_features,
@@ -342,7 +345,8 @@ class Task:
     The task keeps the true annual claim frequency ``lambda_true`` of every
     policy apart from the data. Models get datasets (`split`, `data`) that do
     not contain it; `evaluate` compares predictions with it; `truth` hands it
-    out on request; `card` describes the world it comes from.
+    out on request; `ceilings` gives the best Score a linear and an additive
+    model can reach; `card` describes the world it comes from.
 
     Parameters
     ----------
@@ -686,6 +690,66 @@ class Task:
         return pd.DataFrame(
             {"policy_id": on.policy_id.copy(), "lambda_true": self._lambda_true[positions]}
         )
+
+    def ceilings(self, *, on: Dataset) -> Ceilings:
+        """Return the largest Score a linear and an additive model can reach on a dataset.
+
+        The ceiling of a model class is the Score of its best predictor,
+        ``1 - min Excess / Excess(c*)``: the Kullback-Leibler projection of
+        the true frequency on the class (see `insbench.ceilings`). It is what a
+        model of the class would reach with unlimited training data; the
+        levels are defined through these ceilings (spec §9).
+
+        Parameters
+        ----------
+        on : Dataset
+            A dataset of this task (see `evaluate`), usually the test part of
+            `split`. The task's own features of its policies are used, not
+            ``on.X``.
+
+        Returns
+        -------
+        Ceilings
+            ``linear``: the class of the ``PoissonGLM`` design (39 columns);
+            ``additive``: any function of each integer feature, a cubic spline
+            of the log density and one-hot categorical features. Both are
+            ``NaN`` when all true frequencies of `on` are equal. ``area`` and
+            the noise features are part of neither class.
+
+        Raises
+        ------
+        TypeError
+            If `on` is not a `Dataset`.
+        ValueError
+            If `on` does not belong to this task or has no policies.
+        RuntimeError
+            If a projection does not converge (not expected; please report).
+
+        Notes
+        -----
+        Ceilings are diagnostics computed from the truth, not generated data:
+        they are not part of the card. They are deterministic and do not
+        depend on the order of the policies of `on` beyond rounding. At
+        ``interaction_order`` 2 the truth is a sum of functions of pairs of
+        features, so a pairwise class would reach 1; it is not computed. Cost:
+        about 0.15 s for 40,000 policies, 0.75 s for 200,000 and 4.5 s (0.8 GB)
+        for 1,000,000.
+
+        Examples
+        --------
+        >>> from insbench import make_task
+        >>> task = make_task(0, n_policies=2_000, dgp_seed=7, seed=42)
+        >>> train, test = task.split()
+        >>> ceilings = task.ceilings(on=test)
+        >>> round(ceilings.linear, 9)  # level 0 is log-linear in the GLM design
+        1.0
+        """
+        positions = self._positions(on, "Task.ceilings")
+        if positions.size == 0:
+            raise ValueError("the dataset has no policies: there are no ceilings to compute")
+        features = self._data.X[[*NUMERIC_FEATURES, *CATEGORICAL_FEATURES]].take(positions)
+        features.index = pd.RangeIndex(positions.size)
+        return class_ceilings(features, self._lambda_true[positions], on.exposure)
 
     # --- description -----------------------------------------------------------------
 

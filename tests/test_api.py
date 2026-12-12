@@ -10,7 +10,16 @@ import pytest
 import insbench
 import insbench.baselines
 
-PUBLIC = {"make_task", "list_levels", "Task", "Dataset", "Report", "Card", "__version__"}
+PUBLIC = {
+    "make_task",
+    "list_levels",
+    "Task",
+    "Dataset",
+    "Report",
+    "Ceilings",
+    "Card",
+    "__version__",
+}
 OPTIONAL = ("statsmodels", "patsy", "lightgbm", "sklearn")
 
 
@@ -35,6 +44,7 @@ def test_insbench_exports_exactly_the_public_api():
 
 def test_public_objects_are_what_they_claim():
     from insbench.card import Card
+    from insbench.ceilings import Ceilings
     from insbench.config import list_levels
     from insbench.metrics import Report
     from insbench.task import Dataset, Task, make_task
@@ -45,6 +55,7 @@ def test_public_objects_are_what_they_claim():
     assert insbench.Dataset is Dataset
     assert insbench.Report is Report
     assert insbench.Card is Card
+    assert insbench.Ceilings is Ceilings
     levels = insbench.list_levels()
     assert isinstance(levels, pd.DataFrame)
     assert levels["level"].tolist() == [0, 1, 2, 3, 4]
