@@ -83,10 +83,20 @@ class PoissonGLM(PoissonRegression):
     -----
     If a level of a categorical feature has no policy in the training data, its
     coefficient is not identified: it is reported as 0 (the level is predicted
-    like the reference level) and its entries of `covariance` are NaN. With
-    more columns than policies, or a design that is rank deficient for another
-    reason, the coefficients are the minimum-norm solution and the whole
-    `covariance` is NaN.
+    like the reference level) and its entries of `covariance` are NaN. The
+    same holds for a level whose training policies have no claims, and for
+    any other non-negative column whose training policies have no claims:
+    the maximum-likelihood estimate of its coefficient would be minus
+    infinity. Such policies are left out of the fit, and `fit` warns with a
+    `RuntimeWarning` that names the columns. A training set without claims,
+    or with no more policies than estimable coefficients, is refused with a
+    `ValueError`: the maximum-likelihood estimate does not exist then. If
+    the estimate fails to exist in another direction (a reference level
+    without claims), `fit` warns that it may not exist; the test is a fitted
+    rate below ``1e-4`` times the overall rate of the training data. With a
+    design that is rank deficient for another reason (a numeric column that
+    repeats others), the coefficients are the minimum-norm solution, the
+    fitted values are still well defined and the whole `covariance` is NaN.
 
     Predictions extrapolate linearly on the scale of the design, also beyond
     the range of the training data.
@@ -105,7 +115,7 @@ class PoissonGLM(PoissonRegression):
     >>> exposure = sample_exposure(
     ...     lambda name: sample_stream(0, "exposure", name), n, full_year_share=0.25
     ... )
-    >>> rate = 0.1 * (X["bonus_malus"].to_numpy() / 100.0) ** 2.0
+    >>> rate = 0.3 * (X["bonus_malus"].to_numpy() / 100.0) ** 2.0
     >>> counts = sample_stream(0, "claims").poisson(exposure * rate)
     >>> data = Dataset(np.arange(1, n + 1), X, exposure, counts)
     >>> model = PoissonGLM().fit(data)

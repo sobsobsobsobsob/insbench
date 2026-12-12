@@ -146,7 +146,8 @@ def training_arrays(data: Dataset, model: str) -> tuple[FloatArray, FloatArray]:
     ------
     ValueError
         If the dataset has no policies or no claims: the frequency is then not
-        estimable (its maximum-likelihood estimate is zero).
+        estimable (the Poisson likelihood grows as the rate falls to 0, so its
+        maximum-likelihood estimate does not exist).
     """
     if len(data) == 0:
         raise ValueError(f"{model}.fit needs at least one policy, but the dataset is empty")
@@ -154,7 +155,8 @@ def training_arrays(data: Dataset, model: str) -> tuple[FloatArray, FloatArray]:
     if not counts.any():
         raise ValueError(
             f"{model}.fit needs at least one claim, but the {len(data):,} policies of the "
-            "dataset have none: a claim frequency cannot be estimated"
+            "dataset have none: the Poisson maximum-likelihood estimate of a claim "
+            "frequency does not exist"
         )
     return counts, np.asarray(data.exposure, dtype=np.float64)
 

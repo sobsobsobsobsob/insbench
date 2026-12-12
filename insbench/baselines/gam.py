@@ -279,8 +279,16 @@ class PoissonGAM(PoissonRegression):
 
     Notes
     -----
-    A level of a categorical feature without training policies is handled as
-    in `PoissonGLM`: coefficient 0, NaN in `covariance`.
+    A level of a categorical feature without training policies, and a level
+    or a B-spline basis function whose training policies have no claims, are
+    handled as in `PoissonGLM`: coefficient 0, NaN in `covariance`; the
+    second case with a `RuntimeWarning` that names the columns. The other
+    checks of `PoissonGLM` apply as well. A range of a numeric feature
+    without claims that is covered only by the dropped first basis function
+    of its spline acts like a reference level without claims: `fit` warns
+    that the estimate may not exist. With many columns for the number of
+    claims (a few thousand policies) that warning is common; the predictions
+    for the policies it counts are unreliable.
 
     Examples
     --------

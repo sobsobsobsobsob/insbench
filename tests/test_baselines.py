@@ -21,6 +21,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from scipy.stats import chi2
 
+from conftest import missing_packages  # the repository-root conftest.py
 from insbench.baselines import (
     FrequencyModel,
     LightGBMPoisson,
@@ -32,7 +33,6 @@ from insbench.baselines import (
     lgbm,
 )
 from insbench.baselines._base import INSTALL_HINT, rate_from_log
-from insbench.baselines.conftest import missing_packages
 from insbench.metrics import score
 from insbench.portfolio import (
     CATEGORIES,
@@ -271,7 +271,11 @@ def test_fit_needs_policies_and_claims(factory: Factory, small: Dataset) -> None
     with pytest.raises(ValueError, match="needs at least one policy"):
         factory().fit(empty)
     without_claims = with_exposure(small, small.exposure, np.zeros(len(small), dtype=np.int64))
-    with pytest.raises(ValueError, match=r"needs at least one claim, but the 5,000 policies"):
+    with pytest.raises(
+        ValueError,
+        match=r"needs at least one claim, but the 5,000 policies of the dataset have none: the "
+        "Poisson maximum-likelihood estimate of a claim frequency does not exist",
+    ):
         factory().fit(without_claims)
 
 
@@ -669,18 +673,164 @@ def test_glm_with_a_rank_deficient_design_predicts_but_reports_no_covariance(
     np.testing.assert_allclose(model.predict(data), fitted(PoissonGLM).predict(small), rtol=1e-6)
 
 
-@needs_glm
-def test_glm_with_fewer_policies_than_columns_reports_no_covariance(small: Dataset) -> None:
+@pytest.mark.parametrize(
+    ("factory", "kept", "left_out", "k"),
+    [
+        pytest.param(PoissonGLM, 9, 21, 16, id="PoissonGLM", marks=needs_glm),
+        pytest.param(PoissonGAM, 5, 25, 65, id="PoissonGAM", marks=needs_gam),
+    ],
+)
+def test_a_fit_with_no_more_policies_than_coefficients_is_refused(
+    factory: Factory, kept: int, left_out: int, k: int, small: Dataset
+) -> None:
+    # 30 policies with their real counts (3 claims): most levels have no claims, so their
+    # policies are left out first, and the rest are still fewer than the coefficients.
     few = Dataset(
-        small.policy_id[:30], small.X.iloc[:30], small.exposure[:30], small.claim_count[:30] + 1
+        small.policy_id[:30], small.X.iloc[:30], small.exposure[:30], small.claim_count[:30]
     )
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)  # it may or may not converge
-        model = PoissonGLM().fit(few)
-    assert model.covariance.isna().all(axis=None)
-    prediction = model.predict(small)
-    assert np.isfinite(prediction).all()
-    assert (prediction > 0.0).all()
+    with pytest.raises(
+        ValueError,
+        match=rf"needs more training policies than estimable coefficients, but it has {kept} "
+        rf"policies \(after leaving out the {left_out} policies of design columns without "
+        rf"claims\) for {k} coefficients: .* maximum-likelihood estimate generally does not exist",
+    ):
+        factory().fit(few)
+
+
+@needs_glm
+def test_the_refusal_ends_at_one_more_policy_than_coefficients() -> None:
+    design = np.column_stack([np.ones(4), [1.0, 1.5, 2.0, 2.5], [0.3, -0.2, 0.1, -0.4]])
+    counts, exposure = np.array([1.0, 2.0, 1.0, 3.0]), np.ones(4)
+    with pytest.raises(ValueError, match="it has 3 policies for 3 coefficients"):
+        _regression.fit_poisson(design[:3], counts[:3], exposure[:3], model="M")
+    # With every count positive no direction can push a fitted mean to 0, so the
+    # estimate exists as soon as there is one policy more than coefficients.
+    fit = _regression.fit_poisson(design, counts, exposure, model="M")
+    assert fit.converged
+    assert np.isfinite(fit.params).all()
+    assert np.isfinite(fit.covariance).all()
+
+
+@needs_glm
+def test_other_statsmodels_warnings_reach_the_caller(
+    small: Dataset, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    original = GLM.fit
+
+    def fit(self: Any, *args: Any, **kwargs: Any) -> Any:
+        warnings.warn("a warning of statsmodels", UserWarning, stacklevel=2)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(GLM, "fit", fit)
+    with pytest.warns(UserWarning, match="a warning of statsmodels"):
+        PoissonGLM().fit(small)
+
+
+@needs_glm
+def test_fit_poisson_refuses_counts_without_claims() -> None:
+    with pytest.raises(ValueError, match="without claims the Poisson maximum-likelihood estimate"):
+        _regression.fit_poisson(np.ones((5, 1)), np.zeros(5), np.ones(5), model="M")
+
+
+def without_claims_in(data: Dataset, feature: str, level: str) -> Dataset:
+    """Drop the policies of one level that have claims; the others keep their real counts."""
+    keep = ~((data.X[feature] == level).to_numpy() & (data.claim_count > 0))
+    return Dataset(
+        data.policy_id[keep],
+        data.X[keep].reset_index(drop=True),
+        data.exposure[keep],
+        data.claim_count[keep],
+    )
+
+
+@pytest.mark.parametrize("factory", REGRESSIONS)
+def test_a_level_without_training_claims_is_left_out_with_a_warning(
+    factory: Factory, small: Dataset
+) -> None:
+    data = without_claims_in(small, "region", "R20")
+    level = data.X["region"] == "R20"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        model = factory().fit(data)
+    # Exactly one warning, naming the model, the column and the policies left out.
+    assert [str(record.message) for record in caught] == [
+        f"{factory.__name__}: the training policies of the columns ['region[R20]'] have no "
+        "claims, so their coefficients have no maximum-likelihood estimate; they are set to 0 "
+        f"(their covariance is NaN) and those {int(level.sum())} policies are left out of the fit"
+    ]
+    assert caught[0].category is RuntimeWarning
+    assert model.converged
+    assert model.params["region[R20]"] == 0.0
+    assert np.isnan(model.std_errors["region[R20]"])
+    covariance = model.covariance
+    assert covariance.loc["region[R20]"].isna().all()
+    assert covariance["region[R20]"].isna().all()
+    seen = [name for name in model.columns if name != "region[R20]"]
+    assert np.isfinite(covariance.loc[seen, seen].to_numpy()).all()
+    # The level is predicted like the reference level, not with a rate near 0.
+    X = data.X[level.to_numpy()].reset_index(drop=True)  # noqa: N806
+    reference = X.assign(region=pd.Categorical(["R01"] * len(X), categories=CATEGORIES["region"]))
+    np.testing.assert_allclose(
+        model.predict(dataset_of(X)), model.predict(dataset_of(reference)), rtol=1e-12
+    )
+
+
+@needs_glm
+def test_glm_without_claims_in_a_level_is_the_glm_without_its_policies(small: Dataset) -> None:
+    # The likelihood of the policies of a level without claims is maximal in the limit of
+    # a coefficient of minus infinity, where they add nothing: the other coefficients are
+    # those of the fit without these policies, computed from the very same matrix.
+    data = without_claims_in(small, "region", "R20")
+    with pytest.warns(RuntimeWarning, match=r"\['region\[R20\]'\] have no claims"):
+        model = PoissonGLM().fit(data)
+    keep = (data.X["region"] != "R20").to_numpy()
+    without = Dataset(
+        data.policy_id[keep],
+        data.X[keep].reset_index(drop=True),
+        data.exposure[keep],
+        data.claim_count[keep],
+    )
+    reference = PoissonGLM().fit(without)
+    np.testing.assert_array_equal(model.params.to_numpy(), reference.params.to_numpy())
+    np.testing.assert_array_equal(model.covariance.to_numpy(), reference.covariance.to_numpy())
+
+
+@pytest.mark.parametrize("factory", REGRESSIONS)
+def test_a_reference_level_without_claims_is_reported(factory: Factory, small: Dataset) -> None:
+    # No single column sees a reference level without claims: lowering the intercept and
+    # raising every other region by the same amount lowers only region R01. The fit
+    # follows that direction until IRLS stops, so the rates of R01 fall towards 0.
+    data = without_claims_in(small, "region", "R01")
+    with pytest.warns(RuntimeWarning, match="the maximum-likelihood estimate may not exist"):
+        model = factory().fit(data)
+    level = (data.X["region"] == "R01").to_numpy()
+    overall = data.claim_count.sum() / data.exposure.sum()
+    rate = model.predict(data)
+    assert (rate[level] < _regression.MIN_RATE_RATIO * overall).all()
+    assert (rate[~level] >= _regression.MIN_RATE_RATIO * overall).all()
+
+
+@needs_glm
+def test_statsmodels_perfect_separation_becomes_the_warning_of_the_fit() -> None:
+    # Group A (the first three policies) has no claims, group B two policies with one claim
+    # each: IRLS reproduces every count, which statsmodels reports as perfect separation.
+    design = np.column_stack([np.ones(5), [0.0, 0.0, 0.0, 1.0, 1.0]])
+    counts, exposure = np.array([0.0, 0.0, 0.0, 1.0, 1.0]), np.ones(5)
+    from statsmodels.genmod.families import Poisson
+    from statsmodels.genmod.generalized_linear_model import GLM
+    from statsmodels.tools.sm_exceptions import PerfectSeparationWarning
+
+    with pytest.warns(PerfectSeparationWarning):
+        GLM(counts, design, family=Poisson()).fit()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _regression.fit_poisson(design, counts, exposure, model="M")
+    assert [record.category for record in caught] == [RuntimeWarning]
+    assert str(caught[0].message).startswith(
+        "M: the maximum-likelihood estimate may not exist; 3 training policies"
+    )
 
 
 @pytest.mark.parametrize("factory", REGRESSIONS)

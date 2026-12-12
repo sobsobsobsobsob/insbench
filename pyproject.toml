@@ -40,7 +40,7 @@ dependencies = [
 # predictions. `polars` is added together with the code that uses it.
 baselines = [
     "statsmodels>=0.14.4",
-    "patsy>=1.0.0",
+    "patsy>=1.0.1",
     "lightgbm>=4.5.0",
 ]
 dev = [
@@ -59,7 +59,7 @@ Changelog = "https://github.com/sobsobsobsobsob/insbench/blob/main/CHANGELOG.md"
 path = "insbench/__init__.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["insbench", "tests", "docs", "CHANGELOG.md", "README.md", "LICENSE", "DATA_LICENSE"]
+include = ["insbench", "tests", "docs", "conftest.py", "CHANGELOG.md", "README.md", "LICENSE", "DATA_LICENSE"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["insbench"]

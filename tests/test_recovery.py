@@ -1,18 +1,25 @@
-"""Tests of the coefficient-recovery helper (spec 8.4, D-018)."""
+"""Tests of the coefficient-recovery helper (spec 8.4, D-018).
+
+The tests that fit a GLM need statsmodels and skip without it; the argument
+checks need no model and run in every environment.
+"""
 
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import chi2
 
 from insbench import Dataset, Task, make_task
-from insbench.baselines import CoefficientRecovery, Null, coefficient_recovery
+from insbench.baselines import CoefficientRecovery, Null, PoissonGLM, coefficient_recovery
 from insbench.portfolio import DESIGN_COLUMNS
 
-pytest.importorskip("statsmodels")
-
-from insbench.baselines import PoissonGLM
-
 N = 20_000
+GATE = 0.001
+"""The acceptance gate of D-018: a recovery passes with a Wald p-value of at least 0.001."""
+
+
+def needs_statsmodels() -> None:
+    pytest.importorskip("statsmodels")
 
 
 @pytest.fixture(scope="module")
@@ -22,6 +29,7 @@ def task() -> Task:
 
 @pytest.fixture(scope="module")
 def recovery(task) -> CoefficientRecovery:
+    needs_statsmodels()
     return coefficient_recovery(task)
 
 
@@ -37,7 +45,20 @@ def test_table_compares_estimates_with_the_truth(task, recovery):
     assert table["within_2se"].tolist() == (z.abs() <= 2.0).tolist()
     assert recovery.share_within_2se == pytest.approx(table["within_2se"].mean())
     assert recovery.df == len(DESIGN_COLUMNS)
-    assert 0.0 <= recovery.p_value <= 1.0
+    # The p-value is the upper tail of the chi-squared distribution: a large statistic
+    # (estimates far from the truth) must give a small p-value.
+    assert recovery.p_value == chi2.sf(recovery.wald, recovery.df)
+
+
+def test_a_glm_of_another_world_fails_the_gate(task):
+    needs_statsmodels()
+    # Negative control: the coefficients of another world (dgp_seed 5) differ from those of
+    # this one by draws of the coefficient prior, so at 20,000 policies their distance is
+    # many standard errors and the Wald test rejects. Measured: p = 4.5e-11 here, and 1.9e-6
+    # and 3.1e-9 for the worlds 6 and 7, all far below the gate of 0.001.
+    other = make_task(0, n_policies=N, dgp_seed=5, seed=6)
+    recovery = coefficient_recovery(task, PoissonGLM().fit(other.split()[0]))
+    assert recovery.p_value < GATE, str(recovery)
 
 
 def test_default_model_is_a_glm_on_the_training_part(task, recovery):
@@ -59,6 +80,7 @@ def test_wald_statistic_is_the_quadratic_form(task, recovery):
 
 
 def test_noise_features_have_a_true_coefficient_of_zero():
+    needs_statsmodels()
     task = make_task(0, n_policies=N, dgp_seed=4, seed=6, overrides={"n_noise_features": 3})
     recovery = coefficient_recovery(task)
     names = ["aux_01", "aux_02", "aux_03"]
@@ -68,6 +90,7 @@ def test_noise_features_have_a_true_coefficient_of_zero():
 
 
 def test_unidentified_coefficients_are_left_out(task):
+    needs_statsmodels()
     train, _ = task.split()
     keep = np.flatnonzero((train.X["region"] != "R20").to_numpy())
     without = Dataset(
@@ -95,7 +118,23 @@ class _NoCovariance(PoissonGLM):
         return covariance * np.nan
 
 
+def test_a_level_without_training_claims_is_left_out():
+    needs_statsmodels()
+    # In this small task the 52 training policies of region R18 have no claim, so the
+    # maximum-likelihood estimate of its coefficient is minus infinity: the GLM sets it to 0
+    # with a NaN covariance and warns, and the test leaves it out.
+    task = make_task(0, n_policies=3000, dgp_seed=7, seed=1)
+    with pytest.warns(RuntimeWarning, match=r"\['region\[R18\]'\] have no claims"):
+        recovery = coefficient_recovery(task)
+    row = recovery.table.loc["region[R18]"]
+    assert row["estimate"] == 0.0
+    assert np.isnan(row["std_error"])
+    assert np.isnan(row["z"])
+    assert recovery.df == len(DESIGN_COLUMNS) - 1
+
+
 def test_a_model_without_covariance_is_refused(task):
+    needs_statsmodels()
     model = _NoCovariance().fit(task.split()[0])
     with pytest.raises(ValueError, match="the covariance of the model is not available"):
         coefficient_recovery(task, model)
@@ -116,6 +155,10 @@ def test_bad_arguments(task):
         coefficient_recovery(task.data)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="model must be a fitted PoissonGLM"):
         coefficient_recovery(task, Null().fit(task.data))  # type: ignore[arg-type]
+
+
+def test_an_unfitted_model_is_refused(task):
+    needs_statsmodels()
     with pytest.raises(RuntimeError, match="not fitted"):
         coefficient_recovery(task, PoissonGLM())
 
@@ -129,7 +172,8 @@ def test_str(recovery):
 
 @pytest.mark.slow
 def test_wald_p_value_on_an_acceptance_world():
+    needs_statsmodels()
     task = make_task(0, n_policies=200_000, dgp_seed=1000, seed=0)
     recovery = coefficient_recovery(task)
     assert recovery.df == len(DESIGN_COLUMNS)
-    assert recovery.p_value >= 0.001, str(recovery)
+    assert recovery.p_value >= GATE, str(recovery)

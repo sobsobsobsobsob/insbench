@@ -43,8 +43,9 @@ class CoefficientRecovery:
         order of the model. Columns: ``estimate``, ``std_error`` (robust),
         ``true``, ``z`` (``(estimate - true) / std_error``) and ``within_2se``
         (``|z| <= 2``). A coefficient the training data do not identify (a
-        categorical level without training policies) has a NaN ``std_error``
-        and ``z`` and is not within 2 SE.
+        categorical level without training policies, or whose training
+        policies have no claims) has a NaN ``std_error`` and ``z`` and is not
+        within 2 SE.
     share_within_2se : float
         Share of the identified coefficients within two standard errors of
         the truth. A diagnostic, not a criterion: about 95 % is expected, so
@@ -110,7 +111,8 @@ def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> Coeffic
         If `task` is not a `Task` or `model` is not a `PoissonGLM`.
     ValueError
         If the truth of `task` is not log-linear, or the covariance of the
-        model is not available (a rank-deficient design or too few policies).
+        model is not available (a rank-deficient design). The truth is
+        checked before a model is fitted, so this error needs no statsmodels.
     RuntimeError
         If `model` is not fitted.
     ImportError
@@ -130,8 +132,10 @@ def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> Coeffic
     coefficients" of the card, and a comparison would always fail.
 
     Coefficients that the training data do not identify (NaN in the
-    covariance of the model: a categorical level without training policies)
-    are left out of the test and reduce its degrees of freedom.
+    covariance of the model: a categorical level without training policies,
+    or whose training policies have no claims) are left out of the test and
+    reduce its degrees of freedom. Fitting the default model warns about the
+    second case.
 
     The chi-squared reference distribution is asymptotic. With few claims per
     coefficient the sandwich covariance is too small and the test rejects too
@@ -179,8 +183,8 @@ def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> Coeffic
     identified = np.isfinite(variance) & (variance > 0.0)
     if not (identified.any() and np.isfinite(covariance[np.ix_(identified, identified)]).all()):
         raise ValueError(
-            "the covariance of the model is not available (a rank-deficient design or too "
-            "few policies), so the coefficients cannot be compared with the truth"
+            "the covariance of the model is not available (a rank-deficient design), so the "
+            "coefficients cannot be compared with the truth"
         )
     std_error = np.full(estimate.shape, np.nan, dtype=np.float64)
     std_error[identified] = np.sqrt(variance[identified])

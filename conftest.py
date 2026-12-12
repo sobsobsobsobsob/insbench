@@ -1,9 +1,10 @@
-"""pytest configuration of the baseline doctests.
+"""pytest configuration of the doctests collected from the package.
 
 The examples of `PoissonGLM`, `PoissonGAM` and `LightGBMPoisson` fit a model,
 which needs the ``baselines`` extra. Without it they are skipped, not failed:
-a doctest of this directory is skipped when one of its examples names a model
-whose optional dependency is not installed.
+a doctest is skipped when one of its examples names a model whose optional
+dependency is not installed. The file lives at the repository root so that it
+covers ``insbench/`` without being shipped in the wheel.
 """
 
 import importlib.util
