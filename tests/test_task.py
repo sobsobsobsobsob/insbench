@@ -350,7 +350,7 @@ def _mutate_frame(frame: pd.DataFrame) -> None:
     frame["log_density"] = np.log(frame["density"])
     frame["driver_age"] = frame["driver_age"].clip(upper=70)
     frame.iloc[0, 1] = 0
-    frame.drop(columns="aux_02", inplace=True)
+    del frame["aux_02"]
     frame["exposure"] = 1.0  # a reserved name: a later split would reject X if it leaked
 
 
