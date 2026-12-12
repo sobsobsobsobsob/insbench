@@ -1,0 +1,722 @@
+r"""The world: everything that ``dgp_seed`` and the knobs determine (spec §3 and §5).
+
+A world is built once per task and then evaluates the true annual claim
+frequency of any policy without randomness:
+
+.. math::
+
+    \eta = \sqrt{w_\text{lin}}\, z_\text{lin} + \sqrt{w_\text{nonlin}}\, z_\text{nonlin}
+           + \sqrt{w_\text{inter}}\, z_\text{inter},
+    \qquad
+    \tilde\eta = \eta / \operatorname{sd}_R(\eta),
+    \qquad
+    \log \lambda = \beta_0 + s\, \tilde\eta
+
+Building a world draws the reference sample ``R`` (features and exposure from
+the world streams ``ref/...``, no noise features) with the portfolio samplers,
+draws the parameters of the components with a positive weight from their own
+world streams, standardises and orthogonalises the components on ``R``, and
+calibrates :math:`\beta_0` so that the exposure-weighted mean of
+:math:`\lambda` on ``R`` equals ``target_freq`` (D-021). The world depends on
+``dgp_seed`` and the knobs only, never on ``seed`` or ``n_policies``; components
+with zero weight are not evaluated and their streams are not used (D-024).
+
+On ``R`` the components are centred, have unit variance and are mutually
+orthogonal, so the weights are exact variance shares of :math:`\eta` and
+:math:`\operatorname{sd}_R(\eta) = 1` up to rounding.
+
+Guards of the floating-point range
+----------------------------------
+The frequency is evaluated as
+
+.. math::
+
+    \lambda = \max\big(\exp(\beta_0 + \operatorname{clip}(s\, \tilde\eta,\
+    \pm\texttt{LOG\_CLIP})),\ \texttt{MIN\_LAMBDA}\big)
+
+which is finite and strictly positive for every policy with valid feature
+values and every valid knob setting. The components are bounded on the box of
+valid feature values but can be far in the tails there (a product of three
+factors at a corner of the box, with ``signal_strength = 3``); the clip keeps
+the exponential from overflowing. It is hundreds of standard deviations of
+:math:`\log\lambda` away for the level presets and has never been active on a
+reference sample (``reference["n_clipped"]`` counts how often it is). The floor
+is the smallest positive normal float; it can be reached only when
+``target_freq`` is below about ``1e-170``, far below any claim frequency.
+
+:math:`\beta_0` is a float, so the exposure-weighted mean of :math:`\lambda` on
+``R`` equals ``target_freq`` up to a relative error of about ``1e-16 * max(1,
+|log(target_freq)|)``: ``1e-15`` for ordinary frequencies.
+"""
+
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any, Final
+
+import numpy as np
+import pandas as pd
+
+from insbench.components import (
+    FeatureView,
+    InterComponent,
+    LinComponent,
+    NonlinComponent,
+    Reference,
+    WorldError,
+    build_inter,
+    build_lin,
+    build_nonlin,
+)
+from insbench.components._numerics import FloatArray, moments, spread
+from insbench.config import Knobs
+from insbench.portfolio import DESIGN_COLUMNS, sample_exposure, sample_features
+from insbench.rng import check_seed, world_stream
+
+__all__ = [
+    "COMPONENTS",
+    "LOG_CLIP",
+    "MIN_LAMBDA",
+    "MIN_N_REF",
+    "N_REF",
+    "World",
+    "WorldError",
+    "build_world",
+    "reference_sample",
+]
+
+N_REF: Final[int] = 200_000
+"""Size of the reference sample ``R`` (spec §5.6)."""
+
+MIN_N_REF: Final[int] = 1_000
+"""Smallest reference sample accepted by the internal ``n_ref`` argument."""
+
+LOG_CLIP: Final[float] = 300.0
+r"""Bound on :math:`|s\, \tilde\eta|`, an overflow guard; see the module docstring."""
+
+MIN_LAMBDA: Final[float] = float(np.finfo(np.float64).tiny)
+"""Floor of the true frequency, the smallest positive normal float (about ``2.2e-308``)."""
+
+COMPONENTS: Final[tuple[str, str, str]] = ("lin", "nonlin", "inter")
+"""Names of the components, in the order of the knob ``weights``."""
+
+_QUANTILES: Final[tuple[float, ...]] = (0.01, 0.25, 0.5, 0.75, 0.99)
+
+
+def _check_n_ref(n_ref: object) -> int:
+    if isinstance(n_ref, bool | np.bool_) or not isinstance(n_ref, int | np.integer):
+        raise TypeError(f"n_ref must be an int, got {type(n_ref).__name__}")
+    if int(n_ref) < MIN_N_REF:
+        raise ValueError(f"n_ref must be at least {MIN_N_REF}, got {int(n_ref)}")
+    return int(n_ref)
+
+
+def _check_knobs(knobs: object) -> Knobs:
+    if not isinstance(knobs, Knobs):
+        raise TypeError(
+            f"knobs must be an insbench.config.Knobs (see resolve_knobs), "
+            f"got {type(knobs).__name__}"
+        )
+    return knobs
+
+
+def reference_sample(
+    knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF
+) -> tuple[pd.DataFrame, FloatArray]:
+    """Draw the reference sample ``R`` of a world (spec §5.6).
+
+    Parameters
+    ----------
+    knobs : Knobs
+        Resolved knobs; ``dependence_strength`` and ``full_year_share`` are
+        used.
+    dgp_seed : int
+        World seed.
+    n_ref : int, default 200,000
+        Number of reference policies. Internal: the public path always uses
+        the default; tests use smaller samples. A smaller sample is a prefix
+        of a larger one.
+
+    Returns
+    -------
+    features : pandas.DataFrame
+        The ten features of `insbench.portfolio.FEATURES`, drawn by
+        `insbench.portfolio.sample_features` from the world streams
+        ``ref/<feature>``; no noise features.
+    exposure : numpy.ndarray
+        Exposure in years, drawn by `insbench.portfolio.sample_exposure` from
+        ``ref/exposure/full`` and ``ref/exposure/partial``.
+
+    Examples
+    --------
+    >>> from insbench.config import resolve_knobs
+    >>> from insbench.world import reference_sample
+    >>> X, exposure = reference_sample(resolve_knobs(0), dgp_seed=7, n_ref=2_000)
+    >>> X.shape, exposure.shape
+    ((2000, 10), (2000,))
+    """
+    knobs = _check_knobs(knobs)
+    seed = check_seed(dgp_seed, "dgp_seed")
+    size = _check_n_ref(n_ref)
+    features = sample_features(
+        lambda name: world_stream(seed, "ref", name),
+        size,
+        dependence_strength=knobs.dependence_strength,
+    )
+    exposure = sample_exposure(
+        lambda name: world_stream(seed, "ref", "exposure", name),
+        size,
+        full_year_share=knobs.full_year_share,
+    )
+    return features, exposure
+
+
+def _frequency(beta_0: float, scaled: FloatArray) -> FloatArray:
+    """Return ``max(exp(beta_0 + clip(scaled)), MIN_LAMBDA)``: finite and positive."""
+    log_rate = beta_0 + np.clip(scaled, -LOG_CLIP, LOG_CLIP)
+    with np.errstate(under="ignore"):  # an underflow is what the floor is for
+        rate = np.exp(log_rate)
+    return np.asarray(np.maximum(rate, MIN_LAMBDA), dtype=np.float64)
+
+
+def _combine(parts: Mapping[str, FloatArray], weights: tuple[float, float, float]) -> FloatArray:
+    """Return ``sum_k sqrt(w_k) z_k`` over the components that are present."""
+    total: FloatArray | None = None
+    for name, weight in zip(COMPONENTS, weights, strict=True):
+        if name in parts:
+            term = math.sqrt(weight) * parts[name]
+            total = term if total is None else total + term
+    if total is None:
+        raise ValueError("a world needs at least one component with a positive weight")
+    return total
+
+
+@dataclass(frozen=True, eq=False)
+class World:
+    r"""A world: the true frequency as a function of the features.
+
+    Build one with `build_world`; rebuild one from a card with `from_dict`.
+    A world holds everything needed to evaluate the truth for any policy,
+    without the reference sample and without random numbers.
+
+    Parameters
+    ----------
+    knobs : Knobs
+        The resolved knobs of the world.
+    dgp_seed : int
+        The world seed.
+    n_ref : int
+        Size of the reference sample the world was built on.
+    lin, nonlin, inter : component or None
+        The components; ``None`` for a component with zero weight.
+    sd_eta : float
+        :math:`\operatorname{sd}_R(\eta)`; 1 up to rounding.
+    beta_0 : float
+        The intercept :math:`\beta_0`.
+    reference : mapping
+        Summary statistics on the reference sample: ``n``, ``total_exposure``,
+        ``mean_exposure``, ``mean_lambda_weighted`` (exposure-weighted mean of
+        :math:`\lambda`, equal to ``target_freq``), ``mean_lambda``,
+        ``sd_log_lambda`` (equal to ``signal_strength``), ``min_lambda``,
+        ``max_lambda``, ``lambda_quantiles``, ``expected_claim_share``
+        (expected share of policies with at least one claim, given the
+        frailty variance), ``largest_policy_share`` (largest share of one
+        policy in the expected number of claims; a world where it is not
+        small has a degenerate tail), ``variance_shares`` (share of each
+        component in the variance of :math:`\eta`) and ``n_clipped``
+        (policies at the overflow guard).
+
+    Examples
+    --------
+    >>> from insbench.config import resolve_knobs
+    >>> from insbench.world import build_world
+    >>> world = build_world(resolve_knobs(2), dgp_seed=7, n_ref=5_000)
+    >>> X, exposure = world.reference_sample()
+    >>> lam = world.lambda_true(X)
+    >>> round(float((exposure * lam).sum() / exposure.sum()), 12)  # target_freq
+    0.1
+    >>> sorted(world.components(X))
+    ['inter', 'lin', 'nonlin']
+    """
+
+    knobs: Knobs
+    dgp_seed: int
+    n_ref: int
+    lin: LinComponent | None
+    nonlin: NonlinComponent | None
+    inter: InterComponent | None
+    sd_eta: float
+    beta_0: float
+    reference: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        put = object.__setattr__
+        knobs = _check_knobs(self.knobs)
+        put(self, "dgp_seed", check_seed(self.dgp_seed, "dgp_seed"))
+        put(self, "n_ref", _check_n_ref(self.n_ref))
+        present = (self.lin is not None, self.nonlin is not None, self.inter is not None)
+        expected = tuple(weight > 0.0 for weight in knobs.weights)
+        if present != expected:
+            raise ValueError(
+                f"a world has exactly the components with a positive weight; weights "
+                f"{knobs.weights} do not match the components present "
+                f"{dict(zip(COMPONENTS, present, strict=True))}"
+            )
+        if self.nonlin is not None and self.nonlin.step_share != knobs.step_share:
+            raise ValueError("the nonlin component does not match the knob step_share")
+        if self.inter is not None:
+            if (self.inter.order, len(self.inter.terms)) != (
+                knobs.interaction_order,
+                knobs.n_interactions,
+            ):
+                raise ValueError(
+                    "the inter component does not match the knobs interaction_order and "
+                    "n_interactions"
+                )
+            if (self.inter.on_nonlin is not None) != (self.nonlin is not None):
+                raise ValueError(
+                    "the inter component must be orthogonalised against nonlin exactly when "
+                    "nonlin has a positive weight"
+                )
+        put(self, "sd_eta", float(self.sd_eta))
+        put(self, "beta_0", float(self.beta_0))
+        if not (math.isfinite(self.sd_eta) and self.sd_eta > 0.0 and math.isfinite(self.beta_0)):
+            raise ValueError("sd_eta must be positive and beta_0 finite")
+        put(self, "reference", MappingProxyType(dict(self.reference)))
+
+    # --- evaluation ------------------------------------------------------------------
+
+    def _parts(self, view: FeatureView) -> dict[str, FloatArray]:
+        parts: dict[str, FloatArray] = {}
+        if self.lin is not None:
+            parts["lin"] = self.lin(view)
+        if self.nonlin is not None:
+            parts["nonlin"] = self.nonlin(view)
+        if self.inter is not None:
+            parts["inter"] = self.inter(view, parts.get("nonlin"))
+        return parts
+
+    def components(self, X: pd.DataFrame) -> dict[str, FloatArray]:  # noqa: N803
+        """Evaluate the components of the linear predictor.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Features; see `lambda_true`.
+
+        Returns
+        -------
+        dict of str to numpy.ndarray
+            ``z_lin``, ``z_nonlin`` and ``z_inter`` under the keys ``"lin"``,
+            ``"nonlin"`` and ``"inter"``, one float64 value per policy; a
+            component with zero weight has no entry. On the reference sample
+            each has mean 0 and standard deviation 1 and they are mutually
+            orthogonal.
+
+        Examples
+        --------
+        >>> from insbench.config import resolve_knobs
+        >>> from insbench.world import build_world
+        >>> world = build_world(resolve_knobs(1), dgp_seed=7, n_ref=5_000)
+        >>> X, _ = world.reference_sample()
+        >>> parts = world.components(X)
+        >>> list(parts), bool(abs((parts["lin"] * parts["nonlin"]).mean()) < 1e-9)
+        (['lin', 'nonlin'], True)
+        """
+        return self._parts(FeatureView(X))
+
+    def eta(self, X: pd.DataFrame) -> FloatArray:  # noqa: N803
+        r"""Evaluate the standardised linear predictor :math:`\tilde\eta`.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Features; see `lambda_true`.
+
+        Returns
+        -------
+        numpy.ndarray
+            :math:`\tilde\eta = \sum_k \sqrt{w_k} z_k / \operatorname{sd}_R(\eta)`,
+            one float64 value per policy; standard deviation 1 on the
+            reference sample.
+
+        Examples
+        --------
+        >>> from insbench.config import resolve_knobs
+        >>> from insbench.world import build_world
+        >>> world = build_world(resolve_knobs(1), dgp_seed=7, n_ref=5_000)
+        >>> X, _ = world.reference_sample()
+        >>> round(float(world.eta(X).std()), 12)
+        1.0
+        """
+        return _combine(self._parts(FeatureView(X)), self.knobs.weights) / self.sd_eta
+
+    def lambda_true(self, X: pd.DataFrame) -> FloatArray:  # noqa: N803
+        r"""Evaluate the true annual claim frequency :math:`\lambda`.
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Features with at least the columns ``driver_age``,
+            ``licence_years``, ``bonus_malus``, ``vehicle_age``,
+            ``vehicle_power``, ``density``, ``vehicle_brand``, ``fuel`` and
+            ``region``. Other columns (``area``, ``aux_*``) are ignored: they
+            never enter the truth.
+
+        Returns
+        -------
+        numpy.ndarray
+            float64, one value per policy in the order of the rows, finite and
+            strictly positive: :math:`\lambda = \exp(\beta_0 + s\,
+            \tilde\eta)`, with the guards of the floating-point range
+            described in the module docstring. The value of a policy depends
+            only on its own features, not on the other rows.
+
+        Raises
+        ------
+        TypeError
+            If `X` is not a DataFrame or a numeric feature is not numeric.
+        ValueError
+            If a column is missing, a numeric value is not finite or lies
+            outside the logical range of its feature
+            (`insbench.portfolio.FEATURE_RANGE`), or a categorical value is
+            not in its category list.
+
+        Examples
+        --------
+        >>> from insbench.config import resolve_knobs
+        >>> from insbench.world import build_world
+        >>> world = build_world(resolve_knobs(0), dgp_seed=7, n_ref=5_000)
+        >>> X, _ = world.reference_sample()
+        >>> lam = world.lambda_true(X.head(3))
+        >>> lam.shape, bool((lam > 0).all())
+        ((3,), True)
+        """
+        return _frequency(self.beta_0, self.knobs.signal_strength * self.eta(X))
+
+    def linear_coefficients(self) -> FloatArray:
+        r"""Return the log-linear coefficients of the truth (spec §8.4).
+
+        Returns
+        -------
+        numpy.ndarray
+            Shape ``(39,)``, in the order of
+            `insbench.portfolio.DESIGN_COLUMNS`: the intercept
+            :math:`\alpha`, the slopes :math:`\beta_j` of :math:`t_j` and the
+            level effects :math:`\delta_{v,l}` relative to the reference
+            levels. For every policy
+
+            .. math::
+
+                \log\lambda = X_\text{lin}(x)\, c
+                    + \frac{s}{\operatorname{sd}_R \eta}\big(\sqrt{w_\text{nonlin}}\,
+                    z_\text{nonlin}(x) + \sqrt{w_\text{inter}}\, z_\text{inter}(x)\big)
+
+            With ``w_lin = 1`` this is the whole truth: ``log(lambda) =
+            linear_design(X)[0] @ coefficients``, the values a correctly
+            specified Poisson GLM estimates. Otherwise the slopes and level
+            effects are the "effective linear coefficients", scaled by
+            :math:`\sqrt{w_\text{lin}}` (zero when ``w_lin = 0``), and the
+            intercept is the constant of that decomposition; it is not a
+            quantity a GLM estimates.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from insbench.config import resolve_knobs
+        >>> from insbench.portfolio import linear_design
+        >>> from insbench.world import build_world
+        >>> world = build_world(resolve_knobs(0), dgp_seed=7, n_ref=5_000)
+        >>> X, _ = world.reference_sample()
+        >>> log_lam = linear_design(X)[0].dot(world.linear_coefficients())
+        >>> bool(np.allclose(np.log(world.lambda_true(X)), log_lam, rtol=0, atol=1e-10))
+        True
+        """
+        out = np.zeros(len(DESIGN_COLUMNS), dtype=np.float64)
+        if self.lin is not None:
+            factor = self.knobs.signal_strength * math.sqrt(self.knobs.w_lin) / self.sd_eta
+            out += factor * self.lin.design_coefficients()
+        out[0] += self.beta_0
+        return out
+
+    def reference_sample(self) -> tuple[pd.DataFrame, FloatArray]:
+        """Draw the reference sample the world was built on.
+
+        Returns
+        -------
+        features : pandas.DataFrame
+            Features of the ``n_ref`` reference policies.
+        exposure : numpy.ndarray
+            Their exposure in years.
+
+        See Also
+        --------
+        insbench.world.reference_sample : The underlying function.
+
+        Examples
+        --------
+        >>> from insbench.config import resolve_knobs
+        >>> from insbench.world import build_world
+        >>> world = build_world(resolve_knobs(0), dgp_seed=7, n_ref=5_000)
+        >>> X, exposure = world.reference_sample()
+        >>> len(X), len(exposure)
+        (5000, 5000)
+        """
+        return reference_sample(self.knobs, self.dgp_seed, n_ref=self.n_ref)
+
+    # --- serialisation ---------------------------------------------------------------
+
+    def to_dict(self) -> dict[str, Any]:
+        """Describe the world with JSON-ready values (inverse: `from_dict`).
+
+        Returns
+        -------
+        dict
+            Plain ``dict``, ``list``, ``str``, ``int``, ``float`` and ``None``:
+
+            * ``dgp_seed``, ``n_ref``, ``knobs``;
+            * ``sd_eta``, ``beta_0``, ``log_clip``;
+            * ``components``: ``lin``, ``nonlin`` and ``inter``, each ``None``
+              for a zero weight or the component's ``to_dict()``: coefficients
+              and level effects, knots and spline coefficients, shape and step
+              parameters, interaction terms with their weights and categorical
+              scores, and every normalisation and residualisation constant;
+            * ``linear_coefficients``: `linear_coefficients` by design column
+              (derived; ignored by `from_dict`);
+            * ``reference``: summary statistics on the reference sample.
+
+            Floats survive ``json.dumps`` and ``json.loads`` exactly, so the
+            rebuilt world gives bit-identical frequencies on the same machine.
+
+        Examples
+        --------
+        >>> import json
+        >>> from insbench.config import resolve_knobs
+        >>> from insbench.world import World, build_world
+        >>> world = build_world(resolve_knobs(2), dgp_seed=7, n_ref=5_000)
+        >>> clone = World.from_dict(json.loads(json.dumps(world.to_dict())))
+        >>> X, _ = world.reference_sample()
+        >>> bool((clone.lambda_true(X) == world.lambda_true(X)).all()), clone == world
+        (True, True)
+        """
+        return {
+            "dgp_seed": self.dgp_seed,
+            "n_ref": self.n_ref,
+            "knobs": self.knobs.to_dict(),
+            "sd_eta": self.sd_eta,
+            "beta_0": self.beta_0,
+            "log_clip": LOG_CLIP,
+            "components": {
+                "lin": None if self.lin is None else self.lin.to_dict(),
+                "nonlin": None if self.nonlin is None else self.nonlin.to_dict(),
+                "inter": None if self.inter is None else self.inter.to_dict(),
+            },
+            "linear_coefficients": dict(
+                zip(DESIGN_COLUMNS, self.linear_coefficients().tolist(), strict=True)
+            ),
+            "reference": _plain(self.reference),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "World":
+        """Rebuild a world from `to_dict` output, for example from a world card.
+
+        Parameters
+        ----------
+        data : mapping
+            Output of `to_dict`, possibly after a JSON round trip.
+
+        Returns
+        -------
+        World
+            A world whose `lambda_true` is bit-identical to the original's on
+            the same machine and package version.
+
+        Raises
+        ------
+        TypeError
+            If `data` is not a mapping.
+        ValueError
+            If a key is missing, a value is invalid or inconsistent with the
+            knobs, or the description was written with another overflow guard.
+
+        Examples
+        --------
+        >>> from insbench.config import resolve_knobs
+        >>> from insbench.world import World, build_world
+        >>> world = build_world(resolve_knobs(0), dgp_seed=7, n_ref=5_000)
+        >>> World.from_dict(world.to_dict()).beta_0 == world.beta_0
+        True
+        """
+        if not isinstance(data, Mapping):
+            raise TypeError(f"a world description must be a mapping, got {type(data).__name__}")
+        try:
+            if float(data["log_clip"]) != LOG_CLIP:
+                raise ValueError(
+                    f"the world description uses log_clip = {data['log_clip']!r}, this version "
+                    f"of insbench uses {LOG_CLIP!r}"
+                )
+            parts = data["components"]
+            lin, nonlin, inter = (parts[name] for name in COMPONENTS)
+            return cls(
+                knobs=Knobs.from_dict(data["knobs"]),
+                dgp_seed=data["dgp_seed"],
+                n_ref=data["n_ref"],
+                lin=None if lin is None else LinComponent.from_dict(lin),
+                nonlin=None if nonlin is None else NonlinComponent.from_dict(nonlin),
+                inter=None if inter is None else InterComponent.from_dict(inter),
+                sd_eta=data["sd_eta"],
+                beta_0=data["beta_0"],
+                reference=data["reference"],
+            )
+        except KeyError as error:
+            raise ValueError(f"the world description lacks the key {error.args[0]!r}") from None
+
+    def __eq__(self, other: object) -> bool:
+        """Two worlds are equal if their descriptions are equal."""
+        if not isinstance(other, World):
+            return NotImplemented
+        return self.to_dict() == other.to_dict()
+
+
+def _plain(value: Any) -> Any:
+    """Copy nested mappings and sequences into plain dicts and lists."""
+    if isinstance(value, Mapping):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(item) for item in value]
+    return value
+
+
+def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
+    """Build the world of a task from its knobs and ``dgp_seed``.
+
+    Parameters
+    ----------
+    knobs : Knobs
+        Resolved knobs, from `insbench.config.resolve_knobs`.
+    dgp_seed : int
+        World seed, in ``[0, 2**128)``.
+    n_ref : int, default 200,000
+        Size of the reference sample. Internal: the public path always uses
+        the default, which is part of the definition of a world; tests pass a
+        smaller value (at least 1,000) to build worlds quickly.
+
+    Returns
+    -------
+    World
+        The world. It does not depend on ``seed`` or ``n_policies``, and
+        building it twice gives equal worlds.
+
+    Raises
+    ------
+    TypeError
+        If `knobs` is not a `Knobs` or `dgp_seed` or `n_ref` is not an integer.
+    ValueError
+        If `dgp_seed` is outside ``[0, 2**128)`` or `n_ref` is too small.
+    WorldError
+        If the reference sample cannot define the world: a level of a
+        categorical feature is missing, a function has (near) zero variance,
+        or a least-squares problem is ill-conditioned. This does not happen
+        with the default reference sample; it is an internal error.
+
+    See Also
+    --------
+    World : What a world holds and how to evaluate it.
+
+    Examples
+    --------
+    >>> from insbench.config import resolve_knobs
+    >>> from insbench.world import build_world
+    >>> world = build_world(resolve_knobs(1), dgp_seed=7)
+    >>> world.n_ref, world.knobs.weights
+    (200000, (0.4, 0.6, 0.0))
+    >>> round(world.sd_eta, 9), round(world.reference["mean_lambda_weighted"], 9)
+    (1.0, 0.1)
+    >>> world == build_world(resolve_knobs(1), dgp_seed=7)
+    True
+    """
+    knobs = _check_knobs(knobs)
+    seed = check_seed(dgp_seed, "dgp_seed")
+    features, exposure = reference_sample(knobs, seed, n_ref=n_ref)
+    reference = Reference(features, exposure)
+    view = reference.view
+    w_lin, w_nonlin, w_inter = knobs.weights
+
+    parts: dict[str, FloatArray] = {}
+    lin = nonlin = inter = None
+    if w_lin > 0.0:
+        lin = build_lin(seed, reference)
+        parts["lin"] = lin(view)
+    if w_nonlin > 0.0:
+        nonlin = build_nonlin(seed, reference, knobs.step_share)
+        parts["nonlin"] = nonlin(view)
+    if w_inter > 0.0:
+        inter = build_inter(
+            seed,
+            reference,
+            order=knobs.interaction_order,
+            n_terms=knobs.n_interactions,
+            z_nonlin=parts.get("nonlin"),
+        )
+        parts["inter"] = inter(view, parts.get("nonlin"))
+
+    eta = _combine(parts, knobs.weights)
+    _, sd_eta = spread(eta, scale=1.0, what="the linear predictor")
+    unclipped = knobs.signal_strength * (eta / sd_eta)
+    scaled = np.clip(unclipped, -LOG_CLIP, LOG_CLIP)
+    # log of the exposure-weighted mean of exp(scaled), without overflow.
+    peak = float(np.max(scaled))
+    total_exposure = float(exposure.sum())
+    with np.errstate(under="ignore"):  # terms far below the peak may underflow to zero
+        relative = np.exp(scaled - peak)
+    log_mean = peak + math.log(float(np.sum(exposure * relative)) / total_exposure)
+    beta_0 = math.log(knobs.target_freq) - log_mean
+
+    # Summary statistics. With a target frequency near the smallest float they underflow.
+    with np.errstate(under="ignore"):
+        rate = _frequency(beta_0, unclipped)
+        expected = exposure * rate
+        total_expected = float(expected.sum())
+        # P(N = 0) = (1 + phi m)^(-1/phi) = exp(-m log1p(x) / x) with x = phi m; the ratio
+        # log1p(x) / x is 1 - x / 2 to double precision below 1e-8, which keeps tiny and
+        # subnormal frailty variances accurate (the power form rounds 1 + phi m to 1).
+        x = knobs.frailty_var * expected
+        small = x < 1e-8
+        ratio = np.where(small, 1.0 - 0.5 * x, np.log1p(x) / np.where(small, 1.0, x))
+        no_claim = np.exp(-expected * ratio)
+        variance = sd_eta * sd_eta
+        summary: dict[str, Any] = {
+            "n": reference.n,
+            "total_exposure": total_exposure,
+            "mean_exposure": total_exposure / reference.n,
+            "mean_lambda_weighted": total_expected / total_exposure,
+            "mean_lambda": float(rate.mean()),
+            "sd_log_lambda": moments(np.log(rate))[1],
+            "min_lambda": float(np.min(rate)),
+            "max_lambda": float(np.max(rate)),
+            "lambda_quantiles": {
+                f"{level:g}": float(value)
+                for level, value in zip(_QUANTILES, np.quantile(rate, _QUANTILES), strict=True)
+            },
+            "expected_claim_share": 1.0 - float(no_claim.mean()),
+            "largest_policy_share": float(np.max(expected)) / total_expected,
+            "variance_shares": {
+                name: weight * moments(parts[name])[1] ** 2 / variance
+                for name, weight in zip(COMPONENTS, knobs.weights, strict=True)
+                if name in parts
+            },
+            "n_clipped": int(np.count_nonzero(np.abs(unclipped) > LOG_CLIP)),
+        }
+    return World(
+        knobs=knobs,
+        dgp_seed=seed,
+        n_ref=reference.n,
+        lin=lin,
+        nonlin=nonlin,
+        inter=inter,
+        sd_eta=sd_eta,
+        beta_0=beta_0,
+        reference=summary,
+    )
