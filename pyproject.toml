@@ -59,7 +59,10 @@ Changelog = "https://github.com/sobsobsobsobsob/insbench/blob/main/CHANGELOG.md"
 path = "insbench/__init__.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["insbench", "tests", "docs", "conftest.py", "CHANGELOG.md", "README.md", "LICENSE", "DATA_LICENSE"]
+include = [
+    "insbench", "tests", "benchmarks", "notebooks", "docs", "conftest.py",
+    "CHANGELOG.md", "README.md", "CONTRIBUTING.md", "LICENSE", "DATA_LICENSE",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["insbench"]
