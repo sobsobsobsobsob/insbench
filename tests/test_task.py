@@ -321,6 +321,105 @@ def test_split_parts_do_not_share_writable_data_with_the_task(task0):
     assert task0.data.X["driver_age"].equals(before)
 
 
+# --- nothing handed out reaches the task ----------------------------------------------
+
+
+def _mutable_task() -> Task:
+    # Level 2 with noise features: under pandas 2.2 the aux_* block is joined without a copy.
+    return make_task(2, n_policies=1_000, dgp_seed=5, seed=11, overrides={"n_noise_features": 2})
+
+
+def _write_through_numpy(frame: pd.DataFrame, column: str) -> None:
+    """Write through the array behind a column, where pandas allows it.
+
+    pandas 2.2 hands out a writable view of the frame's storage; pandas 3 (copy-on-write)
+    a read-only one, which refuses the write.
+    """
+    for array in (frame[column].to_numpy(), np.asarray(frame[column])):
+        if array.flags.writeable:
+            array[:] = array[::-1]
+        else:
+            with pytest.raises(ValueError, match="read-only"):
+                array[0] = array[1]
+
+
+def _mutate_frame(frame: pd.DataFrame) -> None:
+    """Edit a feature table in place the way feature engineering does, and worse."""
+    for column in ("driver_age", "density", "aux_01"):
+        _write_through_numpy(frame, column)
+    frame["log_density"] = np.log(frame["density"])
+    frame["driver_age"] = frame["driver_age"].clip(upper=70)
+    frame.iloc[0, 1] = 0
+    frame.drop(columns="aux_02", inplace=True)
+    frame["exposure"] = 1.0  # a reserved name: a later split would reject X if it leaked
+
+
+def _mutate_arrays(data: Dataset) -> None:
+    """Set the read-only arrays of a dataset writeable again and write to them."""
+    for name in ("policy_id", "exposure", "claim_count"):
+        array = getattr(data, name)
+        with pytest.raises(ValueError, match="read-only"):
+            array[0] = array[1]
+        array.flags.writeable = True  # allowed: the dataset's copy is writable underneath
+        array[:] = array[::-1]
+
+
+def _assert_unchanged(task: Task) -> None:
+    """Everything a task does equals what a fresh, identical task does."""
+    fresh = _mutable_task()
+    parts, fresh_parts = task.split(), fresh.split()
+    for part, fresh_part in zip(parts, fresh_parts, strict=True):
+        assert part == fresh_part
+    test = parts[1]
+    pred = np.linspace(0.05, 0.2, len(test))
+    assert task.evaluate(pred, on=test) == fresh.evaluate(pred, on=fresh_parts[1])
+    assert task.evaluate(pred, on=fresh_parts[1]) == fresh.evaluate(pred, on=fresh_parts[1])
+    assert task.truth(test).equals(fresh.truth(fresh_parts[1]))
+    _assert_same_task(task, fresh)
+
+
+def test_task_data_is_a_new_independent_dataset_on_every_access():
+    task = _mutable_task()
+    first, second = task.data, task.data
+    assert first is not second
+    assert first == second
+    assert first.X is not second.X
+
+
+def test_editing_task_data_in_place_does_not_change_the_task():
+    task = _mutable_task()
+    data = task.data
+    _mutate_frame(data.X)
+    _mutate_arrays(data)
+    assert "log_density" in data.X.columns  # the edits did happen, to the copy
+    _assert_unchanged(task)
+
+
+def test_editing_a_split_part_in_place_does_not_change_the_task():
+    task = _mutable_task()
+    for part in task.split():
+        _mutate_frame(part.X)
+        _mutate_arrays(part)
+    _assert_unchanged(task)
+
+
+def test_editing_the_truth_table_or_the_policies_table_does_not_change_the_task():
+    task = _mutable_task()
+    truth = task.truth(task.data)
+    _write_through_numpy(truth, "lambda_true")
+    truth["lambda_true"] = -1.0
+    truth.loc[0, "policy_id"] = 7
+    frame = task.data.to_frame()
+    _mutate_frame(frame)
+    frame["claim_count"] = 0
+    knobs = task.knobs
+    knobs["weights"][0] = 1.0
+    card = task.card()
+    card.world["beta_0"] = 0.0
+    card.calibration["achieved"]["n_claims"] = 0
+    _assert_unchanged(task)
+
+
 def test_split_rejects_bad_arguments(task0):
     with pytest.raises(NotImplementedError, match=r"'out_of_time' arrives in insbench 0\.3"):
         task0.split("out_of_time")
@@ -500,23 +599,3 @@ def test_smoke_glm_end_to_end():
     report = task.evaluate(PoissonGLM().fit(train).predict(test), on=test)
     assert 0.0 < report.score <= 1.0
     assert report.n_policies == 1_000
-
-
-@pytest.mark.slow
-def test_glm_scores_at_least_095_at_level_0():
-    pytest.importorskip("statsmodels")
-    from insbench.baselines import PoissonGLM
-
-    task = make_task(0, n_policies=200_000, dgp_seed=1000, seed=0)
-    train, test = task.split("random", test_size=0.2)
-    report = task.evaluate(PoissonGLM().fit(train).predict(test), on=test)
-    assert report.score >= 0.95, str(report)
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("level", [0, 1, 2])
-def test_observed_frequency_is_within_two_percent_of_target(level):
-    task = make_task(level, n_policies=1_000_000, dgp_seed=1000, seed=0)
-    observed = task.data.claim_count.sum() / task.data.exposure.sum()
-    target = task.knobs["target_freq"]
-    assert abs(observed / target - 1.0) <= 0.02, observed

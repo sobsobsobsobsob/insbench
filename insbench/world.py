@@ -36,13 +36,26 @@ The frequency is evaluated as
 
 which is finite and strictly positive for every policy with valid feature
 values and every valid knob setting. The components are bounded on the box of
-valid feature values but can be far in the tails there (a product of three
-factors at a corner of the box, with ``signal_strength = 3``); the clip keeps
-the exponential from overflowing. It is hundreds of standard deviations of
-:math:`\log\lambda` away for the level presets and has never been active on a
-reference sample (``reference["n_clipped"]`` counts how often it is). The floor
-is the smallest positive normal float; it can be reached only when
-``target_freq`` is below about ``1e-170``, far below any claim frequency.
+valid feature values but can be far in the tails at its corners, even at the
+level presets. In ``nonlin`` the saturation bounds the summands, not the
+linear fit on :math:`X_\text{lin}` that the residualisation subtracts; that
+fit reaches about ten standard deviations at the far end of a single feature,
+and the extremes of several features add up at a corner. Over the level 1 and
+2 presets with ``dgp_seed`` 1 to 10, :math:`|z_\text{nonlin}|` reaches 17.1 on
+the box against at most 9.6 on ``R``, although ``R`` covers the full range of
+every numeric feature. For one valid policy of the level 1 world with
+``dgp_seed = 1`` (driver_age 90, licence_years 0, bonus_malus 54, vehicle_age
+0, vehicle_power 15, density 30,000, the categorical features of the first
+policy of ``R``), :math:`z_\text{nonlin} = 12.4` and :math:`\lambda = 57.5`
+claims a year, 575 times ``target_freq``, against a maximum of 1.98 on ``R``.
+Elsewhere on the box, :math:`\lambda` is not kept within the range it has on
+``R``. A product of three factors in ``inter`` with ``signal_strength = 3``
+reaches further. The clip keeps the exponential from overflowing. It is
+hundreds of standard deviations of :math:`\log\lambda` away for the level
+presets, also at these corners, and has never been active on a reference
+sample (``reference["n_clipped"]`` counts how often it is). The floor is the
+smallest positive normal float; it can be reached only when ``target_freq`` is
+below about ``1e-170``, far below any claim frequency.
 
 :math:`\beta_0` is a float, so the exposure-weighted mean of :math:`\lambda` on
 ``R`` equals ``target_freq`` up to a relative error of about ``1e-16 * max(1,
@@ -283,7 +296,9 @@ class World:
         put(self, "beta_0", float(self.beta_0))
         if not (math.isfinite(self.sd_eta) and self.sd_eta > 0.0 and math.isfinite(self.beta_0)):
             raise ValueError("sd_eta must be positive and beta_0 finite")
-        put(self, "reference", MappingProxyType(dict(self.reference)))
+        if not isinstance(self.reference, Mapping):
+            raise TypeError(f"reference must be a mapping, got {type(self.reference).__name__}")
+        put(self, "reference", _freeze(_plain(self.reference)))
 
     # --- evaluation ------------------------------------------------------------------
 
@@ -586,6 +601,20 @@ def _plain(value: Any) -> Any:
         return {key: _plain(item) for key, item in value.items()}
     if isinstance(value, list | tuple):
         return [_plain(item) for item in value]
+    return value
+
+
+def _freeze(value: Any) -> Any:
+    """Return a read-only version of plain nested dicts and lists (inverse: `_plain`).
+
+    Dicts become ``MappingProxyType`` over a private dict and lists become tuples, at
+    every depth; other values are returned as they are. `_plain` turns the result back
+    into equal plain dicts and lists.
+    """
+    if isinstance(value, dict):
+        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze(item) for item in value)
     return value
 
 

@@ -632,6 +632,33 @@ def test_worlds_are_immutable_and_compare_by_description(cases: dict[int, Case])
         world.nonlin.smooth_fit[0] = 1.0
 
 
+def test_reference_summary_is_frozen_at_every_depth(cases: dict[int, Case]) -> None:
+    world = cases[1].world
+    description = world.to_dict()
+    text = json.dumps(description)
+    source = json.loads(text)
+    rebuilt = World.from_dict(source)
+    # Neither the caller's mapping nor the nested mappings of the summary reach the world.
+    source["reference"]["lambda_quantiles"]["0.5"] = -1.0
+    source["reference"]["variance_shares"]["lin"] = 99.0
+    source["reference"]["n"] = 1
+    with pytest.raises(TypeError):
+        rebuilt.reference["lambda_quantiles"]["0.5"] = -1.0  # type: ignore[index]
+    with pytest.raises(TypeError):
+        rebuilt.reference["variance_shares"]["lin"] = 99.0  # type: ignore[index]
+    assert rebuilt == world
+    assert (
+        rebuilt.reference["lambda_quantiles"]["0.5"] == world.reference["lambda_quantiles"]["0.5"]
+    )
+    # to_dict hands out plain, independent dicts and the JSON text is unchanged.
+    handed_out = rebuilt.to_dict()
+    assert type(handed_out["reference"]["variance_shares"]) is dict
+    handed_out["reference"]["variance_shares"]["lin"] = 99.0
+    assert json.dumps(rebuilt.to_dict()) == text
+    with pytest.raises(TypeError, match="reference must be a mapping"):
+        replace(world, reference=[("n", 1)])
+
+
 # --- interaction terms are prefix-stable --------------------------------------------------
 
 

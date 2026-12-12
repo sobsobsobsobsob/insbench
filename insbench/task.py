@@ -44,7 +44,8 @@ SPLIT_KINDS: Final[tuple[str, ...]] = ("random",)
 _FUTURE_SPLIT_KINDS: Final[Mapping[str, str]] = {"out_of_time": "0.3"}
 
 # pandas < 3 copies the blocks in concat unless told otherwise; pandas >= 3 never copies
-# (copy-on-write) and deprecates the keyword.
+# (copy-on-write) and deprecates the keyword. Under copy-on-write a shallow copy of a frame
+# is also an independent (lazy) copy.
 _PANDAS_HAS_COPY_ON_WRITE: Final[bool] = int(pd.__version__.partition(".")[0]) >= 3
 
 # Names that X must not use: the other fields of a Dataset and the truth columns.
@@ -143,7 +144,9 @@ class Dataset:
     The dataset is immutable: fields cannot be reassigned and the three arrays
     are read-only views (the arrays passed in keep their own flags, and no
     data is copied when they already have the stored dtype). `X` is kept as
-    given; do not modify it in place.
+    given; do not modify it in place. The datasets that a task hands out
+    (`insbench.Task.data`, `insbench.Task.split`) share no writable memory
+    with the task, so changing them, `X` included, never changes the task.
 
     ``len(dataset)`` is the number of policies. Two datasets are equal when
     all their fields hold the same values; a dataset is not hashable.
@@ -332,6 +335,9 @@ class Task:
     Create tasks with `insbench.make_task`; the constructor is internal and
     its arguments may change. A task is immutable: the same call of
     `make_task` always gives the same task, and every method is deterministic.
+    Nothing a caller does to an object the task hands out (`data`, the parts
+    of `split`, the table of `truth`, `knobs`, `card`) changes the task: each
+    one is a new object that shares no writable memory with it.
 
     The task keeps the true annual claim frequency ``lambda_true`` of every
     policy apart from the data. Models get datasets (`split`, `data`) that do
@@ -366,7 +372,7 @@ class Task:
         applied. A new ``dict`` on every access.
     data : Dataset
         All policies of the task, unsplit, in the order of ``policy_id``
-        (1 to ``n_policies``). Treat it as read-only.
+        (1 to ``n_policies``). A new, independent copy on every access.
 
     See Also
     --------
@@ -441,8 +447,28 @@ class Task:
 
     @property
     def data(self) -> Dataset:
-        """All policies of the task, unsplit, in the order of ``policy_id``."""
-        return self._data
+        """All policies of the task, unsplit, in the order of ``policy_id``.
+
+        Every access returns a new, independent `Dataset`: its ``X`` is a copy
+        of the task's features and its three arrays are copies of the task's,
+        so nothing done to it (adding, overwriting or dropping columns of
+        ``X``, writing through ``X[col].to_numpy()``, setting an array
+        writeable again) changes the task, its `split` or its `evaluate`.
+        Under pandas 3 the copy of ``X`` is lazy (copy-on-write: data is
+        copied only when one side writes to it); under pandas 2.2 it is a
+        full copy, 126 MB and about 0.02 s for 1,000,000 policies with ten
+        noise features. The three arrays add 24 MB at that size. Keep a
+        reference (``data = task.data``) instead of calling it in a loop.
+        """
+        data = self._data
+        return Dataset(
+            policy_id=data.policy_id.copy(),
+            # Under copy-on-write a shallow copy is a lazy one: a write to either frame
+            # copies the data first. Without it, only a deep copy is independent.
+            X=data.X.copy(deep=not _PANDAS_HAS_COPY_ON_WRITE),
+            exposure=data.exposure.copy(),
+            claim_count=data.claim_count.copy(),
+        )
 
     # --- splitting -------------------------------------------------------------------
 

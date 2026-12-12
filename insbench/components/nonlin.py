@@ -47,8 +47,14 @@ function of one feature at a time, so the component stays additive.
 The residualisation coefficients are stored, so :math:`z_\text{nonlin}` is a
 function of the features of any policy. The saturation bounds the summands,
 not the component: the linear fit that is subtracted grows with :math:`t_j`,
-so :math:`z_\text{nonlin}` can still reach about ten standard deviations at
-the far end of a skewed feature.
+so the contribution of one feature to :math:`z_\text{nonlin}` can still reach
+about ten standard deviations at the far end of its range (``bonus_malus`` and
+``driver_age`` are typical). The component is additive, so these extremes add
+up at a corner of several features: over the level 1 and 2 presets with
+``dgp_seed`` 1 to 10, :math:`|z_\text{nonlin}|` reaches 17.1 on the box of valid
+feature values against at most 9.6 on the reference sample, which covers the
+full range of every numeric feature. See `insbench.world` for what this means
+for :math:`\lambda`.
 
 Step thresholds
 ---------------
