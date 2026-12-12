@@ -296,14 +296,14 @@ tests/  benchmarks/  docs/  notebooks/
 
 ### v0.1 — Частота (6–8 недель)
 
-- [ ] `portfolio.py`: 10 признаков по DAG и экспозиция.
-- [ ] Компоненты `lin`, `nonlin`, `inter` с нормировкой на эталонной выборке.
-- [ ] `world.py`: сэмплирование мира, калибровка β₀, неоднородность Θ.
-- [ ] `claims.py`: счётчики убытков.
-- [ ] Уровни 0–2 и `overrides` с валидацией.
-- [ ] `Task`, `Dataset`, `split("random")`, `evaluate`, `truth`, `card`.
-- [ ] `metrics.py` и базовые модели `Null`, `PoissonGLM`, `PoissonGAM`, `LightGBMPoisson`, `Oracle`.
-- [ ] README с quickstart и ноутбук «GLM, GAM и GBM на уровнях 0–2».
+- [x] `portfolio.py`: 10 признаков по DAG и экспозиция.
+- [x] Компоненты `lin`, `nonlin`, `inter` с нормировкой на эталонной выборке.
+- [x] `world.py`: сэмплирование мира, калибровка β₀, неоднородность Θ.
+- [x] `claims.py`: счётчики убытков.
+- [x] Уровни 0–2 и `overrides` с валидацией.
+- [x] `Task`, `Dataset`, `split("random")`, `evaluate`, `truth`, `card`.
+- [x] `metrics.py` и базовые модели `Null`, `PoissonGLM`, `PoissonGAM`, `LightGBMPoisson`, `Oracle`.
+- [x] README с quickstart и ноутбук «GLM, GAM и GBM на уровнях 0–2».
 - [ ] Релиз 0.1.0 на PyPI — только после подтверждения человеком.
 
 **Приёмка:**

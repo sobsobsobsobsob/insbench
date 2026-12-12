@@ -18,19 +18,53 @@ mathematics in [docs/spec.md](docs/spec.md); decisions and their reasons in
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Python 3.11+
-pip install -e ".[dev]"
+pip install -e ".[dev,baselines]"
 ```
+
+The `baselines` extra (statsmodels, patsy, lightgbm) is needed for the full
+test suite. On macOS, LightGBM needs the OpenMP runtime: `brew install libomp`.
 
 ## Checks (all run in CI)
 
 ```bash
-ruff check . && ruff format --check .
+ruff check . && ruff format --check .   # both cover notebooks; format also Python blocks in Markdown
 mypy                       # strict, package only
 pytest --cov               # fast suite, coverage of the package must stay >= 90 %
-pytest --runslow           # also statistical tests (nightly CI, before releases)
+pytest --runslow           # also statistical tests and the acceptance protocol (nightly CI, before releases)
 ```
 
+`pytest --runslow` includes `tests/test_acceptance.py`, the v0.1 acceptance
+protocol of [docs/spec.md](docs/spec.md) §9 (20 worlds per level, 200,000
+policies each). It runs in a single process and takes about fifteen minutes on
+a laptop, with a peak memory of about 3.5 GB. To skip it, add
+`--ignore=tests/test_acceptance.py`.
+
 Set `HYPOTHESIS_PROFILE=ci` to run property tests derandomized, as CI does.
+
+mypy cannot type-check pandas, scipy, statsmodels and patsy, which ship no
+usable type information; `pyproject.toml` treats them as untyped (D-026), and
+code wraps their results with `np.asarray(..., dtype=...)`.
+
+## Benchmarks
+
+[benchmarks/](benchmarks/README.md) holds scripts that are not part of the test
+suite: `generation.py` checks the time and memory budget of generating
+1,000,000 policies (run it before a release and after changes to the
+generator), and `score_table.py` computes the Scores of the baselines by level
+and world (run it for stage reports and when tuning level presets).
+
+```bash
+python benchmarks/generation.py
+python benchmarks/score_table.py run scores.jsonl --levels 0 1 2 --first 0 --last 19
+python benchmarks/score_table.py summary scores.jsonl
+```
+
+## Tuning worlds and acceptance worlds
+
+Level presets and anything else that is chosen by looking at Scores are tuned
+on `dgp_seed` 0-99 only. `dgp_seed` 1000-1019 are the pre-registered acceptance
+worlds (D-023): they are run only to check final presets, never to choose
+knobs, and a failure there is not fixed by tuning on them.
 
 ## Rules
 
@@ -48,9 +82,15 @@ Set `HYPOTHESIS_PROFILE=ci` to run property tests derandomized, as CI does.
 
 `tests/golden` pins generated data: integer and categorical columns bit for bit
 (SHA-256 of a canonical form), float columns with `rtol=1e-10`, on every OS and
-numpy version in CI.
+numpy version in CI. Two kinds of snapshot are stored in `tests/golden/data`:
+the raw random streams (`rng_*.json`), and world snapshots
+`world_l<level>_d<dgp_seed>.json` for levels 0-2 and `dgp_seed` 0-2, each
+holding a task of 5,000 policies with `seed` 0: both parts of the default split
+(policy ids, features, exposure, claim counts) and the true frequency of each
+part. A change to the world, the portfolio, the claims or the split therefore
+fails a world snapshot.
 
-When a change is meant to alter data:
+When a change is meant to alter data (and only then):
 
 1. Run `pytest --update-golden` and review the diff of `tests/golden/data`
    (one line per column, so the diff shows which columns changed).
