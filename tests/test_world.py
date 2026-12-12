@@ -1238,6 +1238,11 @@ def test_conditioning_on_the_full_reference_sample(label: str) -> None:
 # 0.1 % of policies in Excess(c*) at most 0.100 / 0.090 (median 0.06), largest |z_k| 8.8 /
 # 9.6, largest |eta| 6.7 / 6.6, largest share of one policy in the expected claims 2.5e-4 /
 # 3.8e-4. Without the saturation lambda reached 39 and the top 0.1 % carried up to a third.
+# The measurement was taken at signal_strength 0.6 and the test keeps that value whatever
+# the level presets use (level 1 has 0.45 since D-028): the largest lambda and the shares
+# of Excess scale with the signal, and the subject here is the shape of the tails that the
+# components produce, not a preset.
+TAIL_SIGNAL = 0.6
 TAIL_GUARDS = {
     "max_lambda": 10.0,
     "top_share": 0.20,
@@ -1252,7 +1257,7 @@ TAIL_GUARDS = {
 def test_tails_stay_bounded_over_twenty_worlds(level: int) -> None:
     worst = dict.fromkeys(TAIL_GUARDS, 0.0)
     for dgp_seed in range(20):
-        case = make_case(level, dgp_seed=dgp_seed)
+        case = make_case(level, {"signal_strength": TAIL_SIGNAL}, dgp_seed=dgp_seed)
         lam = case.world.lambda_true(case.X)
         constant = best_constant(lam, case.exposure)
         excess = case.exposure * poisson_deviance(lam, np.full_like(lam, constant))

@@ -24,10 +24,11 @@ from insbench.config import (
     resolve_knobs,
 )
 
-# Spec §7 (provisional presets) and "all levels" values, written out independently of
-# the table in insbench.config.
+# Spec §7 (presets) and "all levels" values, written out independently of the table
+# in insbench.config.
 SPEC_PRESETS = {
     0: {
+        "signal_strength": 0.6,
         "weights": (1.0, 0.0, 0.0),
         "frailty_var": 0.1,
         "n_noise_features": 0,
@@ -35,6 +36,7 @@ SPEC_PRESETS = {
         "step_share": 0.0,
     },
     1: {
+        "signal_strength": 0.45,
         "weights": (0.4, 0.6, 0.0),
         "frailty_var": 0.3,
         "n_noise_features": 0,
@@ -42,6 +44,7 @@ SPEC_PRESETS = {
         "step_share": 0.0,
     },
     2: {
+        "signal_strength": 0.6,
         "weights": (0.3, 0.3, 0.4),
         "frailty_var": 0.3,
         "n_noise_features": 10,
@@ -51,7 +54,6 @@ SPEC_PRESETS = {
 }
 SPEC_ALL_LEVELS = {
     "target_freq": 0.10,
-    "signal_strength": 0.6,
     "interaction_order": 2,
     "dependence_strength": 1.0,
     "full_year_share": 0.25,

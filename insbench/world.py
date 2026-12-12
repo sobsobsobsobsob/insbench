@@ -46,8 +46,9 @@ the box against at most 9.6 on ``R``, although ``R`` covers the full range of
 every numeric feature. For one valid policy of the level 1 world with
 ``dgp_seed = 1`` (driver_age 90, licence_years 0, bonus_malus 54, vehicle_age
 0, vehicle_power 15, density 30,000, the categorical features of the first
-policy of ``R``), :math:`z_\text{nonlin} = 12.4` and :math:`\lambda = 57.5`
-claims a year, 575 times ``target_freq``, against a maximum of 1.98 on ``R``.
+policy of ``R``), :math:`z_\text{nonlin} = 12.4` and :math:`\lambda = 12.3`
+claims a year, 123 times ``target_freq``, against a maximum of 0.99 on ``R``
+(57.5 against 1.98 with ``signal_strength = 0.6``).
 Elsewhere on the box, :math:`\lambda` is not kept within the range it has on
 ``R``. A product of three factors in ``inter`` with ``signal_strength = 3``
 reaches further. The clip keeps the exponential from overflowing. It is

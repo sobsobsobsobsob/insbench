@@ -403,10 +403,11 @@ class LevelPreset:
         return self.knobs is not None
 
 
-# Preset values of spec §7. They are provisional: tuning against the acceptance
-# criteria may change them, and this table is the only place where they live.
-# Every level uses target_freq 0.10, signal_strength 0.6, dependence_strength 1.0
-# and full_year_share 0.25.
+# Preset values of spec §7, tuned on dgp_seed 0-99 against the acceptance criteria
+# (D-023, D-028); this table is the only place where they live. Every level uses
+# target_freq 0.10, dependence_strength 1.0 and full_year_share 0.25. signal_strength
+# is 0.6 except at level 1, where 0.45 gives the additive model the required lead
+# over boosting (D-028).
 _PRESETS: Final[tuple[LevelPreset, ...]] = (
     LevelPreset(
         level=0,
@@ -442,7 +443,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
         since="0.1",
         knobs=Knobs(
             target_freq=0.10,
-            signal_strength=0.6,
+            signal_strength=0.45,
             weights=(0.4, 0.6, 0.0),
             n_interactions=0,
             interaction_order=2,

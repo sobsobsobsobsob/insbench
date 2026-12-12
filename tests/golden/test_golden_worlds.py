@@ -1,11 +1,15 @@
 """Golden snapshots of generated worlds: 3 worlds x 3 levels x 5,000 policies.
 
 Integer and categorical columns must match bit for bit, float columns with
-rtol=1e-10, on every OS and numpy version in CI. Enabled in v0.1 together with
-the generator.
+rtol=1e-10, on every OS and numpy version in CI. Each snapshot holds both parts
+of the default split (policy ids, X, exposure, claim counts) and the truth of
+each part, so a change in the world, the portfolio, the claims or the split is
+caught.
 """
 
 import pytest
+
+from insbench import make_task
 
 DGP_SEEDS = (0, 1, 2)
 LEVELS = (0, 1, 2)
@@ -13,12 +17,9 @@ N_POLICIES = 5_000
 SEED = 0
 
 
-@pytest.mark.skip(reason="the generator arrives in v0.1")
 @pytest.mark.parametrize("level", LEVELS)
 @pytest.mark.parametrize("dgp_seed", DGP_SEEDS)
 def test_world(golden, dgp_seed, level):
-    from insbench import make_task  # available from v0.1
-
     task = make_task(level, n_policies=N_POLICIES, dgp_seed=dgp_seed, seed=SEED)
     train, test = task.split()
     columns = {}
