@@ -9,7 +9,7 @@ import pytest
 
 import insbench
 from insbench import Card, Task, make_task
-from insbench.card import DATA_LICENSE, DISCLAIMER
+from insbench.card import DATA_LICENSE, DISCLAIMER, SCHEMA_VERSION
 from insbench.portfolio import DESIGN_COLUMNS, feature_dag, linear_design
 from insbench.world import World
 
@@ -43,11 +43,35 @@ def test_card_describes_the_task(task, card):
     assert list(card.to_dict()) == [field.name for field in dataclasses.fields(Card)]
 
 
+def test_card_carries_its_schema_version_first(card):
+    assert card.schema_version == SCHEMA_VERSION == 1
+    assert next(iter(card.to_dict())) == "schema_version"
+    assert card.to_json().startswith('{\n  "schema_version": 1,\n')
+    assert json.loads(card.to_json(indent=None))["schema_version"] == 1
+    assert "card schema version 1" in str(card)
+    data = card.to_dict()
+    del data["schema_version"]
+    with pytest.raises(ValueError, match="missing keys: schema_version"):
+        Card.from_dict(data)
+    # The constructor fills it in; Task.card passes the other fields by keyword.
+    assert Card(**data) == card
+
+
 def test_world_section_holds_the_parameters(card):
     world = card.world
     for key in ("dgp_seed", "n_ref", "knobs", "sd_eta", "beta_0", "components", "reference"):
         assert key in world, key
     assert set(world["components"]) == {"lin", "nonlin", "inter"}
+    assert list(world["reference"]["shares"]) == ["linear", "nonlinear", "interaction"]
+    assert sum(world["reference"]["shares"].values()) == pytest.approx(1.0, abs=1e-12)
+    assert set(world["reference"]["main_effects"]) == {
+        "driver_age",
+        "licence_years",
+        "bonus_malus",
+        "vehicle_age",
+        "vehicle_power",
+        "density",
+    }
     assert all(world["components"][name] is not None for name in ("lin", "nonlin", "inter"))
     assert list(world["linear_coefficients"]) == list(DESIGN_COLUMNS)
 
@@ -185,6 +209,10 @@ def test_large_seeds_survive_json(card):
         ({"feature_dag": {"x": np.zeros(2)}}, TypeError, "ndarray"),
         ({"knobs": {"target_freq": 0.2}}, ValueError, "world\\['knobs'\\] differs from knobs"),
         ({"dgp_seed": 0}, ValueError, "world\\['dgp_seed'\\] differs from dgp_seed"),
+        ({"schema_version": 2}, ValueError, "schema_version 2; this version of insbench reads"),
+        ({"schema_version": 0}, ValueError, "schema_version must be at least 1"),
+        ({"schema_version": "1"}, TypeError, "schema_version must be an int"),
+        ({"schema_version": True}, TypeError, "schema_version must be an int"),
     ],
 )
 def test_invalid_cards_are_rejected(card, change, error, message):

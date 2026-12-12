@@ -41,6 +41,8 @@ from insbench.world import (
     MIN_LAMBDA,
     MIN_N_REF,
     N_REF,
+    REFERENCE_DEPENDENCE,
+    REFERENCE_FULL_YEAR_SHARE,
     World,
     build_world,
     reference_sample,
@@ -95,13 +97,8 @@ def cases() -> dict[int, Case]:
 
 @pytest.fixture(scope="module")
 def rich() -> Case:
-    """Every optional part switched on: steps, all eight pairs, strong dependence."""
-    overrides = {
-        "weights": (0.2, 0.3, 0.5),
-        "n_interactions": 8,
-        "step_share": 0.5,
-        "dependence_strength": 2.0,
-    }
+    """Every optional part switched on: steps and all eight pairs."""
+    overrides = {"weights": (0.2, 0.3, 0.5), "n_interactions": 8, "step_share": 0.5}
     return make_case(2, overrides, n_ref=30_000)
 
 
@@ -143,55 +140,86 @@ def test_components_have_mean_zero_and_unit_sd_on_reference(
         assert abs(sd(z) - 1.0) < TOLERANCE, name
 
 
-@pytest.mark.parametrize("level", LEVELS)
-def test_components_are_pairwise_orthogonal_on_reference(
-    cases: dict[int, Case], level: int
+def _check_inter_is_orthogonal(parts: dict[str, np.ndarray]) -> None:
+    """z_inter is orthogonal to the other components; lin and nonlin need not be."""
+    for name in parts:
+        if name != "inter" and "inter" in parts:
+            assert abs(inner(parts["inter"], parts[name])) < TOLERANCE, name
+
+
+def test_inter_is_orthogonal_to_the_other_components_on_reference(
+    cases: dict[int, Case], rich: Case
 ) -> None:
-    parts = cases[level].parts
-    for a, b in itertools.combinations(parts, 2):
-        assert abs(inner(parts[a], parts[b])) < TOLERANCE, (a, b)
+    for case in (cases[2], rich):
+        assert "inter" in case.parts
+        _check_inter_is_orthogonal(case.parts)
 
 
-def test_rich_world_is_standardised_and_orthogonal(rich: Case) -> None:
+def test_lin_and_nonlin_are_correlated(cases: dict[int, Case]) -> None:
+    # No residualisation (spec §5.3): the monotone shapes share their direction with the
+    # linear effects, so z_nonlin correlates clearly with z_lin (it used to be orthogonal).
+    for level in (1, 2):
+        parts = cases[level].parts
+        assert abs(inner(parts["lin"], parts["nonlin"])) > 0.1, level
+
+
+def test_rich_world_is_standardised(rich: Case) -> None:
     assert list(rich.parts) == ["lin", "nonlin", "inter"]
     for name, z in rich.parts.items():
         assert abs(float(z.mean())) < TOLERANCE, name
         assert abs(sd(z) - 1.0) < TOLERANCE, name
-    for a, b in itertools.combinations(rich.parts, 2):
-        assert abs(inner(rich.parts[a], rich.parts[b])) < TOLERANCE, (a, b)
+    _check_inter_is_orthogonal(rich.parts)
 
 
 @pytest.mark.parametrize("level", LEVELS)
-def test_sd_of_eta_is_one_on_reference(cases: dict[int, Case], level: int) -> None:
+def test_eta_is_standardised_on_reference(cases: dict[int, Case], level: int) -> None:
     case = cases[level]
-    assert abs(case.world.sd_eta - 1.0) < TOLERANCE
+    weights = dict(zip(COMPONENTS, case.world.knobs.weights, strict=True))
+    raw = sum(math.sqrt(weights[name]) * z for name, z in case.parts.items())
+    assert case.world.sd_eta == pytest.approx(sd(np.asarray(raw)), rel=1e-12)
     eta = case.world.eta(case.X)
     assert abs(float(eta.mean())) < TOLERANCE
     assert abs(sd(eta) - 1.0) < 1e-12
+    # The weights are nominal: Var(eta) = 1 + 2 sqrt(w_lin w_nonlin) corr(z_lin, z_nonlin).
+    expected = sum(weights[name] for name in case.parts)
+    if {"lin", "nonlin"} <= set(case.parts):
+        product = math.sqrt(weights["lin"] * weights["nonlin"])
+        expected += 2.0 * product * inner(case.parts["lin"], case.parts["nonlin"])
+    assert case.world.sd_eta**2 == pytest.approx(expected, rel=1e-9)
+
+
+def _r_squared(design: np.ndarray, target: np.ndarray) -> float:
+    coef, *_ = np.linalg.lstsq(design, target, rcond=None)
+    residual = target - design.dot(coef)
+    return 1.0 - sd(residual) ** 2 / sd(target) ** 2
 
 
 @pytest.mark.parametrize("level", LEVELS)
-def test_weights_are_exact_variance_shares(cases: dict[int, Case], level: int) -> None:
+def test_shares_are_measured_on_reference(cases: dict[int, Case], level: int) -> None:
     case = cases[level]
-    weights = dict(zip(COMPONENTS, case.world.knobs.weights, strict=True))
-    eta = sum(math.sqrt(weights[name]) * z for name, z in case.parts.items())
-    variance = sd(np.asarray(eta)) ** 2
-    shares = case.world.reference["variance_shares"]
-    assert list(shares) == list(case.parts)
-    for name, z in case.parts.items():
-        share = weights[name] * sd(z) ** 2 / variance
-        assert share == pytest.approx(weights[name], abs=TOLERANCE)
-        assert shares[name] == pytest.approx(weights[name], abs=TOLERANCE)
-    # The cross terms vanish: the variance of the sum is the sum of the variances.
-    assert variance == pytest.approx(sum(weights[name] for name in case.parts), abs=TOLERANCE)
-
-
-def test_nonlin_is_orthogonal_to_the_linear_design(cases: dict[int, Case], rich: Case) -> None:
-    for case in (cases[1], cases[2], rich):
-        design, _ = linear_design(case.X)
-        scale = np.sqrt(np.mean(design * design, axis=0))
-        moment = design.T.dot(case.parts["nonlin"]) / len(case.X) / scale
-        assert float(np.abs(moment).max()) < TOLERANCE
+    shares = case.world.reference["shares"]
+    assert list(shares) == ["linear", "nonlinear", "interaction"]
+    assert sum(shares.values()) == pytest.approx(1.0, abs=1e-12)
+    # linear: R^2 of log(lambda) on the linear design (an independent least-squares fit).
+    log_lam = np.log(case.world.lambda_true(case.X))
+    assert shares["linear"] == pytest.approx(
+        _r_squared(linear_design(case.X)[0], log_lam), abs=1e-9
+    )
+    # interaction: z_inter is orthogonal to the rest, so its share is w_inter / Var(eta).
+    w_inter = case.world.knobs.w_inter
+    assert shares["interaction"] == pytest.approx(w_inter / case.world.sd_eta**2, rel=1e-12)
+    if "inter" in case.parts:
+        eta = case.world.eta(case.X)
+        contribution = math.sqrt(w_inter) * case.parts["inter"] / case.world.sd_eta
+        assert shares["interaction"] == pytest.approx(inner(contribution, eta), abs=TOLERANCE)
+    else:
+        assert shares["interaction"] == 0.0
+    for value in shares.values():
+        assert -TOLERANCE < value < 1.0 + TOLERANCE
+    if level == 0:
+        assert shares["linear"] == pytest.approx(1.0, abs=TOLERANCE)
+    else:
+        assert shares["nonlinear"] > 0.01
 
 
 def test_inter_is_orthogonal_to_design_nonlin_and_additive_basis(
@@ -228,7 +256,11 @@ def test_inter_has_no_main_effect_of_a_feature_with_few_values(rich: Case) -> No
 
 
 def _check_saturated(values: np.ndarray, centre: float, scale: float, what: str) -> None:
-    """A saturated summand is bounded, and the stored centre and scale are its moments."""
+    """A saturated summand is bounded, and the stored centre and scale are its moments.
+
+    Used where sat acts on the standardised values themselves (step levels, interaction
+    products): it is 1-Lipschitz and fixes 0, so it cannot raise the sd above 1.
+    """
     assert float(np.abs(values).max()) < SATURATION, what
     assert centre == pytest.approx(float(np.mean(values)), rel=0, abs=TOLERANCE), what
     assert scale == pytest.approx(sd(values), rel=TOLERANCE), what
@@ -243,10 +275,30 @@ def test_saturated_summands_are_bounded_and_standardised_on_reference(
         nonlin = case.world.nonlin
         assert nonlin is not None
         for shape in nonlin.smooth:
-            raw = shape.spline(view.t(shape.feature))
-            assert shape.mean == pytest.approx(float(np.mean(raw)), rel=1e-12)
+            t = view.t(shape.feature)
+            raw = shape.spline(t)
+            assert shape.mean == pytest.approx(float(np.mean(raw)), abs=1e-12)
             assert shape.sd == pytest.approx(sd(raw), rel=1e-12)
-            _check_saturated(shape.saturated(view), shape.centre, shape.scale, shape.feature)
+            # The saturation acts on the standardised coefficients of the spline.
+            expected = SATURATION * np.tanh(
+                (shape.spline.coef - shape.mean) / shape.sd / SATURATION
+            )
+            if nonlin_module.SHAPES[shape.feature] != "valley":
+                np.testing.assert_allclose(shape.saturated.coef, expected, rtol=0, atol=1e-15)
+            else:
+                # Up to the minimum as saturated; after it rebuilt convex with the same rise.
+                knots = shape.spline.knots
+                anchor_coef, _ = nonlin_module.fit_anchor(shape.feature, knots)
+                m = nonlin_module.valley_minimum(anchor_coef)
+                np.testing.assert_allclose(
+                    shape.saturated.coef[: m + 1], expected[: m + 1], rtol=0, atol=1e-15
+                )
+                assert shape.saturated.coef[-1] == pytest.approx(expected[-1], abs=1e-12)
+            values = shape.saturated(t)
+            assert float(np.abs(values).max()) <= SATURATION
+            assert shape.centre == pytest.approx(float(np.mean(values)), rel=0, abs=TOLERANCE)
+            assert shape.scale == pytest.approx(sd(values), rel=TOLERANCE)
+            assert shape.scale > 0.0
             weighted = shape(view)
             assert float(np.mean(weighted)) == pytest.approx(0.0, abs=TOLERANCE)
             assert sd(weighted) == pytest.approx(shape.weight, rel=TOLERANCE)
@@ -274,6 +326,8 @@ def test_saturated_summands_are_bounded_and_standardised_on_reference(
                     assert inter.centre[index] == pytest.approx(float(np.mean(t)), rel=1e-12)
                     assert inter.scale[index] == pytest.approx(sd(t), rel=1e-12)
                     factor = SATURATION * np.tanh((t - np.mean(t)) / sd(t) / SATURATION)
+                    if term.youth and name == "driver_age":
+                        factor = -factor  # high for young drivers
                 assert float(np.abs(factor).max()) < SATURATION
                 product = product * factor
             assert term.mean == pytest.approx(float(np.mean(product)), rel=0, abs=TOLERANCE)
@@ -287,7 +341,8 @@ def test_saturated_summands_are_bounded_and_standardised_on_reference(
 
 def test_saturation_bounds_the_summands_at_the_corners_of_the_feature_box(rich: Case) -> None:
     # Far outside the bulk the summands stay bounded: each is at most
-    # (SATURATION + |centre|) / scale times its weight in absolute value.
+    # (SATURATION + |centre|) / scale times its weight in absolute value (a spline is a
+    # convex combination of its saturated coefficients, so it is bounded by SATURATION too).
     view = FeatureView(CORNERS)
     nonlin = rich.world.nonlin
     inter = rich.world.inter
@@ -318,15 +373,10 @@ def test_beta_0_reproduces_target_freq_on_reference(cases: dict[int, Case], leve
 
 @pytest.mark.parametrize("target_freq", [1e-6, 0.03, 2.0])
 @pytest.mark.parametrize("signal_strength", [0.01, 1.2, 3.0])
-@pytest.mark.parametrize("full_year_share", [0.0, 0.6])
 def test_beta_0_is_exposure_weighted_for_other_knobs(
-    target_freq: float, signal_strength: float, full_year_share: float
+    target_freq: float, signal_strength: float
 ) -> None:
-    overrides = {
-        "target_freq": target_freq,
-        "signal_strength": signal_strength,
-        "full_year_share": full_year_share,
-    }
+    overrides = {"target_freq": target_freq, "signal_strength": signal_strength}
     case = make_case(2, overrides, n_ref=4_000)
     lam = case.world.lambda_true(case.X)
     weighted = float((case.exposure * lam).sum() / case.exposure.sum())
@@ -364,6 +414,32 @@ def test_world_ignores_the_knobs_of_the_sample(cases: dict[int, Case], fresh: pd
     assert other.to_dict()["components"] == base.to_dict()["components"]
     assert (other.beta_0, other.sd_eta) == (base.beta_0, base.sd_eta)
     np.testing.assert_array_equal(other.lambda_true(fresh), base.lambda_true(fresh))
+
+
+@pytest.mark.parametrize(
+    "portfolio_knobs",
+    [
+        {"dependence_strength": 0.0},
+        {"dependence_strength": 0.5, "full_year_share": 1.0},
+        {"full_year_share": 0.0},
+    ],
+)
+def test_world_does_not_depend_on_the_portfolio_knobs(
+    fresh: pd.DataFrame, portfolio_knobs: dict[str, float]
+) -> None:
+    # The reference sample is drawn with fixed knobs (spec §5.6), so the truth function is the
+    # same; a task with these knobs only draws another portfolio (a covariate shift).
+    overrides = {"n_interactions": 8, "step_share": 0.4}
+    base = build_world(resolve_knobs(2, overrides), DGP_SEED, n_ref=20_000)
+    other = build_world(resolve_knobs(2, overrides | portfolio_knobs), DGP_SEED, n_ref=20_000)
+    assert other.to_dict()["components"] == base.to_dict()["components"]
+    assert other.to_dict()["reference"] == base.to_dict()["reference"]
+    assert (other.beta_0, other.sd_eta) == (base.beta_0, base.sd_eta)
+    np.testing.assert_array_equal(other.lambda_true(fresh), base.lambda_true(fresh))
+    frame, exposure = other.reference_sample()
+    base_frame, base_exposure = base.reference_sample()
+    pd.testing.assert_frame_equal(frame, base_frame)
+    np.testing.assert_array_equal(exposure, base_exposure)
 
 
 def test_lambda_does_not_depend_on_portfolio_size_or_seed(cases: dict[int, Case]) -> None:
@@ -520,6 +596,136 @@ def test_level_1_world_ignores_the_interaction_knobs(
     np.testing.assert_array_equal(other.lambda_true(fresh), base.lambda_true(fresh))
 
 
+# --- main effects (spec §5.3) ------------------------------------------------------------
+
+DIRECTIONS = {
+    "driver_age": "valley",
+    "licence_years": "non-increasing",
+    "bonus_malus": "non-decreasing",
+    "vehicle_age": "non-increasing",
+    "vehicle_power": "non-decreasing",
+    "density": "non-decreasing",
+}
+"""The guaranteed direction of every main effect on the whole logical range (spec §5.3)."""
+
+GRIDS = {
+    name: np.arange(FEATURE_RANGE[name][0], FEATURE_RANGE[name][1] + 1.0)
+    for name in NUMERIC_FEATURES
+    if name != "density"
+} | {"density": np.geomspace(*FEATURE_RANGE["density"], 4_001)}
+"""Every integer value of the integer features; a fine geometric grid for density."""
+
+
+def _check_main_effect_directions(world: World) -> None:
+    for name, direction in DIRECTIONS.items():
+        effect = world.main_effect(name, GRIDS[name])
+        # Rounding of sums of O(1) terms; a real violation is many orders larger.
+        tolerance = 1e-12 * max(1.0, float(np.abs(effect).max()))
+        step = np.diff(effect)
+        if direction == "non-decreasing":
+            assert (step >= -tolerance).all(), (name, float(step.min()))
+        elif direction == "non-increasing":
+            assert (step <= tolerance).all(), (name, float(step.max()))
+        else:
+            signs = [int(value) for value in np.sign(step) if abs(value) > tolerance]
+            assert signs == sorted(signs), (name, effect)  # -1, ..., -1, +1, ..., +1
+
+
+DIRECTION_SETTINGS: list[tuple[int, dict[str, Any]]] = [
+    (1, {}),
+    (2, {}),
+    (1, {"weights": (0.9, 0.1, 0.0)}),
+    (1, {"weights": (0.98, 0.02, 0.0), "step_share": 0.5}),
+    (1, {"weights": (0.02, 0.98, 0.0)}),
+    (1, {"weights": (0.0, 1.0, 0.0), "step_share": 1.0}),
+    (2, {"weights": (0.8, 0.1, 0.1), "step_share": 1.0}),
+    (2, {"weights": (0.1, 0.6, 0.3), "step_share": 0.7, "n_interactions": 8}),
+]
+
+
+@pytest.mark.parametrize(("level", "overrides"), DIRECTION_SETTINGS)
+def test_main_effects_have_the_guaranteed_directions(level: int, overrides: dict[str, Any]) -> None:
+    # Saturating the values, sat(std f), instead of the spline coefficients failed this for
+    # driver age with w_lin >= 0.7 (20 of 180 worlds measured): it flattens the rise after the
+    # valley's minimum, and the falling linear term then wins near age 90 (spec §5.3).
+    for dgp_seed in range(8):
+        world = build_world(resolve_knobs(level, overrides), dgp_seed, n_ref=5_000)
+        _check_main_effect_directions(world)
+
+
+@pytest.mark.parametrize("level", [0, 1])
+def test_main_effect_is_the_log_relativity_of_one_feature(
+    cases: dict[int, Case], fresh: pd.DataFrame, level: int
+) -> None:
+    # Without interactions, two policies that differ in one feature differ in log(lambda)
+    # by the difference of its main effect.
+    world = cases[level].world
+    head = fresh.head(200)
+    for name in NUMERIC_FEATURES:
+        values = np.quantile(GRIDS[name], [0.0, 0.3, 1.0])
+        effect = world.main_effect(name, values)
+        logs = [np.log(world.lambda_true(head.assign(**{name: value}))) for value in values]
+        for index in (1, 2):
+            np.testing.assert_allclose(
+                logs[index] - logs[0], effect[index] - effect[0], rtol=0, atol=1e-10
+            )
+
+
+def test_main_effect_of_level_0_is_the_linear_coefficient(cases: dict[int, Case]) -> None:
+    world = cases[0].world
+    coefficients = world.linear_coefficients()
+    for name in NUMERIC_FEATURES:
+        values = np.array(FEATURE_RANGE[name])
+        effect = world.main_effect(name, values)
+        t = np.log(values / 100.0) if name == "bonus_malus" else values
+        t = np.log(values) if name == "density" else t
+        slope = coefficients[DESIGN_SLICES[name].start]
+        assert effect[1] - effect[0] == pytest.approx(slope * (t[1] - t[0]), rel=1e-12)
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_main_effects_summary(cases: dict[int, Case], level: int) -> None:
+    case = cases[level]
+    summary = case.world.reference["main_effects"]
+    assert list(summary) == list(NUMERIC_FEATURES)
+    for name in NUMERIC_FEATURES:
+        raw = case.X[name].to_numpy(dtype=np.float64)
+        low, high = np.quantile(raw, [0.01, 0.99], method="inverted_cdf")
+        if name == "density":
+            values = np.geomspace(low, high, 201)
+        else:
+            values = np.unique(raw)
+            values = values[(values >= low) & (values <= high)]
+        effect = case.world.main_effect(name, values)
+        entry = summary[name]
+        assert list(entry) == ["log_range", "argmin", "argmax"]
+        assert entry["log_range"] == pytest.approx(float(np.ptp(effect)), rel=1e-12)
+        assert entry["argmin"] == values[np.argmin(effect)]
+        assert entry["argmax"] == values[np.argmax(effect)]
+        assert low <= entry["argmin"] <= high
+        assert entry["log_range"] > 0.0
+    if level > 0:
+        # Monotone main effects have their extremes at the ends of the measured range.
+        assert summary["bonus_malus"]["argmin"] == float(case.X["bonus_malus"].min())
+        assert summary["vehicle_age"]["argmax"] == float(case.X["vehicle_age"].min())
+
+
+def test_main_effect_validates_its_arguments(cases: dict[int, Case]) -> None:
+    world = cases[1].world
+    with pytest.raises(ValueError, match="not a numeric feature"):
+        world.main_effect("fuel", [1.0])
+    with pytest.raises(ValueError, match="one-dimensional"):
+        world.main_effect("driver_age", [[30.0]])
+    with pytest.raises(ValueError, match=r"range \[18, 90\]"):
+        world.main_effect("driver_age", [17.0])
+    with pytest.raises(ValueError, match="finite"):
+        world.main_effect("density", [np.nan])
+    assert world.main_effect("driver_age", []).shape == (0,)
+    # Interactions are not part of a main effect: a world without lin and nonlin has none.
+    inter_only = build_world(resolve_knobs(2, {"weights": (0.0, 0.0, 1.0)}), DGP_SEED, n_ref=2_000)
+    assert not inter_only.main_effect("driver_age", GRIDS["driver_age"]).any()
+
+
 # --- determinism and serialisation --------------------------------------------------------
 
 
@@ -629,7 +835,7 @@ def test_worlds_are_immutable_and_compare_by_description(cases: dict[int, Case])
     assert world != "world"
     assert world.nonlin is not None
     with pytest.raises(ValueError, match="read-only"):
-        world.nonlin.smooth_fit[0] = 1.0
+        world.nonlin.smooth[0].saturated.coef[0] = 1.0
 
 
 def test_reference_summary_is_frozen_at_every_depth(cases: dict[int, Case]) -> None:
@@ -640,20 +846,23 @@ def test_reference_summary_is_frozen_at_every_depth(cases: dict[int, Case]) -> N
     rebuilt = World.from_dict(source)
     # Neither the caller's mapping nor the nested mappings of the summary reach the world.
     source["reference"]["lambda_quantiles"]["0.5"] = -1.0
-    source["reference"]["variance_shares"]["lin"] = 99.0
+    source["reference"]["shares"]["linear"] = 99.0
+    source["reference"]["main_effects"]["driver_age"]["log_range"] = 99.0
     source["reference"]["n"] = 1
     with pytest.raises(TypeError):
         rebuilt.reference["lambda_quantiles"]["0.5"] = -1.0  # type: ignore[index]
     with pytest.raises(TypeError):
-        rebuilt.reference["variance_shares"]["lin"] = 99.0  # type: ignore[index]
+        rebuilt.reference["shares"]["linear"] = 99.0  # type: ignore[index]
+    with pytest.raises(TypeError):
+        rebuilt.reference["main_effects"]["driver_age"]["log_range"] = 9.0  # type: ignore[index]
     assert rebuilt == world
     assert (
         rebuilt.reference["lambda_quantiles"]["0.5"] == world.reference["lambda_quantiles"]["0.5"]
     )
     # to_dict hands out plain, independent dicts and the JSON text is unchanged.
     handed_out = rebuilt.to_dict()
-    assert type(handed_out["reference"]["variance_shares"]) is dict
-    handed_out["reference"]["variance_shares"]["lin"] = 99.0
+    assert type(handed_out["reference"]["shares"]) is dict
+    handed_out["reference"]["shares"]["linear"] = 99.0
     assert json.dumps(rebuilt.to_dict()) == text
     with pytest.raises(TypeError, match="reference must be a mapping"):
         replace(world, reference=[("n", 1)])
@@ -786,6 +995,7 @@ def test_level_2_uses_the_documented_streams_in_the_documented_order(
             for name in term.features
             if name in CATEGORIES
         ]
+        expected += [("random", 1)]  # the sign, drawn also for the prior term
         assert by_stream[f"inter/term_{number:02d}"] == expected
 
 
@@ -826,18 +1036,17 @@ SETTINGS: dict[str, dict[str, Any]] = {
     "level 2": {},
     "all pairs": {"n_interactions": 8, "step_share": 0.5},
     "all triples": {"n_interactions": 4, "interaction_order": 3},
-    "no dependence": {"n_interactions": 8, "dependence_strength": 0.0},
-    "strong dependence": {"n_interactions": 8, "dependence_strength": 2.0},
+    "no lin": {"n_interactions": 8, "weights": (0.0, 0.5, 0.5)},
+    "no nonlin": {"n_interactions": 8, "weights": (0.5, 0.0, 0.5)},
     "steps only": {"n_interactions": 8, "step_share": 1.0},
     "inter only": {"n_interactions": 8, "weights": (0.0, 0.0, 1.0)},
-    "all full years": {"n_interactions": 8, "full_year_share": 1.0},
+    "triples, steps only": {"n_interactions": 4, "interaction_order": 3, "step_share": 1.0},
 }
 
 
 def _conditions(world: World) -> list[float]:
     values = []
     if world.nonlin is not None:
-        values.append(world.nonlin.condition)
         values.extend(shape.condition for shape in world.nonlin.smooth)
     if world.inter is not None:
         values.append(world.inter.condition)
@@ -856,8 +1065,7 @@ def test_designs_are_full_rank_and_well_conditioned(label: str, dgp_seed: int) -
     for name, z in case.parts.items():
         assert abs(float(z.mean())) < TOLERANCE, name
         assert abs(sd(z) - 1.0) < TOLERANCE, name
-    for a, b in itertools.combinations(case.parts, 2):
-        assert abs(inner(case.parts[a], case.parts[b])) < TOLERANCE, (a, b)
+    _check_inter_is_orthogonal(case.parts)
 
 
 def _standardised_condition(columns: np.ndarray) -> float:
@@ -872,7 +1080,6 @@ def test_reported_condition_numbers_are_those_of_the_designs(rich: Case) -> None
     assert world.inter is not None
     design = linear_design(rich.X)[0]
     assert np.linalg.matrix_rank(design) == design.shape[1]
-    assert world.nonlin.condition == pytest.approx(_standardised_condition(design[:, 1:]), rel=1e-8)
     # The additive design: the linear design without t_j of the features that have a basis,
     # plus every basis function but one per feature. Which one is left out does not change
     # the column space; the condition number is that of the columns the builder kept.
@@ -939,7 +1146,7 @@ def knob_overrides(draw: st.DrawFn) -> dict[str, Any]:
         "n_interactions": draw(st.integers(lowest, MAX_INTERACTIONS[order])),
         "interaction_order": order,
         "step_share": draw(edge | shares),
-        "dependence_strength": draw(st.sampled_from([0.0, 2.0]) | st.floats(0.0, 2.0)),
+        "dependence_strength": draw(edge | shares),
         "full_year_share": draw(edge | shares),
     }
 
@@ -959,8 +1166,9 @@ def test_lambda_is_finite_and_positive_for_every_valid_knob_setting(
         assert np.isfinite(lam).all()
         assert (lam >= MIN_LAMBDA).all()
     assert math.isfinite(world.beta_0)
-    assert abs(world.sd_eta - 1.0) < TOLERANCE
+    assert world.sd_eta > 0.0
     assert all(value < MAX_CONDITION for value in _conditions(world))
+    _check_main_effect_directions(world)
     if knobs.target_freq >= 1e-6:
         weighted = float((exposure * on_reference).sum() / exposure.sum())
         assert weighted == pytest.approx(knobs.target_freq, rel=1e-12)
@@ -1018,48 +1226,48 @@ def test_floor_keeps_lambda_positive_for_a_vanishing_target_freq() -> None:
 
 
 def test_reference_sample_is_the_portfolio_sampler_on_world_streams() -> None:
-    knobs = resolve_knobs(2, {"dependence_strength": 0.7, "full_year_share": 0.4})
-    frame, exposure = reference_sample(knobs, 11, n_ref=3_000)
+    frame, exposure = reference_sample(11, n_ref=3_000)
     assert list(frame.columns) == list(FEATURES)  # no noise features
+    assert (REFERENCE_DEPENDENCE, REFERENCE_FULL_YEAR_SHARE) == (1.0, 0.25)
     expected = sample_features(
-        lambda name: world_stream(11, "ref", name), 3_000, dependence_strength=0.7
+        lambda name: world_stream(11, "ref", name), 3_000, dependence_strength=REFERENCE_DEPENDENCE
     )
     pd.testing.assert_frame_equal(frame, expected)
     np.testing.assert_array_equal(
         exposure,
         sample_exposure(
-            lambda name: world_stream(11, "ref", "exposure", name), 3_000, full_year_share=0.4
+            lambda name: world_stream(11, "ref", "exposure", name),
+            3_000,
+            full_year_share=REFERENCE_FULL_YEAR_SHARE,
         ),
     )
-    shorter, shorter_exposure = reference_sample(knobs, 11, n_ref=1_000)
+    shorter, shorter_exposure = reference_sample(11, n_ref=1_000)
     pd.testing.assert_frame_equal(shorter, frame.head(1_000))
     np.testing.assert_array_equal(shorter_exposure, exposure[:1_000])
 
 
-def test_reference_sample_depends_only_on_dgp_seed_and_the_feature_knobs() -> None:
-    base, exposure = reference_sample(resolve_knobs(0), 11, n_ref=2_000)
-    other_level = {"n_noise_features": 5, "frailty_var": 1.0, "target_freq": 0.3}
-    same, same_exposure = reference_sample(resolve_knobs(2, other_level), 11, n_ref=2_000)
-    pd.testing.assert_frame_equal(same, base)
-    np.testing.assert_array_equal(same_exposure, exposure)
-    other_seed, _ = reference_sample(resolve_knobs(0), 12, n_ref=2_000)
+def test_reference_sample_depends_only_on_dgp_seed() -> None:
+    # No knob enters: the truth function is the same for every portfolio (spec §5.6).
+    assert list(inspect.signature(reference_sample).parameters) == ["dgp_seed", "n_ref"]
+    base, _ = reference_sample(11, n_ref=2_000)
+    other_seed, _ = reference_sample(12, n_ref=2_000)
     assert not other_seed["driver_age"].equals(base["driver_age"])
-    dependent, _ = reference_sample(resolve_knobs(0, {"dependence_strength": 0.5}), 11, n_ref=2_000)
-    assert not dependent["bonus_malus"].equals(base["bonus_malus"])
-    _, full = reference_sample(resolve_knobs(0, {"full_year_share": 1.0}), 11, n_ref=2_000)
-    assert (full == 1.0).all()
+    with pytest.raises(TypeError, match="dgp_seed"):
+        reference_sample(resolve_knobs(0), n_ref=2_000)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=f"n_ref must be at least {MIN_N_REF}"):
+        reference_sample(11, n_ref=10)
 
 
 def test_reference_sample_differs_from_the_portfolio_with_the_same_seed() -> None:
     # World and sample streams are separate domains even when dgp_seed == seed.
-    frame, _ = reference_sample(resolve_knobs(0), 4, n_ref=2_000)
+    frame, _ = reference_sample(4, n_ref=2_000)
     assert not frame["driver_age"].equals(portfolio(seed=4, n=2_000)["driver_age"])
 
 
 def test_world_reference_sample_is_the_one_it_was_built_on(cases: dict[int, Case]) -> None:
     case = cases[1]
     assert case.world.n_ref == N_REF == 200_000
-    frame, exposure = reference_sample(case.world.knobs, DGP_SEED)
+    frame, exposure = reference_sample(DGP_SEED)
     pd.testing.assert_frame_equal(frame, case.X)
     np.testing.assert_array_equal(exposure, case.exposure)
 
@@ -1083,7 +1291,8 @@ def test_reference_summary(cases: dict[int, Case], level: int) -> None:
         "lambda_quantiles",
         "expected_claim_share",
         "largest_policy_share",
-        "variance_shares",
+        "shares",
+        "main_effects",
         "n_clipped",
     ]
     assert summary["n"] == N_REF
@@ -1227,37 +1436,52 @@ def test_conditioning_on_the_full_reference_sample(label: str) -> None:
     for dgp_seed in range(1000, 1004):
         case = make_case(2, SETTINGS[label], dgp_seed=dgp_seed)
         assert all(1.0 <= value < CONDITION_GUARD for value in _conditions(case.world))
-        assert abs(case.world.sd_eta - 1.0) < TOLERANCE
-        for a, b in itertools.combinations(case.parts, 2):
-            assert abs(inner(case.parts[a], case.parts[b])) < TOLERANCE, (a, b)
+        _check_inter_is_orthogonal(case.parts)
         assert case.world.reference["n_clipped"] == 0
 
 
-# Regression guards on the tails, not acceptance criteria. Measured on dgp_seed 0-19 with
-# the saturation of D-027 (level 1 / level 2): largest lambda 4.4 / 4.3, share of the top
-# 0.1 % of policies in Excess(c*) at most 0.100 / 0.090 (median 0.06), largest |z_k| 8.8 /
-# 9.6, largest |eta| 6.7 / 6.6, largest share of one policy in the expected claims 2.5e-4 /
-# 3.8e-4. Without the saturation lambda reached 39 and the top 0.1 % carried up to a third.
-# The measurement was taken at signal_strength 0.6 and the test keeps that value whatever
-# the level presets use (level 1 has 0.45 since D-028): the largest lambda and the shares
-# of Excess scale with the signal, and the subject here is the shape of the tails that the
-# components produce, not a preset.
-TAIL_SIGNAL = 0.6
-TAIL_GUARDS = {
-    "max_lambda": 10.0,
-    "top_share": 0.20,
-    "max_component": 16.0,
-    "max_eta": 10.0,
-    "largest_policy_share": 1e-3,
+# Regression guards on the tails, not acceptance criteria. Measured on the full reference
+# sample with dgp_seed 0-19 at signal_strength 0.6 and the weights below (level 1 / level 2),
+# after the revision of spec §5.3 (no residualisation, monotone shapes, saturated spline
+# coefficients): largest lambda 1.65 / 4.99, share of the top 0.1 % of policies in
+# Excess(c*) at most 0.064 / 0.122 (median 0.049 / 0.054), largest |z_k| 5.10 / 7.95,
+# largest |eta| 5.07 / 6.89, largest share of one policy in the expected claims 1.5e-4 /
+# 2.2e-4. Each guard is a round number two to three times the worst world, which must be
+# within a factor of four of it. Compared with the guards of the previous construction (10,
+# 0.20, 16, 10, 1e-3 for both levels) every guard is the same or tighter: the tails got
+# lighter, so the level-1 guards and the level-2 guard on the largest policy share were
+# tightened to stay meaningful. The knobs are fixed here, whatever the level presets use:
+# the largest lambda and the shares of Excess scale with the signal, and the subject is the
+# shape of the tails that the components produce, not a preset.
+TAIL_KNOBS: dict[int, dict[str, Any]] = {
+    1: {"signal_strength": 0.6, "weights": (0.1, 0.9, 0.0)},
+    2: {"signal_strength": 0.6, "weights": (0.3, 0.3, 0.4), "step_share": 0.3},
+}
+TAIL_GUARDS: dict[int, dict[str, float]] = {
+    1: {
+        "max_lambda": 4.0,
+        "top_share": 0.15,
+        "max_component": 10.0,
+        "max_eta": 10.0,
+        "largest_policy_share": 4e-4,
+    },
+    2: {
+        "max_lambda": 10.0,
+        "top_share": 0.20,
+        "max_component": 16.0,
+        "max_eta": 10.0,
+        "largest_policy_share": 5e-4,
+    },
 }
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("level", [1, 2])
 def test_tails_stay_bounded_over_twenty_worlds(level: int) -> None:
-    worst = dict.fromkeys(TAIL_GUARDS, 0.0)
+    guards = TAIL_GUARDS[level]
+    worst = dict.fromkeys(guards, 0.0)
     for dgp_seed in range(20):
-        case = make_case(level, {"signal_strength": TAIL_SIGNAL}, dgp_seed=dgp_seed)
+        case = make_case(level, TAIL_KNOBS[level], dgp_seed=dgp_seed)
         lam = case.world.lambda_true(case.X)
         constant = best_constant(lam, case.exposure)
         excess = case.exposure * poisson_deviance(lam, np.full_like(lam, constant))
@@ -1272,8 +1496,8 @@ def test_tails_stay_bounded_over_twenty_worlds(level: int) -> None:
         for name, value in observed.items():
             worst[name] = max(worst[name], value)
         assert case.world.reference["n_clipped"] == 0
-    for name, guard in TAIL_GUARDS.items():
+    for name, guard in guards.items():
         assert worst[name] < guard, (name, worst[name])
     # The guards are meaningful: the worst world is within a factor of four of each.
-    for name, guard in TAIL_GUARDS.items():
+    for name, guard in guards.items():
         assert worst[name] > guard / 4.0, (name, worst[name])

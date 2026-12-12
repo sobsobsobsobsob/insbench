@@ -1,7 +1,7 @@
 """Knobs, level presets and validation of ``overrides``.
 
 A *knob* is a difficulty parameter of the generator; a *level* is a named preset
-of knob values with an expected winner among the baseline models. This module
+of knob values that adds one kind of structure to the true frequency. This module
 turns ``level`` and ``overrides`` into a validated, immutable `Knobs` object
 before anything is generated (spec §5.7 and §7).
 
@@ -60,7 +60,7 @@ _INTERVALS: Final[Mapping[str, tuple[float, float, bool]]] = MappingProxyType(
         "signal_strength": (0.0, 3.0, True),
         "step_share": (0.0, 1.0, False),
         "frailty_var": (0.0, 10.0, False),
-        "dependence_strength": (0.0, 2.0, False),
+        "dependence_strength": (0.0, 1.0, False),
         "full_year_share": (0.0, 1.0, False),
     }
 )
@@ -172,8 +172,11 @@ class Knobs:
         Standard deviation of ``log(lambda)`` on the reference sample, in
         ``(0, 3]``.
     weights : sequence of 3 float
-        Variance shares of the components ``(lin, nonlin, inter)``: each
-        ``>= 0``, summing to 1 within ``1e-9``. Stored as given, not rescaled.
+        Nominal weights ``w`` of the components ``(lin, nonlin, inter)``, each
+        standardised on the reference sample and summed as ``sum_k sqrt(w_k)
+        z_k``: each ``>= 0``, summing to 1 within ``1e-9``. Stored as given, not
+        rescaled. ``lin`` and ``nonlin`` are not orthogonal, so the shares of
+        the log frequency that a world measures differ from the weights.
     n_interactions : int
         Number of interaction terms, from 0 to the size of the whitelist for
         `interaction_order` (8 pairs, 4 triples). Must be at least 1 when the
@@ -181,14 +184,17 @@ class Knobs:
     interaction_order : int
         2 (pairs) or 3 (triples).
     step_share : float
-        Variance share of step functions within ``nonlin``, in ``[0, 1]``.
+        Nominal weight of the step functions within ``nonlin``, in ``[0, 1]``.
     frailty_var : float
         Variance of the unobserved heterogeneity, in ``[0, 10]``; 0 switches it
         off.
     n_noise_features : int
         Number of ``aux_*`` columns, from 0 to 200.
     dependence_strength : float
-        Multiplier of every coupling in the feature DAG, in ``[0, 2]``.
+        Share of policies whose features follow the couplings of the feature
+        DAG, in ``[0, 1]``; the other policies take each coupled feature's
+        parent from an independent draw of the parent's marginal, so the
+        marginals do not depend on it (spec §4).
     full_year_share : float
         Probability that a policy has a full year of exposure, in ``[0, 1]``.
 
@@ -252,17 +258,17 @@ class Knobs:
 
     @property
     def w_lin(self) -> float:
-        """Variance share of the ``lin`` component."""
+        """Nominal weight of the ``lin`` component."""
         return self.weights[0]
 
     @property
     def w_nonlin(self) -> float:
-        """Variance share of the ``nonlin`` component."""
+        """Nominal weight of the ``nonlin`` component."""
         return self.weights[1]
 
     @property
     def w_inter(self) -> float:
-        """Variance share of the ``inter`` component."""
+        """Nominal weight of the ``inter`` component."""
         return self.weights[2]
 
     def to_dict(self) -> dict[str, Any]:
@@ -363,7 +369,7 @@ _TASK_ARGUMENTS: Final[frozenset[str]] = frozenset({"level", "n_policies", "dgp_
 
 @dataclass(frozen=True, kw_only=True)
 class LevelPreset:
-    """A difficulty level: a named preset of knobs with an expected winner.
+    """A difficulty level: a named preset of knobs and the structure it adds.
 
     Parameters
     ----------
@@ -373,9 +379,10 @@ class LevelPreset:
         Short identifier.
     description : str
         One sentence on what makes the level hard.
-    expected_winner : str
-        For levels with a single expected winner, the name of that class in
-        ``insbench.baselines``; otherwise a short description.
+    structure : str
+        What the level adds to the true frequency, compared with the level
+        below it. Which model scores best is a result reported by the
+        benchmarks, not part of the level.
     since : str
         Version of insbench in which the level becomes available.
     knobs : Knobs or None
@@ -384,8 +391,10 @@ class LevelPreset:
     Examples
     --------
     >>> from insbench.config import LEVELS
-    >>> LEVELS[1].name, LEVELS[1].expected_winner, LEVELS[1].available
-    ('smooth', 'PoissonGAM', True)
+    >>> LEVELS[1].name, LEVELS[1].available
+    ('smooth', True)
+    >>> LEVELS[1].structure.split(":")[0]
+    'smooth non-linear main effects'
     >>> LEVELS[3].since, LEVELS[3].available
     ('0.3', False)
     """
@@ -393,7 +402,7 @@ class LevelPreset:
     level: int
     name: str
     description: str
-    expected_winner: str
+    structure: str
     since: str
     knobs: Knobs | None
 
@@ -403,11 +412,11 @@ class LevelPreset:
         return self.knobs is not None
 
 
-# Preset values of spec §7, tuned on dgp_seed 0-99 against the acceptance criteria
-# (D-023, D-028); this table is the only place where they live. Every level uses
-# target_freq 0.10, dependence_strength 1.0 and full_year_share 0.25. signal_strength
-# is 0.6 except at level 1, where 0.45 gives the additive model the required lead
-# over boosting (D-028).
+# Preset values of spec §7, tuned on dgp_seed 0-99 against the ceiling criteria of
+# spec §9 (D-023); this table is the only place where they live. Every level uses
+# target_freq 0.10, dependence_strength 1.0 and full_year_share 0.25. The level-1
+# values (signal_strength 0.6, weights 0.1 / 0.9 / 0) are provisional until that
+# tuning is done.
 _PRESETS: Final[tuple[LevelPreset, ...]] = (
     LevelPreset(
         level=0,
@@ -417,7 +426,10 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             "of the categorical ones, so a Poisson GLM is correctly specified and scores "
             "close to the oracle."
         ),
-        expected_winner="PoissonGLM",
+        structure=(
+            "log-linear: linear effects of the transformed numeric features and one-hot "
+            "effects; a Poisson GLM on the linear design is correctly specified"
+        ),
         since="0.1",
         knobs=Knobs(
             target_freq=0.10,
@@ -436,15 +448,18 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
         level=1,
         name="smooth",
         description=(
-            "Smooth non-linearities: most of the signal is in smooth shapes of the numeric "
-            "features that a linear predictor cannot follow; no interactions, no steps."
+            "Smooth non-linearities: monotone and U-shaped effects of the numeric features, "
+            "part of which a linear predictor cannot follow; no interactions, no steps."
         ),
-        expected_winner="PoissonGAM",
+        structure=(
+            "smooth non-linear main effects: monotone and U-shaped shapes of the numeric "
+            "features that the linear design cannot follow; additive, no interactions"
+        ),
         since="0.1",
         knobs=Knobs(
             target_freq=0.10,
-            signal_strength=0.45,
-            weights=(0.4, 0.6, 0.0),
+            signal_strength=0.6,
+            weights=(0.1, 0.9, 0.0),
             n_interactions=0,
             interaction_order=2,
             step_share=0.0,
@@ -459,9 +474,12 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
         name="interactions",
         description=(
             "Interactions: pairwise interactions that no additive model can represent, "
-            "step functions and ten noise features."
+            "monotone step functions and ten noise features."
         ),
-        expected_winner="LightGBMPoisson",
+        structure=(
+            "interactions: pairwise interactions that no additive model can represent, "
+            "monotone step functions and ten noise features"
+        ),
         since="0.1",
         knobs=Knobs(
             target_freq=0.10,
@@ -483,7 +501,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             "Cardinality and geography: hundreds of vehicle models and postcodes with "
             "spatially correlated risk."
         ),
-        expected_winner="hierarchical or smoothing models (against a flat GLM)",
+        structure="high-cardinality vehicle models and spatially correlated postcodes",
         since="0.3",
         knobs=None,
     ),
@@ -491,7 +509,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
         level=4,
         name="real_life",
         description="As in real life: level 3 plus a heavy severity tail, drift and data defects.",
-        expected_winner="none (robustness is checked)",
+        structure="level 3 plus a heavy severity tail, drift and data defects",
         since="0.4",
         knobs=None,
     ),
@@ -640,7 +658,7 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     --------
     >>> from insbench.config import resolve_knobs
     >>> resolve_knobs(1).weights
-    (0.4, 0.6, 0.0)
+    (0.1, 0.9, 0.0)
     >>> resolve_knobs(1, {"frailty_var": 0}).frailty_var
     0.0
     >>> resolve_knobs(0, {"frailty_vr": 0.2})  # doctest: +ELLIPSIS
@@ -679,7 +697,7 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
 
 
 def list_levels() -> pd.DataFrame:
-    """List the difficulty levels, their preset knobs and expected winners.
+    """List the difficulty levels, the structure each adds and their preset knobs.
 
     Returns
     -------
@@ -688,9 +706,8 @@ def list_levels() -> pd.DataFrame:
 
         * ``level`` (int64), ``name``, ``since`` (the insbench version in
           which the level becomes available), ``available`` (bool: whether this
-          version implements it), ``expected_winner`` (the class in
-          ``insbench.baselines`` expected to score best, or a description) and
-          ``description``;
+          version implements it), ``structure`` (what the level adds to the
+          true frequency) and ``description``;
         * one column per knob, named as in ``overrides``: the level's preset
           value. ``weights`` holds ``(lin, nonlin, inter)`` tuples; integer
           knobs use the nullable ``Int64`` dtype. Knob values are missing
@@ -711,15 +728,15 @@ def list_levels() -> pd.DataFrame:
     2      2  interactions   0.1       True
     3      3     geography   0.3      False
     4      4     real_life   0.4      False
-    >>> levels.loc[2, "expected_winner"], levels.loc[2, "weights"]
-    ('LightGBMPoisson', (0.3, 0.3, 0.4))
+    >>> levels.loc[2, "structure"].split(":")[0], levels.loc[2, "weights"]
+    ('interactions', (0.3, 0.3, 0.4))
     """
     columns: dict[str, Any] = {
         "level": np.array([preset.level for preset in _PRESETS], dtype=np.int64),
         "name": [preset.name for preset in _PRESETS],
         "since": [preset.since for preset in _PRESETS],
         "available": np.array([preset.available for preset in _PRESETS], dtype=np.bool_),
-        "expected_winner": [preset.expected_winner for preset in _PRESETS],
+        "structure": [preset.structure for preset in _PRESETS],
         "description": [preset.description for preset in _PRESETS],
     }
     for name in KNOB_NAMES:

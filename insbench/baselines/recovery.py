@@ -128,8 +128,9 @@ def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> Coeffic
 
     A task whose linear weight is below 1 is refused: its truth has smooth or
     interaction parts that a GLM cannot represent, so the GLM coefficients
-    converge to a projection of the truth, not to the "effective linear
-    coefficients" of the card, and a comparison would always fail.
+    converge to a projection of the truth, not to the coefficients of the
+    linear component that the card records (the smooth part has a linear part
+    of its own), and a comparison would always fail.
 
     Coefficients that the training data do not identify (NaN in the
     covariance of the model: a categorical level without training policies,
@@ -160,8 +161,8 @@ def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> Coeffic
     if float(weights[0]) != 1.0:
         raise ValueError(
             "coefficient recovery needs a log-linear truth (weights = (1, 0, 0), as at level "
-            f"0), but this task has weights = {tuple(weights)}: a GLM does not estimate the "
-            "effective linear coefficients of such a world"
+            f"0), but this task has weights = {tuple(weights)}: the truth then has terms "
+            "outside the linear design, so a GLM's coefficients have no true values to compare"
         )
     if model is None:
         train, _ = task.split()

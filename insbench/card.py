@@ -16,14 +16,17 @@ import copy
 import json
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from typing import Any, Final, NoReturn
 
 import numpy as np
 
 from insbench.rng import check_seed
 
-__all__ = ["DATA_LICENSE", "DISCLAIMER", "Card"]
+__all__ = ["DATA_LICENSE", "DISCLAIMER", "SCHEMA_VERSION", "Card"]
+
+SCHEMA_VERSION: Final[int] = 1
+"""Version of the layout of a card; raised whenever a key changes its meaning or goes away."""
 
 DATA_LICENSE: Final[str] = "CC0-1.0"
 """SPDX identifier of the licence of generated data: CC0 1.0 Universal (public domain)."""
@@ -107,6 +110,11 @@ class Card:
 
     Parameters
     ----------
+    schema_version : int, default 1
+        Version of the layout of the card (`SCHEMA_VERSION`), keyword only.
+        The first key of `to_dict` and of the JSON form; a card with another
+        version is refused, so a reader never misreads a key whose meaning
+        changed.
     insbench_version : str
         Version of insbench that generated the task.
     numpy_version : str
@@ -168,8 +176,9 @@ class Card:
         If a field has the wrong type or a nested value is not a plain JSON
         value.
     ValueError
-        If a number is not finite, a seed or count is out of range, or the
-        world description contradicts ``knobs`` or ``dgp_seed``.
+        If a number is not finite, a seed or count is out of range, the
+        schema version is not `SCHEMA_VERSION`, or the world description
+        contradicts ``knobs`` or ``dgp_seed``.
 
     Notes
     -----
@@ -204,10 +213,11 @@ class Card:
      'observed_frequency', 'oracle_gini', 'sd_log_lambda', 'total_exposure']
     >>> Card.from_json(card.to_json()) == card
     True
-    >>> card.data_license
-    'CC0-1.0'
+    >>> card.data_license, card.schema_version
+    ('CC0-1.0', 1)
     """
 
+    schema_version: int = field(default=SCHEMA_VERSION, kw_only=True)
     insbench_version: str
     numpy_version: str
     level: int
@@ -223,6 +233,13 @@ class Card:
 
     def __post_init__(self) -> None:
         put = object.__setattr__
+        version = _count(self.schema_version, "schema_version", minimum=1)
+        if version != SCHEMA_VERSION:
+            raise ValueError(
+                f"the card has schema_version {version}; this version of insbench reads "
+                f"schema_version {SCHEMA_VERSION}"
+            )
+        put(self, "schema_version", version)
         for name in ("insbench_version", "numpy_version", "data_license", "disclaimer"):
             put(self, name, _text(getattr(self, name), name))
         put(self, "level", _count(self.level, "level", minimum=0))
@@ -246,9 +263,9 @@ class Card:
         `insbench.portfolio.DESIGN_COLUMNS`. When the weight of the linear
         component is 1 (level 0) this is the whole truth, ``log(lambda) =
         design @ coefficients``, and what a correctly specified Poisson GLM
-        estimates. Otherwise the slopes and level effects are the effective
-        linear coefficients of the linear component and the intercept is not
-        a quantity a GLM estimates.
+        estimates. Otherwise the slopes and level effects are those of the
+        linear component alone (``nonlin`` has a linear part of its own), and
+        neither they nor the intercept are quantities a GLM estimates.
 
         Raises
         ------
@@ -281,8 +298,9 @@ class Card:
         >>> from insbench import make_task
         >>> card = make_task(0, n_policies=1_000).card()
         >>> list(card.to_dict())  # doctest: +NORMALIZE_WHITESPACE
-        ['insbench_version', 'numpy_version', 'level', 'n_policies', 'dgp_seed', 'seed',
-         'knobs', 'feature_dag', 'world', 'calibration', 'data_license', 'disclaimer']
+        ['schema_version', 'insbench_version', 'numpy_version', 'level', 'n_policies',
+         'dgp_seed', 'seed', 'knobs', 'feature_dag', 'world', 'calibration', 'data_license',
+         'disclaimer']
         """
         return {field.name: copy.deepcopy(getattr(self, field.name)) for field in fields(self)}
 
@@ -407,7 +425,8 @@ class Card:
         lines = [
             f"insbench world card: level {self.level}, {self.n_policies:,} policies, "
             f"dgp_seed {self.dgp_seed}, seed {self.seed}",
-            f"generated with insbench {self.insbench_version} and numpy {self.numpy_version}",
+            f"generated with insbench {self.insbench_version} and numpy {self.numpy_version} "
+            f"(card schema version {self.schema_version})",
             "knobs:",
             *(f"  {name} = {value!r}" for name, value in self.knobs.items()),
         ]

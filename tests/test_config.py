@@ -36,8 +36,8 @@ SPEC_PRESETS = {
         "step_share": 0.0,
     },
     1: {
-        "signal_strength": 0.45,
-        "weights": (0.4, 0.6, 0.0),
+        "signal_strength": 0.6,
+        "weights": (0.1, 0.9, 0.0),
         "frailty_var": 0.3,
         "n_noise_features": 0,
         "n_interactions": 0,
@@ -65,10 +65,28 @@ SPEC_INTERVALS = {
     "signal_strength": (0.0, 3.0, True),
     "step_share": (0.0, 1.0, False),
     "frailty_var": (0.0, 10.0, False),
-    "dependence_strength": (0.0, 2.0, False),
+    "dependence_strength": (0.0, 1.0, False),
     "full_year_share": (0.0, 1.0, False),
 }
 INTEGER_KNOBS = ("n_interactions", "interaction_order", "n_noise_features")
+
+# What each level adds (spec §7), written out independently of insbench.config.
+SPEC_STRUCTURE = {
+    0: (
+        "log-linear: linear effects of the transformed numeric features and one-hot effects; "
+        "a Poisson GLM on the linear design is correctly specified"
+    ),
+    1: (
+        "smooth non-linear main effects: monotone and U-shaped shapes of the numeric features "
+        "that the linear design cannot follow; additive, no interactions"
+    ),
+    2: (
+        "interactions: pairwise interactions that no additive model can represent, monotone "
+        "step functions and ten noise features"
+    ),
+    3: "high-cardinality vehicle models and spatially correlated postcodes",
+    4: "level 3 plus a heavy severity tail, drift and data defects",
+}
 
 # Overview knob table: knobs of later versions with their defaults.
 SPEC_FUTURE = {
@@ -130,11 +148,9 @@ def test_level_table():
     assert [LEVELS[i].level for i in LEVELS] == [0, 1, 2, 3, 4]
     assert [LEVELS[i].since for i in LEVELS] == ["0.1", "0.1", "0.1", "0.3", "0.4"]
     assert [LEVELS[i].available for i in LEVELS] == [True, True, True, False, False]
-    assert [LEVELS[i].expected_winner for i in (0, 1, 2)] == [
-        "PoissonGLM",
-        "PoissonGAM",
-        "LightGBMPoisson",
-    ]
+    assert {i: LEVELS[i].structure for i in LEVELS} == SPEC_STRUCTURE
+    # Levels name the structure they add, not a model expected to win.
+    assert not hasattr(LEVELS[0], "expected_winner")
     names = [LEVELS[i].name for i in LEVELS]
     assert len(set(names)) == 5
     assert all(name.isidentifier() and name == name.lower() for name in names)
@@ -634,7 +650,7 @@ def test_list_levels_layout():
         "name",
         "since",
         "available",
-        "expected_winner",
+        "structure",
         "description",
         *KNOB_NAMES,
     ]
@@ -660,7 +676,7 @@ def test_list_levels_content_matches_the_presets():
         row = levels.loc[level]
         assert row["name"] == preset.name
         assert row["description"] == preset.description
-        assert row["expected_winner"] == preset.expected_winner
+        assert row["structure"] == preset.structure == SPEC_STRUCTURE[level]
         assert row["since"] == preset.since
         assert bool(row["available"]) is preset.available
         for name in KNOB_NAMES:
@@ -692,7 +708,7 @@ def test_list_levels_returns_a_new_frame_every_time():
 
 def test_level_preset_is_a_frozen_dataclass():
     preset = LevelPreset(
-        level=9, name="x", description="d.", expected_winner="w", since="9.9", knobs=None
+        level=9, name="x", description="d.", structure="s", since="9.9", knobs=None
     )
     assert not preset.available
     assert dataclasses.replace(preset, knobs=resolve_knobs(0)).available

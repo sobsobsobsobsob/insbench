@@ -15,15 +15,34 @@ frequency of any policy without randomness:
 Building a world draws the reference sample ``R`` (features and exposure from
 the world streams ``ref/...``, no noise features) with the portfolio samplers,
 draws the parameters of the components with a positive weight from their own
-world streams, standardises and orthogonalises the components on ``R``, and
-calibrates :math:`\beta_0` so that the exposure-weighted mean of
-:math:`\lambda` on ``R`` equals ``target_freq`` (D-021). The world depends on
-``dgp_seed`` and the knobs only, never on ``seed`` or ``n_policies``; components
-with zero weight are not evaluated and their streams are not used (D-024).
+world streams, standardises the components on ``R`` (and orthogonalises
+``inter``), and calibrates :math:`\beta_0` so that the exposure-weighted mean
+of :math:`\lambda` on ``R`` equals ``target_freq`` (D-021). The world depends on
+``dgp_seed`` and the knobs of the truth only, never on ``seed``,
+``n_policies`` or the portfolio knobs; components with zero weight are not
+evaluated and their streams are not used (D-024).
 
-On ``R`` the components are centred, have unit variance and are mutually
-orthogonal, so the weights are exact variance shares of :math:`\eta` and
-:math:`\operatorname{sd}_R(\eta) = 1` up to rounding.
+The reference sample
+--------------------
+``R`` does not depend on any knob: it is drawn with the fixed
+`REFERENCE_DEPENDENCE` and `REFERENCE_FULL_YEAR_SHARE` (the values of the
+level presets). A task with another ``dependence_strength`` or
+``full_year_share`` has the same truth function; only its portfolio differs,
+a covariate shift. ``target_freq`` and ``signal_strength`` then hold exactly
+on ``R`` and approximately on the portfolio.
+
+Weights and shares
+------------------
+On ``R`` every component has mean 0 and standard deviation 1, and
+:math:`z_\text{inter}` is orthogonal to the other two, but :math:`z_\text{lin}`
+and :math:`z_\text{nonlin}` are correlated: a monotone shape has a large linear
+part. The weights are therefore nominal and :math:`\operatorname{Var}_R(\eta)`
+is not 1. ``reference["shares"]`` holds what the weights do not: the shares of
+the variance of :math:`\log\lambda` on ``R`` that are linear in the linear
+design (the :math:`R^2` of a least-squares fit), that are interactions
+(:math:`w_\text{inter} / \operatorname{Var}_R(\eta)`, exact because
+:math:`z_\text{inter}` is orthogonal to the rest), and the remainder, which is
+additive and non-linear.
 
 Guards of the floating-point range
 ----------------------------------
@@ -35,28 +54,29 @@ The frequency is evaluated as
     \pm\texttt{LOG\_CLIP})),\ \texttt{MIN\_LAMBDA}\big)
 
 which is finite and strictly positive for every policy with valid feature
-values and every valid knob setting. The components are bounded on the box of
-valid feature values but can be far in the tails at its corners, even at the
-level presets. In ``nonlin`` the saturation bounds the summands, not the
-linear fit on :math:`X_\text{lin}` that the residualisation subtracts; that
-fit reaches about ten standard deviations at the far end of a single feature,
-and the extremes of several features add up at a corner. Over the level 1 and
-2 presets with ``dgp_seed`` 1 to 10, :math:`|z_\text{nonlin}|` reaches 17.1 on
-the box against at most 9.6 on ``R``, although ``R`` covers the full range of
-every numeric feature. For one valid policy of the level 1 world with
-``dgp_seed = 1`` (driver_age 90, licence_years 0, bonus_malus 54, vehicle_age
-0, vehicle_power 15, density 30,000, the categorical features of the first
-policy of ``R``), :math:`z_\text{nonlin} = 12.4` and :math:`\lambda = 12.3`
-claims a year, 123 times ``target_freq``, against a maximum of 0.99 on ``R``
-(57.5 against 1.98 with ``signal_strength = 0.6``).
-Elsewhere on the box, :math:`\lambda` is not kept within the range it has on
-``R``. A product of three factors in ``inter`` with ``signal_strength = 3``
-reaches further. The clip keeps the exponential from overflowing. It is
-hundreds of standard deviations of :math:`\log\lambda` away for the level
-presets, also at these corners, and has never been active on a reference
-sample (``reference["n_clipped"]`` counts how often it is). The floor is the
-smallest positive normal float; it can be reached only when ``target_freq`` is
-below about ``1e-170``, far below any claim frequency.
+values and every valid knob setting. Every summand of ``nonlin`` and every
+term of ``inter`` is bounded by construction (D-027); ``lin`` is linear in the
+features and the additive fit that ``inter`` subtracts is not bounded by the
+saturation, so the frequency at a corner of the box of valid feature values
+can exceed its range on ``R``. Measured with ``signal_strength = 0.6`` over
+``dgp_seed`` 0 to 19 on the corners of the box (every numeric feature at an end
+of its range, every combination of categorical levels): with the weights (0.1,
+0.9, 0) the truth is additive and every main effect is largest at an end of its
+range, so the corners hold the largest :math:`\lambda` of the whole box: 3.6, 36
+times ``target_freq``, against at most 1.65 on ``R``; :math:`|z_\text{nonlin}|`
+stays below 5.7 (5.1 on ``R``) and :math:`|z_\text{lin}|` reaches 8.5 (5.0 on
+``R``). With the weights (0.3, 0.3, 0.4), :math:`|z_\text{inter}|` reaches 16.5
+at the corners against at most 8.0 on ``R``; in the world with ``dgp_seed =
+18`` the policy with driver_age 90, licence_years 0, bonus_malus 230,
+vehicle_age 0, vehicle_power 15, density 30,000, brand B05, diesel and region
+R06 has :math:`\lambda = 74.3` claims a year, 743 times ``target_freq``,
+against a maximum of 1.04 on ``R``. A product of three factors in ``inter``
+with ``signal_strength = 3`` reaches further. The clip keeps the exponential
+from overflowing. It is hundreds of standard deviations of :math:`\log\lambda`
+away for the level presets, also at these corners, and has never been active on
+a reference sample (``reference["n_clipped"]`` counts how often it is). The
+floor is the smallest positive normal float; it can be reached only when
+``target_freq`` is below about ``1e-170``, far below any claim frequency.
 
 :math:`\beta_0` is a float, so the exposure-weighted mean of :math:`\lambda` on
 ``R`` equals ``target_freq`` up to a relative error of about ``1e-16 * max(1,
@@ -83,9 +103,18 @@ from insbench.components import (
     build_lin,
     build_nonlin,
 )
-from insbench.components._numerics import FloatArray, moments, spread
+from insbench.components._features import design_coefficients, design_dot, linear_columns
+from insbench.components._numerics import FloatArray, moments, solve_centred, spread
 from insbench.config import Knobs
-from insbench.portfolio import DESIGN_COLUMNS, sample_exposure, sample_features
+from insbench.portfolio import (
+    DESIGN_COLUMNS,
+    DESIGN_SLICES,
+    FEATURE_RANGE,
+    NUMERIC_FEATURES,
+    sample_exposure,
+    sample_features,
+    transform,
+)
 from insbench.rng import check_seed, world_stream
 
 __all__ = [
@@ -94,6 +123,8 @@ __all__ = [
     "MIN_LAMBDA",
     "MIN_N_REF",
     "N_REF",
+    "REFERENCE_DEPENDENCE",
+    "REFERENCE_FULL_YEAR_SHARE",
     "World",
     "WorldError",
     "build_world",
@@ -106,6 +137,12 @@ N_REF: Final[int] = 200_000
 MIN_N_REF: Final[int] = 1_000
 """Smallest reference sample accepted by the internal ``n_ref`` argument."""
 
+REFERENCE_DEPENDENCE: Final[float] = 1.0
+"""``dependence_strength`` of the reference sample, whatever the knob of the task (spec §5.6)."""
+
+REFERENCE_FULL_YEAR_SHARE: Final[float] = 0.25
+"""``full_year_share`` of the reference sample, whatever the knob of the task (spec §5.6)."""
+
 LOG_CLIP: Final[float] = 300.0
 r"""Bound on :math:`|s\, \tilde\eta|`, an overflow guard; see the module docstring."""
 
@@ -116,6 +153,15 @@ COMPONENTS: Final[tuple[str, str, str]] = ("lin", "nonlin", "inter")
 """Names of the components, in the order of the knob ``weights``."""
 
 _QUANTILES: Final[tuple[float, ...]] = (0.01, 0.25, 0.5, 0.75, 0.99)
+
+_MAIN_EFFECT_RANGE: Final[tuple[float, float]] = (0.01, 0.99)
+"""Quantiles of ``R`` between which ``reference["main_effects"]`` is measured."""
+
+_MAIN_EFFECT_POINTS: Final[int] = 201
+"""Points of the grid on which the main effect of ``density`` is measured."""
+
+_GRID_FEATURES: Final[frozenset[str]] = frozenset({"density"})
+"""Numeric features with continuous values; the others are integers."""
 
 
 def _check_n_ref(n_ref: object) -> int:
@@ -135,16 +181,11 @@ def _check_knobs(knobs: object) -> Knobs:
     return knobs
 
 
-def reference_sample(
-    knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF
-) -> tuple[pd.DataFrame, FloatArray]:
+def reference_sample(dgp_seed: int, *, n_ref: int = N_REF) -> tuple[pd.DataFrame, FloatArray]:
     """Draw the reference sample ``R`` of a world (spec §5.6).
 
     Parameters
     ----------
-    knobs : Knobs
-        Resolved knobs; ``dependence_strength`` and ``full_year_share`` are
-        used.
     dgp_seed : int
         World seed.
     n_ref : int, default 200,000
@@ -156,32 +197,37 @@ def reference_sample(
     -------
     features : pandas.DataFrame
         The ten features of `insbench.portfolio.FEATURES`, drawn by
-        `insbench.portfolio.sample_features` from the world streams
-        ``ref/<feature>``; no noise features.
+        `insbench.portfolio.sample_features` with ``dependence_strength =
+        REFERENCE_DEPENDENCE`` from the world streams ``ref/<feature>``; no
+        noise features.
     exposure : numpy.ndarray
-        Exposure in years, drawn by `insbench.portfolio.sample_exposure` from
+        Exposure in years, drawn by `insbench.portfolio.sample_exposure` with
+        ``full_year_share = REFERENCE_FULL_YEAR_SHARE`` from
         ``ref/exposure/full`` and ``ref/exposure/partial``.
+
+    Notes
+    -----
+    The sample depends on ``dgp_seed`` only, not on the knobs: the truth
+    function of a world is the same whatever portfolio a task draws.
 
     Examples
     --------
-    >>> from insbench.config import resolve_knobs
     >>> from insbench.world import reference_sample
-    >>> X, exposure = reference_sample(resolve_knobs(0), dgp_seed=7, n_ref=2_000)
+    >>> X, exposure = reference_sample(7, n_ref=2_000)
     >>> X.shape, exposure.shape
     ((2000, 10), (2000,))
     """
-    knobs = _check_knobs(knobs)
     seed = check_seed(dgp_seed, "dgp_seed")
     size = _check_n_ref(n_ref)
     features = sample_features(
         lambda name: world_stream(seed, "ref", name),
         size,
-        dependence_strength=knobs.dependence_strength,
+        dependence_strength=REFERENCE_DEPENDENCE,
     )
     exposure = sample_exposure(
         lambda name: world_stream(seed, "ref", "exposure", name),
         size,
-        full_year_share=knobs.full_year_share,
+        full_year_share=REFERENCE_FULL_YEAR_SHARE,
     )
     return features, exposure
 
@@ -206,6 +252,25 @@ def _combine(parts: Mapping[str, FloatArray], weights: tuple[float, float, float
     return total
 
 
+def _main_effect(
+    knobs: Knobs,
+    lin: LinComponent | None,
+    nonlin: NonlinComponent | None,
+    sd_eta: float,
+    feature: str,
+    raw: FloatArray,
+) -> FloatArray:
+    """Return the ``lin`` and ``nonlin`` terms of a feature in ``log(lambda)``, plus a constant."""
+    t = transform(feature, raw)
+    out = np.zeros(len(raw), dtype=np.float64)
+    if lin is not None:
+        slope = float(lin.design_coefficients()[DESIGN_SLICES[feature].start])
+        out += math.sqrt(knobs.w_lin) * slope * t
+    if nonlin is not None:
+        out += math.sqrt(knobs.w_nonlin) * nonlin.main_effect(feature, raw, t)
+    return np.asarray((knobs.signal_strength / sd_eta) * out, dtype=np.float64)
+
+
 @dataclass(frozen=True, eq=False)
 class World:
     r"""A world: the true frequency as a function of the features.
@@ -225,7 +290,8 @@ class World:
     lin, nonlin, inter : component or None
         The components; ``None`` for a component with zero weight.
     sd_eta : float
-        :math:`\operatorname{sd}_R(\eta)`; 1 up to rounding.
+        :math:`\operatorname{sd}_R(\eta)`. Not 1 in general: ``lin`` and
+        ``nonlin`` are correlated.
     beta_0 : float
         The intercept :math:`\beta_0`.
     reference : mapping
@@ -237,9 +303,16 @@ class World:
         (expected share of policies with at least one claim, given the
         frailty variance), ``largest_policy_share`` (largest share of one
         policy in the expected number of claims; a world where it is not
-        small has a degenerate tail), ``variance_shares`` (share of each
-        component in the variance of :math:`\eta`) and ``n_clipped``
-        (policies at the overflow guard).
+        small has a degenerate tail), ``shares`` (``linear``, ``nonlinear``
+        and ``interaction``: shares of the variance of :math:`\log\lambda`
+        on ``R``, see the module docstring; they sum to 1), ``main_effects``
+        and ``n_clipped`` (policies at the overflow guard).
+        ``main_effects`` has, for each numeric feature, the ``log_range``
+        (largest minus smallest value of `main_effect` between the 1 % and
+        99 % quantiles of the feature on ``R``; on the distinct values of an
+        integer feature, on 201 geometrically spaced points for ``density``)
+        and the values of the feature where the main effect is smallest
+        (``argmin``) and largest (``argmax``).
 
     Examples
     --------
@@ -327,18 +400,19 @@ class World:
             ``z_lin``, ``z_nonlin`` and ``z_inter`` under the keys ``"lin"``,
             ``"nonlin"`` and ``"inter"``, one float64 value per policy; a
             component with zero weight has no entry. On the reference sample
-            each has mean 0 and standard deviation 1 and they are mutually
-            orthogonal.
+            each has mean 0 and standard deviation 1, and ``inter`` is
+            orthogonal to the other two; ``lin`` and ``nonlin`` are
+            correlated.
 
         Examples
         --------
         >>> from insbench.config import resolve_knobs
         >>> from insbench.world import build_world
-        >>> world = build_world(resolve_knobs(1), dgp_seed=7, n_ref=5_000)
+        >>> world = build_world(resolve_knobs(2), dgp_seed=7, n_ref=5_000)
         >>> X, _ = world.reference_sample()
         >>> parts = world.components(X)
-        >>> list(parts), bool(abs((parts["lin"] * parts["nonlin"]).mean()) < 1e-9)
-        (['lin', 'nonlin'], True)
+        >>> list(parts), bool(abs((parts["lin"] * parts["inter"]).mean()) < 1e-9)
+        (['lin', 'nonlin', 'inter'], True)
         """
         return self._parts(FeatureView(X))
 
@@ -432,10 +506,12 @@ class World:
             With ``w_lin = 1`` this is the whole truth: ``log(lambda) =
             linear_design(X)[0] @ coefficients``, the values a correctly
             specified Poisson GLM estimates. Otherwise the slopes and level
-            effects are the "effective linear coefficients", scaled by
+            effects are those of the ``lin`` component alone, scaled by
             :math:`\sqrt{w_\text{lin}}` (zero when ``w_lin = 0``), and the
-            intercept is the constant of that decomposition; it is not a
-            quantity a GLM estimates.
+            intercept is the constant of that decomposition. They are not
+            the log-linear part of the truth: ``nonlin`` has a linear part of
+            its own (a monotone shape is largely linear), and none of them is
+            a quantity a GLM estimates.
 
         Examples
         --------
@@ -479,7 +555,69 @@ class World:
         >>> len(X), len(exposure)
         (5000, 5000)
         """
-        return reference_sample(self.knobs, self.dgp_seed, n_ref=self.n_ref)
+        return reference_sample(self.dgp_seed, n_ref=self.n_ref)
+
+    def main_effect(self, feature: str, values: Any) -> FloatArray:
+        r"""Evaluate the main effect of one numeric feature on the log frequency.
+
+        Parameters
+        ----------
+        feature : str
+            One of `insbench.portfolio.NUMERIC_FEATURES`.
+        values : array-like
+            One-dimensional raw values of the feature, inside its logical
+            range (`insbench.portfolio.FEATURE_RANGE`).
+
+        Returns
+        -------
+        numpy.ndarray
+            The terms of `feature` in :math:`\log\lambda` from ``lin`` and
+            ``nonlin``, up to a constant: :math:`s / \operatorname{sd}_R(\eta)`
+            times :math:`\sqrt{w_\text{lin}}` times the linear term plus
+            :math:`\sqrt{w_\text{nonlin}}` times the feature's shape and step
+            function in :math:`z_\text{nonlin}`. Interactions are not
+            included. Differences are log relativities: two policies that
+            differ only in `feature` and have no interaction term with it
+            differ by exactly this much in :math:`\log\lambda`.
+
+        Raises
+        ------
+        ValueError
+            If `feature` is not a numeric feature of the truth or a value is
+            not finite or outside the logical range.
+
+        Notes
+        -----
+        The direction of every main effect is guaranteed on the whole logical
+        range: non-decreasing for ``bonus_malus``, ``density`` and
+        ``vehicle_power``, non-increasing for ``vehicle_age`` and
+        ``licence_years``, and for ``driver_age`` non-increasing up to a
+        minimum and non-decreasing after it (spec §5.3).
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from insbench.config import resolve_knobs
+        >>> from insbench.world import build_world
+        >>> world = build_world(resolve_knobs(1), dgp_seed=7, n_ref=5_000)
+        >>> effect = world.main_effect("bonus_malus", np.arange(50.0, 231.0))
+        >>> bool((np.diff(effect) >= -1e-12).all())  # non-decreasing
+        True
+        """
+        if feature not in NUMERIC_FEATURES:
+            raise ValueError(
+                f"{feature!r} is not a numeric feature of the truth; expected one of "
+                f"{', '.join(NUMERIC_FEATURES)}"
+            )
+        raw = np.array(values, dtype=np.float64)
+        if raw.ndim != 1:
+            raise ValueError(f"values must be one-dimensional, got shape {raw.shape}")
+        low, high = FEATURE_RANGE[feature]
+        if not (np.isfinite(raw).all() and (raw >= low).all() and (raw <= high).all()):
+            raise ValueError(
+                f"values of {feature!r} must be finite and lie in its range [{low:g}, {high:g}]"
+            )
+        return _main_effect(self.knobs, self.lin, self.nonlin, self.sd_eta, feature, raw)
 
     # --- serialisation ---------------------------------------------------------------
 
@@ -619,6 +757,47 @@ def _freeze(value: Any) -> Any:
     return value
 
 
+def _linear_share(reference: Reference, eta: FloatArray) -> float:
+    """Return the R^2 of a least-squares fit of `eta` on the linear design on ``R``."""
+    width = len(DESIGN_COLUMNS) - 1
+    work = np.empty((reference.n, width + 1), dtype=np.float64, order="F")
+    labels = linear_columns(reference, work)
+    work[:, width] = eta
+    coef, intercept, _ = solve_centred(work, labels, what="the linear share of the truth")
+    del work
+    fit = design_coefficients(reference, labels, coef[:, 0], float(intercept[0]))
+    residual = eta - design_dot(reference.view, fit)
+    return 1.0 - moments(residual)[1] ** 2 / moments(eta)[1] ** 2
+
+
+def _main_effects(
+    reference: Reference,
+    knobs: Knobs,
+    lin: LinComponent | None,
+    nonlin: NonlinComponent | None,
+    sd_eta: float,
+) -> dict[str, dict[str, float]]:
+    """Summarise the main effect of each numeric feature between the 1 % and 99 % quantiles of R."""
+    out = {}
+    for feature in NUMERIC_FEATURES:
+        raw = reference.view.raw(feature)
+        low, high = (
+            float(value) for value in np.quantile(raw, _MAIN_EFFECT_RANGE, method="inverted_cdf")
+        )
+        if feature in _GRID_FEATURES:
+            values = np.geomspace(low, high, _MAIN_EFFECT_POINTS)
+        else:
+            distinct, _ = reference.distinct(feature)
+            values = distinct[(distinct >= low) & (distinct <= high)]
+        effect = _main_effect(knobs, lin, nonlin, sd_eta, feature, values)
+        out[feature] = {
+            "log_range": float(np.max(effect) - np.min(effect)),
+            "argmin": float(values[int(np.argmin(effect))]),
+            "argmax": float(values[int(np.argmax(effect))]),
+        }
+    return out
+
+
 def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
     """Build the world of a task from its knobs and ``dgp_seed``.
 
@@ -660,16 +839,17 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
     >>> from insbench.config import resolve_knobs
     >>> from insbench.world import build_world
     >>> world = build_world(resolve_knobs(1), dgp_seed=7)
-    >>> world.n_ref, world.knobs.weights
-    (200000, (0.4, 0.6, 0.0))
-    >>> round(world.sd_eta, 9), round(world.reference["mean_lambda_weighted"], 9)
-    (1.0, 0.1)
+    >>> world.n_ref, round(world.reference["mean_lambda_weighted"], 9)
+    (200000, 0.1)
+    >>> shares = world.reference["shares"]
+    >>> list(shares), round(sum(shares.values()), 9), shares["interaction"]
+    (['linear', 'nonlinear', 'interaction'], 1.0, 0.0)
     >>> world == build_world(resolve_knobs(1), dgp_seed=7)
     True
     """
     knobs = _check_knobs(knobs)
     seed = check_seed(dgp_seed, "dgp_seed")
-    features, exposure = reference_sample(knobs, seed, n_ref=n_ref)
+    features, exposure = reference_sample(seed, n_ref=n_ref)
     reference = Reference(features, exposure)
     view = reference.view
     w_lin, w_nonlin, w_inter = knobs.weights
@@ -717,6 +897,8 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
         ratio = np.where(small, 1.0 - 0.5 * x, np.log1p(x) / np.where(small, 1.0, x))
         no_claim = np.exp(-expected * ratio)
         variance = sd_eta * sd_eta
+        linear = _linear_share(reference, eta)
+        interaction = knobs.w_inter / variance if "inter" in parts else 0.0
         summary: dict[str, Any] = {
             "n": reference.n,
             "total_exposure": total_exposure,
@@ -732,11 +914,12 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
             },
             "expected_claim_share": 1.0 - float(no_claim.mean()),
             "largest_policy_share": float(np.max(expected)) / total_expected,
-            "variance_shares": {
-                name: weight * moments(parts[name])[1] ** 2 / variance
-                for name, weight in zip(COMPONENTS, knobs.weights, strict=True)
-                if name in parts
+            "shares": {
+                "linear": linear,
+                "nonlinear": 1.0 - linear - interaction,
+                "interaction": interaction,
             },
+            "main_effects": _main_effects(reference, knobs, lin, nonlin, sd_eta),
             "n_clipped": int(np.count_nonzero(np.abs(unclipped) > LOG_CLIP)),
         }
     return World(

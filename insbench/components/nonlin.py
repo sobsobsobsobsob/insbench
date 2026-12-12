@@ -1,60 +1,74 @@
-r"""Component ``nonlin``: smooth shapes and step functions, orthogonal to the linear design.
+r"""Component ``nonlin``: monotone and U-shaped functions of single features, additive.
 
 **Smooth part.** For ``driver_age``, ``vehicle_age``, ``bonus_malus`` and
 ``density`` a cubic B-spline :math:`f_j` of :math:`t_j` on the fixed logical
 range of :math:`t_j` (arguments are clamped to it), with six interior knots that
 are random per world. Its coefficients are the least-squares fit of an anchor
-shape on a fine grid plus normal noise. **Step part** (only if ``step_share``
-:math:`q > 0`). For ``driver_age``, ``vehicle_age`` and ``bonus_malus`` a
-function :math:`s_j` that is constant on three segments of the feature.
+shape on a fine grid plus normal noise, put into the shape of the feature
+(`SHAPES`): sorted for the increasing and decreasing features, a valley with a
+convex right part for ``driver_age``. **Step part** (only if ``step_share``
+:math:`q > 0`). For ``vehicle_age`` and ``bonus_malus`` a function :math:`s_j`
+that is constant on three segments of the feature, with levels sorted in the
+direction of the feature.
+
+**Shape constraints.** A B-spline with a monotone coefficient sequence is
+monotone (the variation-diminishing property: the derivative of a cubic
+B-spline is a quadratic B-spline whose coefficients are the slopes of the
+coefficient sequence against the Greville abscissae, see `greville`, and a
+B-spline changes sign at most as often as its coefficients). The valley has
+non-positive slopes up to its minimum and non-decreasing slopes after it, so
+its derivative changes sign at most once, also after a linear function with a
+non-positive slope is added to it, as the ``lin`` component does for
+``driver_age``. `constrain` gives the rule.
 
 **Standardisation and saturation** (D-027). The anchors have arbitrary units
-and the features are skewed (64 % of the policies sit at bonus-malus 50, and a
-standardised shape reaches +16 standard deviations at bonus-malus 230), so a
+and the features are skewed (64 % of the policies sit at bonus-malus 50), so a
 raw sum would let the units decide the mix and a handful of policies carry
 most of the signal. Every summand is therefore standardised on the reference
-sample, saturated, and standardised again before it is weighted:
+sample, saturated, and standardised again before it is weighted. The
+saturation :math:`\operatorname{sat}(v) = 3 \tanh(v / 3)` acts on the
+coefficients of the standardised function: for a step function they are its
+three levels, for a spline its B-spline coefficients,
 
 .. math::
 
-    \operatorname{sat}(v) = 3 \tanh(v / 3),
-    \qquad
-    \tilde f_j = \operatorname{std} \operatorname{sat}(\operatorname{std} f_j),
+    \tilde f_j = \operatorname{std} \sum_i \operatorname{sat}\Big(
+        \frac{c_{ji} - \operatorname{mean}_R f_j}{\operatorname{sd}_R f_j}\Big) B_{ji},
     \qquad
     \tilde s_j = \operatorname{std} \operatorname{sat}(\operatorname{std} s_j)
 
 where :math:`\operatorname{std}` subtracts the mean and divides by the
-standard deviation on the reference sample. :math:`\operatorname{sat}` is close
-to the identity for the bulk (:math:`\operatorname{sat}(1) = 0.96`) and bounded
-by 3 (`insbench.components._numerics.SATURATION`). It is applied to one
-function of one feature at a time, so the component stays additive.
+standard deviation on the reference sample. Since the B-splines are
+non-negative and sum to one, the saturated function is bounded by 3
+(`insbench.components._numerics.SATURATION`) like a saturated value, and since
+:math:`\operatorname{sat}` is increasing, sorted coefficients stay sorted. It
+is concave above zero, so the valley's right part loses its convexity; the
+convex rebuild of `constrain` is applied to the saturated coefficients again.
+(Saturating the values, :math:`\operatorname{sat}(\operatorname{std} f_j)`,
+would keep the monotone shapes but not the valley: at the old-age end it
+flattens the rise, and a linear term with a negative slope can then make the
+risk fall again after it has risen.)
 
-**Orthogonalisation** (spec §5.3, D-016).
+**Combination.** No residualisation (spec §5.3):
 
 .. math::
 
-    g_\text{smooth} = \operatorname{std} \operatorname{res}\Big(
-        \sum_j \omega_j \tilde f_j \,\Big|\, X_\text{lin}\Big),
+    g_\text{smooth} = \operatorname{std} \sum_j \omega_j \tilde f_j,
     \qquad
-    g_\text{step} = \operatorname{std} \operatorname{res}\Big(
-        \sum_j \omega'_j \tilde s_j \,\Big|\, [X_\text{lin}, g_\text{smooth}]\Big)
-
-.. math::
-
+    g_\text{step} = \operatorname{std} \sum_j \omega'_j \tilde s_j,
+    \qquad
     z_\text{nonlin} = \operatorname{std}\big(\sqrt{1 - q}\, g_\text{smooth}
                                               + \sqrt{q}\, g_\text{step}\big)
 
-The residualisation coefficients are stored, so :math:`z_\text{nonlin}` is a
-function of the features of any policy. The saturation bounds the summands,
-not the component: the linear fit that is subtracted grows with :math:`t_j`,
-so the contribution of one feature to :math:`z_\text{nonlin}` can still reach
-about ten standard deviations at the far end of its range (``bonus_malus`` and
-``driver_age`` are typical). The component is additive, so these extremes add
-up at a corner of several features: over the level 1 and 2 presets with
-``dgp_seed`` 1 to 10, :math:`|z_\text{nonlin}|` reaches 17.1 on the box of valid
-feature values against at most 9.6 on the reference sample, which covers the
-full range of every numeric feature. See `insbench.world` for what this means
-for :math:`\lambda`.
+:math:`z_\text{nonlin}` is additive, has mean 0 and standard deviation 1 on
+the reference sample and is correlated with the linear design: a monotone
+shape has a large linear part. Every factor in front of a summand is
+non-negative, so each feature keeps its shape in :math:`z_\text{nonlin}`. The
+linear effect of a feature in ``lin`` has the same direction
+(`insbench.portfolio.LINEAR_SIGN`; negative for ``driver_age``), so the main
+effect of every numeric feature has a guaranteed direction on its whole logical
+range, at every knob setting: that of `SHAPES` for the four features here and
+that of the linear sign for ``licence_years`` and ``vehicle_power``.
 
 Step thresholds
 ---------------
@@ -63,18 +77,6 @@ on the raw scale, where the integer features are exact: a policy is in the
 first segment if :math:`x \le a`, in the second if :math:`a < x \le b`, in the
 third otherwise. `step_thresholds` takes them at two random quantile levels
 and corrects for atoms so that every segment contains reference policies.
-
-Least squares
--------------
-Both residualisations use one QR factorisation of the linear design on the
-reference sample (38 centred and scaled columns plus the intercept; it is full
-rank because every level occurs and no numeric feature is a function of the
-others). :math:`g_\text{smooth}` is orthogonal to that design, so the second
-residualisation is the residual on the design followed by one projection on
-:math:`g_\text{smooth}`. The anchor fit is a separate, small problem on the
-grid (nine B-splines and an intercept). Every mean and standard deviation is
-measured on the values that the evaluation code itself produces on the
-reference sample.
 
 Streams (world): ``nonlin/<feature>`` gives, in this order, six uniforms (the
 knots), ten standard normals (the coefficient noise) and one uniform (the
@@ -95,24 +97,21 @@ from insbench.components._features import (
     FeatureView,
     Reference,
     Spline,
-    design_coefficients,
-    design_dot,
-    linear_columns,
     spline_basis,
 )
 from insbench.components._numerics import (
+    SATURATION,
     FloatArray,
     IndexArray,
     IntArray,
     WorldError,
     frozen,
     moments,
-    residual_scale,
     saturate,
     solve_centred,
     spread,
 )
-from insbench.portfolio import DESIGN_COLUMNS, TRANSFORM_RANGE
+from insbench.portfolio import TRANSFORM_RANGE
 from insbench.rng import world_stream
 
 __all__ = [
@@ -121,7 +120,9 @@ __all__ = [
     "MIN_KNOT_GAP",
     "NOISE_SCALE",
     "N_KNOTS",
+    "SHAPES",
     "SMOOTH_FEATURES",
+    "SMOOTH_WEIGHT_RANGE",
     "STEP_FEATURES",
     "STEP_QUANTILES",
     "WEIGHT_RANGE",
@@ -130,16 +131,34 @@ __all__ = [
     "StepShape",
     "anchor",
     "build_nonlin",
+    "constrain",
     "draw_knots",
     "fit_anchor",
+    "greville",
     "step_thresholds",
+    "valley_minimum",
 ]
 
 SMOOTH_FEATURES: Final[tuple[str, ...]] = ("driver_age", "vehicle_age", "bonus_malus", "density")
 """Features with a smooth shape."""
 
-STEP_FEATURES: Final[tuple[str, ...]] = ("driver_age", "vehicle_age", "bonus_malus")
-"""Features with a step function (all integer valued)."""
+STEP_FEATURES: Final[tuple[str, ...]] = ("vehicle_age", "bonus_malus")
+"""Features with a step function (integer valued and monotone)."""
+
+SHAPES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "driver_age": "valley",
+        "vehicle_age": "decreasing",
+        "bonus_malus": "increasing",
+        "density": "increasing",
+    }
+)
+"""Shape of each feature of ``nonlin``: ``"increasing"``, ``"decreasing"`` or ``"valley"``.
+
+The valley is non-increasing up to its minimum and convex after it. The
+directions agree with the signs of the linear effects
+(`insbench.portfolio.LINEAR_SIGN`).
+"""
 
 N_KNOTS: Final[int] = 6
 """Interior knots of a smooth shape; the cubic spline has ``N_KNOTS + 4`` coefficients."""
@@ -157,7 +176,17 @@ NOISE_SCALE: Final[float] = 0.5
 """Coefficient noise in units of the standard deviation of the anchor coefficients."""
 
 WEIGHT_RANGE: Final[tuple[float, float]] = (0.5, 1.5)
-"""Range of the weights of the shapes (uniform)."""
+"""Range of the weights of the step functions and of most smooth shapes (uniform)."""
+
+SMOOTH_WEIGHT_RANGE: Final[Mapping[str, tuple[float, float]]] = MappingProxyType(
+    {
+        "driver_age": (2.0, 3.0),
+        "vehicle_age": WEIGHT_RANGE,
+        "bonus_malus": WEIGHT_RANGE,
+        "density": WEIGHT_RANGE,
+    }
+)
+"""Range of the weight of each smooth shape (uniform); driver age is the main non-linear factor."""
 
 STEP_QUANTILES: Final[tuple[float, float]] = (0.2, 0.8)
 """Range of the quantile levels of the two thresholds of a step function."""
@@ -167,12 +196,12 @@ _DEGREE: Final[int] = 3
 
 
 def _anchor_driver_age(t: FloatArray) -> FloatArray:
-    late = np.maximum(0.0, (t - 70.0) / 20.0)
-    return np.asarray(np.exp(-(t - 18.0) / 7.0) + 0.3 * late * late, dtype=np.float64)
+    late = np.maximum(0.0, (t - 30.0) / 60.0)
+    return np.asarray(np.exp(-(t - 18.0) / 8.0) + late * late, dtype=np.float64)
 
 
 def _anchor_vehicle_age(t: FloatArray) -> FloatArray:
-    return np.asarray(-(1.0 - np.exp(-t / 4.0)), dtype=np.float64)
+    return np.asarray(-(1.0 - np.exp(-t / 2.5)), dtype=np.float64)
 
 
 def _anchor_bonus_malus(t: FloatArray) -> FloatArray:
@@ -208,8 +237,9 @@ def anchor(feature: str, t: FloatArray) -> FloatArray:
     -------
     numpy.ndarray
         ``driver_age`` (:math:`t = A`):
-        :math:`e^{-(A - 18)/7} + 0.3 \max(0, (A - 70)/20)^2`;
-        ``vehicle_age`` (:math:`t = V`): :math:`-(1 - e^{-V/4})`;
+        :math:`e^{-(A - 18)/8} + \max(0, (A - 30)/60)^2`, a valley with
+        its minimum at 41.7 and equal values (1.0) at 18 and 90;
+        ``vehicle_age`` (:math:`t = V`): :math:`-(1 - e^{-V/2.5})`;
         ``bonus_malus`` (:math:`t = \log(\text{BM}/100)`):
         :math:`\log(\text{BM}/50)^2 = (t + \log 2)^2`;
         ``density`` (:math:`t = \log D`): :math:`-e^{-t/3}`.
@@ -218,8 +248,8 @@ def anchor(feature: str, t: FloatArray) -> FloatArray:
     --------
     >>> import numpy as np
     >>> from insbench.components.nonlin import anchor
-    >>> anchor("driver_age", np.array([18.0, 90.0])).round(4)
-    array([1. , 0.3])
+    >>> anchor("driver_age", np.array([18.0, 42.0, 90.0])).round(4)
+    array([1.    , 0.0898, 1.0001])
     """
     if feature not in _ANCHORS:
         raise ValueError(f"{feature!r} has no smooth shape; expected one of {SMOOTH_FEATURES}")
@@ -313,6 +343,130 @@ def fit_anchor(feature: str, knots: FloatArray) -> tuple[FloatArray, float]:
     return np.append(coef[:, 0], 0.0) + float(intercept[0]), condition
 
 
+def greville(knots: FloatArray, degree: int = _DEGREE) -> FloatArray:
+    """Return the Greville abscissae of a knot vector.
+
+    Parameters
+    ----------
+    knots : numpy.ndarray
+        Full knot vector, as for `insbench.components.Spline`.
+    degree : int, default 3
+        Degree of the B-splines.
+
+    Returns
+    -------
+    numpy.ndarray
+        One abscissa per B-spline: the mean of the knots ``i + 1`` to ``i +
+        degree``. A B-spline with these values as coefficients is the identity
+        ``t``, and the derivative of a B-spline of degree ``k`` is the
+        B-spline of degree ``k - 1`` whose coefficients are the slopes ``(c_i -
+        c_{i-1}) / (g_i - g_{i-1})`` of its coefficient sequence.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from insbench.components.nonlin import greville
+    >>> greville(np.array([0.0, 0.0, 0.0, 0.0, 3.0, 6.0, 6.0, 6.0, 6.0])).tolist()
+    [0.0, 1.0, 3.0, 5.0, 6.0]
+    """
+    knots = np.asarray(knots, dtype=np.float64)
+    size = len(knots) - degree - 1
+    window = np.lib.stride_tricks.sliding_window_view(knots[1 : size + degree], degree)
+    return np.asarray(window.mean(axis=1), dtype=np.float64)
+
+
+def valley_minimum(anchor_coef: FloatArray) -> int:
+    """Return the position of a valley's minimum: the first index of the smallest anchor value."""
+    return int(np.argmin(np.asarray(anchor_coef, dtype=np.float64)))
+
+
+def _convex_rise(start: float, values: FloatArray, abscissae: FloatArray) -> FloatArray:
+    """Rebuild the right part of a valley as a convex, non-decreasing sequence.
+
+    `values` and `abscissae` run from the minimum (inclusive) to the end;
+    `start` is the valley's floor, which replaces ``values[0]``. The
+    increments of that path (absolute) become slopes against the abscissae,
+    sorted ascending and laid out again from `start`; the rebuilt part is
+    scaled so that it ends at the last of `values`, or stays flat at `start`
+    if that is lower. Scaling to the net rise, not to the sum of the absolute
+    increments, keeps the coefficient noise from inflating the rise; the net
+    rise never exceeds that sum, so a positive rise always has a slope to
+    scale.
+    """
+    gaps = np.diff(abscissae)
+    path = np.concatenate(([start], np.asarray(values, dtype=np.float64)[1:]))
+    increments = np.abs(np.diff(path))
+    slopes = np.sort(increments / gaps)
+    rebuilt = slopes * gaps
+    total, laid_out = max(float(values[-1]) - start, 0.0), float(rebuilt.sum())
+    if laid_out > 0.0:
+        rebuilt *= total / laid_out
+    return np.asarray(start + np.cumsum(rebuilt), dtype=np.float64)
+
+
+def constrain(feature: str, coef: FloatArray, knots: FloatArray, minimum: int) -> FloatArray:
+    """Put B-spline coefficients into the shape of a feature (spec §5.3).
+
+    Parameters
+    ----------
+    feature : str
+        One of `SMOOTH_FEATURES`; its shape is ``SHAPES[feature]``.
+    coef : numpy.ndarray
+        The coefficients (anchor fit plus noise).
+    knots : numpy.ndarray
+        Full knot vector of the spline.
+    minimum : int
+        For the valley, the position of its minimum (`valley_minimum` of the
+        anchor coefficients); ignored otherwise.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``"increasing"``: `coef` sorted ascending; ``"decreasing"``: sorted
+        descending. ``"valley"``: ``coef[: minimum + 1]`` sorted descending,
+        and after the minimum a convex rise: the increments ``|c_i - c_{i-1}|``,
+        ``i > minimum``, turned into slopes against the Greville abscissae
+        (`greville`), sorted ascending and laid out again from the minimum,
+        scaled so that the valley ends at ``coef[-1]`` (flat if that is below
+        the minimum).
+
+    Notes
+    -----
+    The slopes of the result against the Greville abscissae are the
+    coefficients of the spline's derivative. For a valley they are
+    non-positive up to the minimum and non-decreasing after it: the
+    derivative changes sign at most once, from negative to positive, also when
+    a linear function with a non-positive slope is added.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from insbench.components.nonlin import constrain
+    >>> knots = np.array([0.0] * 4 + [1.0, 2.0, 3.0] + [4.0] * 4)
+    >>> constrain("bonus_malus", np.array([3.0, 1.0, 2.0, 0.0, 5.0, 4.0, 6.0]), knots, 0)
+    array([0., 1., 2., 3., 4., 5., 6.])
+    >>> valley = constrain("driver_age", np.array([2.0, 3.0, 0.5, 0.0, 2.0, 2.5, 4.5]), knots, 3)
+    >>> valley.round(3).tolist()  # convex after the minimum, ends at coef[-1] = 4.5
+    [3.0, 2.0, 0.5, 0.0, 0.827, 2.296, 4.5]
+    """
+    shape = SHAPES[feature]
+    values = np.asarray(coef, dtype=np.float64)
+    if shape == "increasing":
+        return np.sort(values)
+    if shape == "decreasing":
+        return np.asarray(np.sort(values)[::-1], dtype=np.float64)
+    if not 0 <= minimum < len(values):
+        raise ValueError(f"the minimum of a valley must be a position in coef, got {minimum}")
+    out = np.empty_like(values)
+    out[: minimum + 1] = np.sort(values[: minimum + 1])[::-1]
+    if minimum + 1 < len(values):
+        abscissae = greville(knots)
+        out[minimum + 1 :] = _convex_rise(
+            float(out[minimum]), values[minimum:], abscissae[minimum:]
+        )
+    return out
+
+
 def step_thresholds(
     values: FloatArray, counts: IntArray, levels: tuple[float, float]
 ) -> tuple[float, float]:
@@ -388,15 +542,18 @@ class SmoothShape:
     ----------
     spline : Spline
         The shape :math:`f_j`: a cubic B-spline of :math:`t_j` on its logical
-        range, with the world's knots and coefficients.
+        range, with the world's knots and the coefficients of `constrain`.
     mean, sd : float
         Mean and standard deviation of :math:`f_j` on the reference sample.
+    saturated : Spline
+        The saturated standardised shape: the same knots, coefficients
+        :math:`\operatorname{sat}((c_i - \text{mean}) / \text{sd})` (for the
+        valley rebuilt convex after the minimum once more), all inside
+        :math:`(-3, 3)`.
     centre, scale : float
-        Mean and standard deviation, on the reference sample, of the saturated
-        standardised shape :math:`\operatorname{sat}((f_j - \text{mean}) /
-        \text{sd})`.
+        Mean and standard deviation of `saturated` on the reference sample.
     weight : float
-        :math:`\omega_j`, the weight of the saturated, standardised shape.
+        :math:`\omega_j`, the weight of the standardised `saturated` shape.
     condition : float
         Condition number of the anchor fit (diagnostic).
     """
@@ -404,23 +561,40 @@ class SmoothShape:
     spline: Spline
     mean: float
     sd: float
+    saturated: Spline
     centre: float
     scale: float
     weight: float
     condition: float
+
+    def __post_init__(self) -> None:
+        if self.spline.feature not in SMOOTH_FEATURES:
+            raise ValueError(f"{self.spline.feature!r} has no smooth shape")
+        same_basis = (
+            self.saturated.feature == self.spline.feature
+            and self.saturated.degree == self.spline.degree
+            and np.array_equal(self.saturated.knots, self.spline.knots)
+        )
+        if not same_basis:
+            raise ValueError("a smooth shape and its saturated version need the same knots")
+        if not float(np.abs(self.saturated.coef).max()) <= SATURATION:
+            raise ValueError(f"saturated coefficients must lie within +-{SATURATION:g}")
+        values = (self.mean, self.sd, self.centre, self.scale, self.weight)
+        if not (all(math.isfinite(value) for value in values) and self.sd > 0 < self.scale):
+            raise ValueError("the moments of a smooth shape must be finite with a positive sd")
 
     @property
     def feature(self) -> str:
         """The feature of the shape."""
         return self.spline.feature
 
-    def saturated(self, view: FeatureView) -> FloatArray:
-        """Evaluate the saturated standardised shape (before centring and scaling)."""
-        return saturate((self.spline(view.t(self.feature)) - self.mean) / self.sd)
+    def value(self, t: FloatArray) -> FloatArray:
+        """Evaluate the weighted, saturated, standardised shape at values of ``t_j``."""
+        return (self.weight / self.scale) * (self.saturated(t) - self.centre)
 
     def __call__(self, view: FeatureView) -> FloatArray:
-        """Evaluate the weighted, saturated, standardised shape."""
-        return (self.weight / self.scale) * (self.saturated(view) - self.centre)
+        """Evaluate the weighted, saturated, standardised shape for the policies of `view`."""
+        return self.value(view.t(self.feature))
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready description (inverse: `from_dict`)."""
@@ -428,6 +602,7 @@ class SmoothShape:
             "spline": self.spline.to_dict(),
             "mean": self.mean,
             "sd": self.sd,
+            "saturated": self.saturated.to_dict(),
             "centre": self.centre,
             "scale": self.scale,
             "weight": self.weight,
@@ -441,6 +616,7 @@ class SmoothShape:
             spline=Spline.from_dict(data["spline"]),
             mean=float(data["mean"]),
             sd=float(data["sd"]),
+            saturated=Spline.from_dict(data["saturated"]),
             centre=float(data["centre"]),
             scale=float(data["scale"]),
             weight=float(data["weight"]),
@@ -461,7 +637,8 @@ class StepShape:
         comparison is exact for the integer features). The segments are ``x <=
         a``, ``a < x <= b`` and ``x > b``.
     levels : array-like
-        Value of :math:`s_j` on each of the three segments.
+        Value of :math:`s_j` on each of the three segments, sorted in the
+        direction of the feature (`SHAPES`).
     mean, sd : float
         Mean and standard deviation of :math:`s_j` on the reference sample.
     centre, scale : float
@@ -489,23 +666,36 @@ class StepShape:
             raise ValueError(
                 "a step function needs two increasing thresholds and three finite levels"
             )
+        steps = np.diff(levels) * (1.0 if SHAPES[self.feature] == "increasing" else -1.0)
+        if (steps < 0.0).any():
+            raise ValueError(
+                f"the levels of the step function of {self.feature!r} must be sorted "
+                f"({SHAPES[self.feature]})"
+            )
         object.__setattr__(self, "thresholds", (low, high))
         object.__setattr__(self, "levels", levels)
 
-    def segment(self, view: FeatureView) -> IndexArray:
-        """Return the segment (0, 1 or 2) of every policy."""
-        raw = view.raw(self.feature)
+    def segment_of(self, raw: FloatArray) -> IndexArray:
+        """Return the segment (0, 1 or 2) of every raw value of the feature."""
         low, high = self.thresholds
         return (raw > low).astype(np.intp) + (raw > high)
+
+    def segment(self, view: FeatureView) -> IndexArray:
+        """Return the segment (0, 1 or 2) of every policy."""
+        return self.segment_of(view.raw(self.feature))
 
     def saturated_levels(self) -> FloatArray:
         """Return the saturated standardised value of each segment."""
         return saturate((self.levels - self.mean) / self.sd)
 
-    def __call__(self, view: FeatureView) -> FloatArray:
-        """Evaluate the weighted, saturated, standardised step function."""
+    def value(self, raw: FloatArray) -> FloatArray:
+        """Evaluate the weighted, saturated, standardised step function at raw values."""
         table = (self.weight / self.scale) * (self.saturated_levels() - self.centre)
-        return np.asarray(table[self.segment(view)], dtype=np.float64)
+        return np.asarray(table[self.segment_of(raw)], dtype=np.float64)
+
+    def __call__(self, view: FeatureView) -> FloatArray:
+        """Evaluate the weighted, saturated, standardised step function for `view`."""
+        return self.value(view.raw(self.feature))
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready description (inverse: `from_dict`)."""
@@ -536,14 +726,6 @@ class StepShape:
         )
 
 
-def _design_dict(coef: FloatArray) -> dict[str, float]:
-    return dict(zip(DESIGN_COLUMNS, coef.tolist(), strict=True))
-
-
-def _design_array(data: Mapping[str, Any]) -> FloatArray:
-    return frozen([data[name] for name in DESIGN_COLUMNS])
-
-
 @dataclass(frozen=True, eq=False)
 class NonlinComponent:
     r"""The ``nonlin`` component of a world.
@@ -551,72 +733,52 @@ class NonlinComponent:
     Parameters
     ----------
     step_share : float
-        :math:`q`, the variance share of the step part.
+        :math:`q`, the nominal weight of the step part.
     smooth : tuple of SmoothShape
         The smooth shapes, in the order of `SMOOTH_FEATURES`.
-    smooth_fit : array-like
-        Least-squares fit of the weighted sum of the smooth shapes on the
-        linear design: 39 coefficients on
-        `insbench.portfolio.DESIGN_COLUMNS`.
     smooth_mean, smooth_sd : float
-        Mean (zero up to rounding) and standard deviation of the residual on
-        the reference sample; the standardised residual is
+        Mean and standard deviation of the weighted sum of the smooth shapes
+        on the reference sample; the standardised sum is
         :math:`g_\text{smooth}`.
     steps : tuple of StepShape
         The step functions, in the order of `STEP_FEATURES`; empty when
         ``step_share`` is zero.
-    step_fit : array-like
-        Fit of the weighted sum of the step functions on the linear design.
-    step_on_smooth : float
-        Its coefficient on :math:`g_\text{smooth}`.
     step_mean, step_sd : float
-        Moments of the residual; the standardised residual is
-        :math:`g_\text{step}`.
+        Moments of the weighted sum of the step functions; the standardised
+        sum is :math:`g_\text{step}`.
     mean, sd : float
         Moments of :math:`\sqrt{1-q}\, g_\text{smooth} + \sqrt{q}\,
-        g_\text{step}` on the reference sample (0 and 1 up to rounding).
-    condition : float
-        Condition number of the linear design on the reference sample
-        (diagnostic).
+        g_\text{step}` on the reference sample.
 
     Examples
     --------
     >>> import numpy as np
     >>> from insbench.config import resolve_knobs
-    >>> from insbench.portfolio import linear_design
     >>> from insbench.world import build_world
     >>> world = build_world(resolve_knobs(1), dgp_seed=7, n_ref=5_000)
     >>> X, _ = world.reference_sample()
     >>> z = world.components(X)["nonlin"]
     >>> bool(abs(z.mean()) < 1e-12), bool(abs(z.std() - 1.0) < 1e-12)
     (True, True)
-    >>> bool(np.abs(linear_design(X)[0].T.dot(z) / len(z)).max() < 1e-9)  # orthogonal
-    True
     >>> [shape.feature for shape in world.nonlin.smooth]
     ['driver_age', 'vehicle_age', 'bonus_malus', 'density']
+    >>> coef = world.nonlin.smooth[2].saturated.coef  # bonus_malus: increasing
+    >>> bool((np.diff(coef) >= 0).all())
+    True
     """
 
     step_share: float
     smooth: tuple[SmoothShape, ...]
-    smooth_fit: FloatArray
     smooth_mean: float
     smooth_sd: float
     steps: tuple[StepShape, ...]
-    step_fit: FloatArray
-    step_on_smooth: float
     step_mean: float
     step_sd: float
     mean: float
     sd: float
-    condition: float
 
     def __post_init__(self) -> None:
         put = object.__setattr__
-        for name in ("smooth_fit", "step_fit"):
-            values = frozen(getattr(self, name))
-            if values.shape != (len(DESIGN_COLUMNS),) or not np.isfinite(values).all():
-                raise ValueError(f"nonlin: {name} must hold one finite number per design column")
-            put(self, name, values)
         put(self, "smooth", tuple(self.smooth))
         put(self, "steps", tuple(self.steps))
         if tuple(shape.feature for shape in self.smooth) != SMOOTH_FEATURES:
@@ -630,20 +792,28 @@ class NonlinComponent:
         if not all(math.isfinite(value) and value > 0.0 for value in scales):
             raise ValueError("nonlin: standard deviations must be positive")
 
+    def _factors(self) -> tuple[float, float]:
+        """Factors of the raw smooth and step sums in ``z_nonlin`` (both positive or zero)."""
+        if not self.steps:
+            return 1.0 / (self.smooth_sd * self.sd), 0.0
+        q = self.step_share
+        return (
+            math.sqrt(1.0 - q) / (self.smooth_sd * self.sd),
+            math.sqrt(q) / (self.step_sd * self.sd),
+        )
+
     def smooth_part(self, view: FeatureView) -> FloatArray:
         r"""Evaluate :math:`g_\text{smooth}` for the policies of `view`."""
         total = np.zeros(view.n, dtype=np.float64)
         for shape in self.smooth:
             total += shape(view)
-        return (total - design_dot(view, self.smooth_fit) - self.smooth_mean) / self.smooth_sd
+        return (total - self.smooth_mean) / self.smooth_sd
 
-    def step_part(self, view: FeatureView, smooth: FloatArray) -> FloatArray:
-        r"""Evaluate :math:`g_\text{step}` given :math:`g_\text{smooth}`."""
+    def step_part(self, view: FeatureView) -> FloatArray:
+        r"""Evaluate :math:`g_\text{step}` for the policies of `view`."""
         total = np.zeros(view.n, dtype=np.float64)
         for step in self.steps:
             total += step(view)
-        total -= design_dot(view, self.step_fit)
-        total -= self.step_on_smooth * smooth
         return (total - self.step_mean) / self.step_sd
 
     def __call__(self, view: FeatureView) -> FloatArray:
@@ -652,8 +822,36 @@ class NonlinComponent:
         if not self.steps:
             return (smooth - self.mean) / self.sd
         q = self.step_share
-        mixed = math.sqrt(1.0 - q) * smooth + math.sqrt(q) * self.step_part(view, smooth)
+        mixed = math.sqrt(1.0 - q) * smooth + math.sqrt(q) * self.step_part(view)
         return (mixed - self.mean) / self.sd
+
+    def main_effect(self, feature: str, raw: FloatArray, t: FloatArray) -> FloatArray:
+        r"""Return the part of :math:`z_\text{nonlin}` that depends on one feature.
+
+        Parameters
+        ----------
+        feature : str
+            A numeric feature.
+        raw, t : numpy.ndarray
+            Raw values of the feature and their transforms :math:`t_j`.
+
+        Returns
+        -------
+        numpy.ndarray
+            The weighted shape and step function of `feature`, with the
+            factors they have in :math:`z_\text{nonlin}`; zero for a feature
+            without them. :math:`z_\text{nonlin}` is additive, so it is the sum
+            of these parts over the features plus a constant.
+        """
+        smooth_factor, step_factor = self._factors()
+        out = np.zeros(np.shape(raw), dtype=np.float64)
+        for shape in self.smooth:
+            if shape.feature == feature:
+                out += smooth_factor * shape.value(t)
+        for step in self.steps:
+            if step.feature == feature:
+                out += step_factor * step.value(raw)
+        return out
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready description (inverse: `from_dict`).
@@ -662,17 +860,14 @@ class NonlinComponent:
         -------
         dict
             ``step_share``; ``smooth`` with the ``shapes`` (knots, spline
-            coefficients, moments, weights), the ``fit`` on the linear design
-            (one coefficient per design column) and the ``mean`` and ``sd`` of
-            the residual; ``steps`` likewise, plus ``on_smooth``, or ``None``
-            without step functions; ``mean``, ``sd`` and ``condition``.
+            coefficients before and after saturation, moments, weights) and
+            the ``mean`` and ``sd`` of their weighted sum; ``steps`` likewise,
+            or ``None`` without step functions; ``mean`` and ``sd``.
         """
         steps = None
         if self.steps:
             steps = {
                 "shapes": [step.to_dict() for step in self.steps],
-                "fit": _design_dict(self.step_fit),
-                "on_smooth": self.step_on_smooth,
                 "mean": self.step_mean,
                 "sd": self.step_sd,
             }
@@ -680,14 +875,12 @@ class NonlinComponent:
             "step_share": self.step_share,
             "smooth": {
                 "shapes": [shape.to_dict() for shape in self.smooth],
-                "fit": _design_dict(self.smooth_fit),
                 "mean": self.smooth_mean,
                 "sd": self.smooth_sd,
             },
             "steps": steps,
             "mean": self.mean,
             "sd": self.sd,
-            "condition": self.condition,
         }
 
     @classmethod
@@ -695,21 +888,16 @@ class NonlinComponent:
         """Rebuild the component from `to_dict` output."""
         smooth = data["smooth"]
         steps = data["steps"]
-        zeros = frozen(np.zeros(len(DESIGN_COLUMNS)))
         return cls(
             step_share=float(data["step_share"]),
             smooth=tuple(SmoothShape.from_dict(shape) for shape in smooth["shapes"]),
-            smooth_fit=_design_array(smooth["fit"]),
             smooth_mean=float(smooth["mean"]),
             smooth_sd=float(smooth["sd"]),
             steps=() if steps is None else tuple(StepShape.from_dict(s) for s in steps["shapes"]),
-            step_fit=zeros if steps is None else _design_array(steps["fit"]),
-            step_on_smooth=0.0 if steps is None else float(steps["on_smooth"]),
             step_mean=0.0 if steps is None else float(steps["mean"]),
             step_sd=1.0 if steps is None else float(steps["sd"]),
             mean=float(data["mean"]),
             sd=float(data["sd"]),
-            condition=float(data["condition"]),
         )
 
 
@@ -718,36 +906,48 @@ def _draw_smooth(dgp_seed: int, reference: Reference, feature: str) -> SmoothSha
     knots = draw_knots(feature, stream.random(N_KNOTS))
     anchor_coef, condition = fit_anchor(feature, knots)
     noise = stream.standard_normal(len(anchor_coef))
+    weight = float(stream.uniform(*SMOOTH_WEIGHT_RANGE[feature]))
+    minimum = valley_minimum(anchor_coef)
     coef = anchor_coef + NOISE_SCALE * moments(anchor_coef)[1] * noise
-    weight = float(stream.uniform(*WEIGHT_RANGE))
-    spline = Spline(feature, _DEGREE, knots, coef)
+    spline = Spline(feature, _DEGREE, knots, constrain(feature, coef, knots, minimum))
+    t = reference.view.t(feature)
     mean, sd = spread(
-        spline(reference.view.t(feature)),
-        scale=float(np.abs(coef).max()),
+        spline(t),
+        scale=float(np.abs(spline.coef).max()),
         what=f"the smooth shape of {feature!r}",
     )
-    draft = SmoothShape(
-        spline=spline, mean=mean, sd=sd, centre=0.0, scale=1.0, weight=weight, condition=condition
-    )
+    # sat is increasing, so sorted coefficients stay sorted; it is concave above zero, so
+    # the right part of a valley is rebuilt convex once more (a no-op for monotone shapes).
+    saturated_coef = constrain(feature, saturate((spline.coef - mean) / sd), knots, minimum)
+    saturated = Spline(feature, _DEGREE, knots, np.clip(saturated_coef, -SATURATION, SATURATION))
     centre, scale = spread(
-        draft.saturated(reference.view),
-        scale=1.0,
-        what=f"the saturated smooth shape of {feature!r}",
+        saturated(t), scale=1.0, what=f"the saturated smooth shape of {feature!r}"
     )
-    return replace(draft, centre=centre, scale=scale)
+    return SmoothShape(
+        spline=spline,
+        mean=mean,
+        sd=sd,
+        saturated=saturated,
+        centre=centre,
+        scale=scale,
+        weight=weight,
+        condition=condition,
+    )
 
 
 def _draw_step(dgp_seed: int, reference: Reference, feature: str) -> StepShape:
     stream = world_stream(dgp_seed, "nonlin", f"steps_{feature}")
     low, high = STEP_QUANTILES
     first, second = np.sort(low + (high - low) * stream.random(2)).tolist()
-    levels = frozen(stream.standard_normal(3))
+    levels = np.sort(stream.standard_normal(3))
+    if SHAPES[feature] == "decreasing":
+        levels = levels[::-1]
     weight = float(stream.uniform(*WEIGHT_RANGE))
     values, counts = reference.distinct(feature)
     draft = StepShape(
         feature=feature,
         thresholds=step_thresholds(values, counts, (first, second)),
-        levels=levels,
+        levels=frozen(levels),
         mean=0.0,
         sd=1.0,
         centre=0.0,
@@ -756,8 +956,8 @@ def _draw_step(dgp_seed: int, reference: Reference, feature: str) -> StepShape:
     )
     segment = draft.segment(reference.view)
     mean, sd = spread(
-        levels[segment],
-        scale=float(np.abs(levels).max()),
+        draft.levels[segment],
+        scale=float(np.abs(draft.levels).max()),
         what=f"the step function of {feature!r}",
     )
     draft = replace(draft, mean=mean, sd=sd)
@@ -770,7 +970,7 @@ def _draw_step(dgp_seed: int, reference: Reference, feature: str) -> StepShape:
 
 
 def build_nonlin(dgp_seed: int, reference: Reference, step_share: float) -> NonlinComponent:
-    """Draw the ``nonlin`` component of a world and orthogonalise it on the reference sample.
+    """Draw the ``nonlin`` component of a world and standardise it on the reference sample.
 
     Parameters
     ----------
@@ -785,71 +985,42 @@ def build_nonlin(dgp_seed: int, reference: Reference, step_share: float) -> Nonl
     Returns
     -------
     NonlinComponent
-        ``z_nonlin`` has mean 0 and standard deviation 1 on the reference
-        sample and is orthogonal there to every column of the linear design.
+        ``z_nonlin`` is additive in the features, has mean 0 and standard
+        deviation 1 on the reference sample, and every feature has the shape
+        of `SHAPES` in it.
 
     Raises
     ------
     WorldError
-        If a shape is (almost) constant, the shapes are (almost) linear, or the
-        linear design is ill-conditioned on the reference sample.
+        If a shape, a step function or a sum of them is (almost) constant on
+        the reference sample.
     """
     view = reference.view
     smooth = tuple(_draw_smooth(dgp_seed, reference, name) for name in SMOOTH_FEATURES)
     steps: tuple[StepShape, ...] = ()
     if step_share > 0.0:
         steps = tuple(_draw_step(dgp_seed, reference, name) for name in STEP_FEATURES)
-
-    n_targets = 2 if steps else 1
-    width = len(DESIGN_COLUMNS) - 1
-    work = np.empty((reference.n, width + n_targets), dtype=np.float64, order="F")
-    labels = linear_columns(reference, work)
-    smooth_sum = np.zeros(reference.n, dtype=np.float64)
-    for shape in smooth:
-        smooth_sum += shape(view)
-    work[:, width] = smooth_sum
-    step_sum = np.zeros(reference.n, dtype=np.float64)
-    if steps:
-        for step in steps:
-            step_sum += step(view)
-        work[:, width + 1] = step_sum
-    coef, intercept, condition = solve_centred(work, labels, what="nonlin")
-    del work
-
-    zeros = frozen(np.zeros(len(DESIGN_COLUMNS)))
     component = NonlinComponent(
         step_share=float(step_share),
         smooth=smooth,
-        smooth_fit=design_coefficients(reference, labels, coef[:, 0], float(intercept[0])),
         smooth_mean=0.0,
         smooth_sd=1.0,
         steps=steps,
-        step_fit=design_coefficients(reference, labels, coef[:, 1], float(intercept[1]))
-        if steps
-        else zeros,
-        step_on_smooth=0.0,
         step_mean=0.0,
         step_sd=1.0,
         mean=0.0,
         sd=1.0,
-        condition=condition,
     )
     # Every constant is measured on the values the evaluation code itself produces.
-    mean, sd = residual_scale(
-        component.smooth_part(view),
-        moments(smooth_sum)[1],
-        what="the smooth part of the nonlin component",
+    largest = sum(shape.weight for shape in smooth)
+    mean, sd = spread(
+        component.smooth_part(view), scale=largest, what="the smooth part of the nonlin component"
     )
     component = replace(component, smooth_mean=mean, smooth_sd=sd)
     if steps:
-        g_smooth = component.smooth_part(view)
-        residual = component.step_part(view, g_smooth)
-        on_smooth = float(np.mean(residual * g_smooth)) / float(np.mean(g_smooth * g_smooth))
-        component = replace(component, step_on_smooth=on_smooth)
-        mean, sd = residual_scale(
-            component.step_part(view, g_smooth),
-            moments(step_sum)[1],
-            what="the step part of the nonlin component",
+        largest = sum(step.weight for step in steps)
+        mean, sd = spread(
+            component.step_part(view), scale=largest, what="the step part of the nonlin component"
         )
         component = replace(component, step_mean=mean, step_sd=sd)
     mean, sd = spread(component(view), scale=1.0, what="the nonlin component")

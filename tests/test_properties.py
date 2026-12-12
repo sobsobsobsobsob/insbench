@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -35,7 +36,7 @@ def overrides(draw: st.DrawFn) -> dict[str, Any]:
         "step_share": draw(st.floats(0.0, 1.0)),
         "frailty_var": draw(st.floats(0.0, 10.0)),
         "n_noise_features": draw(st.integers(0, MAX_NOISE_FEATURES)),
-        "dependence_strength": draw(st.floats(0.0, 2.0)),
+        "dependence_strength": draw(st.floats(0.0, 1.0)),
         "full_year_share": draw(st.floats(0.0, 1.0)),
     }
     names = draw(st.sets(st.sampled_from(sorted(knobs))))
@@ -68,6 +69,8 @@ def test_any_valid_overrides_give_well_formed_data(level, knobs, n_policies, dgp
     assert lam.dtype == np.float64
     assert np.isfinite(lam).all()
     assert (lam > 0.0).all()
+    shares = task.card().world["reference"]["shares"]
+    assert sum(shares.values()) == pytest.approx(1.0, abs=1e-9)
 
     features = data.X
     assert list(features.columns) == [*FEATURES, *noise_columns(k)]

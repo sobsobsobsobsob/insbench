@@ -1,5 +1,7 @@
 """Tests of the building blocks of the truth components (insbench.components, spec §5)."""
 
+import dataclasses
+import itertools
 import json
 import math
 from collections.abc import Callable
@@ -7,7 +9,7 @@ from collections.abc import Callable
 import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from insbench.components import (
@@ -34,8 +36,12 @@ from insbench.components._numerics import (
 )
 from insbench.components.inter import (
     N_BASIS_KNOTS,
+    PAIRS,
+    PRIOR_FEATURES,
     SATURATED_MAX,
+    TRIPLES,
     WHITELISTS,
+    InterTerm,
     additive_basis,
     select_terms,
 )
@@ -43,14 +49,22 @@ from insbench.components.nonlin import (
     KNOT_MARGIN,
     MIN_KNOT_GAP,
     N_KNOTS,
+    SHAPES,
     SMOOTH_FEATURES,
+    SMOOTH_WEIGHT_RANGE,
     STEP_FEATURES,
+    WEIGHT_RANGE,
+    SmoothShape,
+    StepShape,
     anchor,
+    constrain,
     draw_knots,
     fit_anchor,
+    greville,
     step_thresholds,
+    valley_minimum,
 )
-from insbench.config import MAX_INTERACTIONS, resolve_knobs
+from insbench.config import MAX_INTERACTIONS
 from insbench.portfolio import (
     CATEGORIES,
     DESIGN_COLUMNS,
@@ -64,9 +78,8 @@ from insbench.world import reference_sample
 TOLERANCE = 1e-9
 
 
-def _reference(n: int, dependence_strength: float = 1.0) -> Reference:
-    knobs = resolve_knobs(2, {"dependence_strength": dependence_strength})
-    frame, exposure = reference_sample(knobs, 11, n_ref=n)
+def _reference(n: int, dgp_seed: int = 11) -> Reference:
+    frame, exposure = reference_sample(dgp_seed, n_ref=n)
     return Reference(frame, exposure)
 
 
@@ -191,7 +204,7 @@ def test_spline_validates_its_arguments() -> None:
 
 
 def test_feature_view_validates_values_and_ignores_other_columns(reference: Reference) -> None:
-    frame, _ = reference_sample(resolve_knobs(0), 2, n_ref=1_000)
+    frame, _ = reference_sample(2, n_ref=1_000)
     view = FeatureView(frame.assign(aux_01=np.nan, area="Z"))
     np.testing.assert_array_equal(view.t("density"), np.log(frame["density"].to_numpy()))
     np.testing.assert_array_equal(
@@ -223,7 +236,7 @@ def test_design_dot_equals_the_linear_design_product(reference: Reference) -> No
 
 
 def test_reference_refuses_a_sample_without_every_level() -> None:
-    frame, exposure = reference_sample(resolve_knobs(0), 3, n_ref=1_000)
+    frame, exposure = reference_sample(3, n_ref=1_000)
     frame = frame.assign(
         region=pd.Categorical(["R01"] * len(frame), categories=CATEGORIES["region"])
     )
@@ -277,6 +290,28 @@ def test_draw_knots_rejects_a_wrong_number_of_uniforms() -> None:
         draw_knots("density", np.zeros(5))
 
 
+def test_anchors_have_the_documented_shapes() -> None:
+    for feature in SMOOTH_FEATURES:
+        low, high = TRANSFORM_RANGE[feature]
+        t = np.linspace(low, high, 100_001)
+        step = np.diff(anchor(feature, t))
+        if SHAPES[feature] == "increasing":
+            assert (step > 0).all(), feature
+        elif SHAPES[feature] == "decreasing":
+            assert (step < 0).all(), feature
+        else:
+            # The valley: strictly falling, then strictly rising, minimum at 41.7 (to one
+            # decimal; the root of the derivative is 41.672).
+            turn = int(np.argmax(step > 0))
+            assert (step[:turn] < 0).all()
+            assert (step[turn:] > 0).all()
+            assert t[turn] == pytest.approx(41.7, abs=0.05)
+    assert SHAPES["driver_age"] == "valley"
+    for name, shape in SHAPES.items():
+        if shape != "valley":
+            assert LINEAR_SIGN[name] == (1 if shape == "increasing" else -1), name
+
+
 @pytest.mark.parametrize("feature", SMOOTH_FEATURES)
 def test_anchor_fit_is_close_and_well_conditioned(feature: str) -> None:
     low, high = TRANSFORM_RANGE[feature]
@@ -288,9 +323,9 @@ def test_anchor_fit_is_close_and_well_conditioned(feature: str) -> None:
         assert coef.shape == (N_KNOTS + 4,)
         assert 1.0 <= condition < 100.0
         assert np.isfinite(coef).all()
-    # With spread knots the spline follows the anchor; knots crowded at one end (the extreme
-    # draws above) still give a well-conditioned fit but a coarse one, which is acceptable:
-    # the anchor is only a starting point for the coefficient noise.
+    # With spread knots the spline follows the anchor (measured: at most 0.4 % of its range);
+    # knots crowded at one end (the extreme draws above) still give a well-conditioned fit
+    # but a coarse one, which is acceptable: the anchor is only a starting point.
     knots = draw_knots(feature, np.linspace(0.05, 0.95, N_KNOTS))
     error = Spline(feature, 3, knots, fit_anchor(feature, knots)[0])(t) - target
     assert float(np.abs(error).max()) < 0.05 * float(np.ptp(target))
@@ -299,6 +334,96 @@ def test_anchor_fit_is_close_and_well_conditioned(feature: str) -> None:
 def test_anchor_rejects_a_feature_without_a_shape() -> None:
     with pytest.raises(ValueError, match="has no smooth shape"):
         anchor("vehicle_power", np.zeros(3))
+
+
+def test_greville_abscissae_reproduce_the_identity() -> None:
+    knots = draw_knots("vehicle_age", np.array([0.9, 0.1, 0.5, 0.3, 0.7, 0.2]))
+    t = np.linspace(0.0, 30.0, 301)
+    abscissae = greville(knots)
+    assert abscissae.shape == (N_KNOTS + 4,)
+    assert (np.diff(abscissae) > 0).all()
+    np.testing.assert_allclose(Spline("vehicle_age", 3, knots, abscissae)(t), t, atol=1e-12)
+
+
+def _sign_changes(values: np.ndarray, tolerance: float) -> list[int]:
+    """Signs of the steps of `values`, ignoring steps within `tolerance` of zero."""
+    step = np.diff(values)
+    signs = np.sign(np.where(np.abs(step) <= tolerance, 0.0, step))
+    return [int(sign) for sign in signs if sign != 0]
+
+
+def _is_valley(values: np.ndarray, tolerance: float) -> bool:
+    """Non-increasing, then non-decreasing (either part may be empty), up to `tolerance`."""
+    signs = _sign_changes(values, tolerance)
+    return signs == sorted(signs)
+
+
+coefficients = st.lists(
+    st.floats(-50.0, 50.0, allow_nan=False), min_size=N_KNOTS + 4, max_size=N_KNOTS + 4
+)
+knot_draws = st.lists(st.floats(0.0, 1.0, exclude_max=True), min_size=N_KNOTS, max_size=N_KNOTS)
+
+
+# The sort of the left part lowers the floor below coef[minimum]; the rise starts from the floor.
+FLOOR_BELOW_MINIMUM = [0.0, 0.0, -1.0] + [0.0] * (N_KNOTS + 1)
+# A subnormal last coefficient: the net rise (1) must not be divided by a vanishing laid-out rise.
+SUBNORMAL_END = [0.0] * (N_KNOTS + 1) + [-1.0, 0.0, 4.345847379899e-311]
+
+
+@settings(max_examples=200)
+@given(coef=coefficients, uniforms=knot_draws, minimum=st.integers(0, N_KNOTS + 3))
+@example(coef=FLOOR_BELOW_MINIMUM, uniforms=[0.0] * N_KNOTS, minimum=3)
+@example(coef=SUBNORMAL_END, uniforms=[0.0] * N_KNOTS, minimum=N_KNOTS + 2)
+def test_constrain_gives_sorted_and_valley_coefficients(
+    coef: list[float], uniforms: list[float], minimum: int
+) -> None:
+    knots = draw_knots("driver_age", np.array(uniforms))
+    values = np.array(coef)
+    increasing = constrain("bonus_malus", values, knots, minimum)
+    np.testing.assert_array_equal(increasing, np.sort(values))
+    np.testing.assert_array_equal(constrain("vehicle_age", values, knots, 0), np.sort(values)[::-1])
+    valley = constrain("driver_age", values, knots, minimum)
+    np.testing.assert_array_equal(valley[: minimum + 1], np.sort(values[: minimum + 1])[::-1])
+    slopes = np.diff(valley[minimum:]) / np.diff(greville(knots)[minimum:])
+    scale = 1e-12 * max(1.0, float(np.abs(values).max()))
+    assert (slopes >= -scale).all()  # rising after the minimum ...
+    assert (np.diff(slopes) >= -scale * 1e3).all()  # ... with non-decreasing slopes (convex)
+    # The rise after the minimum ends at the input's last coefficient (flat if that is lower);
+    # a minimum in the last position leaves nothing to rise.
+    last = len(values) - 1
+    rise = max(float(values[-1]) - float(valley[minimum]), 0.0) if minimum < last else 0.0
+    assert valley[-1] - valley[minimum] == pytest.approx(rise, rel=1e-12, abs=scale)
+    # Constraining twice changes nothing.
+    np.testing.assert_allclose(constrain("driver_age", valley, knots, minimum), valley, atol=scale)
+
+
+@settings(max_examples=200)
+@given(
+    coef=coefficients,
+    uniforms=knot_draws,
+    minimum=st.integers(0, N_KNOTS + 3),
+    slope=st.floats(-20.0, 0.0),
+)
+@example(coef=FLOOR_BELOW_MINIMUM, uniforms=[0.0] * N_KNOTS, minimum=3, slope=0.0)
+@example(coef=SUBNORMAL_END, uniforms=[0.0] * N_KNOTS, minimum=N_KNOTS + 2, slope=0.0)
+def test_a_valley_spline_stays_a_valley_after_adding_a_falling_line(
+    coef: list[float], uniforms: list[float], minimum: int, slope: float
+) -> None:
+    # The guarantee of spec §5.3: the derivative's coefficients are the slopes of the
+    # coefficient sequence against the Greville abscissae; adding slope * t adds `slope` to
+    # each of them, which keeps them non-positive before the minimum and non-decreasing after.
+    knots = draw_knots("driver_age", np.array(uniforms))
+    spline = Spline("driver_age", 3, knots, constrain("driver_age", np.array(coef), knots, minimum))
+    ages = np.linspace(18.0, 90.0, 2_001)
+    values = spline(ages) + slope * (ages - 18.0)
+    assert _is_valley(values, 1e-9 * max(1.0, float(np.abs(values).max())))
+
+
+def test_constrain_validates_the_minimum() -> None:
+    knots = draw_knots("driver_age", np.linspace(0.1, 0.9, N_KNOTS))
+    with pytest.raises(ValueError, match="minimum of a valley"):
+        constrain("driver_age", np.zeros(N_KNOTS + 4), knots, N_KNOTS + 4)
+    assert valley_minimum(np.array([3.0, 1.0, 0.5, 0.5, 2.0])) == 2
 
 
 def test_step_thresholds_handle_atoms_and_keep_every_segment_occupied() -> None:
@@ -343,20 +468,76 @@ def test_step_thresholds_on_lumpy_reference_features(reference: Reference) -> No
 
 
 @pytest.mark.parametrize("step_share", [0.0, 0.5, 1.0])
-def test_nonlin_is_standardised_and_orthogonal_to_the_linear_design(
+def test_nonlin_is_standardised_additive_and_has_the_documented_shapes(
     reference: Reference, step_share: float
 ) -> None:
     nonlin = build_nonlin(4, reference, step_share)
     assert len(nonlin.steps) == (0 if step_share == 0.0 else len(STEP_FEATURES))
+    assert STEP_FEATURES == ("vehicle_age", "bonus_malus")  # no driver-age steps: they would
+    # break the valley
     z = nonlin(reference.view)
     assert abs(float(np.mean(z))) < TOLERANCE
     assert abs(_sd(z) - 1.0) < TOLERANCE
+    for shape in nonlin.smooth:
+        low, high = SMOOTH_WEIGHT_RANGE[shape.feature]
+        assert low <= shape.weight <= high
+        assert float(np.abs(shape.saturated.coef).max()) <= SATURATION
+        np.testing.assert_array_equal(shape.saturated.knots, shape.spline.knots)
+        for coef in (shape.spline.coef, shape.saturated.coef):
+            step = np.diff(coef)
+            if SHAPES[shape.feature] == "increasing":
+                assert (step >= 0).all(), shape.feature
+            elif SHAPES[shape.feature] == "decreasing":
+                assert (step <= 0).all(), shape.feature
+            else:
+                slopes = step / np.diff(greville(shape.spline.knots))
+                turn = int(np.argmax(slopes > 0))
+                assert (slopes[:turn] <= 0).all()
+                assert (np.diff(slopes[turn:]) >= -1e-12).all()
+    for step_shape in nonlin.steps:
+        assert WEIGHT_RANGE[0] <= step_shape.weight <= WEIGHT_RANGE[1]
+        direction = 1.0 if SHAPES[step_shape.feature] == "increasing" else -1.0
+        assert (direction * np.diff(step_shape.levels) >= 0).all()
+    # No residualisation: a monotone shape has a large linear part, so z_nonlin is far from
+    # orthogonal to the linear design (it used to be orthogonal to 1e-9).
     design = linear_design(reference.view._frame)[0]
-    scale = np.sqrt(np.mean(design * design, axis=0))
-    assert float(np.abs(design.T.dot(z) / len(z) / scale).max()) < TOLERANCE
-    assert 1.0 <= nonlin.condition < 100.0
+    centred = design[:, 1:] - design[:, 1:].mean(axis=0)
+    correlation = centred.T.dot(z) / len(z) / np.sqrt(np.mean(centred * centred, axis=0))
+    assert float(np.abs(correlation).max()) > 0.3
     again = NonlinComponent.from_dict(json.loads(json.dumps(nonlin.to_dict())))
     np.testing.assert_array_equal(again(reference.view), z)
+    assert set(nonlin.to_dict()) == {"step_share", "smooth", "steps", "mean", "sd"}
+
+
+def test_nonlin_parts_of_a_feature_add_up_to_the_component(reference: Reference) -> None:
+    nonlin = build_nonlin(6, reference, 0.4)
+    view = reference.view
+    total = np.zeros(view.n)
+    for name in NUMERIC_FEATURES:
+        part = nonlin.main_effect(name, view.raw(name), view.t(name))
+        if name not in SMOOTH_FEATURES:
+            assert not part.any()
+        total += part
+    z = nonlin(view)
+    np.testing.assert_allclose(z - total, float(np.mean(z - total)), rtol=0, atol=1e-12)
+
+
+def test_shapes_refuse_inconsistent_parameters(reference: Reference) -> None:
+    nonlin = build_nonlin(4, reference, 0.5)
+    shape = nonlin.smooth[0]
+    with pytest.raises(ValueError, match="same knots"):
+        dataclasses.replace(shape, saturated=nonlin.smooth[1].saturated)
+    too_large = Spline(shape.feature, 3, shape.saturated.knots, shape.saturated.coef * 10.0)
+    with pytest.raises(ValueError, match="within"):
+        dataclasses.replace(shape, saturated=too_large)
+    with pytest.raises(ValueError, match="positive sd"):
+        dataclasses.replace(shape, scale=0.0)
+    step = nonlin.steps[0]
+    with pytest.raises(ValueError, match="must be sorted"):
+        dataclasses.replace(step, levels=step.levels[::-1])
+    with pytest.raises(ValueError, match="has no step function"):
+        StepShape("driver_age", (30.0, 50.0), np.array([3.0, 2.0, 1.0]), 0, 1, 0, 1, 1)
+    assert isinstance(shape, SmoothShape)
 
 
 def _interaction_contrast(
@@ -422,11 +603,9 @@ def test_term_selection_is_prefix_stable(order: int, dgp_seed: int) -> None:
 
 
 @pytest.mark.parametrize("feature", NUMERIC_FEATURES)
-@pytest.mark.parametrize("dependence_strength", [0.0, 1.0, 2.0])
-def test_additive_basis_is_full_rank_with_knots_at_data_values(
-    feature: str, dependence_strength: float
-) -> None:
-    reference = _reference(5_000, dependence_strength)
+@pytest.mark.parametrize("dgp_seed", [0, 1, 2])
+def test_additive_basis_is_full_rank_with_knots_at_data_values(feature: str, dgp_seed: int) -> None:
+    reference = _reference(5_000, dgp_seed)
     values, _ = reference.distinct(feature)
     degree, knots = additive_basis(reference, feature)
     t = reference.view.t(feature)
@@ -479,6 +658,8 @@ def test_inter_is_a_standardised_pure_interaction(reference: Reference, order: i
     for term in inter.terms:
         for name, scores in term.scores.items():
             assert scores.shape == (len(CATEGORIES[name]),)
+        assert term.sign in (-1, 1)
+        assert term.youth == (set(term.features) >= PRIOR_FEATURES)
     again = InterComponent.from_dict(json.loads(json.dumps(inter.to_dict())))
     np.testing.assert_array_equal(again(reference.view, z_nonlin), z)
     with pytest.raises(ValueError, match="needs z_nonlin"):
@@ -500,3 +681,70 @@ def test_inter_terms_depend_only_on_their_own_stream(reference: Reference) -> No
     large = build_inter(9, reference, order=2, n_terms=8)
     for a, b in zip(small.terms, large.terms[:2], strict=True):
         assert a.to_dict() == b.to_dict()
+
+
+def test_term_signs_are_drawn_except_for_youth_and_power(reference: Reference) -> None:
+    # The prior fixes the sign of the terms with driver_age and vehicle_power; every other
+    # term takes +1 or -1 with probability one half. Over 40 worlds each non-prior pair is
+    # selected 40 times, so a sign that never occurred would have probability 2 * 2**-40.
+    signs: dict[tuple[str, ...], set[int]] = {}
+    for dgp_seed in range(40):
+        for order in (2, 3):
+            inter = build_inter(dgp_seed, reference, order=order, n_terms=MAX_INTERACTIONS[order])
+            for term in inter.terms:
+                signs.setdefault(term.features, set()).add(term.sign)
+                assert term.youth == (set(term.features) >= PRIOR_FEATURES)
+    assert set(signs) == set(PAIRS) | set(TRIPLES)
+    for features, seen in signs.items():
+        if set(features) >= PRIOR_FEATURES:
+            assert seen == {1}, features
+        else:
+            assert seen == {-1, 1}, features
+    assert {PAIRS[0], TRIPLES[0]} == {
+        entry for entry in (*PAIRS, *TRIPLES) if set(entry) >= PRIOR_FEATURES
+    }
+
+
+def test_youth_and_power_term_raises_the_risk_of_young_drivers_in_powerful_cars(
+    reference: Reference,
+) -> None:
+    # Term 1 alone, as z_inter holds it before the additive fit is subtracted (which leaves
+    # differences-in-differences unchanged). With the reference policy at the means of age and
+    # power on R, where both factors are zero, the difference-in-differences of a young driver
+    # (factor sat(-(A - c) / sd) > 0) in a powerful car (factor > 0) is T(y * p) - T(0) with T
+    # increasing, so it is positive in every world.
+    centre_age, _ = reference.moments("driver_age")
+    centre_power, _ = reference.moments("vehicle_power")
+    frame = reference.view._frame.head(5)
+    for dgp_seed in range(10):
+        inter = build_inter(dgp_seed, reference, order=2, n_terms=MAX_INTERACTIONS[2])
+        term = next(term for term in inter.terms if term.features == PAIRS[0])
+        assert (term.sign, term.youth) == (1, True)
+        splines = tuple(spline for spline in inter.splines if spline.feature in term.features)
+        alone = dataclasses.replace(inter, terms=(term,), splines=splines)
+        for age, power in itertools.product((18.0, 25.0, 35.0), (9.0, 12.0, 15.0)):
+            contrast = _interaction_contrast(
+                alone.raw,
+                frame,
+                ("driver_age", age, centre_age),
+                ("vehicle_power", power, centre_power),
+            )
+            assert (contrast > 0).all(), (dgp_seed, age, power)
+
+
+def test_inter_term_validates_sign_and_youth(reference: Reference) -> None:
+    inter = build_inter(3, reference, order=2, n_terms=MAX_INTERACTIONS[2])
+    prior = next(term for term in inter.terms if term.youth)
+    other = next(term for term in inter.terms if not term.youth)
+    for bad in (0, 2, True, -1.5):
+        with pytest.raises(ValueError, match="sign of a term"):
+            dataclasses.replace(other, sign=bad)
+    with pytest.raises(ValueError, match="youth factor and sign"):
+        dataclasses.replace(prior, sign=-1)
+    with pytest.raises(ValueError, match="youth factor and sign"):
+        dataclasses.replace(prior, youth=False)
+    with pytest.raises(ValueError, match="youth factor and sign"):
+        dataclasses.replace(other, youth=True)
+    assert InterTerm.from_dict(json.loads(json.dumps(prior.to_dict()))).to_dict() == (
+        prior.to_dict()
+    )

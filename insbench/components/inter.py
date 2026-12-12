@@ -10,6 +10,14 @@ of factors :math:`\phi_{kj}(x_j)`, one per feature of the term:
   are standardised on the reference sample (mean 0 and standard deviation 1
   over the policies) and saturated.
 
+Every term has a sign :math:`\sigma_k = \pm 1`, drawn with probability one half
+each, so that the data do not decide which combinations of extremes are risky.
+A prior overrides the draw for one combination (provisional, spec §5.4): a
+term with both ``driver_age`` and ``vehicle_power`` (`PRIOR_FEATURES`) uses
+the reversed driver-age factor :math:`-\operatorname{sat}((t_j - c_j) /
+\sigma_j)`, high for young drivers ("youth"), and :math:`\sigma_k = +1`: a
+powerful car raises the risk more for a young driver.
+
 :math:`\operatorname{sat}(v) = 3 \tanh(v / 3)` bounds every factor by 3 (D-027;
 `insbench.components._numerics.SATURATION`). Without it a product of two or
 three skewed factors is heavy-tailed: a few policies at the edge of the
@@ -24,7 +32,8 @@ it is weighted:
     \tilde p_k = \operatorname{std} \operatorname{sat}(\operatorname{std} p_k),
     \qquad
     z_\text{inter} = \operatorname{std} \operatorname{res}\Big(
-        \sum_k \omega''_k\, \tilde p_k \,\Big|\, [X_\text{lin},\ z_\text{nonlin},\ S]\Big)
+        \sum_k \sigma_k\, \omega''_k\, \tilde p_k \,\Big|\,
+        [X_\text{lin},\ z_\text{nonlin},\ S]\Big)
 
 (spec §5.4, D-016). :math:`S` holds an additive basis for every feature of the
 selected terms, so the residual is a pure interaction: no additive model in
@@ -38,10 +47,10 @@ The additive basis
 For a numeric feature the basis is built from its distinct raw values on the
 reference sample, which are exact for the integer features:
 
-* at most `SATURATED_MAX` distinct values (``vehicle_power``; ``bonus_malus``
-  when ``dependence_strength`` is small): piecewise linear B-splines with a
-  knot at every value. On the reference sample they are the indicators of the
-  values, so the basis represents every function of the feature;
+* at most `SATURATED_MAX` distinct values (``vehicle_power``): piecewise
+  linear B-splines with a knot at every value. On the reference sample they
+  are the indicators of the values, so the basis represents every function
+  of the feature;
 * otherwise cubic B-splines with `N_BASIS_KNOTS` interior knots, nine basis
   functions (eight degrees of freedom next to the intercept). The knots are
   values of the feature: the 1/6, ..., 5/6 quantiles of the policies strictly
@@ -75,11 +84,13 @@ Streams (world): ``inter/pairs`` or ``inter/triples`` gives one uniform per
 whitelist entry, whose ranks are the permutation (so raising
 ``n_interactions`` keeps the terms selected before); ``inter/term_<kk>`` for
 the ``kk``-th selected term (``kk`` counts the selected terms from 01, it is
-not the whitelist position) gives one uniform (the weight) and then one
+not the whitelist position) gives one uniform (the weight), then one
 standard normal per level of each categorical factor, in the order of the
-factors. The parameters and moments of a term depend only on the reference
-sample and on its own stream, so raising ``n_interactions`` leaves the terms
-selected before unchanged.
+factors, and then one uniform (the sign; drawn also when the prior fixes the
+sign, so the positions in the stream do not depend on the rule). The
+parameters and moments of a term depend only on the reference sample and on
+its own stream, so raising ``n_interactions`` leaves the terms selected
+before unchanged.
 """
 
 import math
@@ -121,6 +132,7 @@ from insbench.rng import world_stream
 __all__ = [
     "N_BASIS_KNOTS",
     "PAIRS",
+    "PRIOR_FEATURES",
     "SATURATED_MAX",
     "TRIPLES",
     "WEIGHT_RANGE",
@@ -159,6 +171,9 @@ WHITELISTS: Final[Mapping[int, tuple[tuple[str, ...], ...]]] = MappingProxyType(
 
 WEIGHT_RANGE: Final[tuple[float, float]] = (0.5, 1.5)
 """Range of the term weights (uniform)."""
+
+PRIOR_FEATURES: Final[frozenset[str]] = frozenset({"driver_age", "vehicle_power"})
+"""A term with both features has the youth factor of driver age and a positive sign (prior)."""
 
 SATURATED_MAX: Final[int] = 12
 """Most distinct values for which a numeric feature gets one basis function per value."""
@@ -262,6 +277,14 @@ class InterTerm:
         The factors.
     weight : float
         :math:`\omega''_k`, the weight of the saturated, standardised product.
+    sign : int
+        :math:`\sigma_k`, +1 or -1: the term enters as
+        :math:`\sigma_k \omega''_k \tilde p_k`.
+    youth : bool
+        Whether the ``driver_age`` factor is reversed (high for young
+        drivers): :math:`-\operatorname{sat}((t - c) / \sigma)`. True exactly
+        for the terms with both features of `PRIOR_FEATURES`, whose sign is
+        then +1.
     scores : mapping of str to array-like
         For each categorical factor, the score of every level, standardised to
         mean 0 and standard deviation 1 on the reference sample; the factor is
@@ -277,6 +300,8 @@ class InterTerm:
     index: int
     features: tuple[str, ...]
     weight: float
+    sign: int
+    youth: bool
     scores: Mapping[str, FloatArray]
     mean: float
     sd: float
@@ -288,6 +313,16 @@ class InterTerm:
         known = (*NUMERIC_FEATURES, *CATEGORICAL_FEATURES)
         if len(features) not in WHITELISTS or any(name not in known for name in features):
             raise ValueError(f"inter: invalid factors {features!r}")
+        if isinstance(self.sign, bool) or self.sign not in (-1, 1):
+            raise ValueError(f"inter: the sign of a term must be +1 or -1, got {self.sign!r}")
+        prior = set(features) >= PRIOR_FEATURES
+        if self.youth is not prior or (prior and self.sign != 1):
+            raise ValueError(
+                f"inter: a term has the youth factor and sign +1 exactly when it holds "
+                f"{sorted(PRIOR_FEATURES)}; got youth={self.youth!r}, sign={self.sign!r} "
+                f"for {features!r}"
+            )
+        object.__setattr__(self, "sign", int(self.sign))
         scores = {}
         for name in features:
             if name in CATEGORIES:
@@ -306,9 +341,9 @@ class InterTerm:
             raise ValueError("inter: the moments of a term must be finite with a positive sd")
 
     def value(self, product: FloatArray) -> FloatArray:
-        """Return the weighted, saturated, standardised term given the product of its factors."""
+        """Return the signed, weighted, saturated, standardised term from its product of factors."""
         saturated = saturate((product - self.mean) / self.sd)
-        return (self.weight / self.scale) * (saturated - self.centre)
+        return (self.sign * self.weight / self.scale) * (saturated - self.centre)
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready description (inverse: `from_dict`)."""
@@ -316,6 +351,8 @@ class InterTerm:
             "index": self.index,
             "features": list(self.features),
             "weight": self.weight,
+            "sign": self.sign,
+            "youth": self.youth,
             "scores": {
                 name: dict(zip(CATEGORIES[name], values.tolist(), strict=True))
                 for name, values in self.scores.items()
@@ -333,6 +370,8 @@ class InterTerm:
             index=int(data["index"]),
             features=tuple(data["features"]),
             weight=float(data["weight"]),
+            sign=int(data["sign"]),
+            youth=bool(data["youth"]),
             scores={
                 name: frozen([table[level] for level in CATEGORIES[name]])
                 for name, table in data["scores"].items()
@@ -446,7 +485,7 @@ class InterComponent:
         return tuple(name for name in NUMERIC_FEATURES if name in used)
 
     def raw(self, view: FeatureView) -> FloatArray:
-        """Evaluate the weighted sum of the saturated, standardised products."""
+        """Evaluate the signed, weighted sum of the saturated, standardised products."""
         factors: dict[str, FloatArray] = {}
         total = np.zeros(view.n, dtype=np.float64)
         for term in self.terms:
@@ -460,6 +499,8 @@ class InterComponent:
                         centre, scale = float(self.centre[index]), float(self.scale[index])
                         factors[name] = saturate((view.t(name) - centre) / scale)
                     factor = factors[name]
+                    if term.youth and name == "driver_age":
+                        factor = -factor
                 product = factor if product is None else product * factor
             assert product is not None  # a term has at least two factors
             total += term.value(product)
@@ -514,8 +555,9 @@ class InterComponent:
         Returns
         -------
         dict
-            ``order``; ``terms`` (whitelist position, factors, weight,
-            categorical scores, moments of the product); ``numeric`` (centre
+            ``order``; ``terms`` (whitelist position, factors, weight, sign,
+            whether the driver-age factor is reversed, categorical scores,
+            moments of the product); ``numeric`` (centre
             and scale of every ``t_j``); ``fit`` with ``linear`` (one
             coefficient per design column), ``splines`` and ``on_nonlin``;
             ``mean``, ``sd``, ``condition`` and ``nonlin_share``.
@@ -565,6 +607,7 @@ def _draw_term(
 ) -> InterTerm:
     stream = world_stream(dgp_seed, "inter", f"term_{number:02d}")
     weight = float(stream.uniform(*WEIGHT_RANGE))
+    youth = set(features) >= PRIOR_FEATURES
     scores: dict[str, FloatArray] = {}
     product: FloatArray | None = None
     for name in features:
@@ -580,8 +623,13 @@ def _draw_term(
             factor = saturate(scores[name])[codes]
         else:
             factor = saturate(reference.standardised(name))
+            if youth and name == "driver_age":
+                factor = -factor
         product = factor if product is None else product * factor
     assert product is not None
+    # Drawn for every term, so the positions in the stream do not depend on the prior.
+    drawn_sign = 1 if float(stream.random()) < 0.5 else -1
+    sign = 1 if youth else drawn_sign
     mean, sd = spread(product, scale=1.0, what=f"the interaction {features!r}")
     centre, scale = spread(
         saturate((product - mean) / sd),
@@ -592,6 +640,8 @@ def _draw_term(
         index=position + 1,
         features=features,
         weight=weight,
+        sign=sign,
+        youth=youth,
         scores=scores,
         mean=mean,
         sd=sd,

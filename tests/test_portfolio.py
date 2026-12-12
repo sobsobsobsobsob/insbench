@@ -2,6 +2,7 @@ import functools
 import hashlib
 import json
 import math
+import re
 
 import numpy as np
 import pandas as pd
@@ -39,9 +40,21 @@ from insbench.rng import sample_stream, world_stream
 INT_COLUMNS = ["driver_age", "licence_years", "bonus_malus", "vehicle_age", "vehicle_power"]
 CAT_COLUMNS = ["vehicle_brand", "fuel", "region", "area"]
 STREAM_NAMES = [name for name in FEATURES if name != "area"]
-D_GRID = [0.0, 0.25, 0.37, 0.5, 1.0, 1.5, 1.9, 2.0]
+D_GRID = [0.0, 0.25, 0.37, 0.5, 0.9, 1.0]
 
-# Descendants of each stream in the DAG at d > 0 (the stream's own column included).
+# Coupled feature -> parent (spec §4), and the streams of the couplings.
+COUPLINGS = {
+    "bonus_malus": "licence_years",
+    "vehicle_power": "driver_age",
+    "vehicle_brand": "vehicle_power",
+    "fuel": "vehicle_age",
+    "density": "region",
+}
+COUPLE_STREAMS = [f"couple_{child}" for child in COUPLINGS]
+GHOST_STREAMS = [f"ghost_{parent}" for parent in COUPLINGS.values()]
+ALL_STREAMS = STREAM_NAMES + COUPLE_STREAMS + GHOST_STREAMS
+
+# Descendants of each stream in the DAG at d = 1 (the stream's own column included).
 AFFECTS = {
     "driver_age": {"driver_age", "licence_years", "bonus_malus", "vehicle_power", "vehicle_brand"},
     "licence_years": {"licence_years", "bonus_malus"},
@@ -52,13 +65,42 @@ AFFECTS = {
     "fuel": {"fuel"},
     "region": {"region", "density", "area"},
     "density": {"density", "area"},
+    **{name: set() for name in COUPLE_STREAMS + GHOST_STREAMS},  # not used at d = 1
 }
-# At d = 0 only the logical constraints remain.
+# With 0 < d < 1 a coupling stream changes its feature and the descendants of that
+# feature; a ghost parent changes the coupled child (and its descendants) only.
+AFFECTS_PARTIAL = {
+    **AFFECTS,
+    "couple_bonus_malus": {"bonus_malus"},
+    "couple_vehicle_power": {"vehicle_power", "vehicle_brand"},
+    "couple_vehicle_brand": {"vehicle_brand"},
+    "couple_fuel": {"fuel"},
+    "couple_density": {"density", "area"},
+    "ghost_licence_years": {"bonus_malus"},
+    "ghost_driver_age": {"vehicle_power", "vehicle_brand"},
+    "ghost_vehicle_power": {"vehicle_brand"},
+    "ghost_vehicle_age": {"fuel"},
+    "ghost_region": {"density", "area"},
+}
+# At d = 0 only the logical constraints remain; every coupled feature uses its ghost
+# (so the ghost age changes the power, but the brand follows the power's own ghost).
 AFFECTS_AT_ZERO = {
+    **AFFECTS_PARTIAL,
     **{name: {name} for name in STREAM_NAMES},
     "driver_age": {"driver_age", "licence_years"},
     "density": {"density", "area"},
+    "ghost_driver_age": {"vehicle_power"},
+    **{name: set() for name in COUPLE_STREAMS},  # not used at d = 0
 }
+
+
+def affects(d):
+    return AFFECTS if d == 1.0 else AFFECTS_AT_ZERO if d == 0.0 else AFFECTS_PARTIAL
+
+
+def used_streams(d):
+    """The sub-streams that sample_features uses at dependence strength d."""
+    return STREAM_NAMES + (GHOST_STREAMS if d < 1 else []) + (COUPLE_STREAMS if 0 < d < 1 else [])
 
 
 def feature_stream(seed=0):
@@ -79,7 +121,10 @@ def swapped(names, seed=0, other=1):
 
 
 class Recorder:
-    """Wraps a generator and logs every sampling call as (stream, method, shape of the result)."""
+    """Wraps a generator and logs every sampling call as (stream, method, shape of the result).
+
+    The children of ``spawn`` are wrapped too, as streams named ``<stream>[<i>]``.
+    """
 
     def __init__(self, generator, name, log):
         self._generator, self._name, self._log = generator, name, log
@@ -88,6 +133,10 @@ class Recorder:
         def call(*args, **kwargs):
             out = getattr(self._generator, method)(*args, **kwargs)
             self._log.append((self._name, method, np.shape(out)))
+            if method == "spawn":
+                out = [
+                    Recorder(child, f"{self._name}[{i}]", self._log) for i, child in enumerate(out)
+                ]
             return out
 
         return call
@@ -148,13 +197,20 @@ def moments(values, probability):
 
 
 @functools.cache
-def population(d):
-    """Exact distributions of the features for dependence strength d (spec §4)."""
+def population(d=1.0):
+    """Exact distributions of the features at dependence strength d (spec §4).
+
+    The coupling formulas are those of full dependence. A coupled child uses its
+    actual parent with probability d and otherwise an independent draw from the
+    parent's marginal, so every marginal is the same at every d, and the joint table
+    of a child and its parent is ``d * coupled + (1 - d) * product of the marginals``.
+    """
     pop = {}
     # driver_age = min(90, 18 + floor(73 B)): P(A = 18 + k) = F(k + 1 / 73) - F(k / 73).
     p_age = np.diff(stats.beta(2.0, 3.2).cdf(np.arange(74) / 73))
     pop["driver_age"] = p_age
     # licence_years = max(0, A - 18 - J), J = floor(E), P(J = j) = e^(-j/3) - e^(-(j+1)/3).
+    # Not a coupling: the same at every d.
     joint = np.zeros((73, 73))
     for a in range(73):
         years = np.arange(1, a + 1)
@@ -164,11 +220,10 @@ def population(d):
     pop["age_licence"] = joint
     p_licence = joint.sum(axis=0)
     pop["licence_years"] = p_licence
-    # bonus_malus = T[floor(d L), K], K = min(8, Poisson(0.20 + 0.15 d [L < 3])).
+    # bonus_malus = T[L, K], K = min(8, Poisson(0.20 + 0.15 [L < 3])) for the licence L used.
     table = spec_bonus_malus_table()
     licence = np.arange(73)
-    row = np.minimum(np.floor(d * licence).astype(int), 72)  # T[l] = T[13] for l >= 13
-    rate = 0.20 + 0.15 * d * (licence < 3)
+    rate = 0.20 + 0.15 * (licence < 3)
     p_claims = stats.poisson.pmf(np.arange(9)[None, :], rate[:, None])
     p_claims[:, 8] = stats.poisson.sf(7, rate)
     values = np.unique(table)
@@ -176,44 +231,45 @@ def population(d):
     for claims in range(9):
         np.add.at(
             licence_bm,
-            (licence, np.searchsorted(values, table[row, claims])),
+            (licence, np.searchsorted(values, table[licence, claims])),
             p_licence * p_claims[:, claims],
         )
     pop["bonus_malus_values"] = values
-    pop["licence_bonus_malus"] = licence_bm
     pop["bonus_malus"] = licence_bm.sum(axis=0)
+    pop["licence_bonus_malus"] = mix(d, licence_bm)
     # vehicle_age = min(30, floor(G)), G ~ Gamma(1.6, scale 4.5).
     gamma = stats.gamma(1.6, scale=4.5)
     cdf = gamma.cdf(np.arange(31))
     pop["vehicle_age"] = np.append(np.diff(cdf), gamma.sf(30))
-    # vehicle_power = 4 + Binomial(11, p), logit p = logit 0.22 + 0.25 d (A - 45) / 14.
-    logit = math.log(0.22 / 0.78) + 0.25 * d * (np.arange(18, 91) - 45) / 14
+    # vehicle_power = 4 + Binomial(11, p), logit p = logit 0.22 + 0.25 (A - 45) / 14.
+    logit = math.log(0.22 / 0.78) + 0.25 * (np.arange(18, 91) - 45) / 14
     pop["power_given_age"] = stats.binom.pmf(
         np.arange(12)[None, :], 11, (1 / (1 + np.exp(-logit)))[:, None]
     )
-    pop["age_power"] = p_age[:, None] * pop["power_given_age"]
-    pop["vehicle_power"] = pop["age_power"].sum(axis=0)
-    # vehicle_brand: Pr(b | P) proportional to pi_b exp(d alpha_b (P - 6.4) / 2).
+    age_power = p_age[:, None] * pop["power_given_age"]
+    pop["vehicle_power"] = age_power.sum(axis=0)
+    pop["age_power"] = mix(d, age_power)
+    # vehicle_brand: Pr(b | P) proportional to pi_b exp(alpha_b (P - 6.4) / 2).
     weight = np.array(BRAND_SHARES)[None, :] * np.exp(
-        d * np.array(BRAND_SLOPES)[None, :] * (np.arange(4, 16)[:, None] - 6.4) / 2
+        np.array(BRAND_SLOPES)[None, :] * (np.arange(4, 16)[:, None] - 6.4) / 2
     )
     pop["brand_given_power"] = weight / weight.sum(axis=1, keepdims=True)
-    pop["power_brand"] = pop["vehicle_power"][:, None] * pop["brand_given_power"]
-    pop["vehicle_brand"] = pop["power_brand"].sum(axis=0)
-    # fuel: logits relative to petrol, diesel 0.1 + 0.04 d (V - 7), hybrid -2.0 - 0.30 d (V - 3).
+    power_brand = pop["vehicle_power"][:, None] * pop["brand_given_power"]
+    pop["vehicle_brand"] = power_brand.sum(axis=0)
+    pop["power_brand"] = mix(d, power_brand)
+    # fuel: logits relative to petrol, diesel 0.1 + 0.04 (V - 7), hybrid -2.0 - 0.30 (V - 3).
     v = np.arange(31)
-    weight = np.exp(np.stack([0 * v, 0.1 + 0.04 * d * (v - 7), -2.0 - 0.30 * d * (v - 3)], axis=1))
+    weight = np.exp(np.stack([0 * v, 0.1 + 0.04 * (v - 7), -2.0 - 0.30 * (v - 3)], axis=1))
     pop["fuel_given_vehicle_age"] = weight / weight.sum(axis=1, keepdims=True)
-    pop["vehicle_age_fuel"] = pop["vehicle_age"][:, None] * pop["fuel_given_vehicle_age"]
-    pop["fuel"] = pop["vehicle_age_fuel"].sum(axis=0)
+    vehicle_age_fuel = pop["vehicle_age"][:, None] * pop["fuel_given_vehicle_age"]
+    pop["fuel"] = vehicle_age_fuel.sum(axis=0)
+    pop["vehicle_age_fuel"] = mix(d, vehicle_age_fuel)
     # region: Pr(r) proportional to r^-0.8.
     p_region = np.arange(1, 21) ** -0.8
     p_region = p_region / p_region.sum()
     pop["region"] = p_region
-    # density: log D = m_bar + d (m_r - m_bar) + 1.1 Z, clipped to [1, 30000].
-    m = np.log(REGION_MEDIANS)
-    m_bar = float(np.dot(p_region, m))
-    mu = m_bar + d * (m - m_bar)
+    # density: log D = m_r + 1.1 Z for the region r used, clipped to [1, 30000].
+    mu = np.log(REGION_MEDIANS)
     pop["log_density_mean_by_region"] = mu
     sigma, low, high = 1.1, 0.0, math.log(30000)
 
@@ -224,9 +280,10 @@ def population(d):
     pop["log_density_cdf"] = log_density_cdf
     cdf = stats.norm.cdf((np.log(AREA_EDGES)[None, :] - mu[:, None]) / sigma)
     area_given_region = np.diff(cdf, axis=1, prepend=0.0, append=1.0)
-    pop["region_area"] = p_region[:, None] * area_given_region
-    pop["area"] = pop["region_area"].sum(axis=0)
-    # Moments of the censored normal mixture clip(log D, low, high).
+    region_area = p_region[:, None] * area_given_region
+    pop["area"] = region_area.sum(axis=0)
+    pop["region_area"] = mix(d, region_area)
+    # Moments of the censored normal clip(log D, low, high) in each region, then of the mixture.
     alpha, beta = (low - mu) / sigma, (high - mu) / sigma
     below, above = stats.norm.cdf(alpha), stats.norm.sf(beta)
     inside = 1 - below - above
@@ -238,10 +295,85 @@ def population(d):
         + (mu**2 + sigma**2) * inside
         + sigma * ((low + mu) * pdf_a - (high + mu) * pdf_b)
     )
+    pop["log_density_mean_given_region"] = first
     mean = float(np.dot(p_region, first))
     variance = float(np.dot(p_region, second)) - mean**2
     pop["log_density_moments"] = (mean, math.sqrt(variance))
     return pop
+
+
+def mix(d, coupled):
+    """Joint table of parent (rows) and child (columns) when a share d is coupled."""
+    return d * coupled + (1 - d) * np.outer(coupled.sum(axis=1), coupled.sum(axis=0))
+
+
+def covariance(table, rows, columns):
+    """Covariance of two variables with joint table `table` and values `rows`, `columns`."""
+    rows, columns = np.asarray(rows, dtype=float), np.asarray(columns, dtype=float)
+    row_mean = float(np.dot(table.sum(axis=1), rows))
+    column_mean = float(np.dot(table.sum(axis=0), columns))
+    return float(np.sum(table * np.outer(rows - row_mean, columns - column_mean)))
+
+
+# Functions g(child) of the categorical children used for covariances: the brand code
+# (the power slopes of the brands increase with the code) and the hybrid indicator
+# (the fuel code mixes the opposite age trends of diesel and hybrid).
+BRAND_SCORE = np.arange(12)
+HYBRID = np.array([0, 0, 1])
+
+
+def edge_covariances(d):
+    """Exact Cov(h(parent), g(child)) of each coupled edge at d.
+
+    h and g are the values of integer features, `BRAND_SCORE` and `HYBRID`; for
+    region -> density, h(r) = m_r and g = log(density).
+    """
+    pop = population(d)
+    out = {
+        "bonus_malus": covariance(
+            pop["licence_bonus_malus"], np.arange(73), pop["bonus_malus_values"]
+        ),
+        "vehicle_power": covariance(pop["age_power"], np.arange(18, 91), np.arange(4, 16)),
+        "vehicle_brand": covariance(pop["power_brand"], np.arange(4, 16), BRAND_SCORE),
+        "fuel": covariance(pop["vehicle_age_fuel"], np.arange(31), HYBRID),
+    }
+    # Given the region used, E[log D] is the censored-normal mean of that region.
+    mu, p_region = pop["log_density_mean_by_region"], pop["region"]
+    centred = mu - float(np.dot(p_region, mu))
+    log_mean = pop["log_density_moments"][0]
+    conditional = pop["log_density_mean_given_region"] - log_mean
+    out["density"] = d * float(np.sum(p_region * centred * conditional))
+    return out
+
+
+def edge_correlations(d):
+    """Exact correlations of the pairs of `edge_covariances`."""
+    pop = population(d)
+    sd = {  # (sd of h(parent), sd of g(child))
+        "bonus_malus": (
+            moments(np.arange(73), pop["licence_years"])[1],
+            moments(pop["bonus_malus_values"], pop["bonus_malus"])[1],
+        ),
+        "vehicle_power": (
+            moments(np.arange(18, 91), pop["driver_age"])[1],
+            moments(np.arange(4, 16), pop["vehicle_power"])[1],
+        ),
+        "vehicle_brand": (
+            moments(np.arange(4, 16), pop["vehicle_power"])[1],
+            moments(BRAND_SCORE, pop["vehicle_brand"])[1],
+        ),
+        "fuel": (
+            moments(np.arange(31), pop["vehicle_age"])[1],
+            moments(HYBRID, pop["fuel"])[1],
+        ),
+        "density": (
+            moments(pop["log_density_mean_by_region"], pop["region"])[1],
+            pop["log_density_moments"][1],
+        ),
+    }
+    return {
+        child: value / (sd[child][0] * sd[child][1]) for child, value in edge_covariances(d).items()
+    }
 
 
 def density_quantile(d, q):
@@ -367,10 +499,13 @@ def check_constraints(x, d):
     assert x["vehicle_age"].between(0, 30).all()
     assert x["vehicle_power"].between(4, 15).all()
     assert x["density"].between(1.0, 30000.0).all()
-    # bonus_malus lies in the row of the table selected by floor(d * licence_years).
+    # bonus_malus is a value of the table; at d = 1 one of the row of licence_years
+    # (below d = 1 a policy may use the licence years of a ghost).
     table = spec_bonus_malus_table()
-    row = np.minimum(np.floor(d * licence.to_numpy()).astype(int), 72)
-    assert (table[row] == bm.to_numpy()[:, None]).any(axis=1).all()
+    assert np.isin(bm.to_numpy(), table).all()
+    if d == 1.0:
+        row = licence.to_numpy()
+        assert (table[row] == bm.to_numpy()[:, None]).any(axis=1).all()
     # area is the class of the density.
     expected = pd.cut(
         x["density"], [0, *AREA_EDGES, np.inf], right=False, labels=list(CATEGORIES["area"])
@@ -390,16 +525,7 @@ def test_ranges_and_logical_constraints(d):
     check_constraints(draw(20_000, d), d)
 
 
-@pytest.mark.parametrize("d", [3.0, 10.0])
-def test_constraints_hold_beyond_the_range_of_the_knob(d):
-    # config limits dependence_strength to [0, 2]; the sampler itself needs only d >= 0
-    # (a d in the hundreds would overflow the logits).
-    x = draw(5_000, d)
-    assert not x.isna().any().any()
-    check_constraints(x, d)
-
-
-@pytest.mark.parametrize("d", [0.0, 0.5, 1.0, 2.0])
+@pytest.mark.parametrize("d", [0.0, 0.5, 1.0])
 def test_every_level_occurs(d):
     x = draw(20_000, d)
     for name in CAT_COLUMNS:
@@ -407,7 +533,10 @@ def test_every_level_occurs(d):
     assert set(x["driver_age"]) >= set(range(19, 80))
     assert set(x["vehicle_age"]) >= set(range(31))
     assert x["vehicle_power"].min() == 4
-    assert x["bonus_malus"].min() == (50 if d > 0 else 100)
+    # The marginals do not depend on d: 63.85 % of the policies are at 50 (spec §4); with
+    # 20 000 policies the standard error is 0.0034, so (0.60, 0.68) is over 10 errors wide.
+    assert x["bonus_malus"].min() == 50
+    assert 0.6 < (x["bonus_malus"] == 50).mean() < 0.68
 
 
 def test_bonus_malus_table():
@@ -425,39 +554,29 @@ def test_bonus_malus_table():
     assert table.max() == 230
 
 
-@pytest.mark.parametrize("d", [0.0, 0.37, 1.0, 2.0])
-def test_conditional_tables_match_an_independent_implementation(d):
-    pop = population(d)
+def test_conditional_tables_match_an_independent_implementation():
+    pop = population()
     np.testing.assert_allclose(
-        portfolio._power_probability(d),
+        portfolio._power_probability(),
         np.dot(pop["power_given_age"], np.arange(12)) / 11,  # mean of Binomial(11, p) is 11 p
         rtol=1e-12,
     )
     for cdf, pmf in (
-        (portfolio._brand_cdf(d), pop["brand_given_power"]),
-        (portfolio._fuel_cdf(d), pop["fuel_given_vehicle_age"]),
+        (portfolio._brand_cdf(), pop["brand_given_power"]),
+        (portfolio._fuel_cdf(), pop["fuel_given_vehicle_age"]),
     ):
         assert cdf.shape == pmf.shape
         np.testing.assert_allclose(np.diff(cdf, axis=1, prepend=0.0), pmf, rtol=1e-12, atol=1e-15)
         assert (cdf[:, -1] == 1.0).all()
         assert (np.diff(cdf, axis=1) >= 0).all()
+        assert (np.diff(cdf, axis=0) != 0).any(axis=1).all()  # every row differs from the next
     np.testing.assert_allclose(portfolio._region_probability(), pop["region"], rtol=1e-12)
+    np.testing.assert_allclose(portfolio._region_cdf(), np.cumsum(pop["region"])[:-1], rtol=1e-12)
     np.testing.assert_allclose(
-        portfolio._region_log_density(d), pop["log_density_mean_by_region"], rtol=1e-12
+        portfolio._region_log_density(), pop["log_density_mean_by_region"], rtol=1e-15
     )
-
-
-def test_tables_do_not_depend_on_the_parent_without_dependence():
-    assert (portfolio._power_probability(0.0) == portfolio._power_probability(0.0)[0]).all()
-    assert portfolio._power_probability(0.0)[0] == pytest.approx(0.22, rel=1e-14)
-    assert (portfolio._brand_cdf(0.0) == portfolio._brand_cdf(0.0)[0]).all()
-    assert (portfolio._fuel_cdf(0.0) == portfolio._fuel_cdf(0.0)[0]).all()
-    assert (portfolio._region_log_density(0.0) == portfolio._region_log_density(0.0)[0]).all()
-    # ... and they do with dependence.
-    for table in (portfolio._power_probability(0.5), portfolio._region_log_density(0.5)):
+    for table in (portfolio._power_probability(), portfolio._region_log_density()):
         assert len(set(table.tolist())) == table.size
-    assert (np.diff(portfolio._brand_cdf(0.5), axis=0) != 0).any(axis=1).all()
-    assert (np.diff(portfolio._fuel_cdf(0.5), axis=0) != 0).any(axis=1).all()
 
 
 def test_area_class_boundaries():
@@ -494,7 +613,7 @@ def test_caps_and_floors_with_extreme_draws():
     check_constraints(x, 1.0)
 
 
-@pytest.mark.parametrize("d", [0.0, 0.37, 1.0, 2.0])
+@pytest.mark.parametrize("d", [0.0, 0.37, 1.0])
 def test_sampler_follows_the_definitions_policy_by_policy(d):
     """Replay spec §4 with scalar code, one policy at a time, from the same streams."""
     n = 1_000
@@ -504,7 +623,6 @@ def test_sampler_follows_the_definitions_policy_by_policy(d):
     p_region = [r**-0.8 for r in range(1, 21)]
     p_region = [p / sum(p_region) for p in p_region]
     m = [math.log(median) for median in REGION_MEDIANS]
-    m_bar = sum(p * value for p, value in zip(p_region, m, strict=True))
 
     def inverse_cdf(weights, u):
         total, running = sum(weights), 0.0
@@ -514,83 +632,121 @@ def test_sampler_follows_the_definitions_policy_by_policy(d):
                 return code
         return len(weights) - 1
 
-    beta = stream("driver_age").beta(2.0, 3.2, n)
-    age = [min(90, 18 + math.floor(73 * b)) for b in beta]
+    def ages(generator):
+        return [min(90, 18 + math.floor(73 * b)) for b in generator.beta(2.0, 3.2, n)]
+
+    def powers(generator, age):
+        logit = [math.log(0.22 / 0.78) + 0.25 * (a - 45) / 14 for a in age]
+        p = [1 / (1 + math.exp(-value)) for value in logit]
+        return [4 + int(b) for b in generator.binomial(11, p, n)]
+
+    def used(child, actual, ghost):
+        """Policy i uses its actual parent if u_i < d (u_i from couple_<child>), else the ghost."""
+        if d == 1.0:  # the coupling and ghost streams are not even drawn
+            return actual
+        coupled = [u < d for u in stream(f"couple_{child}").random(n)] if d > 0.0 else [False] * n
+        return [a if c else g for a, g, c in zip(actual, ghost(), coupled, strict=True)]
+
+    def ghost_licence():
+        first, second = stream("ghost_licence_years").spawn(2)
+        delay = second.exponential(3.0, n)
+        return [max(0, a - 18 - math.floor(e)) for a, e in zip(ages(first), delay, strict=True)]
+
+    def ghost_power():
+        first, second = stream("ghost_vehicle_power").spawn(2)
+        return powers(second, ages(first))
+
+    age = ages(stream("driver_age"))
     assert x["driver_age"].tolist() == age
 
     delay = stream("licence_years").exponential(3.0, n)
     licence = [max(0, a - 18 - math.floor(e)) for a, e in zip(age, delay, strict=True)]
     assert x["licence_years"].tolist() == licence
 
-    rate = [0.20 + 0.15 * d * (years < 3) for years in licence]
+    licence_used = used("bonus_malus", licence, ghost_licence)
+    rate = [0.20 + 0.15 * (years < 3) for years in licence_used]
     claims = [min(8, int(k)) for k in stream("bonus_malus").poisson(rate, n)]
     bonus_malus = [
-        int(table[min(72, math.floor(d * years)), k])
-        for years, k in zip(licence, claims, strict=True)
+        int(table[min(13, years), k]) for years, k in zip(licence_used, claims, strict=True)
     ]
     assert x["bonus_malus"].tolist() == bonus_malus
 
     vehicle_age = [min(30, math.floor(g)) for g in stream("vehicle_age").gamma(1.6, 4.5, n)]
     assert x["vehicle_age"].tolist() == vehicle_age
 
-    logit = [math.log(0.22 / 0.78) + 0.25 * d * (a - 45) / 14 for a in age]
-    p = [1 / (1 + math.exp(-value)) for value in logit]
-    power = [4 + int(b) for b in stream("vehicle_power").binomial(11, p, n)]
+    age_used = used("vehicle_power", age, lambda: ages(stream("ghost_driver_age")))
+    power = powers(stream("vehicle_power"), age_used)
     assert x["vehicle_power"].tolist() == power
 
+    power_used = used("vehicle_brand", power, ghost_power)
     brand = [
         inverse_cdf(
             [
-                share * math.exp(d * slope * (pw - 6.4) / 2)
+                share * math.exp(slope * (pw - 6.4) / 2)
                 for share, slope in zip(BRAND_SHARES, BRAND_SLOPES, strict=True)
             ],
             u,
         )
-        for pw, u in zip(power, stream("vehicle_brand").random(n), strict=True)
+        for pw, u in zip(power_used, stream("vehicle_brand").random(n), strict=True)
     ]
     assert x["vehicle_brand"].tolist() == [f"B{code + 1:02d}" for code in brand]
 
+    def ghost_vehicle_age():
+        return [min(30, math.floor(g)) for g in stream("ghost_vehicle_age").gamma(1.6, 4.5, n)]
+
+    vehicle_age_used = used("fuel", vehicle_age, ghost_vehicle_age)
     fuel = [
-        inverse_cdf(
-            [1.0, math.exp(0.1 + 0.04 * d * (v - 7)), math.exp(-2.0 - 0.30 * d * (v - 3))], u
-        )
-        for v, u in zip(vehicle_age, stream("fuel").random(n), strict=True)
+        inverse_cdf([1.0, math.exp(0.1 + 0.04 * (v - 7)), math.exp(-2.0 - 0.30 * (v - 3))], u)
+        for v, u in zip(vehicle_age_used, stream("fuel").random(n), strict=True)
     ]
     assert x["fuel"].tolist() == [("petrol", "diesel", "hybrid")[code] for code in fuel]
 
     region = [inverse_cdf(p_region, u) for u in stream("region").random(n)]
     assert x["region"].tolist() == [f"R{code + 1:02d}" for code in region]
 
+    def ghost_region():
+        return [inverse_cdf(p_region, u) for u in stream("ghost_region").random(n)]
+
+    region_used = used("density", region, ghost_region)
     normal = stream("density").standard_normal(n)
     density = [
-        min(30000.0, max(1.0, math.exp(m_bar + d * (m[r] - m_bar) + 1.1 * z)))
-        for r, z in zip(region, normal, strict=True)
+        min(30000.0, max(1.0, math.exp(m[r] + 1.1 * z)))
+        for r, z in zip(region_used, normal, strict=True)
     ]
     np.testing.assert_allclose(x["density"].to_numpy(), density, rtol=1e-12)
 
     area = ["ABCDEF"[sum(value >= edge for edge in AREA_EDGES)] for value in x["density"]]
     assert x["area"].tolist() == area
 
+    if 0 < d < 1:  # both kinds of policies occur
+        for child in COUPLINGS:
+            coupled = stream(f"couple_{child}").random(n) < d
+            assert 0 < coupled.sum() < n
+
 
 # --- determinism, isolation and prefix stability -------------------------------------
 
 
-@pytest.mark.parametrize("d", [0.0, 1.0, 2.0])
+@pytest.mark.parametrize("d", [0.0, 0.5, 1.0])
 def test_same_inputs_give_identical_features(d):
     pd.testing.assert_frame_equal(draw(3_000, d), draw(3_000, d))
     assert changed_columns(draw(3_000, d), draw(3_000, d, seed=1)) == set(FEATURES)
 
 
 def test_dependence_strength_accepts_python_and_numpy_numbers():
-    reference = draw(500, 1.0)
-    for d in (1, np.float64(1.0), np.int64(1), np.float32(1.0)):
-        pd.testing.assert_frame_equal(draw(500, d), reference)
+    for value in (1.0, 0.5, 0.0):
+        reference = draw(500, value)
+        for d in (np.float64(value), np.float32(value)):
+            pd.testing.assert_frame_equal(draw(500, d), reference)
+        if value in (0.0, 1.0):
+            for d in (int(value), np.int64(value)):
+                pd.testing.assert_frame_equal(draw(500, d), reference)
     pd.testing.assert_frame_equal(
-        sample_features(feature_stream(), np.int64(500), dependence_strength=1.0), reference
+        sample_features(feature_stream(), np.int64(500), dependence_strength=1.0), draw(500, 1.0)
     )
 
 
-@pytest.mark.parametrize("d", [0.0, 1.0])
+@pytest.mark.parametrize("d", [0.0, 0.37, 1.0])
 def test_each_stream_is_used_for_exactly_one_draw_of_length_n(d):
     log = []
     n = 257
@@ -599,9 +755,19 @@ def test_each_stream_is_used_for_exactly_one_draw_of_length_n(d):
         n,
         dependence_strength=d,
     )
-    assert sorted(entry[0] for entry in log) == sorted(STREAM_NAMES)
-    assert {entry[2] for entry in log} == {(n,)}
-    assert {name: method for name, method, _ in log} == {
+    # A ghost that needs two draws spawns two children; every generator draws once.
+    spawned = {"ghost_licence_years", "ghost_vehicle_power"} & set(used_streams(d))
+    draws = [entry for entry in log if entry[1] != "spawn"]
+    assert sorted(entry for entry in log if entry[1] == "spawn") == [
+        (name, "spawn", (2,)) for name in sorted(spawned)
+    ]
+    generators = [name for name, _, _ in draws]
+    assert sorted(generators) == sorted(
+        [name for name in used_streams(d) if name not in spawned]
+        + [f"{name}[{i}]" for name in spawned for i in (0, 1)]
+    )
+    assert {entry[2] for entry in draws} == {(n,)}
+    expected = {
         "driver_age": "beta",
         "licence_years": "exponential",
         "bonus_malus": "poisson",
@@ -611,39 +777,77 @@ def test_each_stream_is_used_for_exactly_one_draw_of_length_n(d):
         "fuel": "random",
         "region": "random",
         "density": "standard_normal",
+        "ghost_licence_years[0]": "beta",
+        "ghost_licence_years[1]": "exponential",
+        "ghost_driver_age": "beta",
+        "ghost_vehicle_power[0]": "beta",
+        "ghost_vehicle_power[1]": "binomial",
+        "ghost_vehicle_age": "gamma",
+        "ghost_region": "random",
+        **dict.fromkeys(COUPLE_STREAMS, "random"),
+    }
+    assert {name: method for name, method, _ in draws} == {
+        name: method for name, method in expected.items() if name in generators
     }
     pd.testing.assert_frame_equal(x, draw(n, d))
 
 
-@pytest.mark.parametrize("name", STREAM_NAMES)
-def test_stream_isolation_with_dependence(name):
+def test_full_dependence_uses_no_coupling_or_ghost_stream():
+    assert used_streams(1.0) == STREAM_NAMES
+    assert set(used_streams(0.0)) == set(STREAM_NAMES + GHOST_STREAMS)
+    assert set(used_streams(0.5)) == set(ALL_STREAMS)
+
+    def refuse(name):
+        if name not in STREAM_NAMES:
+            raise AssertionError(f"stream {name!r} used at d = 1")
+        return sample_stream(0, "features", name)
+
+    pd.testing.assert_frame_equal(sample_features(refuse, 300, dependence_strength=1.0), draw(300))
+
+
+@pytest.mark.parametrize("d", [0.0, 0.5, 1.0])
+@pytest.mark.parametrize("name", ALL_STREAMS)
+def test_stream_isolation(name, d):
     """Replacing one stream changes that feature and its descendants, nothing else."""
-    for d in (0.5, 1.0, 2.0):
-        assert (
-            changed_columns(
-                draw(4_000, d), sample_features(swapped({name}), 4_000, dependence_strength=d)
-            )
-            == AFFECTS[name]
-        ), d
+    other = sample_features(swapped({name}), 4_000, dependence_strength=d)
+    assert changed_columns(draw(4_000, d), other) == affects(d)[name]
 
 
-@pytest.mark.parametrize("name", STREAM_NAMES)
-def test_no_dependence_leaves_only_the_logical_constraints(name):
-    """With d = 0 a feature depends on its own stream only (e.g. power not on age)."""
-    base = draw(4_000, 0.0)
-    other = sample_features(swapped({name}), 4_000, dependence_strength=0.0)
-    assert changed_columns(base, other) == AFFECTS_AT_ZERO[name]
+def test_isolation_tables_follow_the_dag():
+    """At d = 1 the transitive closure of the parents; at d = 0 the logical constraints."""
+    dag = feature_dag()["features"]
+    parents = {name: set(node["parents"]) for name, node in dag.items()}
+
+    def closure(start, edges):
+        out = set(start)
+        while True:
+            more = {child for child, ps in edges.items() if ps & out} - out
+            if not more:
+                return out
+            out |= more
+
+    for name in STREAM_NAMES:
+        assert AFFECTS[name] == closure({name}, parents), name
+        assert AFFECTS_PARTIAL[name] == AFFECTS[name], name
+    logical = {name: ps - ({COUPLINGS[name]} if name in COUPLINGS else set())
+               for name, ps in parents.items()}  # fmt: skip
+    for name in STREAM_NAMES:
+        assert AFFECTS_AT_ZERO[name] == closure({name}, logical), name
+    for child, parent in COUPLINGS.items():
+        assert AFFECTS_PARTIAL[f"couple_{child}"] == closure({child}, parents)
+        assert AFFECTS_PARTIAL[f"ghost_{parent}"] == closure({child}, parents)
+        assert AFFECTS_AT_ZERO[f"ghost_{parent}"] == closure({child}, logical)
 
 
 def test_stream_creation_order_does_not_matter():
-    created = {name: sample_stream(0, "features", name) for name in reversed(STREAM_NAMES)}
+    created = {name: sample_stream(0, "features", name) for name in reversed(ALL_STREAMS)}
     extra = sample_stream(0, "features", "a_feature_added_later").random(10)
     assert extra.shape == (10,)
-    x = sample_features(lambda name: created[name], 1_000, dependence_strength=1.0)
-    pd.testing.assert_frame_equal(x, draw(1_000, 1.0))
+    x = sample_features(lambda name: created[name], 1_000, dependence_strength=0.5)
+    pd.testing.assert_frame_equal(x, draw(1_000, 0.5))
 
 
-@pytest.mark.parametrize("d", [0.0, 0.37, 1.0, 2.0])
+@pytest.mark.parametrize("d", [0.0, 0.37, 0.5, 1.0])
 def test_features_are_prefix_stable_in_n(d):
     full = draw(1_500, d)
     for m in (1, 2, 17, 256, 1_499):
@@ -704,11 +908,12 @@ SNAPSHOT_AUX_01 = [
     0.5708195907562037,
     -1.2666603516172719,
 ]
+# The digests at d < 1 changed when dependence_strength became the share of coupled
+# policies; the digest at d = 1 did not.
 SNAPSHOT_DIGESTS = {
-    0.0: "c8d83cf7978c77f1ed79ef5b64279bf7fb863992973d6f4ddd4fdacc6126ef8a",
-    0.37: "2b8e192dc7122bd8181f4c802d785c1cabf840ca84187311dd30894324ed006f",
+    0.0: "2d2be17c0486f719a5d63a39295584bfb00c144b195a6707269a223d09f47692",
+    0.37: "3c830d39839798c89baeec0a66d5d223cf025748696dedee1239eb7170d48d3f",
     1.0: "99010bf453a7bd1bf545002412a6662aa3d7c7748d738adfa8a6753db8588da2",
-    2.0: "7bfaa279ccf34d79bdd6a243be90c173467c244f5a71bfc97d21bb6984bd1555",
 }
 
 
@@ -726,6 +931,136 @@ def test_snapshot_of_the_first_rows():
 @pytest.mark.parametrize("d", sorted(SNAPSHOT_DIGESTS))
 def test_snapshot_digest_of_exact_columns(d):
     assert exact_digest(draw(5_000, d)) == SNAPSHOT_DIGESTS[d]
+
+
+# --- d = 1 is bit-identical to the sampler before the revision of dependence_strength ---
+#
+# A frozen copy of sample_features and sample_noise_features as they were before
+# dependence_strength became the share of coupled policies (insbench/portfolio.py at
+# commit 0ea0c3e, without the argument checks); do not edit. At d = 1 the revised
+# sampler must reproduce them bit for bit (level presets, golden data).
+
+
+def _old_sample_features(stream, n, d):
+    span = 90 - 18 + 1
+    age = np.minimum(
+        90, 18 + np.floor(span * stream("driver_age").beta(2.0, 3.2, n)).astype(np.int64)
+    )
+    delay = stream("licence_years").exponential(3.0, n)
+    licence = np.maximum(0, age - 18 - np.floor(delay).astype(np.int64))
+    rate = np.where(licence < 3, 0.20 + 0.15 * d, 0.20)
+    claims = np.minimum(8, stream("bonus_malus").poisson(rate, n))
+    bonus_years = np.floor(np.minimum(d * licence, float(13))).astype(np.int64)
+    bonus_malus = spec_bonus_malus_table()[bonus_years, claims]
+    vehicle_age = np.minimum(
+        30, np.floor(stream("vehicle_age").gamma(1.6, 4.5, n)).astype(np.int64)
+    )
+    ages = np.arange(18, 91, dtype=np.float64)
+    logit = math.log(0.22 / (1.0 - 0.22)) + 0.25 * d * (ages - 45.0) / 14.0
+    p = np.asarray(1.0 / (1.0 + np.exp(-logit)), dtype=np.float64)[age - 18]
+    power = 4 + stream("vehicle_power").binomial(11, p, n).astype(np.int64)
+
+    def row_cdf(weight):
+        cumulative = np.cumsum(weight, axis=1)
+        return np.asarray(cumulative / cumulative[:, -1:], dtype=np.float64)
+
+    def inverse_cdf_rows(uniform, row, cdf):
+        codes = np.zeros(uniform.shape, dtype=np.int64)
+        for level in range(cdf.shape[1] - 1):
+            codes += uniform >= cdf[row, level]
+        return codes
+
+    powers = np.arange(4, 16, dtype=np.float64)
+    share = np.array(BRAND_SHARES, dtype=np.float64)
+    slope = np.array(BRAND_SLOPES, dtype=np.float64)
+    tilt = d * slope[None, :] * (powers[:, None] - 6.4) / 2.0
+    brand = inverse_cdf_rows(
+        stream("vehicle_brand").random(n), power - 4, row_cdf(share[None, :] * np.exp(tilt))
+    )
+    vehicle_ages = np.arange(0, 31, dtype=np.float64)
+    logits = np.zeros((vehicle_ages.size, 3), dtype=np.float64)
+    for column, (intercept, slope_, centre) in enumerate(((0.1, 0.04, 7.0), (-2.0, -0.30, 3.0)), 1):
+        logits[:, column] = intercept + slope_ * d * (vehicle_ages - centre)
+    fuel = inverse_cdf_rows(stream("fuel").random(n), vehicle_age, row_cdf(np.exp(logits)))
+    rank = np.arange(1, 21, dtype=np.float64)
+    weight = rank**-0.8
+    p_region = np.asarray(weight / weight.sum(), dtype=np.float64)
+    region = np.searchsorted(
+        np.cumsum(p_region)[:-1], stream("region").random(n), side="right"
+    ).astype(np.int64)
+    log_median = np.log(np.array(REGION_MEDIANS, dtype=np.float64))
+    overall = float(np.sum(p_region * log_median))
+    region_mean = np.asarray(overall + d * (log_median - overall), dtype=np.float64)
+    log_density = region_mean[region] + 1.1 * stream("density").standard_normal(n)
+    density = np.clip(np.exp(log_density), 1.0, 30000.0)
+
+    def categorical(codes, name):
+        return pd.Categorical.from_codes(
+            codes, categories=list(CATEGORIES[name]), ordered=name == "area"
+        )
+
+    area = np.searchsorted(np.array(AREA_EDGES, dtype=np.float64), density, side="right")
+    return pd.DataFrame(
+        {
+            "driver_age": age,
+            "licence_years": licence,
+            "bonus_malus": bonus_malus,
+            "vehicle_age": vehicle_age,
+            "vehicle_power": power,
+            "vehicle_brand": categorical(brand, "vehicle_brand"),
+            "fuel": categorical(fuel, "fuel"),
+            "region": categorical(region, "region"),
+            "density": np.asarray(density, dtype=np.float64),
+            "area": categorical(area.astype(np.int64), "area"),
+        }
+    )
+
+
+def _old_sample_noise_features(stream, features, k, d):
+    names = noise_columns(k)
+    n = len(features)
+    rho = 0.5 * min(d, 1.9)
+    block = np.empty((len(names), n), dtype=np.float64)
+    for index, name in enumerate(names):
+        stream(name).standard_normal(n, out=block[index])
+    residual = math.sqrt(1.0 - rho * rho)
+    for index in range(0, len(names), 2) if rho != 0.0 else []:
+        feature, formula, mean, sd = NOISE_BASES[index % len(NOISE_BASES)]
+        values = np.asarray(features[feature], dtype=np.float64)
+        values = np.log(values) if formula == "log(x)" else values
+        block[index] *= residual
+        block[index] += rho * ((values - mean) / sd)
+    return pd.DataFrame(block.T, index=features.index, columns=pd.Index(list(names), dtype=str))
+
+
+@pytest.mark.parametrize("seed", [0, 1, 7, 2**64 + 3])
+def test_full_dependence_is_bit_identical_to_the_previous_sampler(seed):
+    stream = feature_stream(seed)
+    for n in (1, 2, 17, 1_000, 20_000):
+        old = _old_sample_features(stream, n, 1.0)
+        new = sample_features(stream, n, dependence_strength=1.0)
+        pd.testing.assert_frame_equal(new, old, check_exact=True)
+        old_noise = _old_sample_noise_features(stream, old, 12, 1.0)
+        new_noise = sample_noise_features(stream, new, 12, dependence_strength=1.0)
+        pd.testing.assert_frame_equal(new_noise, old_noise, check_exact=True)
+    # So is the reference sample, which is drawn from world streams at d = 1.
+    ref_stream = lambda name: world_stream(seed, "ref", name)  # noqa: E731
+    pd.testing.assert_frame_equal(
+        sample_features(ref_stream, 20_000, dependence_strength=1.0),
+        _old_sample_features(ref_stream, 20_000, 1.0),
+        check_exact=True,
+    )
+
+
+def test_region_means_are_those_of_the_previous_sampler_at_full_dependence():
+    # The previous sampler used m_bar + d * (m_r - m_bar). At d = 1 this is m_r exactly on
+    # every platform: every m_r lies within a factor 2 of m_bar (Sterbenz), so m_r - m_bar
+    # and then m_bar + (m_r - m_bar) are exact.
+    m = portfolio._region_log_density()
+    m_bar = float(np.sum(portfolio._region_probability() * m))
+    assert (m_bar / 2 <= m).all()
+    assert (m <= 2 * m_bar).all()
+    np.testing.assert_array_equal(m_bar + 1.0 * (m - m_bar), m)
 
 
 # --- exposure ------------------------------------------------------------------------
@@ -850,7 +1185,7 @@ def test_noise_bases_cycle_through_the_five_features():
 
 
 def test_noise_standardisation_constants_are_the_population_moments():
-    """Mean and sd of each base transform at d = 1, rounded to four significant digits."""
+    """Mean and sd of each base transform (the same at every d), to four significant digits."""
     pop = population(1.0)
     exact = {
         "driver_age": moments(np.arange(18, 91), pop["driver_age"]),
@@ -867,7 +1202,7 @@ def test_noise_standardisation_constants_are_the_population_moments():
         assert abs(exact[feature][1] / sd - 1) < 5e-4
 
 
-@pytest.mark.parametrize("d", [0.0, 0.6, 1.0, 1.9, 2.0])
+@pytest.mark.parametrize("d", [0.0, 0.37, 0.6, 1.0])
 def test_noise_features_follow_the_definition(d):
     n, k = 1_000, 12
     x = draw(n, d)
@@ -878,7 +1213,7 @@ def test_noise_features_follow_the_definition(d):
     assert (noise.dtypes == np.float64).all()
     assert noise.index.equals(x.index)
     assert np.isfinite(noise.to_numpy()).all()
-    rho = 0.5 * min(d, 1.9)
+    rho = 0.5 * d
     for j in range(1, k + 1):
         name = f"aux_{j:02d}"
         eps = sample_stream(0, "features", name).standard_normal(n)
@@ -892,15 +1227,17 @@ def test_noise_features_follow_the_definition(d):
         np.testing.assert_allclose(noise[name].to_numpy(), expected, rtol=1e-13, atol=1e-14)
 
 
-def test_noise_correlation_is_capped():
-    x = draw(500, 2.0)
-    capped = sample_noise_features(feature_stream(), x, 5, dependence_strength=1.9)
-    pd.testing.assert_frame_equal(
-        sample_noise_features(feature_stream(), x, 5, dependence_strength=2.0), capped
-    )
-    pd.testing.assert_frame_equal(
-        sample_noise_features(feature_stream(), x, 5, dependence_strength=7.5), capped
-    )
+def test_noise_correlation_is_proportional_to_d():
+    # rho_j = 0.5 d for odd j: the coefficient of u_j is linear in d, without a cap.
+    x = draw(500, 1.0)
+    u = (x["driver_age"].to_numpy() - NOISE_BASES[0][2]) / NOISE_BASES[0][3]
+    eps = sample_stream(0, "features", "aux_01").standard_normal(500)
+    for d in (0.0, 0.25, 0.5, 1.0):
+        column = sample_noise_features(feature_stream(), x, 1, dependence_strength=d)["aux_01"]
+        rho = 0.5 * d
+        np.testing.assert_allclose(
+            column.to_numpy(), rho * u + math.sqrt(1 - rho**2) * eps, rtol=1e-13, atol=1e-14
+        )
 
 
 @pytest.mark.parametrize("d", [0.0, 1.0])
@@ -1080,7 +1417,7 @@ def test_design_layout():
         assert DESIGN_COLUMNS[part] == tuple(f"{name}[{level}]" for level in CATEGORIES[name][1:])
 
 
-@pytest.mark.parametrize("d", [0.0, 1.0, 2.0])
+@pytest.mark.parametrize("d", [0.0, 0.5, 1.0])
 def test_linear_design(d):
     n = 3_000
     x = draw(n, d)
@@ -1160,7 +1497,7 @@ def test_linear_design_errors():
         linear_design(bad)
 
 
-@pytest.mark.parametrize("d", [0.0, 1.0, 2.0])
+@pytest.mark.parametrize("d", [0.0, 0.5, 1.0])
 def test_linear_predictor_equals_the_design_times_the_coefficients(d):
     x = draw(2_000, d)
     matrix, _ = linear_design(x)
@@ -1268,17 +1605,26 @@ def test_feature_dag_structure():
         "density": {"region"},
         "area": {"density"},
     }
-    # The transitive closure of the parents is the isolation structure tested above.
-    for name in STREAM_NAMES:
-        descendants = {name}
-        while True:
-            more = {child for child, ps in parents.items() if ps & descendants} - descendants
-            if not more:
-                break
-            descendants |= more
-        assert descendants == AFFECTS[name], name
-    coupled = {name for name, node in features.items() if node["coupling"] is not None}
-    assert coupled == {"bonus_malus", "vehicle_power", "vehicle_brand", "fuel", "density"}
+    # The isolation structure tested above follows from these parents
+    # (test_isolation_tables_follow_the_dag).
+    coupled = {name: node["coupling"] for name, node in features.items() if node["coupling"]}
+    assert set(coupled) == set(COUPLINGS)
+    for child, coupling in coupled.items():
+        parent = COUPLINGS[child]
+        assert features[child]["parents"] == [parent]
+        assert set(coupling) == {"parent", "indicator_stream", "ghost_stream", "ghost"}
+        assert coupling["parent"] == parent
+        assert coupling["indicator_stream"] == f"couple_{child}"
+        assert coupling["ghost_stream"] == f"ghost_{parent}"
+        assert isinstance(coupling["ghost"], str)
+    for name in ("bonus_malus", "vehicle_brand"):  # the ghosts that need two draws
+        assert "spawns two child generators" in coupled[name]["ghost"]
+    # The definitions no longer contain d: d only chooses between actual and ghost parents.
+    for node in features.values():
+        assert re.search(r"\bd\b", node["definition"]) is None, node["definition"]
+    description = feature_dag()["dependence_strength"]
+    for phrase in ("d in [0, 1]", "couple_<feature>", "ghost_<parent>", "marginal", "0.98"):
+        assert phrase in description
 
 
 def test_feature_dag_parameters_are_those_of_the_spec():
@@ -1319,9 +1665,9 @@ def test_feature_dag_parameters_are_those_of_the_spec():
     assert features["region"]["parameters"] == {"exponent": -0.8}
     assert features["density"]["parameters"] == {"region_median": REGION_MEDIANS, "log_sd": 1.1}
     assert features["area"]["parameters"] == {"thresholds": AREA_EDGES}
+    assert dag["noise_features"]["coupling"] == "rho_j = correlation * d for odd j, 0 for even j"
     assert dag["noise_features"]["parameters"] == {
         "correlation": 0.5,
-        "max_dependence": 1.9,
         "bases": [
             {"feature": feature, "transform": formula, "mean": mean, "sd": sd}
             for feature, formula, mean, sd in NOISE_BASES
@@ -1360,12 +1706,15 @@ def test_a_single_policy():
     assert linear_design(x)[0].shape == (1, 39)
 
 
-@pytest.mark.parametrize("d", [-0.1, -1, math.nan, math.inf, -math.inf])
-def test_dependence_strength_must_be_finite_and_non_negative(d):
+@pytest.mark.parametrize(
+    "d", [-0.1, -1, -1e-300, math.nextafter(1.0, 2.0), 1.5, 2, math.nan, math.inf, -math.inf]
+)
+def test_dependence_strength_must_be_in_the_unit_interval(d):
     x = draw(10, 1.0)
-    with pytest.raises(ValueError, match="dependence_strength must be"):
+    message = "must be finite" if not math.isfinite(d) else r"must be in \[0, 1\]"
+    with pytest.raises(ValueError, match=f"dependence_strength {message}, got"):
         sample_features(feature_stream(), 10, dependence_strength=d)
-    with pytest.raises(ValueError, match="dependence_strength must be"):
+    with pytest.raises(ValueError, match=f"dependence_strength {message}, got"):
         sample_noise_features(feature_stream(), x, 2, dependence_strength=d)
 
 
@@ -1407,7 +1756,7 @@ def test_noise_arguments_are_validated():
 @given(
     seed=st.integers(0, 2**64),
     n=st.integers(1, 300),
-    d=st.one_of(st.sampled_from([0.0, 1.0, 2.0]), st.floats(0.0, 2.0)),
+    d=st.one_of(st.sampled_from([0.0, 0.5, 1.0]), st.floats(0.0, 1.0)),
     share=st.one_of(st.sampled_from([0.0, 1.0]), st.floats(0.0, 1.0)),
     k=st.integers(0, 12),
     data=st.data(),
@@ -1456,9 +1805,8 @@ def test_population_statistics_quoted_in_the_spec():
 
     licence_mean, licence_sd = moments(np.arange(73), pop["licence_years"])
     assert round(licence_mean, 1) == 25.1
-    a, years = np.meshgrid(np.arange(18, 91), np.arange(73), indexing="ij")
-    covariance = float((pop["age_licence"] * (a - age_mean) * (years - licence_mean)).sum())
-    assert round(covariance / (age_sd * licence_sd), 2) == 0.98
+    age_licence = covariance(pop["age_licence"], np.arange(18, 91), np.arange(73))
+    assert round(age_licence / (age_sd * licence_sd), 2) == 0.98
 
     values, p_bm = pop["bonus_malus_values"], pop["bonus_malus"]
     assert round(float(p_bm[values == 50][0]), 2) == 0.64
@@ -1479,33 +1827,65 @@ def test_population_statistics_quoted_in_the_spec():
 
 
 def test_population_helper_is_consistent():
-    for d in (0.0, 0.37, 1.0, 2.0):
+    marginals = (
+        "driver_age", "licence_years", "bonus_malus", "vehicle_age", "vehicle_power",
+        "vehicle_brand", "fuel", "region", "area",
+    )  # fmt: skip
+    joints = {  # joint table -> (marginal of the rows, marginal of the columns)
+        "age_licence": ("driver_age", "licence_years"),
+        "licence_bonus_malus": ("licence_years", "bonus_malus"),
+        "age_power": ("driver_age", "vehicle_power"),
+        "power_brand": ("vehicle_power", "vehicle_brand"),
+        "vehicle_age_fuel": ("vehicle_age", "fuel"),
+        "region_area": ("region", "area"),
+    }
+    full = population(1.0)
+    for d in (0.0, 0.37, 0.5, 1.0):
         pop = population(d)
-        for key in (
-            "driver_age", "licence_years", "bonus_malus", "vehicle_age", "vehicle_power",
-            "vehicle_brand", "fuel", "region", "area", "age_licence", "licence_bonus_malus",
-            "age_power", "power_brand", "vehicle_age_fuel", "region_area",
-        ):  # fmt: skip
+        for key in (*marginals, *joints):
             assert pop[key].min() >= 0, key
             assert pop[key].sum() == pytest.approx(1.0, abs=1e-12), key
+        # The marginals do not depend on d, also as margins of the joint tables.
+        for key in marginals:
+            np.testing.assert_array_equal(pop[key], full[key])
+        for key, (rows, columns) in joints.items():
+            np.testing.assert_allclose(pop[key].sum(axis=1), full[rows], rtol=0, atol=1e-15)
+            np.testing.assert_allclose(pop[key].sum(axis=0), full[columns], rtol=0, atol=1e-15)
+        assert pop["log_density_moments"] == full["log_density_moments"]
+        # The covariance of each coupled edge is d times its value at d = 1.
+        for child, value in edge_covariances(d).items():
+            assert value == pytest.approx(d * edge_covariances(1.0)[child], rel=1e-12, abs=1e-14)
+        if d == 0.0:  # without coupling each joint table is the product of its margins
+            for key in ("licence_bonus_malus", "age_power", "power_brand", "vehicle_age_fuel"):
+                product = np.outer(pop[key].sum(axis=1), pop[key].sum(axis=0))
+                np.testing.assert_allclose(pop[key], product, rtol=0, atol=1e-15)
+    assert all(abs(value) > 0.1 for value in edge_correlations(1.0).values())
     assert partial_days_pmf().sum() == pytest.approx(1.0, abs=1e-12)
 
 
-# --- statistical checks (slow) ---------------------------------------------------------
+# --- statistical checks ----------------------------------------------------------------
 
-N_STAT = 400_000  # the sample size of the simulation quoted in the spec
-STAT_SEED = 20261211
-D_STAT = [0.0, 0.5, 1.0, 2.0]
-
-# The slow tests below make about 60 goodness-of-fit and z tests. With these
-# thresholds a correct sampler fails any of them with probability below 1e-3
-# (and the seeds are fixed, so the outcome never changes), while a wrong formula
-# gives p-values that are smaller by many orders of magnitude at this sample size.
+# With these thresholds a correct sampler fails a single goodness-of-fit test with
+# probability 1e-5 and a single z test with probability 7e-6. The fast tests below make
+# about 55 tests and the slow ones about 100, so a correct sampler fails one of them with
+# probability below 2e-3 (and the seeds are fixed, so the outcome never changes), while
+# a wrong formula gives p-values that are smaller by many orders of magnitude.
 P_MIN = 1e-5
 Z_MAX = 4.5
 
+N_FAST = 50_000
+FAST_SEED = 20261212
+N_STAT = 400_000  # the sample size of the simulation quoted in the spec
+STAT_SEED = 20261211
+D_STAT = [0.0, 0.5, 1.0]
 
-@functools.lru_cache(maxsize=4)
+
+@functools.lru_cache(maxsize=3)
+def fast_sample(d):
+    return sample_features(feature_stream(FAST_SEED), N_FAST, dependence_strength=d)
+
+
+@functools.lru_cache(maxsize=3)
 def big_sample(d):
     return sample_features(feature_stream(STAT_SEED), N_STAT, dependence_strength=d)
 
@@ -1545,50 +1925,44 @@ def counts(*codes_and_sizes):
     return np.bincount(flat, minlength=int(np.prod(sizes))).reshape(sizes)
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("d", D_STAT)
-def test_distributions_match_the_spec(d):
-    """Marginals and every coupling of the DAG against the exact distributions."""
-    x = big_sample(d)
-    pop = population(d)
-    age = x["driver_age"].to_numpy() - 18
-    licence = x["licence_years"].to_numpy()
-    bm = np.searchsorted(pop["bonus_malus_values"], x["bonus_malus"].to_numpy())
-    assert (pop["bonus_malus_values"][bm] == x["bonus_malus"].to_numpy()).all()
-    vehicle_age = x["vehicle_age"].to_numpy()
-    power = x["vehicle_power"].to_numpy() - 4
-    brand = x["vehicle_brand"].cat.codes.to_numpy().astype(np.int64)
-    fuel = x["fuel"].cat.codes.to_numpy().astype(np.int64)
-    region = x["region"].cat.codes.to_numpy().astype(np.int64)
-    area = x["area"].cat.codes.to_numpy().astype(np.int64)
-    n_bm = pop["bonus_malus_values"].size
-    p_values = {
-        "driver_age": goodness_of_fit(counts(age, 73), pop["driver_age"]),
-        "age x licence": goodness_of_fit(counts(age, 73, licence, 73), pop["age_licence"]),
-        "licence x bonus_malus": goodness_of_fit(
-            counts(licence, 73, bm, n_bm), pop["licence_bonus_malus"]
-        ),
-        "bonus_malus": goodness_of_fit(counts(bm, n_bm), pop["bonus_malus"]),
-        "vehicle_age": goodness_of_fit(counts(vehicle_age, 31), pop["vehicle_age"]),
-        "age x power": goodness_of_fit(counts(age, 73, power, 12), pop["age_power"]),
-        "vehicle_power": goodness_of_fit(counts(power, 12), pop["vehicle_power"]),
-        "power x brand": goodness_of_fit(counts(power, 12, brand, 12), pop["power_brand"]),
-        "vehicle_brand": goodness_of_fit(counts(brand, 12), pop["vehicle_brand"]),
-        "vehicle_age x fuel": goodness_of_fit(
-            counts(vehicle_age, 31, fuel, 3), pop["vehicle_age_fuel"]
-        ),
-        "fuel": goodness_of_fit(counts(fuel, 3), pop["fuel"]),
-        "region": goodness_of_fit(counts(region, 20), pop["region"]),
-        "region x area": goodness_of_fit(counts(region, 20, area, 6), pop["region_area"]),
-        "area": goodness_of_fit(counts(area, 6), pop["area"]),
+SIZES = {"driver_age": 73, "licence_years": 73, "bonus_malus": 60, "vehicle_age": 31,
+         "vehicle_power": 12, "vehicle_brand": 12, "fuel": 3, "region": 20, "area": 6}  # fmt: skip
+
+
+def feature_codes(x):
+    """Integer codes of the features: offsets from the smallest value, or category codes."""
+    values = population()["bonus_malus_values"]
+    assert values.size == SIZES["bonus_malus"]
+    bm = np.searchsorted(values, x["bonus_malus"].to_numpy())
+    assert (values[bm] == x["bonus_malus"].to_numpy()).all()
+    return {
+        "driver_age": x["driver_age"].to_numpy() - 18,
+        "licence_years": x["licence_years"].to_numpy(),
+        "bonus_malus": bm,
+        "vehicle_age": x["vehicle_age"].to_numpy(),
+        "vehicle_power": x["vehicle_power"].to_numpy() - 4,
+        **{
+            name: x[name].cat.codes.to_numpy().astype(np.int64)
+            for name in ("vehicle_brand", "fuel", "region", "area")
+        },
     }
-    # Density: the shares clipped to 1 and to 30 000, and between them the probability
-    # integral transform through the exact mixture CDF, which is uniform.
+
+
+def marginal_p_values(x):
+    """p-values of each feature's marginal against the exact one, the same at every d.
+
+    For the density: the shares clipped to 1 and to 30 000, and between them the
+    probability integral transform through the exact mixture CDF, which is uniform.
+    """
+    pop, code, n = population(), feature_codes(x), len(x)
+    p_values = {
+        name: goodness_of_fit(counts(code[name], size), pop[name]) for name, size in SIZES.items()
+    }
     density = x["density"].to_numpy()
     cdf_low, cdf_high = (float(pop["log_density_cdf"](edge)) for edge in (0.0, math.log(30000)))
     at_low, at_high = density == 1.0, density == 30000.0
-    p_values["density at 1"] = stats.binomtest(int(at_low.sum()), N_STAT, cdf_low).pvalue
-    p_values["density at 30000"] = stats.binomtest(int(at_high.sum()), N_STAT, 1 - cdf_high).pvalue
+    p_values["density at 1"] = stats.binomtest(int(at_low.sum()), n, cdf_low).pvalue
+    p_values["density at 30000"] = stats.binomtest(int(at_high.sum()), n, 1 - cdf_high).pvalue
     inside = density[~at_low & ~at_high]
     pit = (pop["log_density_cdf"](np.log(inside)) - cdf_low) / (cdf_high - cdf_low)
     assert pit.min() > 0
@@ -1596,7 +1970,121 @@ def test_distributions_match_the_spec(d):
     p_values["density inside"] = goodness_of_fit(
         np.bincount((pit * 50).astype(int), minlength=50), np.full(50, 0.02)
     )
+    return p_values
+
+
+def covariance_z(x, d):
+    """z statistics of the sample covariance of each coupled edge against its exact value.
+
+    The products are centred at the exact means, so they are independent and identically
+    distributed with mean Cov_d = d Cov_1 (`edge_covariances`).
+    """
+    pop, code = population(), feature_codes(x)
+    m = pop["log_density_mean_by_region"]
+    values = {  # (h(parent), g(child), exact mean of h, exact mean of g)
+        "bonus_malus": (
+            x["licence_years"].to_numpy(), x["bonus_malus"].to_numpy(),
+            moments(np.arange(73), pop["licence_years"])[0],
+            moments(pop["bonus_malus_values"], pop["bonus_malus"])[0],
+        ),
+        "vehicle_power": (
+            x["driver_age"].to_numpy(), x["vehicle_power"].to_numpy(),
+            moments(np.arange(18, 91), pop["driver_age"])[0],
+            moments(np.arange(4, 16), pop["vehicle_power"])[0],
+        ),
+        "vehicle_brand": (
+            x["vehicle_power"].to_numpy(), BRAND_SCORE[code["vehicle_brand"]],
+            moments(np.arange(4, 16), pop["vehicle_power"])[0],
+            moments(BRAND_SCORE, pop["vehicle_brand"])[0],
+        ),
+        "fuel": (
+            x["vehicle_age"].to_numpy(), HYBRID[code["fuel"]],
+            moments(np.arange(31), pop["vehicle_age"])[0],
+            moments(HYBRID, pop["fuel"])[0],
+        ),
+        "density": (
+            m[code["region"]], np.log(x["density"].to_numpy()),
+            moments(m, pop["region"])[0], pop["log_density_moments"][0],
+        ),
+    }  # fmt: skip
+    exact = edge_covariances(d)
+    z = {}
+    for child, (h, g, h_mean, g_mean) in values.items():
+        products = (h - h_mean) * (g - g_mean)
+        standard_error = float(products.std()) / math.sqrt(len(products))
+        z[child] = (float(products.mean()) - exact[child]) / standard_error
+    return z
+
+
+@pytest.mark.parametrize("d", D_STAT)
+def test_marginals_do_not_depend_on_dependence_strength(d):
+    p_values = marginal_p_values(fast_sample(d))
     failed = {name: p for name, p in p_values.items() if p < P_MIN}
+    assert not failed, failed
+
+
+@pytest.mark.parametrize("d", D_STAT)
+def test_covariance_with_the_parent_is_proportional_to_d(d):
+    z = covariance_z(fast_sample(d), d)
+    failed = {name: value for name, value in z.items() if abs(value) > Z_MAX}
+    assert not failed, failed
+
+
+def test_the_covariance_test_detects_a_wrong_dependence():
+    # The z tests have power: at d = 0.5 the sample is far from the values of d = 0 and 1.
+    x = fast_sample(0.5)
+    for wrong in (0.0, 1.0):
+        z = covariance_z(x, wrong)
+        assert all(abs(value) > 2 * Z_MAX for value in z.values()), (wrong, z)
+
+
+# --- statistical checks (slow) ---------------------------------------------------------
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("d", D_STAT)
+def test_distributions_match_the_spec(d):
+    """Marginals and every coupling of the DAG against the exact distributions at d."""
+    x = big_sample(d)
+    pop = population(d)
+    code = feature_codes(x)
+    joints = {  # joint table -> (rows, columns)
+        "age_licence": ("driver_age", "licence_years"),
+        "licence_bonus_malus": ("licence_years", "bonus_malus"),
+        "age_power": ("driver_age", "vehicle_power"),
+        "power_brand": ("vehicle_power", "vehicle_brand"),
+        "vehicle_age_fuel": ("vehicle_age", "fuel"),
+        "region_area": ("region", "area"),
+    }
+    p_values = marginal_p_values(x)
+    for key, (rows, columns) in joints.items():
+        observed = counts(code[rows], SIZES[rows], code[columns], SIZES[columns])
+        p_values[key] = goodness_of_fit(observed, pop[key])
+    # The density given the region: P(log D <= t | r) = d F_r(t) + (1 - d) F(t) inside the
+    # clipping range, F_r the normal CDF of region r and F the mixture. Its probability
+    # integral transform, restricted to the policies inside (1, 30000), is uniform.
+    density = x["density"].to_numpy()
+    inside = (density > 1.0) & (density < 30000.0)
+    t, r = np.log(density[inside]), code["region"][inside]
+    mu, cdf = pop["log_density_mean_by_region"], pop["log_density_cdf"]
+    low, high = 0.0, math.log(30000)
+
+    def conditional(value):
+        return d * stats.norm.cdf((value - mu[r]) / 1.1) + (1 - d) * cdf(value)
+
+    pit = (conditional(t) - conditional(low)) / (conditional(high) - conditional(low))
+    p_values["density given region"] = goodness_of_fit(
+        np.bincount((pit * 50).astype(int), minlength=50), np.full(50, 0.02)
+    )
+    failed = {name: p for name, p in p_values.items() if p < P_MIN}
+    assert not failed, failed
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("d", D_STAT)
+def test_covariance_with_the_parent_is_proportional_to_d_in_a_large_sample(d):
+    z = covariance_z(big_sample(d), d)
+    failed = {name: value for name, value in z.items() if abs(value) > Z_MAX}
     assert not failed, failed
 
 
@@ -1638,10 +2126,17 @@ def test_aggregates_quoted_in_the_spec():
 
     # The 90th percentile of the bonus-malus and the correlation of age and licence years.
     assert float(np.quantile(x["bonus_malus"], 0.90, method="inverted_cdf")) == 76
-    a, years = np.meshgrid(np.arange(18, 91), np.arange(73), indexing="ij")
-    covariance = float((pop["age_licence"] * (a - age_mean) * (years - licence_mean)).sum())
+    age_licence = covariance(pop["age_licence"], np.arange(18, 91), np.arange(73))
     products = (x["driver_age"] - age_mean) * (x["licence_years"] - licence_mean)
-    assert abs(z_mean(products, covariance, float(np.std(products)))) < Z_MAX
+    assert abs(z_mean(products, age_licence, float(np.std(products)))) < Z_MAX
+    assert round(float(np.corrcoef(x["driver_age"], x["licence_years"])[0, 1]), 2) == 0.98
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("d", [0.0, 0.5])
+def test_correlation_of_age_and_licence_is_outside_the_knob(d):
+    # licence_years <= driver_age - 18 and the licence delay are not couplings.
+    x = big_sample(d)
     assert round(float(np.corrcoef(x["driver_age"], x["licence_years"])[0, 1]), 2) == 0.98
 
 
@@ -1664,9 +2159,10 @@ def test_dependence_is_present_at_one_and_absent_at_zero():
         ("vehicle_age", "fuel"),
         ("region", "area"),
     ]
-    with_dependence = big_sample(1.0)
-    for parent, child in couplings:
-        assert p_independent(with_dependence, parent, child) < 1e-100, (parent, child)
+    for d, bound in ((1.0, 1e-100), (0.5, 1e-30)):
+        x = big_sample(d)
+        for parent, child in couplings:
+            assert p_independent(x, parent, child) < bound, (d, parent, child)
     without = big_sample(0.0)
     for parent, child in couplings:
         assert p_independent(without, parent, child) > P_MIN, (parent, child)
@@ -1696,12 +2192,12 @@ def test_exposure_distribution(share):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("d", [0.6, 1.0, 2.0])
+@pytest.mark.parametrize("d", [0.0, 0.5, 1.0])
 def test_noise_features_statistics(d):
     """Mean, variance and correlation with the base feature against their exact values."""
-    x = big_sample(1.0) if d == 1.0 else draw(N_STAT, d, seed=STAT_SEED)
+    x = big_sample(d)
     noise = sample_noise_features(feature_stream(STAT_SEED), x, 10, dependence_strength=d)
-    pop = population(d)
+    pop = population(d)  # the marginals of the base features are the same at every d
     exact = {
         "driver_age": moments(np.arange(18, 91), pop["driver_age"]),
         "bonus_malus": moments(pop["bonus_malus_values"], pop["bonus_malus"]),
@@ -1709,7 +2205,7 @@ def test_noise_features_statistics(d):
         "density": pop["log_density_moments"],
         "vehicle_power": moments(np.arange(4, 16), pop["vehicle_power"]),
     }
-    rho = 0.5 * min(d, 1.9)
+    rho = 0.5 * d
     problems = {}
 
     def z_mean(terms, expected):  # the terms are independent and identically distributed
@@ -1738,11 +2234,12 @@ def test_noise_features_statistics(d):
 
 
 @pytest.mark.slow
-def test_one_million_policies():
-    x = sample_features(feature_stream(1), 1_000_000, dependence_strength=1.0)
+@pytest.mark.parametrize("d", [0.5, 1.0])
+def test_one_million_policies(d):
+    x = sample_features(feature_stream(1), 1_000_000, dependence_strength=d)
     exposure = sample_exposure(exposure_stream(1), 1_000_000, full_year_share=0.25)
     assert x.shape == (1_000_000, 10)
     assert exposure.shape == (1_000_000,)
-    check_constraints(x, 1.0)
+    check_constraints(x, d)
     exposure_days(exposure)
-    pd.testing.assert_frame_equal(x.iloc[:1_000], draw(1_000, 1.0, seed=1))
+    pd.testing.assert_frame_equal(x.iloc[:1_000], draw(1_000, d, seed=1))

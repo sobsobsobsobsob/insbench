@@ -1,10 +1,12 @@
 """Portfolio sampler: features and exposure along a fixed DAG, and the linear design.
 
-The feature distributions are the same in every world (spec §4, D-020); they
-depend only on the knob ``dependence_strength`` (called ``d`` below), which
-multiplies every coupling between features. The same samplers draw the
-portfolio and the world's reference sample: the caller passes a `StreamFactory`
-that maps a sub-stream name to a generator::
+The feature distributions are the same in every world (spec §4, D-020). The
+knob ``dependence_strength`` (called ``d`` below, in ``[0, 1]``) is the share of
+policies whose features follow the couplings of the DAG; it changes the joint
+distribution of the features, never their marginals (see `sample_features`).
+The same samplers draw the portfolio and the world's reference sample (which
+`insbench.world` always draws at ``d = 1``): the caller passes a
+`StreamFactory` that maps a sub-stream name to a generator::
 
     # portfolio (sample streams, fed by seed)
     features = lambda name: sample_stream(seed, "features", name)  # also aux_*
@@ -15,11 +17,15 @@ that maps a sub-stream name to a generator::
 
 Reproducibility
 ---------------
-* Every feature, every noise column and both parts of the exposure use their
-  own sub-stream, and each stream is used for exactly one vectorised draw of
-  length ``n``. The output is therefore prefix-stable in ``n`` (the first ``m``
-  rows of an ``n``-row sample are the ``m``-row sample), and a new feature or
-  noise column never shifts the existing ones.
+* Every feature, every noise column, both parts of the exposure and, when
+  ``d < 1``, every coupling indicator and every ghost parent use their own
+  sub-stream, and each generator is used for exactly one vectorised draw of
+  length ``n``. A ghost parent that needs two draws (``ghost_licence_years``,
+  ``ghost_vehicle_power``) spawns two child generators from its stream
+  (``numpy.random.Generator.spawn``) and uses each for one draw, in a fixed
+  order. The output is therefore prefix-stable in ``n`` (the first ``m`` rows
+  of an ``n``-row sample are the ``m``-row sample), and a new feature or noise
+  column never shifts the existing ones.
 * Integer and categorical columns come from numpy's integer primitives, from
   comparing one uniform per policy with a table of cumulative probabilities,
   from ``floor`` of a continuous variate, or from integer arithmetic (spec §2).
@@ -68,6 +74,18 @@ IntArray: TypeAlias = NDArray[np.int64]
 
 StreamFactory: TypeAlias = Callable[[str], np.random.Generator]
 """Maps a sub-stream name (a feature name, ``"aux_01"``, ``"full"``) to its generator."""
+
+# Coupled features: child -> parent. The child of policy i uses its actual parent
+# with probability d and otherwise a ghost parent drawn from the parent's marginal.
+_COUPLINGS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "bonus_malus": "licence_years",
+        "vehicle_power": "driver_age",
+        "vehicle_brand": "vehicle_power",
+        "fuel": "vehicle_age",
+        "density": "region",
+    }
+)
 
 # --- schema --------------------------------------------------------------------------
 
@@ -256,7 +274,6 @@ _DENSITY_MAX: Final = 30000.0
 _AREA_THRESHOLDS: Final = (50.0, 200.0, 500.0, 2000.0, 10000.0)
 
 _NOISE_CORRELATION: Final = 0.5
-_NOISE_MAX_DEPENDENCE: Final = 1.9
 
 _EXPOSURE_BETA: Final = (0.9, 1.3)
 _DAYS_PER_YEAR: Final = 365
@@ -273,7 +290,8 @@ NOISE_BASES: Final[tuple[tuple[str, str, float, float], ...]] = (
 Column ``aux_j`` uses entry ``(j - 1) % 5``. The mean and sd standardise the
 transform; they are fixed numbers, so a noise column never depends on the
 sample it is drawn with. They are the population mean and standard deviation
-at ``dependence_strength = 1``, rounded to four significant digits. They were
+of the transform (the same at every ``dependence_strength``, which leaves the
+marginals unchanged), rounded to four significant digits. They were
 computed exactly from the distributions of spec §4 (sums over the discrete
 supports; closed-form moments of the censored normal for the log density) and
 agree with a simulation of 20 million policies within its Monte Carlo error.
@@ -305,8 +323,8 @@ def _check_real(value: object, name: str) -> float:
 
 def _check_dependence(value: object) -> float:
     d = _check_real(value, "dependence_strength")
-    if d < 0.0:
-        raise ValueError(f"dependence_strength must be >= 0, got {value!r}")
+    if not 0.0 <= d <= 1.0:
+        raise ValueError(f"dependence_strength must be in [0, 1], got {value!r}")
     return d
 
 
@@ -339,11 +357,11 @@ def _bonus_malus_table() -> IntArray:
     return table
 
 
-def _power_probability(d: float) -> FloatArray:
+def _power_probability() -> FloatArray:
     """Binomial probability of vehicle power for every driver age 18..90."""
     age = np.arange(_AGE_MIN, _AGE_MAX + 1, dtype=np.float64)
     base = math.log(_POWER_BASE_P / (1.0 - _POWER_BASE_P))
-    logit = base + _POWER_AGE_SLOPE * d * (age - _POWER_AGE_CENTRE) / _POWER_AGE_SCALE
+    logit = base + _POWER_AGE_SLOPE * (age - _POWER_AGE_CENTRE) / _POWER_AGE_SCALE
     return np.asarray(1.0 / (1.0 + np.exp(-logit)), dtype=np.float64)
 
 
@@ -353,21 +371,21 @@ def _row_cdf(weight: FloatArray) -> FloatArray:
     return np.asarray(cumulative / cumulative[:, -1:], dtype=np.float64)
 
 
-def _brand_cdf(d: float) -> FloatArray:
+def _brand_cdf() -> FloatArray:
     """Cumulative brand probabilities, one row per vehicle power 4..15."""
     power = np.arange(_POWER_MIN, _POWER_MIN + _POWER_TRIALS + 1, dtype=np.float64)
     share = np.array(_BRAND_SHARE, dtype=np.float64)
     slope = np.array(_BRAND_POWER_SLOPE, dtype=np.float64)
-    tilt = d * slope[None, :] * (power[:, None] - _BRAND_POWER_CENTRE) / _BRAND_POWER_SCALE
+    tilt = slope[None, :] * (power[:, None] - _BRAND_POWER_CENTRE) / _BRAND_POWER_SCALE
     return _row_cdf(share[None, :] * np.exp(tilt))
 
 
-def _fuel_cdf(d: float) -> FloatArray:
+def _fuel_cdf() -> FloatArray:
     """Cumulative fuel probabilities (petrol, diesel, hybrid), one row per vehicle age 0..30."""
     age = np.arange(0, _VEHICLE_AGE_MAX + 1, dtype=np.float64)
     logits = np.zeros((age.size, 3), dtype=np.float64)
     for column, (intercept, slope, centre) in enumerate((_FUEL_DIESEL, _FUEL_HYBRID), start=1):
-        logits[:, column] = intercept + slope * d * (age - centre)
+        logits[:, column] = intercept + slope * (age - centre)
     return _row_cdf(np.exp(logits))
 
 
@@ -377,11 +395,14 @@ def _region_probability() -> FloatArray:
     return np.asarray(weight / weight.sum(), dtype=np.float64)
 
 
-def _region_log_density(d: float) -> FloatArray:
-    """Mean of log density in each region: ``m_bar + d * (m_r - m_bar)``."""
-    log_median = np.log(np.array(_REGION_MEDIAN_DENSITY, dtype=np.float64))
-    overall = float(np.sum(_region_probability() * log_median))
-    return np.asarray(overall + d * (log_median - overall), dtype=np.float64)
+def _region_cdf() -> FloatArray:
+    """Cumulative region probabilities without the last one (which is 1)."""
+    return np.asarray(np.cumsum(_region_probability())[:-1], dtype=np.float64)
+
+
+def _region_log_density() -> FloatArray:
+    """Mean ``m_r = log(median_r)`` of the log density in each region."""
+    return np.asarray(np.log(np.array(_REGION_MEDIAN_DENSITY, dtype=np.float64)), dtype=np.float64)
 
 
 def _inverse_cdf_rows(uniform: FloatArray, row: IntArray, cdf: FloatArray) -> IntArray:
@@ -408,29 +429,122 @@ def _categorical(codes: IntArray, name: str) -> Any:
     )
 
 
+# --- parents: actual and ghost -------------------------------------------------------
+
+
+def _age(beta: FloatArray) -> IntArray:
+    """Driver age ``min(90, 18 + floor(73 B))`` of a Beta(2.0, 3.2) variate ``B``."""
+    span = _AGE_MAX - _AGE_MIN + 1
+    return np.minimum(_AGE_MAX, _AGE_MIN + np.floor(span * beta).astype(np.int64))
+
+
+def _licence(age: IntArray, delay: FloatArray) -> IntArray:
+    """Licence years ``max(0, A - 18 - floor(E))`` of an age and an exponential delay."""
+    return np.maximum(0, age - _AGE_MIN - np.floor(delay).astype(np.int64))
+
+
+def _vehicle_age(gamma: FloatArray) -> IntArray:
+    """Vehicle age ``min(30, floor(G))`` of a Gamma(1.6, scale 4.5) variate ``G``."""
+    return np.minimum(_VEHICLE_AGE_MAX, np.floor(gamma).astype(np.int64))
+
+
+def _power(generator: np.random.Generator, age: IntArray, n: int, name: str) -> IntArray:
+    """Vehicle power ``4 + Binomial(11, p(A))`` with the probabilities of `_power_probability`."""
+    p = _power_probability()[age - _AGE_MIN]
+    successes: IntArray = _draw(generator.binomial(_POWER_TRIALS, p, n), n, name)
+    return _POWER_MIN + successes.astype(np.int64)
+
+
+def _region(uniform: FloatArray) -> IntArray:
+    """Region code by inverse CDF of ``Pr(r)`` with one uniform per policy."""
+    return np.searchsorted(_region_cdf(), uniform, side="right").astype(np.int64)
+
+
+def _ghost(stream: StreamFactory, parent: str, n: int) -> IntArray:
+    """Draw a ghost `parent` for every policy from the parent's own marginal.
+
+    A ghost parent is the parent feature of an independent policy, drawn from
+    the stream ``ghost_<parent>``. A ghost that needs two draws spawns two child
+    generators from its stream and makes one draw with each, first then second,
+    so that the sample stays prefix-stable in `n`.
+    """
+    name = f"ghost_{parent}"
+    if parent == "licence_years":  # a driver age (first), then the licence delay (second)
+        first, second = stream(name).spawn(2)
+        age = _age(_draw(first.beta(*_AGE_BETA, n), n, name))
+        return _licence(age, _draw(second.exponential(_LICENCE_DELAY_MEAN, n), n, name))
+    if parent == "driver_age":
+        return _age(_draw(stream(name).beta(*_AGE_BETA, n), n, name))
+    if parent == "vehicle_power":  # a driver age (first), then the power at full coupling
+        first, second = stream(name).spawn(2)
+        return _power(second, _age(_draw(first.beta(*_AGE_BETA, n), n, name)), n, name)
+    if parent == "vehicle_age":
+        return _vehicle_age(_draw(stream(name).gamma(*_VEHICLE_AGE_GAMMA, n), n, name))
+    if parent == "region":
+        return _region(_draw(stream(name).random(n), n, name))
+    raise AssertionError(f"no ghost for {parent!r}")  # pragma: no cover
+
+
+def _parent_used(stream: StreamFactory, child: str, actual: IntArray, n: int, d: float) -> IntArray:
+    """Return the parent value that `child` uses: the actual one if coupled, else a ghost.
+
+    Policy ``i`` is coupled if ``u_i < d``, ``u_i`` from stream ``couple_<child>``.
+    With ``d = 1`` every policy is coupled and neither the coupling stream nor the
+    ghost stream is used; with ``d = 0`` none is and the coupling stream is not used.
+    """
+    if d == 1.0:
+        return actual
+    ghost = _ghost(stream, _COUPLINGS[child], n)
+    if d == 0.0:
+        return ghost
+    name = f"couple_{child}"
+    coupled = _draw(stream(name).random(n), n, name) < d
+    return np.where(coupled, actual, ghost)
+
+
 # --- samplers ------------------------------------------------------------------------
 
 
 def sample_features(stream: StreamFactory, n: int, *, dependence_strength: float) -> pd.DataFrame:
     """Draw the ten features of ``n`` policies along the DAG of spec §4.
 
+    Five features are *coupled* to a parent: ``bonus_malus`` to
+    ``licence_years``, ``vehicle_power`` to ``driver_age``, ``vehicle_brand``
+    to ``vehicle_power``, ``fuel`` to ``vehicle_age`` and ``density`` to
+    ``region``. For each coupled feature, policy ``i`` uses its actual parent
+    with probability ``d`` (one uniform ``u_i`` per policy, coupled if
+    ``u_i < d``) and otherwise a *ghost* parent: the parent of an independent
+    policy, drawn from the parent's own marginal. The coupling itself (the
+    formula that maps the parent to the child's distribution) is the same at
+    every ``d``. Hence the marginal distribution of every feature does not
+    depend on ``d``, and for each edge ``Cov(g(child), h(parent))`` is ``d``
+    times its value at ``d = 1`` for any functions ``g`` and ``h``.
+
     Parameters
     ----------
     stream : StreamFactory
-        Maps a feature name to the generator of its sub-stream. Called once for
-        each of ``driver_age``, ``licence_years``, ``bonus_malus``,
-        ``vehicle_age``, ``vehicle_power``, ``vehicle_brand``, ``fuel``,
-        ``region`` and ``density`` (``area`` is derived from the density and
-        uses no randomness); each generator makes one draw of length `n`.
+        Maps a sub-stream name to its generator. Called once for each of
+        ``driver_age``, ``licence_years``, ``bonus_malus``, ``vehicle_age``,
+        ``vehicle_power``, ``vehicle_brand``, ``fuel``, ``region`` and
+        ``density`` (``area`` is derived from the density and uses no
+        randomness). If ``d < 1``, also once for each ghost stream
+        ``ghost_licence_years``, ``ghost_driver_age``, ``ghost_vehicle_power``,
+        ``ghost_vehicle_age`` and ``ghost_region``; if ``0 < d < 1``, also once
+        for each coupling stream ``couple_<child>`` of the five coupled
+        features. Each generator makes one draw of length `n`, except
+        ``ghost_licence_years`` and ``ghost_vehicle_power``, which spawn two
+        child generators that make one draw each.
     n : int
         Number of policies, at least 1.
     dependence_strength : float
-        The knob ``d >= 0`` that multiplies every coupling: driver age to
-        power, licence years to bonus-malus, power to brand, vehicle age to fuel
-        and region to density. With ``d = 0`` each of these features depends on its
-        own stream only. The logical constraints ``licence_years <= driver_age
-        - 18`` and ``area`` derived from ``density`` hold for every ``d``. The
-        knob's range ``[0, 2]`` is enforced by `insbench.config`, not here.
+        The knob ``d`` in ``[0, 1]``: the share of policies whose coupled
+        features follow their actual parents. With ``d = 1`` the output is that
+        of the full DAG; with ``d = 0`` no coupled feature depends on its
+        actual parent. The logical constraints ``licence_years <= driver_age -
+        18`` and ``area`` derived from ``density``, and the delay between the
+        18th birthday and the licence, are not couplings: they hold at every
+        ``d``, so ``corr(driver_age, licence_years)`` (0.98) does not depend on
+        the knob.
 
     Returns
     -------
@@ -446,7 +560,7 @@ def sample_features(stream: StreamFactory, n: int, *, dependence_strength: float
     TypeError
         If `n` is not an integer or `dependence_strength` is not a real number.
     ValueError
-        If ``n < 1``, or `dependence_strength` is negative or not finite.
+        If ``n < 1``, or `dependence_strength` is not in ``[0, 1]``.
 
     See Also
     --------
@@ -470,49 +584,50 @@ def sample_features(stream: StreamFactory, n: int, *, dependence_strength: float
     d = _check_dependence(dependence_strength)
 
     # driver_age: A = min(90, 18 + floor(73 B)), B ~ Beta(2.0, 3.2).
-    span = _AGE_MAX - _AGE_MIN + 1
-    beta = _draw(stream("driver_age").beta(*_AGE_BETA, n), n, "driver_age")
-    age = np.minimum(_AGE_MAX, _AGE_MIN + np.floor(span * beta).astype(np.int64))
+    age = _age(_draw(stream("driver_age").beta(*_AGE_BETA, n), n, "driver_age"))
 
     # licence_years: L = max(0, A - 18 - floor(E)), E ~ Exp(mean 3).
     delay = _draw(stream("licence_years").exponential(_LICENCE_DELAY_MEAN, n), n, "licence_years")
-    licence = np.maximum(0, age - _AGE_MIN - np.floor(delay).astype(np.int64))
+    licence = _licence(age, delay)
 
-    # bonus_malus: T[floor(d L), K], K = min(8, Poisson(0.20 + 0.15 d 1[L < 3])).
+    # bonus_malus: T[min(13, L'), K], K = min(8, Poisson(0.20 + 0.15 1[L' < 3])), where L'
+    # is the licence_years used (actual or ghost). T[l] = T[13] for l >= 13.
+    licence_used = _parent_used(stream, "bonus_malus", licence, n, d)
     rate = np.where(
-        licence < _BM_NOVICE_YEARS, _BM_CLAIM_RATE + _BM_NOVICE_EXTRA_RATE * d, _BM_CLAIM_RATE
+        licence_used < _BM_NOVICE_YEARS, _BM_CLAIM_RATE + _BM_NOVICE_EXTRA_RATE, _BM_CLAIM_RATE
     )
     claims = np.minimum(
         _BM_MAX_CLAIMS, _draw(stream("bonus_malus").poisson(rate, n), n, "bonus_malus")
     )
-    # T[l] = T[13] for l >= 13, so floor(d L) is capped at 13 (before the cast: d L may be large).
-    bonus_years = np.floor(np.minimum(d * licence, float(_BM_BONUS_YEARS))).astype(np.int64)
+    bonus_years = np.minimum(licence_used, _BM_BONUS_YEARS)
     bonus_malus = _bonus_malus_table()[bonus_years, claims]
 
     # vehicle_age: V = min(30, floor(G)), G ~ Gamma(1.6, scale 4.5).
-    gamma = _draw(stream("vehicle_age").gamma(*_VEHICLE_AGE_GAMMA, n), n, "vehicle_age")
-    vehicle_age = np.minimum(_VEHICLE_AGE_MAX, np.floor(gamma).astype(np.int64))
+    vehicle_age = _vehicle_age(
+        _draw(stream("vehicle_age").gamma(*_VEHICLE_AGE_GAMMA, n), n, "vehicle_age")
+    )
 
-    # vehicle_power: P = 4 + Binomial(11, p), logit p = logit 0.22 + 0.25 d (A - 45) / 14.
-    p = _power_probability(d)[age - _AGE_MIN]
-    successes = _draw(stream("vehicle_power").binomial(_POWER_TRIALS, p, n), n, "vehicle_power")
-    power = _POWER_MIN + successes.astype(np.int64)
+    # vehicle_power: P = 4 + Binomial(11, p), logit p = logit 0.22 + 0.25 (A' - 45) / 14.
+    age_used = _parent_used(stream, "vehicle_power", age, n, d)
+    power = _power(stream("vehicle_power"), age_used, n, "vehicle_power")
 
     # vehicle_brand, fuel, region: inverse CDF with one uniform per policy.
+    power_used = _parent_used(stream, "vehicle_brand", power, n, d)
     brand = _inverse_cdf_rows(
         _draw(stream("vehicle_brand").random(n), n, "vehicle_brand"),
-        power - _POWER_MIN,
-        _brand_cdf(d),
+        power_used - _POWER_MIN,
+        _brand_cdf(),
     )
-    fuel = _inverse_cdf_rows(_draw(stream("fuel").random(n), n, "fuel"), vehicle_age, _fuel_cdf(d))
-    region_cdf = np.cumsum(_region_probability())[:-1]
-    region = np.searchsorted(
-        region_cdf, _draw(stream("region").random(n), n, "region"), side="right"
-    ).astype(np.int64)
+    vehicle_age_used = _parent_used(stream, "fuel", vehicle_age, n, d)
+    fuel = _inverse_cdf_rows(
+        _draw(stream("fuel").random(n), n, "fuel"), vehicle_age_used, _fuel_cdf()
+    )
+    region = _region(_draw(stream("region").random(n), n, "region"))
 
-    # density: log D = m_bar + d (m_r - m_bar) + 1.1 Z, clipped to [1, 30000].
+    # density: log D = m_r' + 1.1 Z, clipped to [1, 30000], r' the region used.
+    region_used = _parent_used(stream, "density", region, n, d)
     normal = _draw(stream("density").standard_normal(n), n, "density")
-    log_density = _region_log_density(d)[region] + _DENSITY_LOG_SD * normal
+    log_density = _region_log_density()[region_used] + _DENSITY_LOG_SD * normal
     density = np.clip(np.exp(log_density), _DENSITY_MIN, _DENSITY_MAX)
 
     return pd.DataFrame(
@@ -562,8 +677,8 @@ def sample_noise_features(
               \qquad \varepsilon_j \sim N(0, 1)
 
     where :math:`u_j` is the fixed standardisation of base feature
-    ``NOISE_BASES[(j - 1) % 5]`` and :math:`\rho_j = 0.5 \min(d, 1.9)` for odd
-    :math:`j`, 0 for even :math:`j`. Noise features never enter the truth.
+    ``NOISE_BASES[(j - 1) % 5]`` and :math:`\rho_j = 0.5 d` for odd :math:`j`,
+    0 for even :math:`j`. Noise features never enter the truth.
 
     Parameters
     ----------
@@ -575,7 +690,7 @@ def sample_noise_features(
     k : int
         Number of noise features, at least 0.
     dependence_strength : float
-        The knob ``d >= 0``. With ``d = 0`` every column is pure noise.
+        The knob ``d`` in ``[0, 1]``. With ``d = 0`` every column is pure noise.
 
     Returns
     -------
@@ -590,8 +705,8 @@ def sample_noise_features(
         If `k` is not an integer, `dependence_strength` is not a real number or
         `features` is not a DataFrame.
     ValueError
-        If ``k < 0``, `dependence_strength` is negative or not finite, or
-        `features` lacks a base feature that is needed.
+        If ``k < 0``, `dependence_strength` is not in ``[0, 1]``, or `features`
+        lacks a base feature that is needed.
 
     Examples
     --------
@@ -608,7 +723,7 @@ def sample_noise_features(
     if not isinstance(features, pd.DataFrame):
         raise TypeError(f"features must be a pandas DataFrame, got {type(features).__name__}")
     n = len(features)
-    rho = _NOISE_CORRELATION * min(d, _NOISE_MAX_DEPENDENCE)
+    rho = _NOISE_CORRELATION * d
     correlated = [] if rho == 0.0 else list(range(0, len(names), 2))  # odd j, zero-based index
     needed = {NOISE_BASES[index % len(NOISE_BASES)][0] for index in correlated}
     missing = [name for name in FEATURES if name in needed and name not in features.columns]
@@ -945,9 +1060,13 @@ def feature_dag() -> dict[str, Any]:
         * ``"dependence_strength"``: how the knob ``d`` enters;
         * ``"columns"``: `FEATURES`;
         * ``"features"``: for each feature its ``dtype``, ``parents``,
-          ``definition`` (formula as text), ``parameters``, ``coupling`` (the
-          term that ``d`` multiplies, or ``None``), ``stream`` (the name of its
-          sub-stream, or ``None``), and ``range`` or ``categories``;
+          ``definition`` (formula as text, in terms of the parent value the
+          policy uses), ``parameters``, ``coupling``, ``stream`` (the name of
+          its sub-stream, or ``None``), and ``range`` or ``categories``.
+          ``coupling`` is ``None`` for a feature that is not coupled, otherwise
+          a dict with the ``parent``, the ``indicator_stream``
+          (``couple_<feature>``), the ``ghost_stream`` (``ghost_<parent>``) and
+          the definition of the ``ghost`` parent;
         * ``"noise_features"`` and ``"exposure"``: the same for the ``aux_*``
           columns and for the exposure.
 
@@ -957,6 +1076,8 @@ def feature_dag() -> dict[str, Any]:
     >>> dag = feature_dag()
     >>> dag["features"]["vehicle_power"]["parents"]
     ['driver_age']
+    >>> dag["features"]["vehicle_power"]["coupling"]["ghost_stream"]
+    'ghost_driver_age'
     >>> dag["features"]["fuel"]["categories"]
     ['petrol', 'diesel', 'hybrid']
     """
@@ -972,6 +1093,16 @@ def feature_dag() -> dict[str, Any]:
             "categories": list(CATEGORIES[name]),
         }
 
+    def coupling(child: str, ghost: str) -> dict[str, Any]:
+        parent = _COUPLINGS[child]
+        return {
+            "parent": parent,
+            "indicator_stream": f"couple_{child}",
+            "ghost_stream": f"ghost_{parent}",
+            "ghost": ghost,
+        }
+
+    ghost_age = "min(90, 18 + floor(73 * B')), B' ~ Beta(a, b) of driver_age"
     features: dict[str, dict[str, Any]] = {
         "driver_age": {
             **numeric("driver_age", "int64"),
@@ -993,8 +1124,8 @@ def feature_dag() -> dict[str, Any]:
             **numeric("bonus_malus", "int64"),
             "parents": ["licence_years"],
             "definition": (
-                "T[min(13, floor(d * licence_years)), K], "
-                "K = min(8, Poisson(claim_rate + novice_extra_rate * d * [licence_years < 3])); "
+                "T[min(13, licence_years), K], "
+                "K = min(8, Poisson(claim_rate + novice_extra_rate * [licence_years < 3])); "
                 "T[l, k]: start at 100, apply b <- max(50, floor(95 * b / 100)) l times, "
                 "then b <- min(230, floor(125 * b / 100)) k times"
             ),
@@ -1009,7 +1140,12 @@ def feature_dag() -> dict[str, Any]:
                 "novice_years": _BM_NOVICE_YEARS,
                 "table": _bonus_malus_table().tolist(),
             },
-            "coupling": "d scales the claim-free years and the extra claim rate of novices",
+            "coupling": coupling(
+                "bonus_malus",
+                f"max(0, A' - 18 - floor(E')), A' = {ghost_age}, E' ~ Exponential(mean) of "
+                "licence_years; the stream spawns two child generators: the first draws B', "
+                "the second E'",
+            ),
             "stream": "bonus_malus",
         },
         "vehicle_age": {
@@ -1025,7 +1161,7 @@ def feature_dag() -> dict[str, Any]:
             "parents": ["driver_age"],
             "definition": (
                 "4 + Binomial(trials, p), "
-                "logit(p) = logit(base_p) + age_slope * d * (driver_age - 45) / 14"
+                "logit(p) = logit(base_p) + age_slope * (driver_age - 45) / 14"
             ),
             "parameters": {
                 "trials": _POWER_TRIALS,
@@ -1034,14 +1170,14 @@ def feature_dag() -> dict[str, Any]:
                 "age_centre": _POWER_AGE_CENTRE,
                 "age_scale": _POWER_AGE_SCALE,
             },
-            "coupling": "d multiplies the age term of logit(p)",
+            "coupling": coupling("vehicle_power", ghost_age),
             "stream": "vehicle_power",
         },
         "vehicle_brand": {
             **categorical("vehicle_brand"),
             "parents": ["vehicle_power"],
             "definition": (
-                "Pr(b | power) proportional to share_b * exp(d * power_slope_b * (power - 6.4) / 2)"
+                "Pr(b | power) proportional to share_b * exp(power_slope_b * (power - 6.4) / 2)"
             ),
             "parameters": {
                 "share": list(_BRAND_SHARE),
@@ -1049,7 +1185,12 @@ def feature_dag() -> dict[str, Any]:
                 "power_centre": _BRAND_POWER_CENTRE,
                 "power_scale": _BRAND_POWER_SCALE,
             },
-            "coupling": "d multiplies the power term of the brand logits",
+            "coupling": coupling(
+                "vehicle_brand",
+                f"4 + Binomial(trials, p(A')) as for vehicle_power, A' = {ghost_age}; "
+                "the stream spawns two child generators: the first draws B', the second "
+                "the binomial",
+            ),
             "stream": "vehicle_brand",
         },
         "fuel": {
@@ -1057,13 +1198,15 @@ def feature_dag() -> dict[str, Any]:
             "parents": ["vehicle_age"],
             "definition": (
                 "multinomial logit relative to petrol: "
-                "diesel = intercept + slope * d * (vehicle_age - centre), hybrid likewise"
+                "diesel = intercept + slope * (vehicle_age - centre), hybrid likewise"
             ),
             "parameters": {
                 "diesel": dict(zip(("intercept", "slope", "centre"), _FUEL_DIESEL, strict=True)),
                 "hybrid": dict(zip(("intercept", "slope", "centre"), _FUEL_HYBRID, strict=True)),
             },
-            "coupling": "d multiplies the vehicle-age term of both logits",
+            "coupling": coupling(
+                "fuel", "min(30, floor(G')), G' ~ Gamma(shape, scale) of vehicle_age"
+            ),
             "stream": "fuel",
         },
         "region": {
@@ -1078,14 +1221,16 @@ def feature_dag() -> dict[str, Any]:
             **numeric("density", "float64"),
             "parents": ["region"],
             "definition": (
-                "clip(exp(m_bar + d * (m_r - m_bar) + log_sd * Z), 1, 30000), Z ~ N(0, 1), "
-                "m_r = log(region_median[r]), m_bar = sum_r Pr(r) * m_r"
+                "clip(exp(m_r + log_sd * Z), 1, 30000), Z ~ N(0, 1), "
+                "m_r = log(region_median[r]), r = region"
             ),
             "parameters": {
                 "region_median": list(_REGION_MEDIAN_DENSITY),
                 "log_sd": _DENSITY_LOG_SD,
             },
-            "coupling": "d multiplies the deviation of the region's mean log density",
+            "coupling": coupling(
+                "density", "inverse CDF of Pr(r) of region with one uniform per policy"
+            ),
             "stream": "density",
         },
         "area": {
@@ -1099,9 +1244,16 @@ def feature_dag() -> dict[str, Any]:
     }
     return {
         "dependence_strength": (
-            "d multiplies every coupling term; d = 0 removes the coupling. The logical "
-            "constraints (licence_years <= driver_age - 18, area derived from density) do not "
-            "depend on d."
+            "d in [0, 1] is the share of policies whose coupled features follow their "
+            "parents. For each coupled feature, policy i uses its actual parent if u_i < d, "
+            "u_i ~ U[0, 1) from the stream couple_<feature>, and otherwise a ghost parent "
+            "drawn from the parent's own marginal (stream ghost_<parent>); the definitions "
+            "are evaluated with the parent value used. The marginal of every feature does not "
+            "depend on d, and for each edge the covariance of child and parent is proportional "
+            "to d. At d = 1 the coupling and ghost streams are not used; at d = 0 the coupling "
+            "streams are not used. The logical constraints (licence_years <= driver_age - 18, "
+            "area derived from density) and the delay between the 18th birthday and the "
+            "licence are not couplings: corr(driver_age, licence_years) = 0.98 at every d."
         ),
         "columns": list(FEATURES),
         "features": features,
@@ -1114,13 +1266,12 @@ def feature_dag() -> dict[str, Any]:
             ),
             "parameters": {
                 "correlation": _NOISE_CORRELATION,
-                "max_dependence": _NOISE_MAX_DEPENDENCE,
                 "bases": [
                     {"feature": feature, "transform": formula, "mean": mean, "sd": sd}
                     for feature, formula, mean, sd in NOISE_BASES
                 ],
             },
-            "coupling": "rho_j = correlation * min(d, max_dependence) for odd j, 0 for even j",
+            "coupling": "rho_j = correlation * d for odd j, 0 for even j",
             "stream": "aux_<jj>",
         },
         "exposure": {
