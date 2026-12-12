@@ -696,9 +696,13 @@ class Task:
 
         The ceiling of a model class is the Score of its best predictor,
         ``1 - min Excess / Excess(c*)``: the Kullback-Leibler projection of
-        the true frequency on the class (see `insbench.ceilings`). It is what a
-        model of the class would reach with unlimited training data; the
-        levels are defined through these ceilings (spec §9).
+        the true frequency on the class (see `insbench.ceilings`). It is the
+        in-sample optimum of the class on `on`: a fitted model of the class
+        stays below it by its estimation error plus any approximation error
+        against the class, and the optimum overstates what unlimited training
+        data would give by about 0.003 on a 40,000-policy test part, more on
+        small datasets. The levels are defined through these ceilings (spec
+        §9).
 
         Parameters
         ----------

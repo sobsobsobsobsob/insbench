@@ -2,8 +2,9 @@
 
 Thresholds and the arguments behind them:
 
-* Newton's method stops when every coefficient of the step is below
-  STEP_TOLERANCE = 1e-10 and applies that last step. Excess is stationary at
+* Newton's method stops when the step changes log mu by less than
+  STEP_TOLERANCE = 1e-10 on every policy and applies that last step. Excess is
+  stationary at
   the minimiser, so the remaining error enters the excess only to second order
   (about 1e-20 relative); everything else is rounding of sums of n terms
   (at most n * eps, about 2e-12 relative for n = 20,000, typically 1e-15).
@@ -254,6 +255,27 @@ def test_step_halving_reaches_the_minimiser():
     gradient = _LINE.T @ (e * (projection.rate - lam))
     scale = np.abs(_LINE).T @ (e * (projection.rate + lam))
     assert np.all(np.abs(gradient) <= 1e-13 * scale)
+
+
+def test_convergence_does_not_depend_on_the_scale_of_a_column():
+    # A column with tiny entries has a coefficient that rounding cannot pin down (its
+    # Newton step stays far above 1e-10), while its share of log mu is settled. The
+    # stopping test is on log mu, so rescaling a column changes neither the outcome nor
+    # the projection (a test on the coefficients did not converge on such a column).
+    rng = np.random.default_rng(3)
+    n = 400
+    x = rng.uniform(-1.0, 1.0, n)
+    tiny = np.zeros(n)
+    tiny[:7] = rng.uniform(0.5, 1.0, 7)
+    lam = np.exp(-2.0 + 0.5 * x + 0.3 * tiny + 0.1 * np.sin(5 * x))
+    e = rng.uniform(0.1, 1.0, n)
+    unit = np.column_stack([np.ones(n), x, tiny])
+    for factor in (1.0, 1e-7, 1e-10, 1e7):
+        design = unit * np.array([1.0, 1.0, factor])
+        projection = kl_projection(design, lam, e)
+        reference = kl_projection(unit, lam, e)
+        np.testing.assert_allclose(projection.rate, reference.rate, rtol=1e-12)
+        assert projection.n_iterations <= 10
 
 
 def test_projection_reports_non_convergence(small2, monkeypatch):

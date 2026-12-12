@@ -7,8 +7,16 @@ predictor in ``C``, judged against the truth::
 
 with ``Excess`` and the best constant ``c*`` of `insbench.metrics`. It
 separates what a class *can* express from what a fitted model *does*
-achieve: a model of the class reaches the ceiling only with unlimited data,
-so the gap between its Score and the ceiling is its estimation cost.
+achieve. It is an in-sample optimum: the best member of the class is chosen
+on ``D`` itself, from a class whose indicators and knots also come from
+``D``. A model of the class fitted on other data stays below it by its
+estimation error, which shrinks with the training size, plus any
+approximation error of the model against the class (for ``PoissonGAM``, its
+fixed-knot splines), which does not. The optimism of the in-sample optimum
+grows as ``D`` shrinks: the additive ceiling exceeds the Score of the
+additive model fitted on 200,000 policies by about 0.003 on a 40,000-policy
+test part, about 0.01 on 10,000 policies and several hundredths on 2,000
+(level 2, tuning worlds).
 Ceilings describe the truth of a level; they are the criteria by which the
 levels are defined (spec §9). Like the Score they are undefined (``NaN``)
 when all true frequencies are equal.
@@ -68,12 +76,15 @@ unique (`kl_projection`):
   numerically singular Hessian from it, none from this start.
 * Newton's method with step halving: the step is halved until the objective
   does not increase (the change is summed term by term with ``expm1``, so it
-  is accurate however small it is). The iteration stops when the largest
-  coefficient of the Newton step is below `STEP_TOLERANCE`, after applying
-  that step, and raises ``RuntimeError`` if this does not happen within
-  `MAX_ITERATIONS` iterations. At levels 0-2 one to five iterations are
-  used (one or two at level 0, where the start is the truth up to
-  rounding).
+  is accurate however small it is). The iteration stops when the Newton
+  step changes ``log mu`` by less than `STEP_TOLERANCE` on every policy,
+  after applying that step, and raises ``RuntimeError`` if this does not
+  happen within `MAX_ITERATIONS` iterations. The test is on the change of
+  the linear predictor, not on the coefficients, so it does not depend on
+  the scale of the columns: a column with tiny entries has a coefficient
+  that rounding cannot pin down, while its contribution to ``log mu`` is
+  settled. A handful of iterations is used at levels 0-2 (one or two at
+  level 0, where the start is the truth up to rounding).
 
 Numerical notes
 ---------------
@@ -145,7 +156,7 @@ N_SPLINE_KNOTS: Final[int] = 20
 """Interior knots of the cubic B-splines of ``log(density)`` in the additive class."""
 
 STEP_TOLERANCE: Final[float] = 1e-10
-"""Newton's method stops when every coefficient of the step is smaller than this."""
+"""Newton's method stops when the step changes ``log mu`` by less than this on every policy."""
 
 MAX_ITERATIONS: Final[int] = 100
 """Newton iterations allowed before `kl_projection` gives up."""
@@ -176,10 +187,13 @@ class Ceilings:
 
     Returned by ``Task.ceilings``. A ceiling is the Score of the best
     predictor of a model class, ``1 - min Excess / best_constant_excess``,
-    computed from the truth (see `insbench.ceilings`). It is what a model of
-    the class would reach with unlimited training data; a fitted model of the
-    class stays below it by its estimation error (a model outside the class,
-    such as a tree ensemble, may exceed it). All excesses are per unit of
+    computed from the truth (see `insbench.ceilings`). It is the in-sample
+    optimum of the class on the dataset: a model of the class fitted on other
+    data stays below it by its estimation error plus any approximation error
+    against the class, and the optimum itself overstates what unlimited
+    training data would give by about 0.003 on a 40,000-policy test part (more
+    on small datasets). A model outside the class, such as a tree ensemble,
+    may exceed it. All excesses are per unit of
     exposure, as in `insbench.Report`.
 
     Attributes
@@ -662,12 +676,12 @@ def kl_projection(
             mu = np.exp(eta)
             gradient = np.asarray(transposed @ (e * (mu - lam)), dtype=np.float64)
             step = _newton_step(_gram(basis, transposed, e * mu), gradient)
-            largest = float(np.max(np.abs(step)))
+            change_eta = -np.asarray(basis @ step, dtype=np.float64)
+            largest = float(np.max(np.abs(change_eta)))
             if largest < STEP_TOLERANCE:
                 theta = theta - step
                 rate = np.exp(np.asarray(basis @ theta, dtype=np.float64))
                 return Projection(rate=rate, rank=int(keep.size), n_iterations=iteration)
-            change_eta = -np.asarray(basis @ step, dtype=np.float64)
             size = 1.0
             for _ in range(_MAX_TRIALS):
                 trial = size * change_eta
@@ -685,7 +699,7 @@ def kl_projection(
             eta = np.asarray(basis @ theta, dtype=np.float64)
     raise RuntimeError(
         f"the Kullback-Leibler projection did not converge in {MAX_ITERATIONS} Newton "
-        f"iterations (last step {largest:.3g}, tolerance {STEP_TOLERANCE:g})"
+        f"iterations (last change of log mu {largest:.3g}, tolerance {STEP_TOLERANCE:g})"
     )
 
 
