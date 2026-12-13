@@ -175,8 +175,9 @@ class Knobs:
         Nominal weights ``w`` of the components ``(lin, nonlin, inter)``, each
         standardised on the reference sample and summed as ``sum_k sqrt(w_k)
         z_k``: each ``>= 0``, summing to 1 within ``1e-9``. Stored as given, not
-        rescaled. ``lin`` and ``nonlin`` are not orthogonal, so the shares of
-        the log frequency that a world measures differ from the weights.
+        rescaled. The components are not orthogonal to each other (``inter``
+        only to additive functions of its own features), so the shares of the
+        log frequency that a world measures differ from the weights.
     n_interactions : int
         Number of interaction terms, from 0 to the size of the whitelist for
         `interaction_order` (8 pairs, 4 triples). Must be at least 1 when the

@@ -66,8 +66,11 @@ from insbench.components.nonlin import (
 )
 from insbench.config import MAX_INTERACTIONS
 from insbench.portfolio import (
+    CATEGORICAL_FEATURES,
     CATEGORIES,
     DESIGN_COLUMNS,
+    DESIGN_SLICES,
+    FEATURE_RANGE,
     LINEAR_SIGN,
     NUMERIC_FEATURES,
     TRANSFORM_RANGE,
@@ -639,41 +642,124 @@ def test_vehicle_power_gets_one_basis_function_per_value(reference: Reference) -
     assert additive_basis(reference, "vehicle_power")[0] == 1
 
 
-@pytest.mark.parametrize("order", [2, 3])
-def test_inter_is_a_standardised_pure_interaction(reference: Reference, order: int) -> None:
-    z_nonlin = build_nonlin(4, reference, 0.3)(reference.view)
-    inter = build_inter(
-        4, reference, order=order, n_terms=MAX_INTERACTIONS[order], z_nonlin=z_nonlin
-    )
-    z = inter(reference.view, z_nonlin)
+def _own_additive_basis(inter: InterComponent, view: FeatureView) -> np.ndarray:
+    """The additive functions of the term features in the design of inter, one per column.
+
+    The intercept, the indicator of every level of each categorical feature of the terms and
+    every basis function of each numeric one (including the functions the builder drops).
+    """
+    columns = [np.ones(view.n)]
+    for name in inter.features:
+        if name in CATEGORIES:
+            codes = view.codes(name)
+            columns.extend((codes == level).astype(float) for level in range(len(CATEGORIES[name])))
+    return np.column_stack([*columns, inter.basis(view)])
+
+
+@pytest.mark.parametrize(("order", "n_terms"), [(2, 3), (2, MAX_INTERACTIONS[2]), (3, 2), (3, 4)])
+def test_inter_is_a_standardised_pure_interaction_of_its_own_features(
+    reference: Reference, order: int, n_terms: int
+) -> None:
+    inter = build_inter(4, reference, order=order, n_terms=n_terms)
+    z = inter(reference.view)
     assert abs(float(np.mean(z))) < TOLERANCE
     assert abs(_sd(z) - 1.0) < TOLERANCE
-    design = linear_design(reference.view._frame)[0]
-    block = np.column_stack([design, z_nonlin, inter.basis(reference.view)])
+    # Orthogonal on R to every additive function of its own features in the design. A
+    # least-squares residual is orthogonal to its design up to rounding: these moments of
+    # standardised columns are below 1e-13 on 20,000 policies. TOLERANCE leaves four orders
+    # of magnitude for rounding; before the fit the moments of the products are of order
+    # 1e-2 to 0.4.
+    block = _own_additive_basis(inter, reference.view)
     scale = np.sqrt(np.mean(block * block, axis=0))
+    assert float(scale.min()) > 0.0
     assert float(np.abs(block.T.dot(z) / len(z) / scale).max()) < TOLERANCE
     assert 1.0 <= inter.condition < 100.0
-    assert inter.nonlin_share is not None
-    assert 0.0 < inter.nonlin_share <= 1.0
+    # The stored fit uses the intercept and the level columns of the term features only.
+    allowed = {"intercept"} | {
+        DESIGN_COLUMNS[index]
+        for name in inter.features
+        if name in CATEGORIES
+        for index in range(DESIGN_SLICES[name].start, DESIGN_SLICES[name].stop)
+    }
+    assert {
+        name for name, value in zip(DESIGN_COLUMNS, inter.fit, strict=True) if value != 0.0
+    } <= allowed
+    assert inter.basis_features == tuple(name for name in inter.features if name not in CATEGORIES)
     for term in inter.terms:
+        assert set(term.features) <= set(inter.features)
         for name, scores in term.scores.items():
             assert scores.shape == (len(CATEGORIES[name]),)
         assert term.sign in (-1, 1)
         assert term.youth == (set(term.features) >= PRIOR_FEATURES)
     again = InterComponent.from_dict(json.loads(json.dumps(inter.to_dict())))
-    np.testing.assert_array_equal(again(reference.view, z_nonlin), z)
-    with pytest.raises(ValueError, match="needs z_nonlin"):
-        inter(reference.view)
-
-
-def test_inter_without_nonlin_needs_no_z_nonlin(reference: Reference) -> None:
-    inter = build_inter(4, reference, order=2, n_terms=3)
-    assert inter.on_nonlin is None
-    assert inter.nonlin_share is None
-    z = inter(reference.view)
-    assert abs(_sd(z) - 1.0) < TOLERANCE
+    np.testing.assert_array_equal(again(reference.view), z)
+    assert list(inter.to_dict()) == ["order", "terms", "numeric", "fit", "mean", "sd", "condition"]
+    assert list(inter.to_dict()["fit"]) == ["linear", "splines"]
     with pytest.raises(ValueError, match="at least one term"):
         build_inter(4, reference, order=2, n_terms=0)
+
+
+def _other_values(frame: pd.DataFrame, names: list[str]) -> pd.DataFrame:
+    """Return `frame` with new values of the features `names`, drawn over their whole range."""
+    generator = np.random.default_rng(0)
+    changed = frame.copy()
+    for name in names:
+        if name in CATEGORIES:
+            levels = generator.choice(np.array(CATEGORIES[name]), len(frame))
+            changed[name] = pd.Categorical(levels, categories=CATEGORIES[name])
+        elif name == "density":
+            log_high = np.log(FEATURE_RANGE[name][1])
+            changed[name] = np.exp(generator.uniform(0.0, log_high, len(frame)))
+        else:
+            low, high = FEATURE_RANGE[name]
+            changed[name] = generator.integers(int(low), int(high), endpoint=True, size=len(frame))
+    return changed
+
+
+@pytest.mark.parametrize(("order", "n_terms"), [(2, 1), (2, 2), (2, 3), (3, 1), (3, 2)])
+@pytest.mark.parametrize("dgp_seed", [0, 5])
+def test_inter_depends_only_on_the_features_of_its_terms(
+    reference: Reference, order: int, n_terms: int, dgp_seed: int
+) -> None:
+    inter = build_inter(dgp_seed, reference, order=order, n_terms=n_terms)
+    frame = reference.view._frame.head(500)
+    z = inter(FeatureView(frame))
+    others = [
+        name for name in (*NUMERIC_FEATURES, *CATEGORICAL_FEATURES) if name not in inter.features
+    ]
+    assert others
+    # Every other feature changed, over its whole range: z_inter is bit-identical.
+    np.testing.assert_array_equal(inter(FeatureView(_other_values(frame, others))), z)
+    # A feature of a term does change it.
+    for name in inter.features:
+        changed = inter(FeatureView(_other_values(frame, [name])))
+        assert float(np.abs(changed - z).max()) > 1e-3, name
+
+
+def test_inter_fit_may_use_only_the_features_of_its_terms(reference: Reference) -> None:
+    inter = build_inter(4, reference, order=2, n_terms=1)
+    allowed = {"intercept"} | {
+        DESIGN_COLUMNS[index]
+        for name in inter.features
+        if name in CATEGORIES
+        for index in range(DESIGN_SLICES[name].start, DESIGN_SLICES[name].stop)
+    }
+    refused = set()
+    for index, name in enumerate(DESIGN_COLUMNS):
+        fit = inter.fit.copy()
+        fit[index] += 0.5
+        if name in allowed:
+            dataclasses.replace(inter, fit=fit)
+        else:
+            refused.add(name)
+            with pytest.raises(ValueError, match="only the features of the terms"):
+                dataclasses.replace(inter, fit=fit)
+    # Every t_j (the splines carry the numeric features) and the levels of the other features.
+    assert set(NUMERIC_FEATURES) <= refused
+    outside = [name for name in CATEGORICAL_FEATURES if name not in inter.features]
+    assert outside
+    for name in outside:
+        assert set(DESIGN_COLUMNS[DESIGN_SLICES[name]]) <= refused, name
 
 
 def test_inter_terms_depend_only_on_their_own_stream(reference: Reference) -> None:
@@ -705,6 +791,15 @@ def test_term_signs_are_drawn_except_for_youth_and_power(reference: Reference) -
     }
 
 
+def _term_alone(inter: InterComponent, features: tuple[str, ...]) -> InterComponent:
+    """The component with one term only, without its additive fit (use its `raw`)."""
+    term = next(term for term in inter.terms if term.features == features)
+    assert (term.sign, term.youth) == (1, True)
+    splines = tuple(spline for spline in inter.splines if spline.feature in term.features)
+    zeros = np.zeros(len(DESIGN_COLUMNS))
+    return dataclasses.replace(inter, terms=(term,), splines=splines, fit=zeros)
+
+
 def test_youth_and_power_term_raises_the_risk_of_young_drivers_in_powerful_cars(
     reference: Reference,
 ) -> None:
@@ -718,10 +813,7 @@ def test_youth_and_power_term_raises_the_risk_of_young_drivers_in_powerful_cars(
     frame = reference.view._frame.head(5)
     for dgp_seed in range(10):
         inter = build_inter(dgp_seed, reference, order=2, n_terms=MAX_INTERACTIONS[2])
-        term = next(term for term in inter.terms if term.features == PAIRS[0])
-        assert (term.sign, term.youth) == (1, True)
-        splines = tuple(spline for spline in inter.splines if spline.feature in term.features)
-        alone = dataclasses.replace(inter, terms=(term,), splines=splines)
+        alone = _term_alone(inter, PAIRS[0])
         for age, power in itertools.product((18.0, 25.0, 35.0), (9.0, 12.0, 15.0)):
             contrast = _interaction_contrast(
                 alone.raw,
@@ -730,6 +822,30 @@ def test_youth_and_power_term_raises_the_risk_of_young_drivers_in_powerful_cars(
                 ("vehicle_power", power, centre_power),
             )
             assert (contrast > 0).all(), (dgp_seed, age, power)
+
+
+def test_youth_and_power_contrast_flips_with_density_in_the_triple(reference: Reference) -> None:
+    # The prior holds for pairs only. In triple 1 the same contrast is multiplied by the
+    # density factor sat((log density - c) / sd): T(y * p * d) - T(0) is positive above the
+    # mean log density and negative below it, where about half of the policies are.
+    centre_age, _ = reference.moments("driver_age")
+    centre_power, _ = reference.moments("vehicle_power")
+    centre_density, sd_density = reference.moments("density")
+    below = float(np.mean(reference.view.t("density") < centre_density))
+    assert 0.35 < below < 0.65, below
+    frame = reference.view._frame.head(5)
+    for dgp_seed in range(10):
+        inter = build_inter(dgp_seed, reference, order=3, n_terms=MAX_INTERACTIONS[3])
+        alone = _term_alone(inter, TRIPLES[0])
+        for shift, sign in ((1.0, 1.0), (-1.0, -1.0)):
+            density = math.exp(centre_density + shift * sd_density)
+            contrast = _interaction_contrast(
+                alone.raw,
+                frame.assign(density=density),
+                ("driver_age", 20.0, centre_age),
+                ("vehicle_power", 13.0, centre_power),
+            )
+            assert (sign * contrast > 0).all(), (dgp_seed, shift)
 
 
 def test_inter_term_validates_sign_and_youth(reference: Reference) -> None:

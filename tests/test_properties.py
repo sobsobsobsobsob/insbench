@@ -9,7 +9,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -69,8 +68,14 @@ def test_any_valid_overrides_give_well_formed_data(level, knobs, n_policies, dgp
     assert lam.dtype == np.float64
     assert np.isfinite(lam).all()
     assert (lam > 0.0).all()
+    # Shares of the variance of log(lambda) on R, from least-squares fits: each in [0, 1] up
+    # to rounding (they sum to 1 by definition, so that is not checked).
     shares = task.card().world["reference"]["shares"]
-    assert sum(shares.values()) == pytest.approx(1.0, abs=1e-9)
+    assert list(shares) == ["linear", "nonlinear", "interaction"]
+    for value in shares.values():
+        assert -1e-9 <= value <= 1.0 + 1e-9, shares
+    if task.knobs["weights"][2] == 0.0:
+        assert shares["interaction"] == 0.0
 
     features = data.X
     assert list(features.columns) == [*FEATURES, *noise_columns(k)]

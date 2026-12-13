@@ -68,7 +68,14 @@ linear effect of a feature in ``lin`` has the same direction
 (`insbench.portfolio.LINEAR_SIGN`; negative for ``driver_age``), so the main
 effect of every numeric feature has a guaranteed direction on its whole logical
 range, at every knob setting: that of `SHAPES` for the four features here and
-that of the linear sign for ``licence_years`` and ``vehicle_power``.
+that of the linear sign for ``licence_years`` and ``vehicle_power``. The main
+effect is the part of the truth from ``lin`` and ``nonlin``
+(`insbench.world.World.main_effect`). For a feature in no interaction term it
+is the whole effect of the feature, since ``inter`` depends only on the
+features of its terms: the true frequency moves in the guaranteed direction
+whenever only that feature changes. For a feature in a term the interaction
+adds a part that depends on its partners, and the direction is that of the
+additive part only.
 
 Step thresholds
 ---------------

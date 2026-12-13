@@ -17,6 +17,7 @@ import insbench.components.inter as inter_module
 import insbench.components.lin as lin_module
 import insbench.components.nonlin as nonlin_module
 import insbench.world as world_module
+from insbench.ceilings import additive_class_design
 from insbench.components import FeatureView, WorldError
 from insbench.components._numerics import MAX_CONDITION, SATURATION
 from insbench.config import MAX_INTERACTIONS, Knobs, resolve_knobs
@@ -140,19 +141,69 @@ def test_components_have_mean_zero_and_unit_sd_on_reference(
         assert abs(sd(z) - 1.0) < TOLERANCE, name
 
 
-def _check_inter_is_orthogonal(parts: dict[str, np.ndarray]) -> None:
-    """z_inter is orthogonal to the other components; lin and nonlin need not be."""
-    for name in parts:
-        if name != "inter" and "inter" in parts:
-            assert abs(inner(parts["inter"], parts[name])) < TOLERANCE, name
+def _own_additive_basis(world: World, frame: pd.DataFrame) -> np.ndarray:
+    """The additive functions of the features of the inter terms, one per column.
+
+    The intercept, the indicator of every level of each categorical feature of the terms and
+    every basis function of each numeric one: what z_inter is residualised on.
+    """
+    assert world.inter is not None
+    view = FeatureView(frame)
+    columns = [np.ones(len(frame))]
+    for name in world.inter.features:
+        if name in CATEGORIES:
+            codes = view.codes(name)
+            columns.extend((codes == level).astype(float) for level in range(len(CATEGORIES[name])))
+    return np.column_stack([*columns, world.inter.basis(view)])
 
 
-def test_inter_is_orthogonal_to_the_other_components_on_reference(
-    cases: dict[int, Case], rich: Case
+def _check_inter_is_a_pure_interaction(case: Case) -> None:
+    """z_inter is orthogonal on R to the additive functions of the features of its terms."""
+    if "inter" not in case.parts:
+        return
+    z = case.parts["inter"]
+    block = _own_additive_basis(case.world, case.X)
+    scale = np.sqrt(np.mean(block * block, axis=0))
+    assert float(scale.min()) > 0.0
+    # A least-squares residual is orthogonal to its design up to rounding: these moments of
+    # standardised columns are below 1e-13 on 20,000 to 200,000 policies (measured 2e-15 to
+    # 2e-14). TOLERANCE leaves four orders of magnitude for rounding; before the fit the
+    # moments of the products are of order 1e-2 to 0.4.
+    assert float(np.abs(block.T.dot(z) / len(z) / scale).max()) < TOLERANCE
+
+
+def test_inter_is_a_pure_interaction_of_its_own_features_on_reference(
+    cases: dict[int, Case], rich: Case, fresh: pd.DataFrame
 ) -> None:
     for case in (cases[2], rich):
-        assert "inter" in case.parts
-        _check_inter_is_orthogonal(case.parts)
+        world = case.world
+        assert world.inter is not None
+        _check_inter_is_a_pure_interaction(case)
+        # z_inter depends on the features of its terms only: change all others, over their
+        # whole range, and it is bit-identical.
+        others = [
+            name
+            for name in (*NUMERIC_FEATURES, *CATEGORICAL_FEATURES)
+            if name not in world.inter.features
+        ]
+        head = fresh.head(2_000)
+        changed = head.copy()
+        generator = np.random.default_rng(1)
+        for name in others:
+            low, high = FEATURE_RANGE.get(name, (0.0, 0.0))
+            if name in CATEGORIES:
+                levels = generator.choice(np.array(CATEGORIES[name]), len(head))
+                changed[name] = pd.Categorical(levels, categories=CATEGORIES[name])
+            elif name == "density":
+                changed[name] = np.geomspace(high, low, len(head))
+            else:
+                changed[name] = np.round(np.linspace(high, low, len(head)))
+        np.testing.assert_array_equal(
+            world.components(changed)["inter"], world.components(head)["inter"]
+        )
+    # The preset world has features outside its terms; the rich one (all eight pairs) has none.
+    assert cases[2].world.inter is not None
+    assert len(cases[2].world.inter.features) < len(NUMERIC_FEATURES) + len(CATEGORICAL_FEATURES)
 
 
 def test_lin_and_nonlin_are_correlated(cases: dict[int, Case]) -> None:
@@ -168,7 +219,7 @@ def test_rich_world_is_standardised(rich: Case) -> None:
     for name, z in rich.parts.items():
         assert abs(float(z.mean())) < TOLERANCE, name
         assert abs(sd(z) - 1.0) < TOLERANCE, name
-    _check_inter_is_orthogonal(rich.parts)
+    _check_inter_is_a_pure_interaction(rich)
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -180,11 +231,12 @@ def test_eta_is_standardised_on_reference(cases: dict[int, Case], level: int) ->
     eta = case.world.eta(case.X)
     assert abs(float(eta.mean())) < TOLERANCE
     assert abs(sd(eta) - 1.0) < 1e-12
-    # The weights are nominal: Var(eta) = 1 + 2 sqrt(w_lin w_nonlin) corr(z_lin, z_nonlin).
+    # The weights are nominal: the components are correlated, and
+    # Var(eta) = sum_k w_k + 2 sum_{k<l} sqrt(w_k w_l) corr(z_k, z_l).
     expected = sum(weights[name] for name in case.parts)
-    if {"lin", "nonlin"} <= set(case.parts):
-        product = math.sqrt(weights["lin"] * weights["nonlin"])
-        expected += 2.0 * product * inner(case.parts["lin"], case.parts["nonlin"])
+    for first, second in itertools.combinations(case.parts, 2):
+        product = math.sqrt(weights[first] * weights[second])
+        expected += 2.0 * product * inner(case.parts[first], case.parts[second])
     assert case.world.sd_eta**2 == pytest.approx(expected, rel=1e-9)
 
 
@@ -199,52 +251,73 @@ def test_shares_are_measured_on_reference(cases: dict[int, Case], level: int) ->
     case = cases[level]
     shares = case.world.reference["shares"]
     assert list(shares) == ["linear", "nonlinear", "interaction"]
-    assert sum(shares.values()) == pytest.approx(1.0, abs=1e-12)
     # linear: R^2 of log(lambda) on the linear design (an independent least-squares fit).
     log_lam = np.log(case.world.lambda_true(case.X))
     assert shares["linear"] == pytest.approx(
         _r_squared(linear_design(case.X)[0], log_lam), abs=1e-9
     )
-    # interaction: z_inter is orthogonal to the rest, so its share is w_inter / Var(eta).
-    w_inter = case.world.knobs.w_inter
-    assert shares["interaction"] == pytest.approx(w_inter / case.world.sd_eta**2, rel=1e-12)
-    if "inter" in case.parts:
-        eta = case.world.eta(case.X)
-        contribution = math.sqrt(w_inter) * case.parts["inter"] / case.world.sd_eta
-        assert shares["interaction"] == pytest.approx(inner(contribution, eta), abs=TOLERANCE)
-    else:
-        assert shares["interaction"] == 0.0
     for value in shares.values():
-        assert -TOLERANCE < value < 1.0 + TOLERANCE
+        assert -1e-9 < value < 1.0 + 1e-9
+    if "inter" not in case.parts:
+        # The truth is additive by construction: the additive R^2 is 1, not measured.
+        assert shares["interaction"] == 0.0
+        assert shares["nonlinear"] == 1.0 - shares["linear"]
+    else:
+        # The non-additive part of eta comes from z_inter alone, whose weight bounds it.
+        assert 0.1 < shares["interaction"] <= case.world.knobs.w_inter / case.world.sd_eta**2
     if level == 0:
         assert shares["linear"] == pytest.approx(1.0, abs=TOLERANCE)
     else:
         assert shares["nonlinear"] > 0.01
 
 
-def test_inter_is_orthogonal_to_design_nonlin_and_additive_basis(
-    cases: dict[int, Case], rich: Case
+SHARE_SETTINGS: list[tuple[int, dict[str, Any]]] = [
+    (1, {}),
+    (2, {}),
+    (2, {"n_interactions": 8, "step_share": 0.5}),
+    (2, {"n_interactions": 4, "interaction_order": 3}),
+    (2, {"n_interactions": 1, "weights": (0.5, 0.0, 0.5)}),
+    (2, {"n_interactions": 2, "weights": (0.0, 0.0, 1.0)}),
+]
+
+
+@pytest.mark.parametrize(("level", "overrides"), SHARE_SETTINGS)
+@pytest.mark.parametrize("dgp_seed", [0, 3])
+def test_shares_agree_with_dense_least_squares(
+    level: int, overrides: dict[str, Any], dgp_seed: int
 ) -> None:
-    for case in (cases[2], rich):
-        inter = case.world.inter
-        assert inter is not None
-        z = case.parts["inter"]
-        design, _ = linear_design(case.X)
-        basis = inter.basis(FeatureView(case.X))
-        assert basis.shape[0] == len(case.X)
-        block = np.column_stack([design, case.parts["nonlin"], basis])
-        scale = np.sqrt(np.mean(block * block, axis=0))
-        assert float(scale.min()) > 0.0
-        moment = block.T.dot(z) / len(z) / scale
-        assert float(np.abs(moment).max()) < TOLERANCE
+    # An independent check of both fits: dense least squares (SVD, minimum norm) on worlds
+    # with a small reference sample, where the additive design has rare values and columns
+    # that are exact linear combinations of others (one policy holding two rare values).
+    case = make_case(level, overrides, dgp_seed=dgp_seed, n_ref=5_000)
+    shares = case.world.reference["shares"]
+    eta = case.world.eta(case.X)
+    linear = _r_squared(linear_design(case.X)[0], eta)
+    design, _ = additive_class_design(case.X)
+    additive = _r_squared(design.toarray(), eta)
+    assert additive >= linear - 1e-12  # the additive class contains the linear design
+    # Rounding of two R^2 computed by different algorithms on 5,000 policies is about 1e-13.
+    assert shares["linear"] == pytest.approx(linear, abs=1e-9)
+    if "inter" in case.parts:
+        assert shares["nonlinear"] == pytest.approx(additive - linear, abs=1e-9)
+        assert shares["interaction"] == pytest.approx(1.0 - additive, abs=1e-9)
+        assert shares["interaction"] > 0.05
+    else:
+        # Taken as additive: the class misses only the spline approximation of the density
+        # shape, a few millionths of the variance.
+        assert shares["interaction"] == 0.0
+        assert 1.0 - additive < 1e-4
+        assert shares["nonlinear"] == pytest.approx(additive - linear, abs=1e-4)
 
 
 def test_inter_has_no_main_effect_of_a_feature_with_few_values(rich: Case) -> None:
     # vehicle_power has at most 12 values: its basis holds every function of it, so the
-    # mean of z_inter is zero for every value. The same holds for the categorical factors.
+    # mean of z_inter is zero for every value. The same holds for the categorical factors,
+    # whose level columns are in the design. All of them are in a term of the rich world.
     z = rich.parts["inter"]
     assert rich.world.inter is not None
     assert "vehicle_power" in rich.world.inter.basis_features
+    assert set(CATEGORICAL_FEATURES) <= set(rich.world.inter.features)
     for name in ("vehicle_power", "vehicle_brand", "fuel", "region"):
         column = rich.X[name]
         for value in column.unique():
@@ -616,19 +689,24 @@ GRIDS = {
 """Every integer value of the integer features; a fine geometric grid for density."""
 
 
+def _check_direction(name: str, curve: np.ndarray, what: Any = None) -> None:
+    """`curve`, on increasing values of feature `name`, has the guaranteed direction."""
+    # Rounding of sums of O(1) terms; a real violation is many orders larger.
+    tolerance = 1e-12 * max(1.0, float(np.abs(curve).max()))
+    step = np.diff(curve)
+    direction = DIRECTIONS[name]
+    if direction == "non-decreasing":
+        assert (step >= -tolerance).all(), (name, what, float(step.min()))
+    elif direction == "non-increasing":
+        assert (step <= tolerance).all(), (name, what, float(step.max()))
+    else:
+        signs = [int(value) for value in np.sign(step) if abs(value) > tolerance]
+        assert signs == sorted(signs), (name, what, curve)  # -1, ..., -1, +1, ..., +1
+
+
 def _check_main_effect_directions(world: World) -> None:
-    for name, direction in DIRECTIONS.items():
-        effect = world.main_effect(name, GRIDS[name])
-        # Rounding of sums of O(1) terms; a real violation is many orders larger.
-        tolerance = 1e-12 * max(1.0, float(np.abs(effect).max()))
-        step = np.diff(effect)
-        if direction == "non-decreasing":
-            assert (step >= -tolerance).all(), (name, float(step.min()))
-        elif direction == "non-increasing":
-            assert (step <= tolerance).all(), (name, float(step.max()))
-        else:
-            signs = [int(value) for value in np.sign(step) if abs(value) > tolerance]
-            assert signs == sorted(signs), (name, effect)  # -1, ..., -1, +1, ..., +1
+    for name in DIRECTIONS:
+        _check_direction(name, world.main_effect(name, GRIDS[name]))
 
 
 DIRECTION_SETTINGS: list[tuple[int, dict[str, Any]]] = [
@@ -653,22 +731,102 @@ def test_main_effects_have_the_guaranteed_directions(level: int, overrides: dict
         _check_main_effect_directions(world)
 
 
-@pytest.mark.parametrize("level", [0, 1])
+@pytest.mark.parametrize("level", LEVELS)
 def test_main_effect_is_the_log_relativity_of_one_feature(
     cases: dict[int, Case], fresh: pd.DataFrame, level: int
 ) -> None:
-    # Without interactions, two policies that differ in one feature differ in log(lambda)
-    # by the difference of its main effect.
-    world = cases[level].world
+    # Two policies that differ in one feature that is in no interaction term (every feature
+    # at levels 0 and 1) differ in log(lambda) by the difference of its main effect, whatever
+    # their other features: z_inter does not depend on that feature. For a feature in a term
+    # the difference depends on the policy. Level 2: the preset world and 19 smaller ones, so
+    # that every numeric feature is outside the terms of some world.
+    worlds = [cases[level].world]
+    if level == 2:
+        worlds += [build_world(resolve_knobs(2), seed, n_ref=2_000) for seed in range(19)]
     head = fresh.head(200)
+    outside: set[str] = set()
+    for world in worlds:
+        in_terms = () if world.inter is None else world.inter.features
+        for name in NUMERIC_FEATURES:
+            values = np.quantile(GRIDS[name], [0.0, 0.3, 1.0])
+            effect = world.main_effect(name, values)
+            logs = [np.log(world.lambda_true(head.assign(**{name: value}))) for value in values]
+            for index in (1, 2):
+                difference = logs[index] - logs[0]
+                if name in in_terms:
+                    assert float(np.ptp(difference)) > 1e-3, (world.dgp_seed, name)
+                else:
+                    outside.add(name)
+                    np.testing.assert_allclose(
+                        difference, effect[index] - effect[0], rtol=0, atol=1e-10
+                    )
+    assert outside == set(NUMERIC_FEATURES)
+
+
+def _ceteris_paribus_frame(world: World, policies: pd.DataFrame) -> tuple[pd.DataFrame, list[Any]]:
+    """One row per policy, numeric feature in no term and valid value of it, others fixed.
+
+    A value is valid if the policy keeps licence_years <= driver_age - 18. Returns the frame
+    and, for each curve, (feature, policy position, slice of its rows).
+    """
+    assert world.inter is not None
+    blocks, curves, start = [], [], 0
     for name in NUMERIC_FEATURES:
-        values = np.quantile(GRIDS[name], [0.0, 0.3, 1.0])
-        effect = world.main_effect(name, values)
-        logs = [np.log(world.lambda_true(head.assign(**{name: value}))) for value in values]
-        for index in (1, 2):
-            np.testing.assert_allclose(
-                logs[index] - logs[0], effect[index] - effect[0], rtol=0, atol=1e-10
-            )
+        if name in world.inter.features:
+            continue
+        for position in range(len(policies)):
+            row = policies.iloc[[position]]
+            values = GRIDS[name]
+            if name == "licence_years":
+                values = values[values <= float(row["driver_age"].iloc[0]) - 18.0]
+            elif name == "driver_age":
+                values = values[values >= float(row["licence_years"].iloc[0]) + 18.0]
+            block = row.loc[row.index.repeat(len(values))].reset_index(drop=True)
+            block[name] = values
+            blocks.append(block)
+            curves.append((name, position, slice(start, start + len(values))))
+            start += len(values)
+    return pd.concat(blocks, ignore_index=True), curves
+
+
+DIRECTION_POLICIES = pd.concat(
+    [
+        portfolio(seed=13, n=8),
+        pd.DataFrame(
+            {
+                "driver_age": [76, 90, 18, 40],
+                "licence_years": [0, 0, 0, 22],
+                "bonus_malus": [100, 230, 50, 50],
+                "vehicle_age": [5, 0, 30, 10],
+                "vehicle_power": [7, 15, 4, 10],
+                "density": [500.0, 30_000.0, 1.0, 50.0],
+                "vehicle_brand": ["B01", "B05", "B12", "B03"],
+                "fuel": ["petrol", "diesel", "petrol", "diesel"],
+                "region": ["R01", "R06", "R20", "R11"],
+            }
+        ),
+    ],
+    ignore_index=True,
+)[[*NUMERIC_FEATURES, *CATEGORICAL_FEATURES]].astype(dict.fromkeys(CATEGORICAL_FEATURES, object))
+"""Reference policies: eight drawn ones, the policy of the review finding and three corners."""
+
+
+@pytest.mark.parametrize("n_ref", [5_000, pytest.param(N_REF, marks=pytest.mark.slow)])
+def test_truth_has_the_guaranteed_direction_of_every_feature_outside_the_terms(n_ref: int) -> None:
+    # Level 2: for a numeric feature in no interaction term, the ceteris-paribus curve of
+    # log(lambda) over the whole valid range of the feature, the other features fixed at a
+    # reference policy, has the guaranteed direction of its main effect (spec §5.3). Before
+    # inter was residualised on the features of its terms alone this failed: in the world
+    # with dgp_seed 17 log(lambda) rose by 0.24 from licence_years 0 to 58 at driver_age 76.
+    checked: set[str] = set()
+    for dgp_seed in range(20):
+        world = build_world(resolve_knobs(2), dgp_seed, n_ref=n_ref)
+        frame, curves = _ceteris_paribus_frame(world, DIRECTION_POLICIES)
+        log_lam = np.log(world.lambda_true(frame))
+        for name, position, rows in curves:
+            checked.add(name)
+            _check_direction(name, log_lam[rows], (dgp_seed, position))
+    assert checked == set(NUMERIC_FEATURES)
 
 
 def test_main_effect_of_level_0_is_the_linear_coefficient(cases: dict[int, Case]) -> None:
@@ -1065,7 +1223,7 @@ def test_designs_are_full_rank_and_well_conditioned(label: str, dgp_seed: int) -
     for name, z in case.parts.items():
         assert abs(float(z.mean())) < TOLERANCE, name
         assert abs(sd(z) - 1.0) < TOLERANCE, name
-    _check_inter_is_orthogonal(case.parts)
+    _check_inter_is_a_pure_interaction(case)
 
 
 def _standardised_condition(columns: np.ndarray) -> float:
@@ -1075,31 +1233,48 @@ def _standardised_condition(columns: np.ndarray) -> float:
 
 
 def test_reported_condition_numbers_are_those_of_the_designs(rich: Case) -> None:
-    world = rich.world
-    assert world.nonlin is not None
-    assert world.inter is not None
-    design = linear_design(rich.X)[0]
-    assert np.linalg.matrix_rank(design) == design.shape[1]
-    # The additive design: the linear design without t_j of the features that have a basis,
-    # plus every basis function but one per feature. Which one is left out does not change
-    # the column space; the condition number is that of the columns the builder kept.
-    covered = world.inter.basis_features
-    keep = [index for index, name in enumerate(DESIGN_COLUMNS) if index > 0 and name not in covered]
-    blocks = [design[:, keep]]
-    view = FeatureView(rich.X)
-    start = 0
-    basis = world.inter.basis(view)
-    for spline in world.inter.splines:
-        size = len(spline.coef)
-        block = basis[:, start : start + size]
-        np.testing.assert_allclose(block.sum(axis=1), 1.0, rtol=0, atol=1e-12)
-        dropped = int(np.argmax(block.sum(axis=0)))
-        blocks.append(np.delete(block, dropped, axis=1))
-        start += size
-    additive = np.column_stack(blocks)
-    full = np.column_stack([np.ones(len(additive)), additive])
-    assert np.linalg.matrix_rank(full) == full.shape[1]
-    assert world.inter.condition == pytest.approx(_standardised_condition(additive), rel=1e-8)
+    # The rich world has every feature in a term; the world with dgp_seed 17 has vehicle_brand
+    # but not fuel and region, and not licence_years and vehicle_age.
+    subset = make_case(2, dgp_seed=17, n_ref=30_000)
+    for case in (rich, subset):
+        world = case.world
+        assert world.nonlin is not None
+        assert world.inter is not None
+        design = linear_design(case.X)[0]
+        assert np.linalg.matrix_rank(design) == design.shape[1]
+        # The additive design of inter: the level columns of the categorical features of the
+        # terms, plus every basis function but one of each numeric feature of the terms. Which
+        # one is left out does not change the column space; the condition number is that of
+        # the columns the builder kept.
+        keep = [
+            index
+            for name in world.inter.features
+            if name in CATEGORIES
+            for index in range(DESIGN_SLICES[name].start, DESIGN_SLICES[name].stop)
+        ]
+        blocks = [design[:, keep]]
+        view = FeatureView(case.X)
+        start = 0
+        basis = world.inter.basis(view)
+        for spline in world.inter.splines:
+            size = len(spline.coef)
+            block = basis[:, start : start + size]
+            np.testing.assert_allclose(block.sum(axis=1), 1.0, rtol=0, atol=1e-12)
+            dropped = int(np.argmax(block.sum(axis=0)))
+            blocks.append(np.delete(block, dropped, axis=1))
+            start += size
+        additive = np.column_stack(blocks)
+        full = np.column_stack([np.ones(len(additive)), additive])
+        assert np.linalg.matrix_rank(full) == full.shape[1]
+        assert world.inter.condition == pytest.approx(_standardised_condition(additive), rel=1e-8)
+    assert subset.world.inter is not None
+    assert subset.world.inter.features == (
+        "driver_age",
+        "bonus_malus",
+        "vehicle_power",
+        "density",
+        "vehicle_brand",
+    )
 
 
 # --- every valid knob setting gives a finite, positive frequency ---------------------------
@@ -1384,9 +1559,19 @@ def test_lambda_true_validates_the_features(cases: dict[int, Case], fresh: pd.Da
     doubled = pd.concat([head, head[["driver_age"]]], axis=1)
     with pytest.raises(ValueError, match="exactly one column named 'driver_age'"):
         world.lambda_true(doubled)
-    # Level 0 reads every feature of the truth as well.
+    # Level 0 reads every feature of the truth as well, and so does a world whose only
+    # component, inter, depends on the features of one term.
     with pytest.raises(ValueError, match="'region' has a value outside its category list"):
         cases[0].world.lambda_true(changed("region", "R99"))
+    overrides = {"weights": (0.0, 0.0, 1.0), "n_interactions": 1}
+    inter_only = build_world(resolve_knobs(2, overrides), DGP_SEED, n_ref=2_000)
+    assert inter_only.inter is not None
+    assert "region" not in inter_only.inter.features
+    assert "licence_years" not in inter_only.inter.features
+    with pytest.raises(ValueError, match="'region' has a value outside its category list"):
+        inter_only.lambda_true(changed("region", "R99"))
+    with pytest.raises(ValueError, match="'licence_years' must lie in its range"):
+        inter_only.lambda_true(changed("licence_years", 73.0))
 
 
 def test_from_dict_validates_the_description(cases: dict[int, Case]) -> None:
@@ -1420,8 +1605,6 @@ def test_world_checks_that_components_match_the_knobs(cases: dict[int, Case]) ->
         replace(world, knobs=replace(world.knobs, step_share=0.4))
     with pytest.raises(ValueError, match="interaction_order and n_interactions"):
         replace(world, knobs=replace(world.knobs, n_interactions=2))
-    with pytest.raises(ValueError, match="orthogonalised against nonlin"):
-        replace(world, inter=replace(world.inter, on_nonlin=None))
     with pytest.raises(TypeError, match="knobs must be"):
         replace(world, knobs=None)  # type: ignore[arg-type]
     assert isinstance(world.knobs, Knobs)
@@ -1436,34 +1619,36 @@ def test_conditioning_on_the_full_reference_sample(label: str) -> None:
     for dgp_seed in range(1000, 1004):
         case = make_case(2, SETTINGS[label], dgp_seed=dgp_seed)
         assert all(1.0 <= value < CONDITION_GUARD for value in _conditions(case.world))
-        _check_inter_is_orthogonal(case.parts)
+        _check_inter_is_a_pure_interaction(case)
         assert case.world.reference["n_clipped"] == 0
 
 
 # Regression guards on the tails, not acceptance criteria. Measured on the full reference
 # sample with dgp_seed 0-19 at signal_strength 0.6 and the weights below (level 1 / level 2),
-# after the revision of spec §5.3 (no residualisation, monotone shapes, saturated spline
-# coefficients): largest lambda 1.65 / 4.99, share of the top 0.1 % of policies in
-# Excess(c*) at most 0.064 / 0.122 (median 0.049 / 0.054), largest |z_k| 5.10 / 7.95,
-# largest |eta| 5.07 / 6.89, largest share of one policy in the expected claims 1.5e-4 /
-# 2.2e-4. Each guard is a round number two to three times the worst world, which must be
-# within a factor of four of it. Compared with the guards of the previous construction (10,
-# 0.20, 16, 10, 1e-3 for both levels) every guard is the same or tighter: the tails got
-# lighter, so the level-1 guards and the level-2 guard on the largest policy share were
-# tightened to stay meaningful. The knobs are fixed here, whatever the level presets use:
-# the largest lambda and the shares of Excess scale with the signal, and the subject is the
-# shape of the tails that the components produce, not a preset.
+# after the revision of 2026-12-12 (monotone shapes without residualisation, saturated spline
+# coefficients, inter residualised on additive functions of the features of its terms only):
+# largest lambda 3.73 / 5.45, share of the top 0.1 % of policies in Excess(c*) at most
+# 0.117 / 0.130 (median 0.065 / 0.062), largest |z_k| 6.50 / 8.20, largest |eta| 6.45 /
+# 7.04, largest share of one policy in the expected claims 3.4e-4 / 2.5e-4. A guard is a
+# round number two to three times the worst world where the guard of the construction before
+# the revision allows it (10, 0.20, 16, 10 and 1e-3 for both levels), and that guard
+# otherwise: no guard is wider than before the revision. The guards held at that cap are 1.4
+# to 2 times the worst world: at level 1 the top share (1.7) and |eta| (1.6), at level 2 the
+# largest lambda (1.8), the top share (1.5), |z_k| (1.95) and |eta| (1.4). The worst world
+# must be within a factor of four of each guard. The knobs are fixed here, whatever the level
+# presets use: the largest lambda and the shares of Excess scale with the signal, and the
+# subject is the shape of the tails that the components produce, not a preset.
 TAIL_KNOBS: dict[int, dict[str, Any]] = {
     1: {"signal_strength": 0.6, "weights": (0.1, 0.9, 0.0)},
     2: {"signal_strength": 0.6, "weights": (0.3, 0.3, 0.4), "step_share": 0.3},
 }
 TAIL_GUARDS: dict[int, dict[str, float]] = {
     1: {
-        "max_lambda": 4.0,
-        "top_share": 0.15,
-        "max_component": 10.0,
+        "max_lambda": 8.0,
+        "top_share": 0.20,
+        "max_component": 15.0,
         "max_eta": 10.0,
-        "largest_policy_share": 4e-4,
+        "largest_policy_share": 8e-4,
     },
     2: {
         "max_lambda": 10.0,

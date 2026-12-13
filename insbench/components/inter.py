@@ -1,4 +1,4 @@
-r"""Component ``inter``: products of bounded factors, orthogonal to every additive function.
+r"""Component ``inter``: products of bounded factors, orthogonal to additive functions of them.
 
 The world takes the first ``n_interactions`` entries of a world-specific
 permutation of the whitelist of pairs or triples. Term :math:`k` is a product
@@ -15,8 +15,19 @@ each, so that the data do not decide which combinations of extremes are risky.
 A prior overrides the draw for one combination (provisional, spec §5.4): a
 term with both ``driver_age`` and ``vehicle_power`` (`PRIOR_FEATURES`) uses
 the reversed driver-age factor :math:`-\operatorname{sat}((t_j - c_j) /
-\sigma_j)`, high for young drivers ("youth"), and :math:`\sigma_k = +1`: a
-powerful car raises the risk more for a young driver.
+\sigma_j)`, high for young drivers ("youth"), and :math:`\sigma_k = +1`. In
+the pair (``driver_age``, ``vehicle_power``) a powerful car then raises the
+risk more for a young driver: against a driver of mean age in a car of mean
+power (where both factors are zero), a younger driver in a more powerful car
+has the product :math:`y q > 0` of the two factors, and the term, an
+increasing function :math:`T` of the product, gives the positive
+difference-in-differences :math:`T(y q) - T(0)`. This holds for pairs only. In
+the triple (``driver_age``, ``vehicle_power``, ``density``) the product has a
+third factor, :math:`\operatorname{sat}` of the standardised log density,
+which is negative for the policies whose log density is below its mean on the
+reference sample, about half of them; for those the same contrast is negative,
+so the sign of the age-power interaction flips with density. The triple
+keeps this construction; the prior does not describe it.
 
 :math:`\operatorname{sat}(v) = 3 \tanh(v / 3)` bounds every factor by 3 (D-027;
 `insbench.components._numerics.SATURATION`). Without it a product of two or
@@ -32,15 +43,34 @@ it is weighted:
     \tilde p_k = \operatorname{std} \operatorname{sat}(\operatorname{std} p_k),
     \qquad
     z_\text{inter} = \operatorname{std} \operatorname{res}\Big(
-        \sum_k \sigma_k\, \omega''_k\, \tilde p_k \,\Big|\,
-        [X_\text{lin},\ z_\text{nonlin},\ S]\Big)
+        \sum_k \sigma_k\, \omega''_k\, \tilde p_k \,\Big|\, [1,\ D,\ S]\Big)
 
-(spec §5.4, D-016). :math:`S` holds an additive basis for every feature of the
-selected terms, so the residual is a pure interaction: no additive model in
-those features can represent it. The saturation acts on one term at a time,
-before the residualisation, so that property is untouched.
-:math:`z_\text{nonlin}` is part of the design only if the ``nonlin`` component
-has a positive weight (D-024).
+(spec §5.4, D-016). The design holds additive functions of the features of
+the selected terms and nothing else: the intercept, the one-hot columns
+:math:`D` of the categorical features of the terms (without their reference
+levels, as in the linear design) and an additive basis :math:`S` of every
+numeric feature of the terms, which reproduces :math:`t_j`. Hence:
+
+* :math:`z_\text{inter}` is a function of the features of its terms alone.
+  Two policies that differ only in a feature that is in no term have the same
+  :math:`z_\text{inter}`, so for such a feature the ceteris-paribus effect on
+  :math:`\log\lambda` is exactly its main effect
+  (`insbench.world.World.main_effect`).
+* :math:`z_\text{inter}` is orthogonal on the reference sample to every
+  additive function of its own features in that design: to every function of
+  a categorical feature of a term, to every function of ``vehicle_power`` if
+  it is in a term (its basis holds every function of its at most 12 values),
+  and to the cubic splines of the other numeric features of the terms. No
+  additive function of those features in that span captures any part of it.
+* It is not orthogonal to the linear design, to :math:`z_\text{lin}` or to
+  :math:`z_\text{nonlin}`: the features of a term are correlated with the
+  other features, and a cubic spline with five knots does not hold every
+  function of an integer feature. The shares of the variance of
+  :math:`\log\lambda` are therefore measured (`insbench.world`), not derived
+  from the weights.
+
+The saturation acts on one term at a time, before the residualisation, so the
+orthogonality is untouched.
 
 The additive basis
 ------------------
@@ -60,25 +90,24 @@ reference sample, which are exact for the integer features:
   reference sample (Schoenberg-Whitney conditions).
 
 The base interval is the range of the feature on the reference sample;
-arguments are clamped to it. Categorical features need no extra columns: their
-one-hot columns are in the linear design.
+arguments are clamped to it. A categorical feature of a term is represented by
+its one-hot columns, which hold every function of it.
 
 Least squares
 -------------
-The design is full rank by construction. Three kinds of redundant columns are
-dropped: the column :math:`t_j` of every numeric feature with a basis (the
-basis reproduces :math:`t_j`); one basis function per feature, the one with the
-largest sum (the basis sums to the intercept); the one-hot columns of
-:math:`S` (already in the linear design). The fit is stored as a function of
-the features: coefficients on the linear design and one spline per feature,
-each shifted to mean zero on the reference sample, which makes the stored
-coefficients independent of the dropped function.
-
-:math:`z_\text{nonlin}` is close to the span of the other columns when all its
-features have a basis, so it is not put into the factorisation. The products
-and :math:`z_\text{nonlin}` are both residualised on the well-conditioned
-additive design, and the residual of the products is then made orthogonal to
-the residual of :math:`z_\text{nonlin}`; this is the same projection.
+The design is full rank by construction: the intercept, the one-hot columns
+of the categorical features of the terms without the reference level, and the
+basis of every numeric feature of the terms without one basis function, the
+one with the largest sum (the basis sums to the intercept). No column of a
+feature outside the terms enters, and neither does :math:`z_\text{nonlin}`.
+The fit is stored as a function of the features in the layout of the linear
+design: coefficients on `insbench.portfolio.DESIGN_COLUMNS` (the intercept and
+the level columns of the categorical features of the terms; zero for every
+:math:`t_j` and for the level columns of the other categorical features) and
+one spline per numeric feature of the terms, each shifted to mean zero on the
+reference sample, which makes the stored coefficients independent of the
+dropped function. `InterComponent` refuses a fit with a coefficient outside
+the features of its terms.
 
 Streams (world): ``inter/pairs`` or ``inter/triples`` gives one uniform per
 whitelist entry, whose ranks are the permutation (so raising
@@ -107,7 +136,6 @@ from insbench.components._features import (
     Spline,
     design_coefficients,
     design_dot,
-    linear_columns,
     spline_basis,
 )
 from insbench.components._numerics import (
@@ -124,6 +152,7 @@ from insbench.portfolio import (
     CATEGORICAL_FEATURES,
     CATEGORIES,
     DESIGN_COLUMNS,
+    DESIGN_SLICES,
     NUMERIC_FEATURES,
     transform,
 )
@@ -284,7 +313,9 @@ class InterTerm:
         Whether the ``driver_age`` factor is reversed (high for young
         drivers): :math:`-\operatorname{sat}((t - c) / \sigma)`. True exactly
         for the terms with both features of `PRIOR_FEATURES`, whose sign is
-        then +1.
+        then +1. In a pair this makes a powerful car riskier for a young
+        driver; in the triple with ``density`` the direction flips where the
+        log density is below its mean (see the module docstring).
     scores : mapping of str to array-like
         For each categorical factor, the score of every level, standardised to
         mean 0 and standard deviation 1 on the reference sample; the factor is
@@ -398,35 +429,43 @@ class InterComponent:
         sample, in the order of `insbench.portfolio.NUMERIC_FEATURES`; they
         standardise the numeric factors.
     fit : array-like
-        Additive fit of the weighted sum of products, linear part: 39
-        coefficients on `insbench.portfolio.DESIGN_COLUMNS`.
+        Additive fit of the weighted sum of products, the part that is linear
+        in the design columns: 39 coefficients on
+        `insbench.portfolio.DESIGN_COLUMNS`. Only the intercept and the level
+        columns of the categorical features of the terms may be non-zero.
     splines : tuple of Spline
         Additive fit, one function per numeric feature of the terms, each with
         mean zero on the reference sample.
-    on_nonlin : float or None
-        Coefficient of :math:`z_\text{nonlin}` in the fit; ``None`` if the
-        world has no ``nonlin`` component.
     mean, sd : float
         Mean (zero up to rounding) and standard deviation of the residual on
         the reference sample.
     condition : float
         Condition number of the additive design on the reference sample
         (diagnostic).
-    nonlin_share : float or None
-        Share of the variance of :math:`z_\text{nonlin}` that the additive
-        design does not reproduce (diagnostic); ``None`` without ``nonlin``.
+
+    Raises
+    ------
+    ValueError
+        If a parameter is invalid, or `fit` has a non-zero coefficient on a
+        column of ``t_j`` or of a categorical feature in no term: the additive
+        fit uses the features of the terms only, so that ``z_inter`` depends
+        on nothing else.
 
     Examples
     --------
+    >>> import numpy as np
     >>> from insbench.config import resolve_knobs
     >>> from insbench.world import build_world
     >>> world = build_world(resolve_knobs(2), dgp_seed=7, n_ref=5_000)
-    >>> X, _ = world.reference_sample()
-    >>> parts = world.components(X)
-    >>> bool(abs((parts["inter"] * parts["nonlin"]).mean()) < 1e-9)
-    True
     >>> len(world.inter.terms), world.inter.order
     (3, 2)
+    >>> world.inter.features  # z_inter depends on these features only
+    ('driver_age', 'licence_years', 'bonus_malus', 'vehicle_power', 'density')
+    >>> X, _ = world.reference_sample()
+    >>> z = world.components(X)["inter"]
+    >>> changed = world.components(X.assign(vehicle_age=30, vehicle_brand="B01"))["inter"]
+    >>> bool(np.array_equal(z, changed))
+    True
     """
 
     order: int
@@ -435,11 +474,9 @@ class InterComponent:
     scale: FloatArray
     fit: FloatArray
     splines: tuple[Spline, ...]
-    on_nonlin: float | None
     mean: float
     sd: float
     condition: float
-    nonlin_share: float | None
 
     def __post_init__(self) -> None:
         put = object.__setattr__
@@ -475,14 +512,38 @@ class InterComponent:
             raise ValueError(
                 f"inter: the additive fit needs one spline for each of {self.basis_features}"
             )
+        allowed = {DESIGN_COLUMNS[0]} | {
+            DESIGN_COLUMNS[index]
+            for name in self.features
+            if name in CATEGORIES
+            for index in range(DESIGN_SLICES[name].start, DESIGN_SLICES[name].stop)
+        }
+        outside = [
+            name
+            for name, value in zip(DESIGN_COLUMNS, self.fit.tolist(), strict=True)
+            if value != 0.0 and name not in allowed
+        ]
+        if outside:
+            raise ValueError(
+                f"inter: the additive fit may use only the features of the terms; it has "
+                f"non-zero coefficients on {outside}"
+            )
         if not (math.isfinite(self.mean) and math.isfinite(self.sd) and self.sd > 0.0):
             raise ValueError("inter: mean must be finite and sd positive")
 
     @property
+    def features(self) -> tuple[str, ...]:
+        r"""Features of the terms, numeric then categorical, in the order of the linear design.
+
+        :math:`z_\text{inter}` is a function of these features alone.
+        """
+        used = {name for term in self.terms for name in term.features}
+        return tuple(name for name in (*NUMERIC_FEATURES, *CATEGORICAL_FEATURES) if name in used)
+
+    @property
     def basis_features(self) -> tuple[str, ...]:
         """Numeric features of the terms, in the order of the linear design."""
-        used = {name for term in self.terms for name in term.features}
-        return tuple(name for name in NUMERIC_FEATURES if name in used)
+        return tuple(name for name in self.features if name in NUMERIC_FEATURES)
 
     def raw(self, view: FeatureView) -> FloatArray:
         """Evaluate the signed, weighted sum of the saturated, standardised products."""
@@ -506,16 +567,14 @@ class InterComponent:
             total += term.value(product)
         return total
 
-    def __call__(self, view: FeatureView, z_nonlin: FloatArray | None = None) -> FloatArray:
+    def __call__(self, view: FeatureView) -> FloatArray:
         r"""Evaluate :math:`z_\text{inter}` for the policies of `view`.
 
         Parameters
         ----------
         view : FeatureView
-            The policies.
-        z_nonlin : numpy.ndarray, optional
-            :math:`z_\text{nonlin}` of the same policies; required if the
-            world has a ``nonlin`` component.
+            The policies. Only the features of the terms (`features`) are
+            read.
 
         Returns
         -------
@@ -523,13 +582,9 @@ class InterComponent:
             One value per policy.
         """
         total = self.raw(view)
-        total -= design_dot(view, self.fit)
+        total -= design_dot(view, self.fit)  # reads only the features with a non-zero column
         for spline in self.splines:
             total -= spline(view.t(spline.feature))
-        if self.on_nonlin is not None:
-            if z_nonlin is None:
-                raise ValueError("inter was orthogonalised against nonlin and needs z_nonlin")
-            total -= self.on_nonlin * z_nonlin
         return (total - self.mean) / self.sd
 
     def basis(self, view: FeatureView) -> FloatArray:
@@ -559,8 +614,10 @@ class InterComponent:
             whether the driver-age factor is reversed, categorical scores,
             moments of the product); ``numeric`` (centre
             and scale of every ``t_j``); ``fit`` with ``linear`` (one
-            coefficient per design column), ``splines`` and ``on_nonlin``;
-            ``mean``, ``sd``, ``condition`` and ``nonlin_share``.
+            coefficient per design column, zero outside the intercept and the
+            level columns of the categorical features of the terms) and
+            ``splines`` (one per numeric feature of the terms); ``mean``,
+            ``sd`` and ``condition``.
         """
         return {
             "order": self.order,
@@ -572,12 +629,10 @@ class InterComponent:
             "fit": {
                 "linear": dict(zip(DESIGN_COLUMNS, self.fit.tolist(), strict=True)),
                 "splines": [spline.to_dict() for spline in self.splines],
-                "on_nonlin": self.on_nonlin,
             },
             "mean": self.mean,
             "sd": self.sd,
             "condition": self.condition,
-            "nonlin_share": self.nonlin_share,
         }
 
     @classmethod
@@ -585,8 +640,6 @@ class InterComponent:
         """Rebuild the component from `to_dict` output."""
         numeric = data["numeric"]
         fit = data["fit"]
-        on_nonlin = fit["on_nonlin"]
-        share = data["nonlin_share"]
         return cls(
             order=int(data["order"]),
             terms=tuple(InterTerm.from_dict(term) for term in data["terms"]),
@@ -594,11 +647,9 @@ class InterComponent:
             scale=frozen([numeric[name]["scale"] for name in NUMERIC_FEATURES]),
             fit=frozen([fit["linear"][name] for name in DESIGN_COLUMNS]),
             splines=tuple(Spline.from_dict(spline) for spline in fit["splines"]),
-            on_nonlin=None if on_nonlin is None else float(on_nonlin),
             mean=float(data["mean"]),
             sd=float(data["sd"]),
             condition=float(data["condition"]),
-            nonlin_share=None if share is None else float(share),
         )
 
 
@@ -650,14 +701,22 @@ def _draw_term(
     )
 
 
-def build_inter(
-    dgp_seed: int,
-    reference: Reference,
-    *,
-    order: int,
-    n_terms: int,
-    z_nonlin: FloatArray | None = None,
-) -> InterComponent:
+def _level_columns(reference: Reference, work: FloatArray, features: tuple[str, ...]) -> list[str]:
+    """Write the 0/1 columns of the non-reference levels of `features` into `work`.
+
+    Returns their names in `insbench.portfolio.DESIGN_COLUMNS`, in the order of the
+    linear design.
+    """
+    labels: list[str] = []
+    for name in features:
+        codes = reference.view.codes(name)
+        for level in range(1, len(CATEGORIES[name])):  # a loop over levels
+            work[:, len(labels)] = codes == level
+            labels.append(DESIGN_COLUMNS[DESIGN_SLICES[name].start + level - 1])
+    return labels
+
+
+def build_inter(dgp_seed: int, reference: Reference, *, order: int, n_terms: int) -> InterComponent:
     r"""Draw the ``inter`` component of a world and orthogonalise it on the reference sample.
 
     Parameters
@@ -671,23 +730,23 @@ def build_inter(
         The knob ``interaction_order``.
     n_terms : int
         The knob ``n_interactions``, at least 1.
-    z_nonlin : numpy.ndarray, optional
-        :math:`z_\text{nonlin}` on the reference sample if the world has a
-        ``nonlin`` component.
 
     Returns
     -------
     InterComponent
-        ``z_inter`` has mean 0 and standard deviation 1 on the reference
-        sample and is orthogonal there to the linear design, to
-        :math:`z_\text{nonlin}` and to the additive basis.
+        ``z_inter`` is a function of the features of the selected terms
+        alone. It has mean 0 and standard deviation 1 on the reference sample
+        and is orthogonal there to the additive functions of those features
+        that the design holds: the one-hot columns of their categorical
+        features and the additive basis of their numeric features. It is not
+        orthogonal to the linear design or to the other components.
 
     Raises
     ------
     WorldError
         If a factor or product is (almost) constant, the additive design is
-        ill-conditioned, or (almost) nothing of the products or of
-        :math:`z_\text{nonlin}` is left after the additive fit.
+        ill-conditioned, or (almost) nothing of the products is left after the
+        additive fit.
     """
     chosen = select_terms(dgp_seed, order, n_terms)
     if not chosen:
@@ -699,9 +758,9 @@ def build_inter(
     )
     view = reference.view
     zeros = frozen(np.zeros(len(DESIGN_COLUMNS)))
-    covered = tuple(
-        name for name in NUMERIC_FEATURES if any(name in term.features for term in terms)
-    )
+    used = {name for term in terms for name in term.features}
+    covered = tuple(name for name in NUMERIC_FEATURES if name in used)
+    categorical = tuple(name for name in CATEGORICAL_FEATURES if name in used)
     bases = {name: additive_basis(reference, name) for name in covered}
     sizes = {name: len(knots) - degree - 1 for name, (degree, knots) in bases.items()}
     draft = InterComponent(
@@ -713,19 +772,20 @@ def build_inter(
         splines=tuple(
             Spline(name, bases[name][0], bases[name][1], np.zeros(sizes[name])) for name in covered
         ),
-        on_nonlin=None,
         mean=0.0,
         sd=1.0,
         condition=1.0,
-        nonlin_share=None,
     )
     products = draft.raw(view)
 
-    n_targets = 1 if z_nonlin is None else 2
-    width = len(DESIGN_COLUMNS) - 1 - len(covered) + sum(size - 1 for size in sizes.values())
-    work = np.empty((reference.n, width + n_targets), dtype=np.float64, order="F")
-    labels = linear_columns(reference, work, skip=covered)
-    n_linear = len(labels)
+    # The additive functions of the term features: the level columns of the categorical
+    # features and the basis of the numeric ones (which reproduces t_j), one function less
+    # per feature; the intercept is added by the solver. Nothing of the other features.
+    width = sum(len(CATEGORIES[name]) - 1 for name in categorical)
+    width += sum(size - 1 for size in sizes.values())
+    work = np.empty((reference.n, width + 1), dtype=np.float64, order="F")
+    labels = _level_columns(reference, work, categorical)
+    n_levels = len(labels)
     kept: dict[str, list[int]] = {}
     for name in covered:  # a loop over features
         degree, knots = bases[name]
@@ -735,58 +795,22 @@ def build_inter(
         work[:, len(labels) : len(labels) + len(kept[name])] = block[:, kept[name]]
         labels.extend(f"{name}: basis function {index}" for index in kept[name])
     work[:, width] = products
-    if z_nonlin is not None:
-        work[:, width + 1] = z_nonlin
     coef, intercept, condition = solve_centred(work, labels, what="inter")
     del work
 
-    def fitted(target: int) -> tuple[FloatArray, list[Spline]]:
-        """Return the additive fit of one target, every spline shifted to mean zero on R."""
-        linear = design_coefficients(
-            reference, labels[:n_linear], coef[:n_linear, target], float(intercept[target])
-        )
-        splines = []
-        start = n_linear
-        for name in covered:
-            values = np.zeros(sizes[name], dtype=np.float64)
-            values[kept[name]] = coef[start : start + len(kept[name]), target]
-            start += len(kept[name])
-            spline = Spline(name, bases[name][0], bases[name][1], values)
-            shift = float(np.mean(spline(view.t(name))))
-            splines.append(spline.shifted(-shift))
-            linear[0] += shift
-        return linear, splines
-
-    fit, splines = fitted(0)
-    on_nonlin: float | None = None
-    nonlin_share: float | None = None
-    if z_nonlin is not None:
-        # The draft has mean 0 and sd 1, so this is the products minus their additive fit.
-        residual = replace(draft, fit=fit, splines=tuple(splines))(view)
-        nonlin_fit, nonlin_splines = fitted(1)
-        outside = z_nonlin - design_dot(view, nonlin_fit)
-        for spline in nonlin_splines:
-            outside -= spline(view.t(spline.feature))
-        total_sd = moments(z_nonlin)[1]
-        _, outside_sd = residual_scale(
-            outside, total_sd, what="the nonlin component, in the additive design of inter,"
-        )
-        nonlin_share = (outside_sd / total_sd) ** 2
-        on_nonlin = float(np.mean(residual * outside)) / float(np.mean(outside * outside))
-        fit = fit - on_nonlin * nonlin_fit
-        splines = [
-            Spline(a.feature, a.degree, a.knots, a.coef - on_nonlin * b.coef)
-            for a, b in zip(splines, nonlin_splines, strict=True)
-        ]
-    component = replace(
-        draft,
-        fit=fit,
-        splines=tuple(splines),
-        on_nonlin=on_nonlin,
-        condition=condition,
-        nonlin_share=nonlin_share,
-    )
-    mean, sd = residual_scale(
-        component(view, z_nonlin), moments(products)[1], what="the inter component"
-    )
+    # Store the fit as a function of the features, every spline shifted to mean zero on R.
+    fit = design_coefficients(reference, labels[:n_levels], coef[:n_levels, 0], float(intercept[0]))
+    splines = []
+    start = n_levels
+    for name in covered:
+        values = np.zeros(sizes[name], dtype=np.float64)
+        values[kept[name]] = coef[start : start + len(kept[name]), 0]
+        start += len(kept[name])
+        spline = Spline(name, bases[name][0], bases[name][1], values)
+        shift = float(np.mean(spline(view.t(name))))
+        splines.append(spline.shifted(-shift))
+        fit[0] += shift
+    component = replace(draft, fit=fit, splines=tuple(splines), condition=condition)
+    # The draft has mean 0 and sd 1, so this is the products minus their additive fit.
+    mean, sd = residual_scale(component(view), moments(products)[1], what="the inter component")
     return replace(component, mean=mean, sd=sd)

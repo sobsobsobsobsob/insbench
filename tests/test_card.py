@@ -62,8 +62,15 @@ def test_world_section_holds_the_parameters(card):
     for key in ("dgp_seed", "n_ref", "knobs", "sd_eta", "beta_0", "components", "reference"):
         assert key in world, key
     assert set(world["components"]) == {"lin", "nonlin", "inter"}
-    assert list(world["reference"]["shares"]) == ["linear", "nonlinear", "interaction"]
-    assert sum(world["reference"]["shares"].values()) == pytest.approx(1.0, abs=1e-12)
+    shares = world["reference"]["shares"]
+    assert list(shares) == ["linear", "nonlinear", "interaction"]
+    # A level-2 world: every share is a proper fraction (they sum to 1 by definition).
+    assert all(0.0 < value < 1.0 for value in shares.values()), shares
+    inter = world["components"]["inter"]
+    assert list(inter) == ["order", "terms", "numeric", "fit", "mean", "sd", "condition"]
+    assert list(inter["fit"]) == ["linear", "splines"]
+    # The additive fit of inter uses only the features of its terms: no slope on any t_j.
+    assert all(inter["fit"]["linear"][name] == 0.0 for name in world["reference"]["main_effects"])
     assert set(world["reference"]["main_effects"]) == {
         "driver_age",
         "licence_years",

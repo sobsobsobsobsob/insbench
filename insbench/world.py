@@ -16,7 +16,8 @@ Building a world draws the reference sample ``R`` (features and exposure from
 the world streams ``ref/...``, no noise features) with the portfolio samplers,
 draws the parameters of the components with a positive weight from their own
 world streams, standardises the components on ``R`` (and orthogonalises
-``inter``), and calibrates :math:`\beta_0` so that the exposure-weighted mean
+``inter`` to the additive functions of the features of its terms), and
+calibrates :math:`\beta_0` so that the exposure-weighted mean
 of :math:`\lambda` on ``R`` equals ``target_freq`` (D-021). The world depends on
 ``dgp_seed`` and the knobs of the truth only, never on ``seed``,
 ``n_policies`` or the portfolio knobs; components with zero weight are not
@@ -33,16 +34,45 @@ on ``R`` and approximately on the portfolio.
 
 Weights and shares
 ------------------
-On ``R`` every component has mean 0 and standard deviation 1, and
-:math:`z_\text{inter}` is orthogonal to the other two, but :math:`z_\text{lin}`
-and :math:`z_\text{nonlin}` are correlated: a monotone shape has a large linear
-part. The weights are therefore nominal and :math:`\operatorname{Var}_R(\eta)`
-is not 1. ``reference["shares"]`` holds what the weights do not: the shares of
-the variance of :math:`\log\lambda` on ``R`` that are linear in the linear
-design (the :math:`R^2` of a least-squares fit), that are interactions
-(:math:`w_\text{inter} / \operatorname{Var}_R(\eta)`, exact because
-:math:`z_\text{inter}` is orthogonal to the rest), and the remainder, which is
-additive and non-linear.
+On ``R`` every component has mean 0 and standard deviation 1, but the
+components are correlated: a monotone shape in :math:`z_\text{nonlin}` has a
+large linear part, and :math:`z_\text{inter}` is orthogonal only to the
+additive functions of the features of its own terms, not to
+:math:`z_\text{lin}`, to :math:`z_\text{nonlin}` or to functions of the other
+features, which are correlated with the features of the terms. The weights are
+therefore nominal and :math:`\operatorname{Var}_R(\eta)` is not their sum.
+``reference["shares"]`` holds what the weights do not, the shares of the
+variance of :math:`\log\lambda` on ``R`` (equivalently of :math:`\eta`), from
+two least-squares fits of :math:`\eta` on ``R``, each with an intercept:
+
+* ``linear``: the :math:`R^2` on the linear design (the 39 columns of
+  `insbench.portfolio.DESIGN_COLUMNS`);
+* ``nonlinear``: the :math:`R^2` on the additive class design of
+  `insbench.ceilings.additive_class_design` (an indicator of every value of
+  each integer feature, cubic B-splines with 20 interior knots of the log
+  density, one-hot categorical features) minus ``linear``: the part that an
+  additive model holds and a linear one does not. The additive class contains
+  the linear design, so this is not negative up to rounding;
+* ``interaction``: 1 minus the additive :math:`R^2`, the part that no additive
+  model of that class holds.
+
+The three sum to 1 by definition. Without ``inter`` the truth is additive by
+construction; the additive :math:`R^2` is then taken as 1 and not computed, so
+``interaction`` is exactly 0 (the class would miss at most about 1e-5 of the
+variance at level 1, from the smooth shape of the density, which it
+approximates by its spline). With ``inter`` only :math:`z_\text{inter}` adds
+something non-additive, and the additive class holds more than the basis that
+``inter`` is orthogonal to (every function of the integer features, and the
+functions of the other features), so ``interaction`` is at most
+:math:`w_\text{inter} / \operatorname{Var}_R(\eta)`.
+
+The additive fit uses the normal equations of the sparse design, solved by a
+Cholesky factorisation with diagonal pivoting of the Gram matrix scaled to unit
+diagonal that drops the columns that are linear combinations of others (pivots
+below `insbench.ceilings.RANK_TOLERANCE`), as the class ceilings do; the
+residual is then evaluated directly, so the :math:`R^2` is accurate to rounding
+although the normal equations square the condition number. It adds about 0.12 s
+to building a level-2 world on 200,000 policies.
 
 Guards of the floating-point range
 ----------------------------------
@@ -62,21 +92,23 @@ can exceed its range on ``R``. Measured with ``signal_strength = 0.6`` over
 ``dgp_seed`` 0 to 19 on the corners of the box (every numeric feature at an end
 of its range, every combination of categorical levels): with the weights (0.1,
 0.9, 0) the truth is additive and every main effect is largest at an end of its
-range, so the corners hold the largest :math:`\lambda` of the whole box: 3.6, 36
-times ``target_freq``, against at most 1.65 on ``R``; :math:`|z_\text{nonlin}|`
-stays below 5.7 (5.1 on ``R``) and :math:`|z_\text{lin}|` reaches 8.5 (5.0 on
-``R``). With the weights (0.3, 0.3, 0.4), :math:`|z_\text{inter}|` reaches 16.5
-at the corners against at most 8.0 on ``R``; in the world with ``dgp_seed =
-18`` the policy with driver_age 90, licence_years 0, bonus_malus 230,
-vehicle_age 0, vehicle_power 15, density 30,000, brand B05, diesel and region
-R06 has :math:`\lambda = 74.3` claims a year, 743 times ``target_freq``,
-against a maximum of 1.04 on ``R``. A product of three factors in ``inter``
-with ``signal_strength = 3`` reaches further. The clip keeps the exponential
-from overflowing. It is hundreds of standard deviations of :math:`\log\lambda`
-away for the level presets, also at these corners, and has never been active on
-a reference sample (``reference["n_clipped"]`` counts how often it is). The
-floor is the smallest positive normal float; it can be reached only when
-``target_freq`` is below about ``1e-170``, far below any claim frequency.
+range, so the corners hold the largest :math:`\lambda` of the whole box: 9.0, 90
+times ``target_freq``, against at most 3.7 on ``R``; :math:`|z_\text{nonlin}|`
+stays below 6.9 (6.5 on ``R``) and :math:`|z_\text{lin}|` reaches 8.5 (5.0 on
+``R``). With the weights (0.3, 0.3, 0.4), :math:`|z_\text{inter}|` reaches 15.2
+at the corners against at most 8.2 on ``R``, and the largest :math:`\lambda`
+at the corners of a world has median 10.0 and range [2.4, 65.1]; in the world
+with ``dgp_seed = 18`` the policy with driver_age 90, licence_years 0,
+bonus_malus 230, vehicle_age 0, vehicle_power 15, density 30,000, brand B05,
+diesel and region R06 has :math:`\lambda = 65.1` claims a year, 651 times
+``target_freq``, against a maximum of 1.32 on ``R``. A product of three
+factors in ``inter`` with ``signal_strength = 3`` reaches further. The clip
+keeps the exponential from overflowing. It is hundreds of standard deviations
+of :math:`\log\lambda` away for the level presets, also at these corners, and
+has never been active on a reference sample (``reference["n_clipped"]`` counts
+how often it is). The floor is the smallest positive normal float; it can be
+reached only when ``target_freq`` is below about ``1e-170``, far below any
+claim frequency.
 
 :math:`\beta_0` is a float, so the exposure-weighted mean of :math:`\lambda` on
 ``R`` equals ``target_freq`` up to a relative error of about ``1e-16 * max(1,
@@ -91,7 +123,10 @@ from typing import Any, Final
 
 import numpy as np
 import pandas as pd
+from scipy import linalg, sparse
+from scipy.linalg import lapack
 
+from insbench.ceilings import RANK_TOLERANCE, additive_class_design
 from insbench.components import (
     FeatureView,
     InterComponent,
@@ -107,6 +142,7 @@ from insbench.components._features import design_coefficients, design_dot, linea
 from insbench.components._numerics import FloatArray, moments, solve_centred, spread
 from insbench.config import Knobs
 from insbench.portfolio import (
+    CATEGORICAL_FEATURES,
     DESIGN_COLUMNS,
     DESIGN_SLICES,
     FEATURE_RANGE,
@@ -305,8 +341,9 @@ class World:
         policy in the expected number of claims; a world where it is not
         small has a degenerate tail), ``shares`` (``linear``, ``nonlinear``
         and ``interaction``: shares of the variance of :math:`\log\lambda`
-        on ``R``, see the module docstring; they sum to 1), ``main_effects``
-        and ``n_clipped`` (policies at the overflow guard).
+        on ``R`` measured by least squares, see the module docstring; each
+        is in ``[0, 1]`` up to rounding and they sum to 1 by definition),
+        ``main_effects`` and ``n_clipped`` (policies at the overflow guard).
         ``main_effects`` has, for each numeric feature, the ``log_range``
         (largest minus smallest value of `main_effect` between the 1 % and
         99 % quantiles of the feature on ``R``; on the distinct values of an
@@ -352,20 +389,13 @@ class World:
             )
         if self.nonlin is not None and self.nonlin.step_share != knobs.step_share:
             raise ValueError("the nonlin component does not match the knob step_share")
-        if self.inter is not None:
-            if (self.inter.order, len(self.inter.terms)) != (
-                knobs.interaction_order,
-                knobs.n_interactions,
-            ):
-                raise ValueError(
-                    "the inter component does not match the knobs interaction_order and "
-                    "n_interactions"
-                )
-            if (self.inter.on_nonlin is not None) != (self.nonlin is not None):
-                raise ValueError(
-                    "the inter component must be orthogonalised against nonlin exactly when "
-                    "nonlin has a positive weight"
-                )
+        if self.inter is not None and (self.inter.order, len(self.inter.terms)) != (
+            knobs.interaction_order,
+            knobs.n_interactions,
+        ):
+            raise ValueError(
+                "the inter component does not match the knobs interaction_order and n_interactions"
+            )
         put(self, "sd_eta", float(self.sd_eta))
         put(self, "beta_0", float(self.beta_0))
         if not (math.isfinite(self.sd_eta) and self.sd_eta > 0.0 and math.isfinite(self.beta_0)):
@@ -377,13 +407,19 @@ class World:
     # --- evaluation ------------------------------------------------------------------
 
     def _parts(self, view: FeatureView) -> dict[str, FloatArray]:
+        # Validate every feature of the truth, also those that no present component reads
+        # (inter reads only the features of its terms); the view caches what it read.
+        for name in NUMERIC_FEATURES:
+            view.raw(name)
+        for name in CATEGORICAL_FEATURES:
+            view.codes(name)
         parts: dict[str, FloatArray] = {}
         if self.lin is not None:
             parts["lin"] = self.lin(view)
         if self.nonlin is not None:
             parts["nonlin"] = self.nonlin(view)
         if self.inter is not None:
-            parts["inter"] = self.inter(view, parts.get("nonlin"))
+            parts["inter"] = self.inter(view)
         return parts
 
     def components(self, X: pd.DataFrame) -> dict[str, FloatArray]:  # noqa: N803
@@ -400,9 +436,11 @@ class World:
             ``z_lin``, ``z_nonlin`` and ``z_inter`` under the keys ``"lin"``,
             ``"nonlin"`` and ``"inter"``, one float64 value per policy; a
             component with zero weight has no entry. On the reference sample
-            each has mean 0 and standard deviation 1, and ``inter`` is
-            orthogonal to the other two; ``lin`` and ``nonlin`` are
-            correlated.
+            each has mean 0 and standard deviation 1. The components are
+            correlated: a monotone shape in ``nonlin`` has a large linear
+            part, and ``inter``, a function of the features of its terms, is
+            orthogonal only to the additive functions of those features
+            (`insbench.components.inter`).
 
         Examples
         --------
@@ -411,8 +449,8 @@ class World:
         >>> world = build_world(resolve_knobs(2), dgp_seed=7, n_ref=5_000)
         >>> X, _ = world.reference_sample()
         >>> parts = world.components(X)
-        >>> list(parts), bool(abs((parts["lin"] * parts["inter"]).mean()) < 1e-9)
-        (['lin', 'nonlin', 'inter'], True)
+        >>> list(parts), [round(float(z.std()), 12) for z in parts.values()]
+        (['lin', 'nonlin', 'inter'], [1.0, 1.0, 1.0])
         """
         return self._parts(FeatureView(X))
 
@@ -576,9 +614,15 @@ class World:
             times :math:`\sqrt{w_\text{lin}}` times the linear term plus
             :math:`\sqrt{w_\text{nonlin}}` times the feature's shape and step
             function in :math:`z_\text{nonlin}`. Interactions are not
-            included. Differences are log relativities: two policies that
-            differ only in `feature` and have no interaction term with it
-            differ by exactly this much in :math:`\log\lambda`.
+            included. Differences are log relativities. If `feature` is in no
+            interaction term of the world (`InterComponent.features`;
+            always without ``inter``), :math:`z_\text{inter}` does not depend
+            on it, so two policies that differ only in `feature` differ by
+            exactly this much in :math:`\log\lambda`, whatever their other
+            features. If `feature` is in a term, the interaction adds a part
+            that depends on the values of its partners in the term, and the
+            ceteris-paribus effect of `feature` can have another size and
+            even another direction than its main effect.
 
         Raises
         ------
@@ -592,7 +636,10 @@ class World:
         range: non-decreasing for ``bonus_malus``, ``density`` and
         ``vehicle_power``, non-increasing for ``vehicle_age`` and
         ``licence_years``, and for ``driver_age`` non-increasing up to a
-        minimum and non-decreasing after it (spec §5.3).
+        minimum and non-decreasing after it (spec §5.3). For a feature in no
+        interaction term this is the direction of the truth itself, for every
+        policy; for a feature in a term it is the direction of the additive
+        part only.
 
         Examples
         --------
@@ -770,6 +817,39 @@ def _linear_share(reference: Reference, eta: FloatArray) -> float:
     return 1.0 - moments(residual)[1] ** 2 / moments(eta)[1] ** 2
 
 
+def _additive_share(features: pd.DataFrame, eta: FloatArray) -> float:
+    """Return the R^2 of a least-squares fit of `eta` on the additive class design on ``R``.
+
+    The design is `insbench.ceilings.additive_class_design` of the reference features,
+    sparse (at most 13 entries per row). The normal equations are formed from it, scaled
+    to unit diagonal and factorised by a Cholesky factorisation with diagonal pivoting
+    (LAPACK ``dpstrf``) that stops at pivots below `insbench.ceilings.RANK_TOLERANCE`;
+    the columns after the stop are linear combinations of the kept ones and get a zero
+    coefficient. The residual is evaluated from the design, not from the normal equations.
+    """
+    design, _ = additive_class_design(features)
+    target = eta - float(np.mean(eta))  # the design holds the intercept; this only helps rounding
+    transposed = sparse.csr_array(design.T)
+    gram = np.asarray((transposed @ design).toarray(), dtype=np.float64)
+    gram = (gram + gram.T) / 2.0
+    diagonal = np.diag(gram)
+    nonzero = np.flatnonzero(diagonal > 0.0)
+    scale = 1.0 / np.sqrt(diagonal[nonzero])
+    unit = gram[np.ix_(nonzero, nonzero)] * np.outer(scale, scale)
+    factor, pivots, rank, info = lapack.dpstrf(unit, tol=RANK_TOLERANCE)
+    if info < 0:  # pragma: no cover - an argument error of the LAPACK call
+        raise RuntimeError(f"LAPACK dpstrf failed with info={info}")
+    kept = np.asarray(pivots[:rank], dtype=np.int64) - 1
+    upper = np.triu(factor[:rank, :rank])  # P' A P = U' U; the strict lower part is A's
+    rhs = np.asarray(transposed @ target, dtype=np.float64)[nonzero[kept]] * scale[kept]
+    inner = linalg.solve_triangular(upper, rhs, trans="T", check_finite=False)
+    solution = linalg.solve_triangular(upper, inner, check_finite=False)
+    coef = np.zeros(design.shape[1], dtype=np.float64)
+    coef[nonzero[kept]] = solution * scale[kept]
+    residual = target - np.asarray(design @ coef, dtype=np.float64)
+    return 1.0 - moments(residual)[1] ** 2 / moments(eta)[1] ** 2
+
+
 def _main_effects(
     reference: Reference,
     knobs: Knobs,
@@ -841,9 +921,9 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
     >>> world = build_world(resolve_knobs(1), dgp_seed=7)
     >>> world.n_ref, round(world.reference["mean_lambda_weighted"], 9)
     (200000, 0.1)
-    >>> shares = world.reference["shares"]
-    >>> list(shares), round(sum(shares.values()), 9), shares["interaction"]
-    (['linear', 'nonlinear', 'interaction'], 1.0, 0.0)
+    >>> shares = world.reference["shares"]  # level 1 has no interactions
+    >>> list(shares), shares["interaction"]
+    (['linear', 'nonlinear', 'interaction'], 0.0)
     >>> world == build_world(resolve_knobs(1), dgp_seed=7)
     True
     """
@@ -864,13 +944,9 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
         parts["nonlin"] = nonlin(view)
     if w_inter > 0.0:
         inter = build_inter(
-            seed,
-            reference,
-            order=knobs.interaction_order,
-            n_terms=knobs.n_interactions,
-            z_nonlin=parts.get("nonlin"),
+            seed, reference, order=knobs.interaction_order, n_terms=knobs.n_interactions
         )
-        parts["inter"] = inter(view, parts.get("nonlin"))
+        parts["inter"] = inter(view)
 
     eta = _combine(parts, knobs.weights)
     _, sd_eta = spread(eta, scale=1.0, what="the linear predictor")
@@ -896,9 +972,9 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
         small = x < 1e-8
         ratio = np.where(small, 1.0 - 0.5 * x, np.log1p(x) / np.where(small, 1.0, x))
         no_claim = np.exp(-expected * ratio)
-        variance = sd_eta * sd_eta
         linear = _linear_share(reference, eta)
-        interaction = knobs.w_inter / variance if "inter" in parts else 0.0
+        # Without inter the truth is additive by construction (see the module docstring).
+        additive = _additive_share(features, eta) if "inter" in parts else 1.0
         summary: dict[str, Any] = {
             "n": reference.n,
             "total_exposure": total_exposure,
@@ -916,8 +992,8 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
             "largest_policy_share": float(np.max(expected)) / total_expected,
             "shares": {
                 "linear": linear,
-                "nonlinear": 1.0 - linear - interaction,
-                "interaction": interaction,
+                "nonlinear": additive - linear,
+                "interaction": 1.0 - additive,
             },
             "main_effects": _main_effects(reference, knobs, lin, nonlin, sd_eta),
             "n_clipped": int(np.count_nonzero(np.abs(unclipped) > LOG_CLIP)),
