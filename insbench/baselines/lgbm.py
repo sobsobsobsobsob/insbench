@@ -1,11 +1,16 @@
-"""Gradient-boosted trees with a Poisson objective (LightGBM)."""
+"""Gradient-boosted trees (LightGBM): the Poisson frequency and the Tweedie pure premium.
+
+`LightGBMPoisson` and `LightGBMTweedie` share the encoding of the features,
+the hyperparameters (`DEFAULT_PARAMS`, D-022) and the training loop; they
+differ in the objective, the label, the weights and the initial score.
+"""
 
 import difflib
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Final, Self
+from typing import Any, ClassVar, Final, Self
 
 import numpy as np
 import pandas as pd
@@ -14,6 +19,7 @@ from insbench.baselines._base import (
     FloatArray,
     check_column_names,
     check_dataset,
+    claim_totals,
     not_fitted,
     optional_import,
     rate_from_log,
@@ -23,7 +29,7 @@ from insbench.baselines._base import (
 from insbench.portfolio import CATEGORIES, ORDERED_FEATURES, category_codes
 from insbench.task import Dataset
 
-__all__ = ["DEFAULT_PARAMS", "LightGBMPoisson"]
+__all__ = ["DEFAULT_PARAMS", "TWEEDIE_VARIANCE_POWER", "LightGBMPoisson", "LightGBMTweedie"]
 
 DEFAULT_PARAMS: Final[Mapping[str, Any]] = MappingProxyType(
     {
@@ -44,7 +50,10 @@ DEFAULT_PARAMS: Final[Mapping[str, Any]] = MappingProxyType(
         "num_threads": 1,
     }
 )
-"""Hyperparameters of `LightGBMPoisson`, the single place where they are set."""
+"""Hyperparameters of `LightGBMPoisson` and `LightGBMTweedie`, the one place where they are set."""
+
+TWEEDIE_VARIANCE_POWER: Final = 1.5
+"""The variance power of `LightGBMTweedie` (spec §10.8), also the default power of the metric."""
 
 _FIXED_PARAMS: Final[Mapping[str, Any]] = MappingProxyType(
     {
@@ -52,6 +61,14 @@ _FIXED_PARAMS: Final[Mapping[str, Any]] = MappingProxyType(
         "deterministic": True,
         "force_row_wise": True,
         "verbosity": -1,
+    }
+)
+
+_TWEEDIE_PARAMS: Final[Mapping[str, Any]] = MappingProxyType(
+    {
+        **_FIXED_PARAMS,
+        "objective": "tweedie",
+        "tweedie_variance_power": TWEEDIE_VARIANCE_POWER,
     }
 )
 
@@ -111,7 +128,8 @@ class _Column:
 class _Encoder:
     """Turns the features into the float64 matrix LightGBM is trained on."""
 
-    def __init__(self, X: pd.DataFrame) -> None:  # noqa: N803
+    def __init__(self, X: pd.DataFrame, model: str = "LightGBMPoisson") -> None:  # noqa: N803
+        self.model = model
         types = pd.api.types
         columns = []
         for name, dtype in X.dtypes.items():
@@ -131,9 +149,7 @@ class _Encoder:
                 labels = sorted({str(value) for value in X[name].dropna().unique()})
                 columns.append(_Column(name, "categorical", tuple(labels)))
             else:
-                raise TypeError(
-                    f"column {name!r} of X has dtype {dtype}, which LightGBMPoisson cannot use"
-                )
+                raise TypeError(f"column {name!r} of X has dtype {dtype}, which {model} cannot use")
         self.columns = tuple(columns)
 
     @property
@@ -145,7 +161,7 @@ class _Encoder:
         return [i for i, column in enumerate(self.columns) if column.kind == "categorical"]
 
     def matrix(self, X: pd.DataFrame) -> FloatArray:  # noqa: N803
-        require_columns(X, self.names, "LightGBMPoisson")
+        require_columns(X, self.names, self.model)
         matrix = np.empty((len(X), len(self.columns)), dtype=np.float64)
         for index, column in enumerate(self.columns):
             series = X[column.name]
@@ -162,7 +178,85 @@ class _Encoder:
         return matrix
 
 
-class LightGBMPoisson:
+class _LightGBMModel:
+    """The parts `LightGBMPoisson` and `LightGBMTweedie` share.
+
+    A subclass sets `_fixed` (objective and the parameters that cannot be
+    changed) and implements ``fit`` with `_train`.
+    """
+
+    _fixed: ClassVar[Mapping[str, Any]]
+
+    def __init__(self, **params: Any) -> None:
+        name = type(self).__name__
+        unknown = [key for key in params if key not in DEFAULT_PARAMS]
+        if unknown:
+            close = difflib.get_close_matches(unknown[0], list(DEFAULT_PARAMS), n=1)
+            hint = f" (did you mean {close[0]!r}?)" if close else ""
+            raise ValueError(
+                f"unknown hyperparameter {unknown[0]!r}{hint}; "
+                f"{name} accepts: {', '.join(DEFAULT_PARAMS)}"
+            )
+        checked = {key: _check_param(key, value) for key, value in params.items()}
+        optional_import("lightgbm", name)
+        self.params: dict[str, Any] = {**DEFAULT_PARAMS, **checked}
+        self._encoder: _Encoder | None = None
+        self._booster: Any = None
+        self._log_base_rate = 0.0
+
+    def __repr__(self) -> str:
+        changed = {k: v for k, v in self.params.items() if v != DEFAULT_PARAMS[k]}
+        return f"{type(self).__name__}({', '.join(f'{k}={v!r}' for k, v in changed.items())})"
+
+    def _train(
+        self,
+        dataset: Dataset,
+        *,
+        label: FloatArray,
+        weight: FloatArray | None,
+        init_score: FloatArray,
+        log_base_rate: float,
+    ) -> None:
+        """Train the booster on the encoded features of `dataset` and keep it."""
+        name = type(self).__name__
+        lightgbm = optional_import("lightgbm", name)
+        check_column_names(dataset.X, name)
+        encoder = _Encoder(dataset.X, name)
+        params = {**self.params, **self._fixed}
+        rounds = int(params.pop("num_boost_round"))
+        train_set = lightgbm.Dataset(
+            encoder.matrix(dataset.X),
+            label=label,
+            weight=weight,
+            init_score=init_score,
+            feature_name=list(encoder.names),
+            categorical_feature=encoder.categorical,
+            params=params,
+            free_raw_data=True,
+        )
+        booster = lightgbm.train(params, train_set, num_boost_round=rounds)
+        self._encoder, self._booster, self._log_base_rate = encoder, booster, log_base_rate
+
+    def _predict(self, data: Dataset) -> FloatArray:
+        encoder, booster = self._fitted()
+        dataset = check_dataset(data, f"{type(self).__name__}.predict")
+        raw = booster.predict(
+            encoder.matrix(dataset.X), raw_score=True, num_threads=self.params["num_threads"]
+        )
+        return rate_from_log(np.asarray(raw, dtype=np.float64) + self._log_base_rate)
+
+    def _fitted(self) -> tuple[_Encoder, Any]:
+        if self._encoder is None or self._booster is None:
+            raise not_fitted(type(self).__name__)
+        return self._encoder, self._booster
+
+    @property
+    def feature_names(self) -> tuple[str, ...]:
+        """Columns of ``X`` the model was fitted with, in the order of the booster."""
+        return self._fitted()[0].names
+
+
+class LightGBMPoisson(_LightGBMModel):
     """Gradient-boosted trees with the Poisson objective (LightGBM).
 
     The model is ``claim_count ~ Poisson(exposure * exp(F(x)))`` with ``F`` a
@@ -241,25 +335,7 @@ class LightGBMPoisson:
     True
     """
 
-    def __init__(self, **params: Any) -> None:
-        unknown = [name for name in params if name not in DEFAULT_PARAMS]
-        if unknown:
-            close = difflib.get_close_matches(unknown[0], list(DEFAULT_PARAMS), n=1)
-            hint = f" (did you mean {close[0]!r}?)" if close else ""
-            raise ValueError(
-                f"unknown hyperparameter {unknown[0]!r}{hint}; "
-                f"LightGBMPoisson accepts: {', '.join(DEFAULT_PARAMS)}"
-            )
-        checked = {name: _check_param(name, value) for name, value in params.items()}
-        optional_import("lightgbm", "LightGBMPoisson")
-        self.params: dict[str, Any] = {**DEFAULT_PARAMS, **checked}
-        self._encoder: _Encoder | None = None
-        self._booster: Any = None
-        self._log_base_rate = 0.0
-
-    def __repr__(self) -> str:
-        changed = {k: v for k, v in self.params.items() if v != DEFAULT_PARAMS[k]}
-        return f"LightGBMPoisson({', '.join(f'{k}={v!r}' for k, v in changed.items())})"
+    _fixed = _FIXED_PARAMS
 
     def fit(self, data: Dataset) -> Self:
         """Train the booster.
@@ -284,25 +360,17 @@ class LightGBMPoisson:
         ValueError
             If the dataset is empty or has no claims.
         """
-        lightgbm = optional_import("lightgbm", "LightGBMPoisson")
+        optional_import("lightgbm", "LightGBMPoisson")
         dataset = check_dataset(data, "LightGBMPoisson.fit")
         counts, exposure = training_arrays(dataset, "LightGBMPoisson")
-        check_column_names(dataset.X, "LightGBMPoisson")
-        encoder = _Encoder(dataset.X)
         log_base_rate = math.log(float(counts.sum() / exposure.sum()))
-        params = {**self.params, **_FIXED_PARAMS}
-        rounds = int(params.pop("num_boost_round"))
-        train_set = lightgbm.Dataset(
-            encoder.matrix(dataset.X),
+        self._train(
+            dataset,
             label=counts,
+            weight=None,
             init_score=np.log(exposure) + log_base_rate,
-            feature_name=list(encoder.names),
-            categorical_feature=encoder.categorical,
-            params=params,
-            free_raw_data=True,
+            log_base_rate=log_base_rate,
         )
-        booster = lightgbm.train(params, train_set, num_boost_round=rounds)
-        self._encoder, self._booster, self._log_base_rate = encoder, booster, log_base_rate
         return self
 
     def predict(self, data: Dataset) -> FloatArray:
@@ -332,22 +400,7 @@ class LightGBMPoisson:
             If ``data.X`` lacks a column the model was fitted with, or a schema
             feature has a value outside its category list.
         """
-        encoder, booster = self._fitted()
-        dataset = check_dataset(data, "LightGBMPoisson.predict")
-        raw = booster.predict(
-            encoder.matrix(dataset.X), raw_score=True, num_threads=self.params["num_threads"]
-        )
-        return rate_from_log(np.asarray(raw, dtype=np.float64) + self._log_base_rate)
-
-    def _fitted(self) -> tuple[_Encoder, Any]:
-        if self._encoder is None or self._booster is None:
-            raise not_fitted("LightGBMPoisson")
-        return self._encoder, self._booster
-
-    @property
-    def feature_names(self) -> tuple[str, ...]:
-        """Columns of ``X`` the model was fitted with, in the order of the booster."""
-        return self._fitted()[0].names
+        return self._predict(data)
 
     @property
     def booster(self) -> Any:
@@ -355,5 +408,212 @@ class LightGBMPoisson:
 
         Its raw score is the log frequency relative to the overall frequency of
         the training data; `predict` adds that constant back.
+        """
+        return self._fitted()[1]
+
+
+class LightGBMTweedie(_LightGBMModel):
+    """Gradient-boosted trees with the Tweedie objective for the pure premium (LightGBM).
+
+    The model fits the claim amount per year of exposure, ``S / exposure``
+    (``S`` the total amount of the claims of a policy, 0 without claims),
+    with exposure weights and the Tweedie objective of variance power 1.5
+    (`TWEEDIE_VARIANCE_POWER`; log link, spec §10.8): a compound
+    Poisson-gamma likelihood, which has a point mass at 0 and a continuous
+    part for the policies with claims. The booster starts from the overall
+    pure premium of the training data, ``sum(S) / sum(exposure)``, and the
+    trees learn the deviation of the log pure premium from it. `predict`
+    returns the pure premium per year (expected total claim amount per year
+    of exposure) and does not use the exposure.
+
+    The amounts are measured in the unit ``c = severity / frequency =
+    sum(S) sum(exposure) / sum(N)**2`` of the training data: the label is
+    ``S / (exposure c)``, the initial score ``2 log(sum(N) / sum(exposure))``
+    (the overall pure premium in this unit is the squared frequency), and
+    predictions are converted back. Spec §10.8 first prescribed the label
+    ``S / exposure`` and the initial score ``log(sum(S) / sum(exposure))``;
+    the unit ``c`` replaces them for two reasons (D-080):
+
+    * The model does not depend on the currency, as a benchmark model with
+      fixed hyperparameters must not. The Tweedie gradients and hessians of
+      amounts multiplied by ``k`` are ``k**0.5`` times larger, while
+      ``min_sum_hessian_in_leaf`` and ``lambda_l2`` are absolute, so in a
+      fixed unit the unit of money would act as an untuned regularisation
+      knob. In unit ``c``, amounts multiplied by ``k`` give the same trees
+      and ``k`` times the predictions.
+    * In unit ``c`` the expected hessian of a policy at the start is its
+      expected number of claims, ``exposure * sum(N) / sum(exposure)``. This
+      is the scale on which the hyperparameters shared with `LightGBMPoisson`
+      were set (D-022) up to a factor of about 2: LightGBM's Poisson hessian
+      is the expected number of claims times its constant
+      ``exp(poisson_max_delta_step) = exp(0.7)``, about 2.01, so here
+      ``min_sum_hessian_in_leaf`` and ``lambda_l2`` weigh about twice as
+      much against the hessians. At power 1.5 LightGBM's Tweedie hessian is
+      ``exposure (0.5 y p**-0.5 + 0.5 p**0.5)``, with ``y`` the label and
+      ``p`` the current prediction, both in unit ``c``; at the start ``p`` is
+      the squared frequency, and with ``E[y] = p`` the hessian has the
+      expectation ``exposure p**0.5``. Unlike the Poisson hessian it depends
+      on the label, so for a policy without claims it is half the expected
+      value.
+
+    The features, their encoding and the hyperparameters are those of
+    `LightGBMPoisson` (`DEFAULT_PARAMS`, fixed and not tuned to a task,
+    D-022); the objective, the variance power, ``deterministic=True`` and
+    ``force_row_wise=True`` cannot be changed. With the default single
+    thread and seed, two fits on the same data give identical predictions.
+
+    Needs the ``baselines`` extra (lightgbm).
+
+    Parameters
+    ----------
+    **params
+        Overrides of `DEFAULT_PARAMS`, by keyword, as for `LightGBMPoisson`.
+
+    Attributes
+    ----------
+    params : dict
+        The hyperparameters in use: `DEFAULT_PARAMS` with the overrides.
+
+    Raises
+    ------
+    ImportError
+        If lightgbm is not installed.
+    TypeError
+        If a hyperparameter is not a number of the expected kind.
+    ValueError
+        If a hyperparameter is unknown or outside its range.
+
+    See Also
+    --------
+    LightGBMPoisson : The claim frequency with the same trees.
+
+    Notes
+    -----
+    The weighted Tweedie deviance of ``S / exposure`` with weight
+    ``exposure`` is the loss whose expected excess `insbench.Task.evaluate_pure_premium`
+    reports at its default power (spec §10.7), so the booster minimises the
+    observed counterpart of the metric it is scored by.
+
+    With the fixed hyperparameters the booster fits the noise of the
+    amounts on small portfolios, and its Score falls to about 0, the Score
+    of `Null`, or far below. With the defaults of
+    ``benchmarks/learning_curves.py`` on the tuning worlds ``dgp_seed`` 0-4
+    (``seed = dgp_seed``), the median Score at 10,000 policies was -5.25,
+    -3.12 and -10.05 at levels 0, 1 and 2. At level 2 on ``dgp_seed`` 0-9
+    the median was -2.39 at 25,000 policies and -0.30 at 50,000 policies
+    (-0.67 to +0.05). So the Score is far below 0 at 10,000 to 25,000
+    policies, and around 0 at 50,000 policies at level 2. Learning curves of
+    this model at small sizes describe these hyperparameters, not a property
+    of the data.
+
+    Examples
+    --------
+    >>> from insbench import make_task
+    >>> from insbench.baselines import LightGBMTweedie
+    >>> task = make_task(1, n_policies=20_000, dgp_seed=7, seed=42)
+    >>> train, test = task.split()
+    >>> model = LightGBMTweedie(num_boost_round=100).fit(train)
+    >>> model
+    LightGBMTweedie(num_boost_round=100)
+    >>> prediction = model.predict(test)  # expected claim amount per year
+    >>> prediction.shape == (len(test),), bool((prediction > 0).all())
+    (True, True)
+    >>> report = task.evaluate_pure_premium(prediction, on=test)
+    >>> report.target, report.power
+    ('pure_premium', 1.5)
+    """
+
+    _fixed = _TWEEDIE_PARAMS
+
+    def fit(self, data: Dataset) -> Self:
+        """Train the booster on the claim amounts per year of exposure.
+
+        Parameters
+        ----------
+        data : Dataset
+            Training data with its claims (``data.claims``), as returned by
+            `insbench.Task.split`. The label of a policy is the total amount
+            of its claims divided by its exposure (in the unit severity /
+            frequency of `data`, see the class docstring), its weight the
+            exposure.
+
+        Returns
+        -------
+        Self
+            The fitted model.
+
+        Raises
+        ------
+        TypeError
+            If `data` is not a `Dataset`, or a column of ``X`` has a name that
+            is not a string or a dtype that cannot be used (dates, for
+            example).
+        ValueError
+            If the dataset is empty, carries no claims table
+            (``claims=None``) or has no claims.
+        """
+        name = type(self).__name__
+        optional_import("lightgbm", name)
+        dataset = check_dataset(data, f"{name}.fit")
+        if len(dataset) == 0:
+            raise ValueError(f"{name}.fit needs at least one policy, but the dataset is empty")
+        totals = claim_totals(dataset, name)
+        if not totals.any():
+            raise ValueError(
+                f"{name}.fit needs at least one claim, but the {len(dataset):,} policies of the "
+                "dataset have none: the overall pure premium, where the booster starts, would "
+                "be 0"
+            )
+        exposure = np.asarray(dataset.exposure, dtype=np.float64)
+        total, years = float(totals.sum()), float(exposure.sum())
+        claims = float(np.sum(dataset.claim_count, dtype=np.float64))
+        unit = total * years / claims**2  # severity / frequency: see the class docstring
+        self._train(
+            dataset,
+            label=totals / (exposure * unit),
+            weight=exposure,
+            # The overall pure premium in this unit, total / years / unit, is frequency**2;
+            # the raw score of the trees is the log pure premium relative to it.
+            init_score=np.full(len(dataset), 2.0 * math.log(claims / years)),
+            log_base_rate=math.log(total / years),
+        )
+        return self
+
+    def predict(self, data: Dataset) -> FloatArray:
+        """Predict the pure premium per year of every policy.
+
+        Parameters
+        ----------
+        data : Dataset
+            Policies to predict for. Only ``data.X`` is read: the prediction
+            is the expected claim amount per year of exposure and does not
+            depend on the exposure, the claim counts or the claims of `data`.
+            A categorical value that was not seen when fitting is treated as
+            missing.
+
+        Returns
+        -------
+        numpy.ndarray
+            float64 array of shape ``(len(data),)``, finite and strictly
+            positive.
+
+        Raises
+        ------
+        RuntimeError
+            If the model is not fitted.
+        TypeError
+            If `data` is not a `Dataset`.
+        ValueError
+            If ``data.X`` lacks a column the model was fitted with, or a schema
+            feature has a value outside its category list.
+        """
+        return self._predict(data)
+
+    @property
+    def booster(self) -> Any:
+        """The fitted ``lightgbm.Booster``, e.g. for feature importances.
+
+        Its raw score is the log pure premium relative to the overall pure
+        premium of the training data; `predict` adds that constant back.
         """
         return self._fitted()[1]

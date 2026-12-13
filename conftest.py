@@ -1,10 +1,11 @@
 """pytest configuration of the doctests collected from the package.
 
-The examples of `PoissonGLM`, `PoissonGAM` and `LightGBMPoisson` fit a model,
+The examples of `PoissonGLM`, `PoissonGAM`, `LightGBMPoisson`, `GammaGLM`,
+`LightGBMTweedie` and ``insbench.baselines.gamma.fit_gamma`` fit a model,
 which needs the ``baselines`` extra. Without it they are skipped, not failed:
-a doctest is skipped when one of its examples names a model whose optional
-dependency is not installed. The file lives at the repository root so that it
-covers ``insbench/`` without being shipped in the wheel.
+a doctest is skipped when one of its examples names a model or function whose
+optional dependency is not installed. The file lives at the repository root so
+that it covers ``insbench/`` without being shipped in the wheel.
 """
 
 import importlib.util
@@ -16,8 +17,11 @@ REQUIREMENTS: Final[dict[str, tuple[str, ...]]] = {
     "PoissonGLM": ("statsmodels",),
     "PoissonGAM": ("statsmodels", "patsy"),
     "LightGBMPoisson": ("lightgbm",),
+    "GammaGLM": ("statsmodels",),
+    "LightGBMTweedie": ("lightgbm",),
+    "fit_gamma": ("statsmodels",),
 }
-"""Optional packages each baseline needs, by class name."""
+"""Optional packages each baseline needs, by class or function name."""
 
 
 def missing_packages(source: str) -> list[str]:

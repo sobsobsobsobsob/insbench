@@ -71,3 +71,57 @@ def test_predictions_follow_the_order_of_the_dataset(task: Task) -> None:
     np.testing.assert_array_equal(prediction, oracle.predict(test)[order])
     # The order is not the identity, so the check above has something to check.
     assert not np.array_equal(order, np.arange(len(test)))
+
+
+# --- targets (spec §10.8) -------------------------------------------------------------
+
+TRUTH_COLUMNS = {"frequency": "lambda_true", "severity": "mu_true", "pure_premium": "pp_true"}
+
+
+@pytest.mark.parametrize("target", list(TRUTH_COLUMNS))
+def test_the_oracle_returns_the_truth_of_its_target(task: Task, target: str) -> None:
+    _, test = task.split()
+    oracle = Oracle(task, target=target)
+    assert oracle.target == target
+    assert oracle.fit(test) is oracle
+    prediction = oracle.predict(test)
+    assert prediction.dtype == np.float64
+    np.testing.assert_array_equal(prediction, task.truth(test)[TRUTH_COLUMNS[target]].to_numpy())
+
+
+def test_the_oracle_scores_one_on_every_target(task: Task) -> None:
+    _, test = task.split()
+    for target, evaluate in (
+        ("frequency", task.evaluate),
+        ("severity", task.evaluate_severity),
+        ("pure_premium", task.evaluate_pure_premium),
+    ):
+        report = evaluate(Oracle(task, target=target).predict(test), on=test)
+        assert report.target == target
+        assert report.excess == 0.0
+        assert report.score == 1.0
+
+
+def test_the_frequency_oracle_is_unchanged(task: Task) -> None:
+    _, test = task.split()
+    assert repr(Oracle(task)) == repr(Oracle(task, target="frequency")) == "Oracle()"
+    assert Oracle(task).target == "frequency"
+    np.testing.assert_array_equal(
+        Oracle(task).predict(test), Oracle(task, target="frequency").predict(test)
+    )
+    assert repr(Oracle(task, target="severity")) == "Oracle(target='severity')"
+    assert repr(Oracle(task, target="pure_premium")) == "Oracle(target='pure_premium')"
+
+
+def test_the_oracle_validates_its_target(task: Task) -> None:
+    with pytest.raises(TypeError, match=r"Oracle: target must be a str, one of .* got None"):
+        Oracle(task, target=None)  # type: ignore[arg-type]
+    with pytest.raises(
+        ValueError,
+        match=r"Oracle: target must be one of .* got 'sev' \(did you mean 'severity'\?\)",
+    ):
+        Oracle(task, target="sev")
+    with pytest.raises(TypeError, match="positional"):
+        Oracle(task, "severity")  # type: ignore[misc]
+    with pytest.raises(TypeError, match="Oracle needs the Task"):
+        Oracle(task.data, target="severity")  # type: ignore[arg-type]

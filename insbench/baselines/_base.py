@@ -1,5 +1,6 @@
-"""Shared pieces of the baseline models: the model protocol and input handling."""
+"""Shared pieces of the baseline models: the model protocols, targets and input handling."""
 
+import difflib
 import importlib
 from types import ModuleType
 from typing import Final, Protocol, Self, runtime_checkable
@@ -20,14 +21,79 @@ INSTALL_HINT: Final = "pip install 'insbench[baselines]'"
 # no sensible prediction is affected (exp(-700) is about 1e-304 claims per year).
 _MAX_LOG_RATE: Final = 700.0
 
+TARGETS: Final[tuple[str, ...]] = ("frequency", "severity", "pure_premium")
+"""The quantities a model can predict, in the order of spec §10.7.
+
+``"frequency"``: the annual claim frequency (scored by `insbench.Task.evaluate`);
+``"severity"``: the mean amount of one claim (`insbench.Task.evaluate_severity`);
+``"pure_premium"``: the expected total claim amount per year of exposure
+(`insbench.Task.evaluate_pure_premium`).
+"""
+
 
 @runtime_checkable
-class FrequencyModel(Protocol):
+class Model(Protocol):
+    """The interface of every model of `insbench.baselines`: ``fit`` and ``predict``.
+
+    A model predicts one of three targets (`TARGETS`): the annual claim
+    frequency (`FrequencyModel`), the mean claim amount or the annual pure
+    premium. The two methods are the same for all of them; only the meaning
+    of the prediction differs. No base class is needed: any object with these
+    two methods qualifies, so ``isinstance`` checks only that the methods
+    exist, not which target the model predicts.
+
+    Rules
+    -----
+    * ``fit(data)`` learns from a training `insbench.Dataset` and returns the
+      model itself, so that ``Model().fit(train).predict(test)`` works. A
+      severity or pure-premium model reads the individual claims of the
+      training policies, ``data.claims``.
+    * ``predict(data)`` returns one prediction per policy of `data`, in the
+      order of the dataset: a float64 array of shape ``(len(data),)`` with
+      finite, strictly positive values. It reads only ``data.X``. A
+      frequency or pure-premium prediction is per year of exposure; the
+      exposure is never multiplied in.
+
+    ======================  ================================  ===============================
+    target                  prediction                        scored by
+    ======================  ================================  ===============================
+    frequency               claims per year                   ``Task.evaluate``
+    severity                mean amount of one claim          ``Task.evaluate_severity``
+    pure premium            total claim amount per year       ``Task.evaluate_pure_premium``
+    ======================  ================================  ===============================
+
+    The product of a frequency and a severity prediction is a pure-premium
+    prediction.
+
+    Examples
+    --------
+    >>> from insbench import make_task
+    >>> from insbench.baselines import Model, Null
+    >>> task = make_task(0, n_policies=2_000, dgp_seed=7, seed=42)
+    >>> train, test = task.split()
+    >>> model = Null(target="severity").fit(train)  # the mean claim amount of train
+    >>> isinstance(model, Model)
+    True
+    >>> bool(task.evaluate_severity(model.predict(test), on=test).score <= 0.0)
+    True
+    """
+
+    def fit(self, data: Dataset) -> Self:
+        """Learn from a training dataset and return the model itself."""
+        ...
+
+    def predict(self, data: Dataset) -> FloatArray:
+        """Return the prediction of the model's target for every policy of `data`."""
+        ...
+
+
+@runtime_checkable
+class FrequencyModel(Model, Protocol):
     """The interface of a claim-frequency model: ``fit`` and ``predict``.
 
-    Every baseline of `insbench.baselines` implements it, and a model of your
-    own can be used wherever a baseline is used if it does too. No base class
-    is needed: any object with these two methods qualifies.
+    Every frequency baseline of `insbench.baselines` implements it, and a
+    model of your own can be used wherever a baseline is used if it does too.
+    No base class is needed: any object with these two methods qualifies.
 
     Rules
     -----
@@ -43,6 +109,10 @@ class FrequencyModel(Protocol):
       ``Task.evaluate`` accounts for the exposure itself.
     * ``predict`` reads only ``data.X``; it must not depend on the claim
       counts or the exposure of the dataset it predicts for.
+
+    `Model` is the same protocol for any target (frequency, severity or pure
+    premium); a frequency model is a `Model` whose prediction is an annual
+    claim frequency.
 
     Examples
     --------
@@ -114,6 +184,74 @@ def optional_import(module: str, model: str) -> ModuleType:
             f"{model} needs the optional dependency {package!r}, which could not be imported "
             f"({error}). Install the baseline models with: {INSTALL_HINT}"
         ) from error
+
+
+def check_target(target: object, model: str) -> str:
+    """Return `target` if it names one of `TARGETS`, otherwise raise.
+
+    Parameters
+    ----------
+    target : object
+        The ``target`` argument of a model.
+    model : str
+        Name of the model, for the error message.
+
+    Raises
+    ------
+    TypeError
+        If `target` is not a ``str``.
+    ValueError
+        If `target` is not one of `TARGETS`; the message names the closest one.
+
+    Examples
+    --------
+    >>> from insbench.baselines._base import check_target
+    >>> check_target("severity", "Null")
+    'severity'
+    >>> check_target("Severity", "Null")  # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+    ...
+    ValueError: Null: target must be one of ..., got 'Severity' (did you mean 'severity'?)
+    """
+    allowed = ", ".join(map(repr, TARGETS))
+    if not isinstance(target, str):
+        raise TypeError(f"{model}: target must be a str, one of {allowed}, got {target!r}")
+    name = str(target)  # a numpy.str_ becomes a plain str
+    if name not in TARGETS:
+        # Case-insensitive similarity, as for severity_family (D-073); a tie goes to the first.
+        closest = max(
+            TARGETS, key=lambda each: difflib.SequenceMatcher(None, name.lower(), each).ratio()
+        )
+        raise ValueError(
+            f"{model}: target must be one of {allowed}, got {target!r} (did you mean {closest!r}?)"
+        )
+    return name
+
+
+def claim_totals(data: Dataset, model: str) -> FloatArray:
+    """Return the total claim amount ``S`` of every policy of a training dataset.
+
+    ``S[i]`` is the sum of the amounts in ``data.claims`` of policy ``i``
+    (in the order of the claims), 0 for a policy without claims.
+
+    Raises
+    ------
+    ValueError
+        If the dataset carries no claims (``data.claims is None``).
+    """
+    claims = data.claims
+    if claims is None:
+        raise ValueError(
+            f"{model}.fit needs the individual claims of the training policies, but the "
+            "dataset has claims=None; the datasets of Task.data and Task.split carry them "
+            "(Dataset.claims)"
+        )
+    # The policy_id of a dataset with claims are unique, and every claim belongs to one.
+    position = pd.Index(data.policy_id).get_indexer(claims["policy_id"].to_numpy())
+    totals = np.bincount(
+        position, weights=claims["amount"].to_numpy(dtype=np.float64), minlength=len(data)
+    )
+    return np.asarray(totals, dtype=np.float64)
 
 
 def not_fitted(model: str) -> RuntimeError:
