@@ -28,8 +28,8 @@ change within a major version.
 - CI: ruff, mypy (strict) and pytest on Python 3.11–3.14 × Linux, macOS,
   Windows; a minimum-versions job (numpy 2.1, scipy 1.14.1, pandas 2.2.3); a
   nightly job for statistical tests and pre-release dependencies.
-- Documentation: `docs/spec.md` (data generating process and evaluation for
-  v0.1), `docs/decisions.md`, `docs/calibration.md`.
+- Documentation: `docs/spec.md` (data generating process and evaluation;
+  v0.2 in §10), `docs/decisions.md`, `docs/calibration.md`.
 - Claim frequency (v0.1). The public API is `make_task`, `list_levels`, `Task`,
   `Dataset`, `Report`, `Ceilings` and `Card`, with the baseline models in
   `insbench.baselines`.
@@ -70,7 +70,8 @@ change within a major version.
   statistics, numpy version and licence (`CC0-1.0`) as strict, deterministic
   JSON (`to_json`, `from_json`); a card holds everything needed to rebuild
   its world and its task.
-- `Card.schema_version` (1), the first key of a card; a card with another
+- `Card.schema_version` (1 in v0.1, 2 from v0.2; see Changed), the first key
+  of a card; a card with another
   version, or without the key, is refused (D-060).
 - The world summary in the card (`world["reference"]`) has `shares`, the
   linear, non-linear and interaction shares of log λ measured on the
@@ -114,14 +115,66 @@ change within a major version.
 - CI: the test matrix and the minimum-versions job install the `baselines`
   extra (with libomp on macOS for LightGBM); a core-only job checks that
   insbench works without it; the nightly job runs the acceptance tests.
+- Severity and pure premium (v0.2; spec §10):
+  - Six knobs, the same at levels 0–2: `target_sev` (2,000, provisional),
+    `sev_signal_strength` (0.3), `severity_family` (`"gamma"` or
+    `"lognormal"`), `tail_prob` (0), `tail_alpha` (2.5) and
+    `freq_sev_dependence` (0). The four that were reserved
+    (`severity_family`, `tail_prob`, `tail_alpha`, `freq_sev_dependence`)
+    leave `FUTURE_KNOBS`; `target_sev` and `sev_signal_strength` are new
+    (D-064).
+  - True severity: the components `lin`, `nonlin` and `inter` of the level,
+    drawn from their own world streams with the frequency's directions
+    except density, which lowers the severity (D-065); γ₀ makes the
+    claim-weighted mean of `mu_true` on the reference sample equal
+    `target_sev`. `mu_true` includes the factor 1 + ρφ of the dependence;
+    `pp_true` = λ · `mu_true`.
+  - Claim amounts: a gamma or lognormal body with mean 1 and coefficient of
+    variation 1, optionally with a Pareto tail spliced above the body's
+    (1 − p) quantile, normalised to mean 1 exactly over the 52-bit key grid
+    of the draws, scaled by μ⁰ = `mu_true` / (1 + ρφ) and by Θ^ρ / E[Θ^ρ],
+    so that the expected amount of a claim is `mu_true` (D-066 to D-068,
+    D-074). One draw per claim from the new sample stream `amounts`; the
+    claims table is prefix-stable in `n_policies`.
+  - `Dataset.claims` (`policy_id`, `claim_id`, `amount`, validated);
+    `Task.data` and both parts of `Task.split` carry their claims;
+    `Task.truth` adds `mu_true` and `pp_true`; the `Task` repr shows the
+    total amount and the observed severity.
+  - `Task.evaluate_severity` (gamma deviance against `mu_true`, weights
+    e·λ) and `Task.evaluate_pure_premium` (Tweedie deviance of power
+    `power` in (1, 2), default 1.5, against `pp_true`, weights e). `Report`
+    gains the fields `target` and `power` (D-069, D-076).
+  - The card has schema version 2: the six knobs, `world["severity"]`, the
+    severity calibration targets and achieved statistics, and the property
+    `Card.severity_linear_coefficients` (D-078).
+  - Baselines: `GammaGLM` (IRLS with one row per claiming policy, robust
+    covariance clustered by policy, a damped Newton fallback when IRLS
+    fails), `LightGBMTweedie` (power 1.5, trained in the unit severity /
+    frequency, hyperparameters of `LightGBMPoisson`), a `target` keyword for
+    `Null`, `Oracle` and `coefficient_recovery` (severity recovery against
+    the card), `Null.constant`, the field `CoefficientRecovery.target`, and
+    a `Model` protocol (D-079, D-080).
+  - Command line `insbench generate` and `insbench levels` (also
+    `python -m insbench`): CSV or Parquet tables and `card.json`, knob
+    overrides with `--set`, all-or-nothing writes, one-line errors with
+    status 2 (arguments) or 1 (output) (D-070, D-081). The `parquet` extra
+    (`pyarrow>=22.0.0`).
+  - Acceptance tests of the v0.2 protocol (spec §10.10), `--targets` for
+    `benchmarks/score_table.py`, `--target` for
+    `benchmarks/learning_curves.py`, and the realism report
+    `benchmarks/realism.py`, whose results are in `docs/calibration.md`
+    (D-071, D-082, D-083). The severity-recovery criterion fails in
+    acceptance world 1015 (p = 1.06e-4); it is not relaxed, and the owner
+    decides (D-071).
 
 ### Changed
 
 - Project overview amended with the owner's approval: stream keys include the
   domain, seeds stop below 2**128, invariant 1 accounts for the numpy version,
   Python ≥ 3.11, orthogonalised components (since the revision of 2026-12-12
-  only `inter`, D-051; D-063, which awaits the owner's approval, residualises
-  it only on the additive functions of its own features), Score relative to the best constant, coefficient
+  only `inter`, D-051; D-063, approved by the owner on 2026-12-12,
+  residualises it only on the additive functions of its own features), Score
+  relative to the best constant, coefficient
   recovery via a joint Wald test, λ no longer rounded, exposure in days, new
   knobs `full_year_share` and `step_share`. See `docs/decisions.md`.
 - Revision after the design review of v0.1, approved by the owner on
@@ -156,9 +209,15 @@ change within a major version.
   move the other way). The interaction share is 1 minus the R² of log λ on
   the additive class design. The card's `inter` section no longer has
   `on_nonlin` and `nonlin_share`; `schema_version` stays 1 (D-063).
-- Version `0.1.0.dev0`.
+- Version `0.1.0.dev0`; `0.2.0.dev0` for the development of v0.2.
 - Doctests of the baseline models are skipped, not failed, when the
   `baselines` extra is not installed (a `conftest.py` at the repository root).
+- v0.2: `Card.schema_version` is 2; cards of schema version 1 are refused
+  with a message that says how to regenerate them. The correlation reported
+  for a truth that is constant on the reference sample is 0, not NaN. The
+  Gini stays finite for weights near the smallest float. CI installs the
+  `parquet` extra in the Python 3.14 cells of the test matrix and in the
+  nightly jobs; the core-only job checks that pyarrow is absent.
 
 ### Fixed
 
@@ -202,3 +261,10 @@ change within a major version.
   level-2 snapshots were regenerated after the revision, and the level-2
   snapshots again after D-063 (λ and claim counts only); they reproduce on
   numpy 2.1.0 and 2.5.x.
+- v0.2 adds claim amounts, `mu_true` and `pp_true`. The policies table, the
+  true frequency, the claim counts and the split are unchanged for every
+  value of the six severity knobs; the v0.1 world snapshots are
+  byte-identical. The raw-stream and primitive snapshots gain entries for
+  the new streams and the amount draw (additions only), and new snapshots
+  `tests/golden/data/severity_*.json` pin the true severity and the claims
+  (D-077).

@@ -624,6 +624,8 @@ Extends D-019.
 
 ## D-035 · 2026-12-11 · Report and Card contents
 
+Amended by D-069 and D-076: `Report` gains the fields `target` and `power`.
+
 - **Decision:**
   - `Report` fields, in order: `score`, `excess`, `best_constant_excess`,
     `best_constant`, `observed_deviance`, `oracle_observed_deviance`, `gini`,
@@ -1528,7 +1530,9 @@ Replaces the expected-winner criterion (D-028, D-030, D-048).
 ## D-060 · 2026-12-12 · Card schema version — owner-approved
 
 Amended by D-063: the `inter` section lost `on_nonlin` and `nonlin_share`
-before version 1 was released, so the version stays 1.
+before version 1 was released, so the version stays 1. Amended by D-078:
+schema version 2 since v0.2 (new knobs, `world["severity"]`); cards of
+version 1 are refused with a message on how to regenerate them.
 
 - **Decision:** a card has a top-level `schema_version`
   (`insbench.card.SCHEMA_VERSION` = 1), a keyword-only field with that
@@ -1596,11 +1600,12 @@ Amends D-003.
 - **Rationale:** the owner's instruction; one source of requirements, in the
   language of the rest of the project.
 
-## D-063 · 2026-12-12 · `inter` is residualised only on additive functions of its own features
+## D-063 · 2026-12-12 · `inter` is residualised only on additive functions of its own features — owner-approved
 
 Revises D-016 for `inter`; supersedes the `inter` parts of D-043, D-051 and
 D-054. Status: changes the overview's statement on `inter`, which rests on
-an owner-approved entry (D-016); awaits the owner's approval with the stage.
+an owner-approved entry (D-016); approved by the owner on 2026-12-12, at the
+start of stage v0.2.
 
 - **Decision:**
   - `z_inter = std res(Σ σ_k ω″_k p̃_k | [1, D, S])` on R: D holds the
@@ -1632,7 +1637,8 @@ an owner-approved entry (D-016); awaits the owner's approval with the stage.
     (`linear`, `splines`), `mean`, `sd`, `condition`; `on_nonlin` and
     `nonlin_share` are gone. Only the intercept and the level columns of the
     categorical features of the terms may be non-zero in `fit.linear`, which
-    is enforced on load. `schema_version` stays 1 (D-060).
+    is enforced on load. `schema_version` stayed 1 (D-060; 2 since v0.2,
+    D-078).
   - `World` validates every feature of the truth, also those no present
     component reads; an `inter`-only world would otherwise accept invalid
     values of the features it does not read.
@@ -1670,3 +1676,591 @@ an owner-approved entry (D-016); awaits the owner's approval with the stage.
   every other feature as stated. Orthogonality to the other components is
   no longer needed: the shares are measured (D-051) and the level is
   defined by its ceilings (D-057), which stay far above the criterion.
+
+## D-064 · 2026-12-12 · Severity knobs of v0.2; `target_sev` 2 000 — owner-approved
+
+- **Decision:** six knobs are appended to `KNOB_NAMES` after
+  `full_year_share`, with the same defaults at levels 0, 1 and 2:
+  `target_sev` 2000.0 in [1e-6, 1e9], `sev_signal_strength` 0.3 in (0, 3],
+  `severity_family` `"gamma"` or `"lognormal"`, `tail_prob` 0.0 in [0, 0.5],
+  `tail_alpha` 2.5 in (1, 20], `freq_sev_dependence` 0.0 in [−1, 1] with
+  ρ > −1/(2φ) when `frailty_var` φ > 0 (spec §10.1). The four knobs of the
+  overview leave `FUTURE_KNOBS`; `target_sev` and `sev_signal_strength` are
+  new. The owner chose the default 2 000 on 2026-12-12 as a provisional
+  value without a source (calibration.md).
+- **Alternatives:** a target severity of 1 (a unit-free severity, which hides
+  the scale from a user who compares with real data); a source-backed default
+  (none was available, and a number without a source needs the owner's
+  approval); a severity spread tied to `signal_strength` (one knob for two
+  different things).
+- **Rationale:** the severity needs a level and a spread, like the frequency
+  (`target_freq`, `signal_strength`); 0.3 makes the severity signal weaker
+  than the frequency signal, as in motor portfolios, and is provisional. The
+  cross-constraint keeps Var Θ^ρ finite (E[Θ^{2ρ}] exists iff 1/φ + 2ρ > 0),
+  so the mean severity of a portfolio converges at the usual rate. The ranges
+  are wide on purpose; validation rejects only values that break the
+  mathematics.
+
+## D-065 · 2026-12-12 · The true severity is built like the frequency, with density reversed — owner-approved
+
+- **Decision:** log μ⁰ = γ₀ + s_sev η̃_sev, with η_sev built by the code of
+  the frequency components (same level weights, step share and interaction
+  settings) from independent world streams `sev_lin`, `sev_nonlin`,
+  `sev_inter`. The directions are those of the frequency except `density`,
+  which lowers severity (linear sign −1, smooth shape `"decreasing"`, anchor
+  +e^{−t/3}). γ₀ is closed-form so that the claim-weighted (eλ) mean of
+  `mu_true` on R equals `target_sev`. Chosen by the owner on 2026-12-12 as a
+  provisional prior (spec §10.3).
+- **Alternatives:** a log-linear severity only (no level structure for
+  severity models to find); a severity that reuses the frequency's η with a
+  correlation knob (no independent structure; the frequency directions would
+  carry over unchanged); a dedicated severity design with its own features.
+- **Rationale:** one construction for both truths keeps the levels comparable
+  (linear at level 0, shapes at level 1, interactions at level 2) and the
+  code shared; independent streams make the two truths differ while each
+  stays reproducible. Dense urban areas have more but smaller claims, so
+  density is the one direction that flips; the others are kept for lack of a
+  source and are provisional.
+
+## D-066 · 2026-12-12 · Claim-size bodies of mean 1 and coefficient of variation 1
+
+- **Decision:** the gamma body has shape κ = 1 (`GAMMA_SHAPE`), the lognormal
+  body σ = √log 2 (`LOGNORMAL_SIGMA`). Both have mean 1 and coefficient of
+  variation 1, so `severity_family` changes the shape of the body, not its
+  first two moments. κ and σ are constants, not knobs (provisional;
+  calibration.md).
+- **Alternatives:** κ and σ as knobs (more surface before any source says
+  which values matter); bodies with different CVs (then the family would
+  change the noise level as well as the shape).
+- **Rationale:** with equal moments the family is a pure shape choice: a model
+  that is right in mean is scored alike under both bodies, and the ±5 %
+  acceptance argument (D-071) holds for both. Turning κ and σ into knobs
+  later appends knobs and is compatible.
+
+## D-067 · 2026-12-12 · Spliced Pareto tail, one 52-bit key per claim, normalised over the key grid
+
+- **Decision:** claim j of policy i has the size Y(u) with u = (K + ½)·2⁻⁵²
+  for one key K = `integers(0, 2**52)` from the sample stream `amounts`
+  (one vectorised draw for all claims, in policy order). With p = `tail_prob`
+  > 0, Y′ is the body quantile below u = 1 − p and the Pareto quantile
+  x_m((1 − u)/p)^{−1/α} above, with x_m the body's (1 − p) quantile, so Y′
+  is continuous. Y = Y′/m, where m is the mean of Y′ over the 2⁵² equally
+  likely keys, in closed form: the body's partial expectation with a
+  first-order boundary term plus the exact tail sum, evaluated by a head sum
+  and the midpoint Euler–Maclaurin formula (spec §10.4). The tail is chosen
+  by the exact comparison 1 − u ≤ p, and x_m comes from the complementary
+  inverse functions of p. Implementation: n_t, the number of tail keys, is
+  computed exactly (`fractions.Fraction`); the head of S_s has 64 terms and
+  the Euler–Maclaurin series four correction terms (truncation below 10⁻¹⁸
+  relative); the integral term uses expm1 when (1 − s) log(n/a) ≤ 1 and a
+  difference of powers otherwise; when no key lies in the tail (p < 2⁻⁵³) m
+  is PE(x_m) + p·x_m, continuous in p; m is cached per (family, p, α).
+- **Review finding (2026-12-12):** the first implementation normalised by the
+  mean of the continuous distribution. The keys never reach 1 − u < 2⁻⁵³, so
+  for α near 1 the expected amount was below `mu_true`: by 67 % at α = 1.01,
+  2.8 % at α = 1.1 and 3·10⁻⁶ at α = 1.5 (gamma, p = 0.05), below 6·10⁻⁹ for
+  α ≥ 2. That broke hard invariant 4 (`mu_true` is the expected severity).
+- **Alternatives:** raising the lower bound of `tail_alpha` to 1.5 or 2 (the
+  overview sets α > 1, and a smaller bias would remain); documenting the
+  bias (breaks invariant 4); a mixture draw (one uniform chooses body or
+  tail, a second the size: two draws per claim and a discontinuous Y′);
+  more key bits (the shortfall does not vanish as α → 1).
+- **Rationale:** one key per claim keeps the claims prefix-stable and the
+  inverse CDF monotone, so the largest claims of a portfolio come from the
+  largest keys. With the grid normaliser, E[amount | x] = `mu_true` holds for
+  every α > 1 up to about 10⁻¹⁴, and for α ≥ 2 m differs from the continuous
+  mean by less than 10⁻⁸. For α < 2 the sampled tail is a Pareto truncated
+  at the 1 − 2⁻⁵³ quantile; its mean is exact but sample means converge very
+  slowly, which is a property of such tails.
+
+## D-068 · 2026-12-12 · Frequency–severity dependence through the shared frailty
+
+- **Decision:** with φ > 0 and ρ = `freq_sev_dependence` ≠ 0 the amounts of
+  policy i are multiplied by g_i = Θ_i^ρ / E[Θ^ρ], where Θ_i is the frailty
+  of the counts (the same `frailty` draw) and E[Θ^ρ] =
+  φ^ρ Γ(1/φ + ρ)/Γ(1/φ), accurate to a relative 10⁻¹³ (Stirling series for
+  large 1/φ). `mu_true` = μ⁰(1 + ρφ), since the claim-weighted mean of g is
+  E[Θ^{1+ρ}]/E[Θ^ρ] = 1 + ρφ.
+- **Alternatives:** a copula between counts and amounts (no closed-form
+  truth); dependence through the features only (no unobserved dependence to
+  model); g without the normaliser E[Θ^ρ] (then the knob would also move the
+  level).
+- **Rationale:** Θ is already the unobserved heterogeneity of the counts, so
+  ρ > 0 makes policies with more claims than their features suggest have
+  larger claims too, and ρ < 0 the opposite. The truth stays closed-form,
+  and a severity model sees the dependence only through the claims it is
+  given, as with real data. The frequency data do not change, since Θ is
+  reused, not redrawn.
+
+## D-069 · 2026-12-12 · Separate evaluation methods with Tweedie deviances and Bregman weights — owner-approved
+
+- **Decision:** `Task.evaluate_severity(pred, on=)` (truth `mu_true`, weight
+  eλ, Tweedie power 2) and `Task.evaluate_pure_premium(pred, on=,
+  power=1.5)` (truth `pp_true`, weight e, power p ∈ (1, 2)); `Task.evaluate`
+  is unchanged. `Report` gains `target` and `power` at the end, validated as
+  a pair (frequency 1, severity 2, pure premium p). Excess, c* and Score are
+  defined as for the frequency with the Tweedie deviance of the target. The
+  owner chose separate methods on 2026-12-12 (spec §10.7).
+- **Alternatives:** one `evaluate(pred, on=, target=)` (a keyword that
+  changes the meaning of the first argument); weights e for severity (scores
+  a severity model on policies by exposure rather than by expected claims,
+  so the expected excess observed deviance would no longer equal Excess).
+- **Rationale:** with these weights the unit-deviance difference is affine in
+  the response, so Excess equals the expected excess observed deviance per
+  unit weight for every family, tail and ρ, without claim noise (§8.1).
+  Separate methods keep the v0.1 API and its frozen report untouched.
+
+## D-070 · 2026-12-12 · Command line `insbench generate`
+
+- **Decision:** a console script `insbench` (and `python -m insbench`) with
+  `generate --out DIR` writing `policies`, `claims`, `truth` (CSV by
+  default, Parquet with the extra `insbench[parquet]`) and `card.json`;
+  `--set KEY=VALUE` for knob overrides, parsed as JSON when possible;
+  `levels` and `--version`. Exit status 2 for argument and knob errors, 1
+  for I/O conflicts; nothing is overwritten without `--overwrite` (spec
+  §10.9). The CLI uses only the standard library (`argparse`).
+- **Alternatives:** `click` or `typer` (a new core dependency, which needs the
+  owner's approval); Parquet as the default (needs pyarrow, a heavy
+  dependency, for every user).
+- **Rationale:** the overview asks for `insbench generate`; argparse is
+  enough for two subcommands with a handful of options and keeps the core
+  dependencies as they are. CSV written by pandas holds the shortest repr of
+  every float, which reads back exactly with a correctly rounding reader
+  (D-081), so files are as reproducible as the objects.
+
+## D-071 · 2026-12-12 · Acceptance protocol of v0.2
+
+- **Decision:** (1) mean severity Σ amount / Σ N within ±5 % of `target_sev`
+  on 1 000 000 policies (`dgp_seed` = `seed` = 1000) at levels 0, 1, 2 in
+  three settings (defaults; lognormal, p 0.05, α 2.5, ρ 0.5; gamma, p 0.05,
+  α 2.2, ρ −0.5); (2) `coefficient_recovery(task, target="severity")` with
+  robust joint Wald p ≥ 0.001 in the 20 acceptance worlds at level 0
+  (200 000 policies, training part); (3) the v0.1 world snapshots
+  byte-identical and every severity knob leaves the policies, λ and the
+  split unchanged (spec §10.10).
+- **Threshold argument (as D-047):** about 56 000 claims; the CV of one
+  amount is at most about 2.3 (body and tail at most 2.07 at α = 2.2, plus
+  the spread of `mu_true` and of g), so the relative sd of the mean is about
+  1 % and ±5 % is a band of about 5 sd: a correct generator fails with
+  probability below 10⁻⁶ per setting, and a level error of 10 % fails
+  almost surely.
+  The Wald criterion is that of v0.1 (D-047), with clustered errors since
+  the claims of a policy share Θ.
+- **Measured size (2026-12-13, tuning worlds only):** the argument "a
+  correct world fails with probability 0.001" does not hold for the
+  severity at this size. 200 000 policies give only about 9 000 training
+  claims, and with exponential amounts (kurtosis 9) the noise of the
+  39 × 39 sandwich makes W stochastically larger than χ²₃₉ (like Hotelling's
+  T² with about 800 effective degrees of freedom). On `dgp_seed` 0–199:
+  p < 0.001 in 2 worlds, mean W 41.4; in 30 000 redraws of the amounts the
+  size at the 0.001 level is 0.33 % (0.26–0.41 %), so at least one of 20
+  correct worlds fails with probability about 6.5 %, not 2 %. The single
+  standard errors are fine; HC2 and HC3 reduce the excess only slightly; a
+  model-based covariance with Pearson dispersion has size 0.13 %; on
+  1 000 000 policies (about 45 000 claims) the clustered test has nominal
+  size (0 of 200 worlds below 0.001, KS p 0.96; 0.10 % in 3 000 redraws).
+- **Result in the acceptance worlds:** 19 of 20 pass; `dgp_seed` 1015 has
+  p = 1.06e-4. The criterion was not changed and the test not relaxed. The
+  owner decides; the recommended change, argued from the tuning worlds alone,
+  is to run this criterion on 1 000 000 policies (about +20 s per acceptance
+  run). If it is adopted after this failure, the decision must say so, and
+  the result of world 1015 at the new size is accepted whatever it is (its
+  1 000 000-policy portfolio contains its 200 000 policies, so it is not an
+  independent draw).
+- **Alternatives:** criteria on α ≤ 2 (infinite variance: no sd-based band
+  exists); a tighter band (fewer sd of margin for nine settings).
+- **Rationale:** the overview's acceptance ("the mean severity is within
+  ±5 % of the target at tail_alpha > 2; the gamma GLM at level 0 recovers
+  the severity coefficients; with severity switched off, the frequency data
+  equal those of v0.1") made testable. There is no switch for severity:
+  the frequency data are identical for every value of the severity knobs,
+  which is stronger.
+
+## D-072 · 2026-12-12 · Baselines `GammaGLM` and `LightGBMTweedie`
+
+Amended by D-080: `LightGBMTweedie` is trained in the unit c = ΣS Σe /
+(ΣN)², label S/(e c), `init_score` 2 log(ΣN/Σe).
+
+- **Decision:** `GammaGLM` fits log E[amount] on the design of `PoissonGLM`
+  by IRLS with one row per claiming policy (response S/N, weight N), which
+  gives the per-claim estimates, and a robust covariance clustered by policy.
+  `LightGBMTweedie` fits S/e with weight e, power 1.5 and the
+  hyperparameters of `LightGBMPoisson`. `Null` and `Oracle` take a keyword
+  `target`; `coefficient_recovery` takes `target="severity"` (spec §10.8).
+- **Alternatives:** one row per claim (the same estimates, M rows instead of
+  the number of claiming policies); a frequency × severity product as the
+  only pure-premium baseline (it is documented as a combination instead);
+  tuning LightGBM per target (scores are results, not criteria, and fixed
+  hyperparameters keep runs comparable).
+- **Rationale:** the overview names a gamma GLM and a Tweedie LightGBM; the
+  clustered covariance is what makes the Wald test of recovery valid when
+  amounts of one policy share Θ.
+
+## D-073 · 2026-12-12 · Validation of the severity knobs
+
+- **Decision:** `insbench.config.SEVERITY_FAMILIES` = ("gamma", "lognormal")
+  is a public constant, the one list that `claims` and the CLI use. An
+  unknown family name raises `ValueError` naming the closest family by
+  `difflib.SequenceMatcher` ratio on the lower-cased input, always given
+  (no cutoff; ties go to the first family). The cross-constraint is checked
+  literally as ρ > −1.0/(2.0 φ), after the range checks, so a value on the
+  bound is refused and an out-of-range ρ is reported as a range error first.
+  In `list_levels` the `severity_family` column has object dtype, with
+  `None` at the unavailable levels.
+- **Alternatives:** the names hard-coded in each validator;
+  `difflib.get_close_matches` with its 0.6 cutoff (sometimes no suggestion);
+  the equivalent form 1 + 2ρφ > 0 (rounds differently near the bound);
+  pandas' inferred string dtype (differs between pandas 2.2 and 3).
+- **Rationale:** one source for the family names; a suggestion for the likely
+  typos ("Gamma", "log-normal"); documented bounds hold exactly (φ = 10
+  refuses ρ = −0.05); the same column dtype on every supported pandas.
+
+## D-074 · 2026-12-12 · Numerics of claim sizes and amounts
+
+- **Decision:**
+  - The gamma body uses `gammaincinv(κ, u)/κ` as the spec says (not the
+    closed form −log1p(−u) for κ = 1); it is monotone only up to rounding:
+    consecutive keys can be out of order by a few ulps (up to 8 measured,
+    for u between about 0.3 and 0.8), documented and tested as such
+    (tolerance 1e-14 relative).
+  - E[Θ^ρ]: with a = 1/φ, log E = (a + ρ − ½) log1p(ρφ) − ρ + c(a + ρ) −
+    c(a) with eight Stirling terms when min(a, a + ρ) ≥ 10, else
+    `gammaln(a + ρ) − gammaln(a) + ρ log φ`; checked against a 40-digit
+    reference to 3·10⁻¹⁵.
+  - The amount is evaluated as (μ⁰_i · Y(u)) · (Θ_i^ρ / E[Θ^ρ]) in this
+    order; the frailty factor is not applied when φ = 0 or ρ = 0. A
+    non-finite or non-positive amount raises `ValueError`, not a warning.
+  - The functions of `insbench.claims` validate what their mathematics needs
+    (ρφ > −1, α > 1 without the upper bound 20, p ≤ ½); knob ranges and the
+    cross-constraint are enforced by `config`. `keys_to_uniforms` is public.
+  - `sample_frailty` is the one place that draws Θ; `sample_claim_counts`
+    calls it, and `make_task` calls it again for the amounts (the same
+    values from the same stream, one extra gamma draw of length n).
+- **Alternatives:** the closed-form exponential quantile (faster, but the
+  family code would differ from the general shape); `scipy.special.poch`
+  for E[Θ^ρ] (less accurate for tiny φ); passing Θ out of
+  `sample_claim_counts` (changes a v0.1 signature).
+- **Rationale:** the truth constants must be accurate to 10⁻¹³ for every
+  valid knob; a fixed evaluation order makes the amounts reproducible to the
+  last bit on one platform; validation that follows the mathematics keeps
+  the functions usable outside the knob box (tests, extreme checks).
+
+## D-075 · 2026-12-12 · Implementation of the severity world
+
+- **Decision:**
+  - The component classes of the frequency (`LinComponent`, `SmoothShape`,
+    `StepShape`, `NonlinComponent`, `InterComponent`) gain a last field
+    `target`; the builders take `target=` and pick the stream root and the
+    directions from it. `target` is written to the description only for the
+    severity, so frequency descriptions keep their v0.1 layout.
+  - Components check their directions (linear signs, smooth and step shapes)
+    when constructed, for the frequency too: a hand-edited description with
+    a wrong direction is now refused. No generated world changes.
+  - The helpers shared by `world` and `severity` (guarded exponential,
+    combination, log-mean-exp, shares, main-effect summaries) moved into
+    `insbench.components`; the sparse additive-design factorisation of
+    D-063 is cached on the reference sample and shared by the two truths.
+  - `SeverityWorld` holds the world's `Knobs`; its description omits them
+    and `World.from_dict` passes them in. The claim-size constants stored in
+    it must equal those of `insbench.claims` (exactly for κ, σ and 1 + ρφ,
+    to a relative 10⁻¹² for x_m, m and E[Θ^ρ]).
+  - γ₀ uses log-mean-exp with weights eλ/max λ (the same value as eλ, without
+    overflow); the frequency part is built first and the severity part
+    after it, on the same reference sample.
+  - The reference statistic `corr_log_lambda_log_mu` is 0.0 when log λ or
+    log μ is constant on R (valid knobs such as `target_freq` 1 with a tiny
+    `signal_strength`), instead of the NaN of a division by a zero sd.
+- **Alternatives:** separate severity component classes (duplicated code and
+  tests); validating directions only for severity (a frequency description
+  could still state a direction the truth does not have).
+- **Rationale:** one code path for both truths, a frequency that stays bit
+  for bit as in v0.1 (checked against the v0.1 snapshots and a direct
+  comparison on 12 configurations), and descriptions that cannot claim
+  directions the truth does not have. Building a level-2 world takes about
+  0.75 s instead of 0.43 s, within the 1 s budget.
+
+## D-076 · 2026-12-12 · Implementation of the severity and pure-premium metrics
+
+- **Decision:**
+  - `tweedie_deviance(y, mu, p)` for p ∈ [1, 2] writes d_p = 2y^a(g(a) −
+    g(b)) with a = 2 − p, b = 1 − p, g(x) = expm1(xL)/x, L = log(mu/y); the
+    Taylor series of f_p (20 terms) is used for mu/y ∈ [1/e, e], expm1 or
+    powers elsewhere; relative error about 10⁻¹⁵ against a 50-digit
+    reference.
+  - `evaluate` (frequency) keeps its v0.1 code and output: its printed
+    table still starts with "insbench report:", as D-035 froze it; only the
+    severity and pure-premium tables name their target in the title. This
+    deviates from the first text of spec §10.7 ("`str(report)` names the
+    target"), which was adjusted.
+  - The severity observed deviances are per claim and NaN (printed "n/a",
+    `None` in `to_dict`) when there are no claims. `claim_policy` holds
+    positions within the evaluated policies; the pure premium takes the
+    totals S_i.
+  - `Report` validates `target`, and `power` as a pair with it (frequency
+    1.0, severity 2.0, pure premium p ∈ (1, 2)); the power is stored as a
+    float.
+  - When the product of the totals of a concentration curve underflows
+    (severity weights eλ near 10⁻³⁰⁰), both axes are scaled to the unit
+    square before the area is taken; otherwise the v0.1 arithmetic is kept,
+    so frequency reports do not change.
+- **Alternatives:** routing the frequency through `tweedie_deviance(power=1)`
+  (agrees to 10⁻¹⁴, but v0.1 results would move in the last bits); naming
+  the target in the frequency title (changes a frozen output).
+- **Rationale:** v0.1 reports stay identical bit for bit; the deviance is
+  accurate for every ratio, so Excess is exact to rounding even for
+  predictions far from the truth.
+
+## D-077 · 2026-12-12 · Golden snapshots extended by additions only
+
+- **Decision:** the raw-stream snapshot gains the roots `sev_lin`,
+  `sev_nonlin`, `sev_inter` and `amounts`, and the primitive snapshot an
+  `integers(0, 2**52)` column (the draw of the amounts); the existing
+  entries are byte-identical. The informational `meta` line, which the
+  golden tool writes and the tests do not compare, now records the version
+  that wrote the file. The v0.1 world snapshots snapshot only `lambda_true`
+  of the truth and stay byte-identical; the severity truth and the claims
+  have their own snapshots (`severity_*.json`).
+- **Alternatives:** restoring the old `meta` line by hand; adding `mu_true`
+  and `pp_true` to the world snapshots (rewrites v0.1 files).
+- **Rationale:** a byte-identical v0.1 snapshot is the acceptance of §10.10;
+  separate severity snapshots pin the new data without touching it.
+
+## D-078 · 2026-12-12 · Claims in `Dataset`, `Task` and `Card`
+
+- **Decision:**
+  - `Dataset.claims` (spec §10.5) is validated in O(n + M): exactly the
+    columns `policy_id`, `claim_id`, `amount` in any order (stored in this
+    order, int64/int64/float64, fresh `RangeIndex`); integer ids; amounts
+    finite and > 0; unique `claim_id`; every claim's policy in the dataset;
+    `claim_count` rows per policy. Claims are refused when the dataset's
+    `policy_id` repeats a value (a resample cannot carry claims; it can still
+    be evaluated, since evaluation uses the task's own claims). An empty
+    claims frame is accepted whatever the dtypes of its columns. Rows keep
+    the given order; datasets of a task list claims in policy order, then
+    `claim_id`, and equality compares row by row.
+  - A task stores the amounts in policy order with offsets per policy;
+    claims frames for `data`, `split` and evaluation are built on demand.
+    `Task.__init__` (internal) takes `mu_true`, `claim_policy` and
+    `claim_amount` as arrays. `make_task` computes `mu_true` as μ⁰ · (1 +
+    ρφ), the value `World.mu_true` gives bit for bit, and always draws Θ for
+    the amounts (the same values as in the counts).
+  - `evaluate_severity` and `evaluate_pure_premium` map the task's claims of
+    the policies of `on` to positions within `on`; a policy listed k times
+    contributes its claims k times. The per-policy totals are summed in claim
+    order on each call.
+  - Card schema 2 (spec §10.6): the new calibration targets and achieved
+    statistics are appended after those of v0.1; `observed_severity` and
+    `largest_claim_share` are `null` without claims (printed `n/a`). A card
+    of schema 1 is refused with a message that says how to regenerate it.
+  - `Card.linear_coefficients` stays the property of v0.1 (frequency); the
+    severity coefficients are the new property
+    `Card.severity_linear_coefficients`.
+- **Review finding (2026-12-12):** the first implementation followed the
+  first text of spec §10.6 and turned `linear_coefficients` into a method
+  with a keyword `target`, which broke `coefficient_recovery`, its tests and
+  the notebook: a change of the public API of 0.1, which needs the owner.
+  The spec was amended to the compatible variant.
+- **Alternatives:** sorting user-supplied claims into the canonical order
+  (silently reorders input); a `target` keyword on a new method
+  (`card.coefficients(target=...)`), which would leave two ways to get the
+  frequency coefficients.
+- **Rationale:** the truth and the claims stay outside `X`, task datasets
+  carry everything a severity model needs, evaluation cannot be fooled by a
+  dataset whose claims were edited, and every v0.1 call keeps working.
+
+## D-079 · 2026-12-13 · Implementation of `GammaGLM` and severity recovery
+
+- **Decision:**
+  - `GammaGLM` fits statsmodels IRLS (gamma family, log link) on one row per
+    claiming policy, response $S_i/N_i$, `var_weights` $N_i$: the score
+    equation depends on a policy's claims only through $S_i$ and $N_i$, so
+    the estimates equal those of a per-claim fit (measured 2.2e-12).
+  - The covariance is the sandwich clustered by policy: bread $(X^\top
+    \operatorname{diag}(N) X)^{-1}$ (expected information, the IRLS
+    weights), meat $\sum_i u_i u_i^\top$ with $u_i = N_i (\bar Y_i -
+    \hat\mu_i)/\hat\mu_i\, x_i$, no small-sample factor; computed by QR of
+    $\sqrt N X$. It equals a per-claim clustered sandwich to 1e-6.
+  - When IRLS raises, does not converge in 100 iterations or gives
+    non-finite estimates, `newton_gamma` computes the same maximum: Newton's
+    method with Armijo step halving from least squares on $\log \bar Y$,
+    stopping at a decrement below max(1e-10, 1e-20 × deviance), giving up
+    (not converged, with a warning) when no step of at least 2⁻⁴⁰ lowers
+    the deviance; its `n_iter` counts the steps taken. The warnings of the
+    abandoned IRLS are dropped.
+  - Columns non-zero only on policies without claims are left out with a
+    `RuntimeWarning` and NaN covariance; levels without training policies
+    behave as in §8.6.
+  - `coefficient_recovery(target="severity")` also refuses amounts of
+    infinite variance (`tail_prob` > 0 and `tail_alpha` ≤ 2) before any
+    fit, and refuses `target="pure_premium"` (no GLM of the pure premium
+    has true coefficients in the card). `target` is keyword-only for `Null`,
+    `Oracle` and `coefficient_recovery`, with a "did you mean" for typos.
+  - `Null.constant` is the fitted constant of every target; the v0.1
+    property `rate` returns the same value. `CoefficientRecovery` gains the
+    field `target` (default `"frequency"`; the frequency `str` is
+    unchanged, its `repr` shows the field).
+  - A runtime-checkable protocol `Model` (`fit`, `predict`) covers every
+    target; `FrequencyModel` keeps its name and is a `Model`.
+- **Alternatives:** statsmodels' HC0 (observed-information bread), HC2/HC3
+  or a CR1 factor (none removed the small excess of the mean Wald statistic
+  on tuning worlds 100–199: 40.67, 40.11, 40.43, 40.19 against df 39); one
+  row per claim with `groups=`; keeping the `RuntimeError` when Fisher
+  scoring fails; a p-value under infinite variance.
+- **Rationale:** the bread matches `PoissonGLM` and §8.4. Fisher scoring for
+  the gamma family with log link has no step control and failed on valid
+  knobs (`tail_alpha` 1.01–1.2; `target_sev` 1e9 with `sev_signal_strength`
+  3 at level 2); the log-likelihood is strictly concave in the linear
+  predictor, so damped Newton reaches the same maximum from any start. The
+  normal path is the spec's IRLS, and no acceptance world falls back. With
+  infinite-variance amounts the Wald statistic has no chi-squared limit
+  (measured p 1e-13 to 1e-72 on tuning worlds 0–2); a refusal added before
+  release can be relaxed later, one added after could not.
+
+## D-080 · 2026-12-13 · `LightGBMTweedie` in the unit severity / frequency
+
+- **Decision:** amounts are measured in the unit $c = \sum S \sum e /
+  (\sum N)^2$ (severity over frequency) of the training data: label $S/(e
+  c)$, weight $e$, `init_score` $2 \log(\sum N/\sum e)$, predictions
+  multiplied by $c$. The variance power 1.5 is fixed (not a
+  hyperparameter); the features, encoding and hyperparameters are those of
+  `LightGBMPoisson`, through a shared private base class. Spec §10.8 is
+  amended from the first recipe (label $S/e$, `init_score` $\log(\sum S /
+  \sum e)$).
+- **Review finding (2026-12-13):** the first rationale ("unit c scores
+  best") holds only against the alternatives tried; a reviewer found a fixed
+  unit with about 7 times smaller hessians scoring higher still, which is
+  the unit acting as a regularisation knob. The decision rests on the two
+  arguments below, not on a Score. The hessian statement is about the
+  expected hessian: LightGBM's Tweedie hessian depends on the label (at
+  power 1.5 it is $e(0.5\,y\,pp^{-0.5} + 0.5\,pp^{0.5})$), so for a
+  claim-free policy it is half its expectation.
+- **Alternatives:** the first recipe; normalising by the base pure premium;
+  scaling `min_sum_hessian_in_leaf` and `lambda_l2` with the currency; a unit
+  picked by Score (tuning).
+- **Rationale:** (1) a benchmark model with fixed hyperparameters must not
+  depend on the unit of money: the Tweedie loss of amounts multiplied by $k$
+  is $k^{0.5}$ times larger while `min_sum_hessian_in_leaf` and `lambda_l2`
+  are absolute, so with the first recipe the same world scored 0.59–0.71,
+  0.70–0.77 and 0.70–0.77 at `target_sev` 1e-6, 2 000 and 1e9 (level 1,
+  100 000 policies). In unit $c$ predictions agree to 1e-9 when all amounts
+  are multiplied by 1e-9 or 1e9. (2) In unit $c$ the expected starting
+  hessian of a policy is its expected number of claims, the scale on which
+  the shared hyperparameters were set for `LightGBMPoisson` (D-044); LightGBM
+  multiplies the Poisson hessian by $e^{0.7} \approx 2$
+  (`poisson_max_delta_step`), so the two agree up to that factor, which is
+  kept rather than tuned away. With these hyperparameters the model fits
+  noise on small portfolios (median Score −5.25, −3.12 and −10.05 at 10 000
+  policies at levels 0, 1, 2 on `dgp_seed` 0–4; spec §11).
+
+## D-081 · 2026-12-13 · Command line details
+
+- **Decision:**
+  - Standard-library `argparse` (D-070) with `allow_abbrev=False` and `prog`
+    fixed to `insbench`, also under `python -m insbench`. `main(argv)`
+    returns the status and never exits itself; parse errors print one line,
+    `<prog>: error: <message> (see <prog> --help)`, with `<prog>`
+    `insbench` or `insbench generate`.
+  - Checks run in the order: arguments, `--set` syntax, the knob, size and
+    seed validation `make_task` runs first, pyarrow, the output targets;
+    then generation and writing. Bad arguments give status 2 even when the
+    output also conflicts, and conflicts are found before the costly
+    generation.
+  - Status 0 success (one summary line on stdout), 1 output problems
+    (existing files without `--overwrite`, write errors, a missing or too old
+    pyarrow, `MemoryError`), 2 invalid arguments or knobs, 130 Ctrl-C.
+  - `--set` takes one or more `KEY=VALUE` items and can be repeated; the
+    value goes through `json.loads` and stays a string otherwise; knob names
+    and values are left to the core's validation (one source of messages,
+    "did you mean").
+  - CSV: `to_csv(index=False, lineterminator="\n", encoding="utf-8")`, floats
+    as their shortest repr, categories as labels, `card.json` with LF and a
+    final newline. Floats read back exactly with a correctly rounding reader
+    (Python `float`, `pandas.read_csv(..., float_precision="round_trip")`);
+    pandas' default parser is not correctly rounding (up to about 1e-12
+    relative, inside invariant 1's 1e-10).
+  - All-or-nothing writes: hidden temporaries next to the targets, renamed
+    only when all four are complete; with `--overwrite` the old files are
+    moved aside and restored if a rename fails; on any failure, Ctrl-C
+    included, temporaries and created directories are removed. A hard kill
+    between the four renames can still leave a mixed set.
+  - Missing directories of `--out` are created like `mkdir -p` (on POSIX
+    `missing/../data` also creates `missing`; Windows resolves `..` first);
+    the walk up the parents ends at the drive or share, so a missing drive
+    or unreachable share is status 1, not a hang (review finding of
+    2026-12-13). After a successful run a warning names tables of the other
+    format left in DIR, since `card.json` is shared between formats.
+  - `insbench levels` prints one block per level (every column of
+    `list_levels()`, wrapped at 88 characters), since the table on one line
+    per level was 614 characters wide.
+  - The `parquet` extra is `pyarrow>=22.0.0`, the first release with wheels
+    for Python 3.11–3.14 on Linux, macOS and Windows.
+- **Alternatives:** argparse's default usage block and `SystemExit`; calling
+  `make_task` first so its validation is the only one; status 2 for a missing
+  pyarrow; strict JSON values; `float_format="%.17g"`; direct writes or
+  per-file `os.replace` without backups (a mixed old/new set when a rename
+  fails, e.g. a file open in Excel on Windows).
+- **Rationale:** a testable `main`, one-line errors as §10.9 asks, scripts
+  that do not break when an option gains a prefix-sharing sibling, status 2
+  reserved for errors fixed by changing the command, the shortest exact
+  text, and no partial set of files in the realistic failure cases.
+
+## D-082 · 2026-12-13 · Realism report (`benchmarks/realism.py`)
+
+- **Decision:** the report describes generated portfolios against the
+  targets of calibration.md: four severity settings at every level (the
+  defaults; the two tail settings of §10.10; `heavy_tail`, gamma with
+  `tail_prob` 0.05, α 1.5, ρ 0), tuning worlds `dgp_seed` 0–19 with `seed` =
+  `dgp_seed` and 200 000 policies by default. Acceptance worlds are refused
+  (parser and `run`). Statistics are computed on all policies; spreads and
+  the correlation of the truth are unweighted over policies (the card's
+  convention), quantiles are type 7, large-claim shares use the ⌈M/d⌉
+  largest claims. Beside corr(N, S/N) it reports the feature-adjusted
+  corr(N, S/(N μ)) and the multi-claim relativity, whose expectation
+  $(1/\varphi + 1 + \rho)/(1/\varphi + 1)$ is known. Rows record the
+  insbench and numpy versions, and the summary refuses a file that mixes
+  versions. Only the standard library, insbench and scipy (a core
+  dependency of insbench) are imported.
+- **Alternatives:** `seed` 0 for every world; a warning instead of refusing
+  acceptance worlds; exposure- or claim-weighted spreads; only the raw
+  count-size correlation; free `--overrides`.
+- **Rationale:** the report informs calibration, so under D-023 it must not
+  touch acceptance worlds. The raw correlation is positive even at ρ = 0,
+  because log λ and log μ share features; the adjusted correlation and the
+  relativity show the dependence knob itself. Fixed named settings keep the
+  tables of calibration.md stable and comparable with the acceptance
+  protocol. `run` refuses to append to a file written by other versions
+  (exit 1), since resuming after a generator change would mix two
+  generators in one table; the guard keys on `insbench.__version__`, which
+  is why the version moves to 0.2.0.dev0 on this stage. The summary gives
+  the mean ± standard error of the multi-claim relativity next to its
+  median, because the median of this skewed ratio sits below its mean.
+
+## D-083 · 2026-12-13 · Acceptance tests and benchmarks for v0.2
+
+- **Decision:**
+  - The level tables of the acceptance tests generate each world once and
+    score Null and Oracle for every target; at level 0 they fit one
+    `GammaGLM` on the training part of `split("random", 0.2)` and pass it to
+    `coefficient_recovery` (the default split, so the same p-value).
+  - Null floors for severity and pure premium: −0.05 (and Score < 0), argued
+    as D-047 from tuning worlds 0–9: the floor needs a relative error of
+    the constant of 6.6 % (severity) or 10 % (pure premium, with a
+    precondition sd log `pp_true` ≥ 0.45 on R), more than 5 sd.
+  - The frequency-invariance check runs at levels 0–2 on 200 000 policies
+    (`dgp_seed` = `seed` = 1000) for each of the six knobs alone and all six
+    together, and also asserts that the amounts changed (and that they did
+    not for `tail_alpha` alone, unused while `tail_prob` is 0), so it is not
+    vacuous.
+  - `score_table.py --targets` and `learning_curves.py --target`: frequency
+    fields and frequency-only summaries are unchanged (byte-identical on the
+    same rows); other targets use `"<target>/<model>"` keys, products of a
+    frequency and a severity model are named `"A x B"` and reuse their
+    factors' predictions; resume keys include the targets and models, and
+    lines written before count as frequency lines. Learning curves of
+    severity and pure premium show the median number of training claims in
+    place of ceilings (§11).
+- **Alternatives:** a separate severity row (each world generated twice);
+  a fixed −0.10 floor for the pure premium; nested dicts per target; several
+  targets per learning-curve run.
+- **Rationale:** each world is paid for once, every floor has a written
+  power argument, and existing result files stay readable and resumable.
