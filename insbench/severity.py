@@ -185,7 +185,8 @@ class SeverityWorld:
         normalisation (`insbench.claims.tail_threshold`); ``None`` when
         ``tail_prob`` is 0.
     tail_normaliser : float
-        :math:`m`, the mean of the spliced claim size
+        :math:`m`, the mean of the spliced claim size over the :math:`2^{52}`
+        equally likely keys, the distribution that is sampled
         (`insbench.claims.tail_normaliser`); 1.0 without tail.
     theta_moment : float
         :math:`\mathbb E[\Theta^\rho]` (`insbench.claims.theta_moment`); 1.0
@@ -201,7 +202,8 @@ class SeverityWorld:
         (1, 25, 50, 75 and 99 %), ``mean_pp_weighted`` (exposure-weighted mean
         of ``pp_true``, equal to ``target_freq * target_sev``),
         ``corr_log_lambda_log_mu`` (Pearson correlation of :math:`\log\lambda`
-        and :math:`\log\mu` over ``R``), ``shares`` and ``main_effects`` (as
+        and :math:`\log\mu` over ``R``; 0.0 when either is constant on ``R``),
+        ``shares`` and ``main_effects`` (as
         for the frequency, for :math:`\log\mu` and with the severity
         directions) and ``n_clipped``.
 
@@ -715,6 +717,13 @@ class SeverityWorld:
         return self.knobs == other.knobs and self.to_dict() == other.to_dict()
 
 
+def _correlation(x: FloatArray, y: FloatArray) -> float:
+    """Pearson correlation of `x` and `y`; 0.0 when either is constant (no linear relation)."""
+    if np.ptp(x) == 0.0 or np.ptp(y) == 0.0:
+        return 0.0
+    return float(np.corrcoef(x, y)[0, 1])
+
+
 def build_severity(
     knobs: Knobs, dgp_seed: int, reference: Reference, lambda_ref: Any
 ) -> SeverityWorld:
@@ -833,7 +842,7 @@ def build_severity(
                 )
             },
             "mean_pp_weighted": float(np.sum(exposure * pp)) / float(exposure.sum()),
-            "corr_log_lambda_log_mu": float(np.corrcoef(log_lambda, log_mu)[0, 1]),
+            "corr_log_lambda_log_mu": _correlation(log_lambda, log_mu),
             "shares": {
                 "linear": linear,
                 "nonlinear": additive - linear,

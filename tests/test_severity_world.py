@@ -1080,3 +1080,21 @@ def test_severity_components_rebuild_only_as_severity_components(cases: dict[int
         dataclasses.replace(lin, target="frequency")
     with pytest.raises(ValueError, match="shape and step function"):
         dataclasses.replace(nonlin, target="frequency")
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        # log lambda exactly constant on R: exp of a tiny spread rounds to one value
+        {"target_freq": 1.0, "signal_strength": 1e-200},
+        # log mu exactly constant on R
+        {"target_sev": 1.0, "sev_signal_strength": 1e-200},
+    ],
+)
+def test_correlation_of_a_constant_truth_is_zero(overrides):
+    # Found by the property test: np.corrcoef divided by a zero sd (a RuntimeWarning, an
+    # error under the test settings) and the card then refused the NaN.
+    world = build_world(resolve_knobs(0, overrides), 3)
+    reference = world.severity.reference
+    assert reference["corr_log_lambda_log_mu"] == 0.0
+    assert World.from_dict(json.loads(json.dumps(world.to_dict()))) == world
