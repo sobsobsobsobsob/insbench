@@ -54,9 +54,10 @@ tail is chosen by the exact comparison :math:`1 - u \le p`, and :math:`x_m` is
 computed with the complementary inverse functions, accurate also for a
 :math:`p` below :math:`2^{-53}` where :math:`1 - p` rounds to 1. The smallest
 :math:`1 - u` is :math:`2^{-53}`, so a sample never reaches the part of the
-Pareto tail beyond it, which carries a share of the continuous mean that is
-below :math:`6 \times 10^{-9}` for :math:`\alpha \ge 2` but about 3 % at
-:math:`\alpha = 1.1` and two thirds at :math:`\alpha = 1.01`. The normaliser
+Pareto tail beyond it, and the mean over the keys falls short of the
+continuous mean by less than :math:`6 \times 10^{-9}` (relative) for
+:math:`\alpha \ge 2` but by about 3 % at :math:`\alpha = 1.1` and two thirds
+at :math:`\alpha = 1.01`. The normaliser
 :math:`m` is therefore the mean of :math:`Y'` over the :math:`2^{52}` equally
 likely keys, the distribution that is actually sampled, in closed form (spec
 §10.4): the body integral, a first-order correction for the cell edge nearest

@@ -1,7 +1,7 @@
 """Gradient-boosted trees (LightGBM): the Poisson frequency and the Tweedie pure premium.
 
 `LightGBMPoisson` and `LightGBMTweedie` share the encoding of the features,
-the hyperparameters (`DEFAULT_PARAMS`, D-022) and the training loop; they
+the hyperparameters (`DEFAULT_PARAMS`, D-044) and the training loop; they
 differ in the objective, the label, the weights and the initial score.
 """
 
@@ -271,7 +271,7 @@ class LightGBMPoisson(_LightGBMModel):
     by its rank; numeric columns enter as they are, and missing numeric values
     are left to LightGBM.
 
-    The hyperparameters are fixed (D-022): the defaults are `DEFAULT_PARAMS`,
+    The hyperparameters are fixed (D-044): the defaults are `DEFAULT_PARAMS`,
     the only place where they are set, and they are not tuned to a task. The
     objective, ``deterministic=True`` and ``force_row_wise=True`` cannot be
     changed. With the default single thread and seed, two fits on the same
@@ -444,7 +444,7 @@ class LightGBMTweedie(_LightGBMModel):
     * In unit ``c`` the expected hessian of a policy at the start is its
       expected number of claims, ``exposure * sum(N) / sum(exposure)``. This
       is the scale on which the hyperparameters shared with `LightGBMPoisson`
-      were set (D-022) up to a factor of about 2: LightGBM's Poisson hessian
+      were set (D-044) up to a factor of about 2: LightGBM's Poisson hessian
       is the expected number of claims times its constant
       ``exp(poisson_max_delta_step) = exp(0.7)``, about 2.01, so here
       ``min_sum_hessian_in_leaf`` and ``lambda_l2`` weigh about twice as
@@ -458,7 +458,7 @@ class LightGBMTweedie(_LightGBMModel):
 
     The features, their encoding and the hyperparameters are those of
     `LightGBMPoisson` (`DEFAULT_PARAMS`, fixed and not tuned to a task,
-    D-022); the objective, the variance power, ``deterministic=True`` and
+    D-044); the objective, the variance power, ``deterministic=True`` and
     ``force_row_wise=True`` cannot be changed. With the default single
     thread and seed, two fits on the same data give identical predictions.
 
