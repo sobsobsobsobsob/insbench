@@ -28,7 +28,7 @@ jobs:
         with:
           python-version: "3.14"
           activate-environment: true
-      - run: uv pip install -e ".[dev,baselines]"
+      - run: uv pip install -e ".[dev,baselines,parquet]"
       - run: python -m pytest --runslow
 
   prerelease:
@@ -44,9 +44,9 @@ jobs:
         with:
           python-version: "3.14"
           activate-environment: true
-      - run: uv pip install --prerelease allow -e ".[dev,baselines]"
+      - run: uv pip install --prerelease allow -e ".[dev,baselines,parquet]"
       - name: Versions
-        run: python -c "import numpy, scipy, pandas; print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__)"
+        run: python -c "import numpy, scipy, pandas, pyarrow; print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__, 'pyarrow', pyarrow.__version__)"
       # The acceptance protocol runs in the job above; here the question is whether
       # upcoming releases change data or break tests.
       - run: python -m pytest --runslow --ignore=tests/test_acceptance.py
