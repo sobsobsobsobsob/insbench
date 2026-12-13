@@ -2,10 +2,11 @@
 
 A `Card` records how a task was generated (versions, level, knobs, both seeds,
 the number of policies), the world itself (every parameter of the true
-frequency) and what the generated portfolio looks like (calibration targets
-and achieved statistics). It is what travels with a dataset: from a card alone
-the true frequency can be evaluated again, and with the same version of
-insbench the whole task can be regenerated.
+frequency and of the true severity) and what the generated portfolio looks
+like (calibration targets and achieved statistics). It is what travels with a
+dataset: from a card alone the true frequency, severity and pure premium can
+be evaluated again, and with the same version of insbench the whole task can
+be regenerated.
 
 The JSON form is strict (no ``NaN`` or ``Infinity`` tokens), deterministic (the
 same task gives the same bytes) and round-trips exactly: Python writes floats
@@ -25,8 +26,13 @@ from insbench.rng import check_seed
 
 __all__ = ["DATA_LICENSE", "DISCLAIMER", "SCHEMA_VERSION", "Card"]
 
-SCHEMA_VERSION: Final[int] = 1
-"""Version of the layout of a card; raised whenever a key changes its meaning or goes away."""
+SCHEMA_VERSION: Final[int] = 2
+"""Version of the layout of a card; raised whenever a key changes its meaning or goes away.
+
+Version 1 is the frequency-only layout of insbench 0.1; version 2 adds the
+severity: the six severity knobs, ``world["severity"]`` and the severity and
+pure-premium statistics of ``calibration`` (spec §10.6).
+"""
 
 DATA_LICENSE: Final[str] = "CC0-1.0"
 """SPDX identifier of the licence of generated data: CC0 1.0 Universal (public domain)."""
@@ -100,6 +106,33 @@ def _reject_constant(token: str) -> NoReturn:
     raise ValueError(f"the text is not strict JSON: it contains the token {token}")
 
 
+def _coefficients(source: object, what: str) -> dict[str, float]:
+    """Return a copy of ``source["linear_coefficients"]`` as floats, or refuse."""
+    coefficients = source.get("linear_coefficients") if isinstance(source, dict) else None
+    if not isinstance(coefficients, dict):
+        raise ValueError(
+            f"the world description of this card has no linear_coefficients for {what}"
+        )
+    return {name: float(value) for name, value in coefficients.items()}
+
+
+def _check_version(version: int) -> None:
+    if version == SCHEMA_VERSION:
+        return
+    if version < SCHEMA_VERSION:
+        raise ValueError(
+            f"the card has schema_version {version}; this version of insbench reads "
+            f"schema_version {SCHEMA_VERSION}. Version 1 is the frequency-only layout of "
+            "insbench 0.1 (no severity knobs, no world['severity'], no severity statistics); "
+            "regenerate the card with this version of insbench: make_task with the card's "
+            "level, n_policies, dgp_seed, seed and knobs, then Task.card()"
+        )
+    raise ValueError(
+        f"the card has schema_version {version}; this version of insbench reads "
+        f"schema_version {SCHEMA_VERSION}: the card was written by a newer insbench"
+    )
+
+
 @dataclass(frozen=True, eq=False, repr=False)
 class Card:
     """Description of a task: how it was generated, its world and its statistics.
@@ -110,11 +143,12 @@ class Card:
 
     Parameters
     ----------
-    schema_version : int, default 1
+    schema_version : int, default 2
         Version of the layout of the card (`SCHEMA_VERSION`), keyword only.
         The first key of `to_dict` and of the JSON form; a card with another
         version is refused, so a reader never misreads a key whose meaning
-        changed.
+        changed. Cards of version 1 (insbench 0.1, frequency only) are
+        refused too: regenerate them with this version.
     insbench_version : str
         Version of insbench that generated the task.
     numpy_version : str
@@ -128,7 +162,8 @@ class Card:
     dgp_seed : int
         The seed of the world.
     seed : int
-        The seed of the sample: features, exposure, claim counts and split.
+        The seed of the sample: features, exposure, claim counts, claim
+        amounts and split.
     knobs : mapping
         All resolved knobs (the level preset with the overrides applied), by
         name. Passing them as ``overrides`` to `insbench.make_task` reproduces
@@ -141,14 +176,20 @@ class Card:
         and level effects of the components, knots and spline coefficients,
         step functions, interaction terms, the intercept ``beta_0``, every
         normalisation constant, the true coefficients on the linear design
-        (``world["linear_coefficients"]``, see `linear_coefficients`) and the
+        (``world["linear_coefficients"]``, see `linear_coefficients`), the
         statistics of the reference sample the world was calibrated on
-        (``world["reference"]``).
+        (``world["reference"]``) and the severity part
+        (``world["severity"]``, `insbench.severity.SeverityWorld.to_dict`:
+        its components, ``gamma_0``, the constants of the claim-size
+        distribution, its linear coefficients, see
+        `severity_linear_coefficients`, and reference statistics).
     calibration : mapping
         ``"targets"``: what the knobs aim at, namely ``frequency`` (the knob
-        ``target_freq``), ``sd_log_lambda`` (``signal_strength``) and
-        ``full_year_share``. ``"achieved"``: the same quantities and more on
-        the generated portfolio:
+        ``target_freq``), ``sd_log_lambda`` (``signal_strength``),
+        ``full_year_share``, ``severity`` (``target_sev``) and ``sd_log_mu``
+        (``sev_signal_strength``). ``"achieved"``: the same quantities and
+        more on the generated portfolio, with ``N`` the claim counts, ``e``
+        the exposure and ``S`` the claim amounts:
 
         * ``n_claims``, ``total_exposure`` (policy-years);
         * ``observed_frequency``: ``sum(N) / sum(e)``;
@@ -159,7 +200,16 @@ class Card:
         * ``oracle_gini``: Gini coefficient of the ranking by ``lambda``, the
           largest value a model can reach;
         * ``mean_exposure`` (years) and ``full_year_share`` (share of policies
-          with an exposure of exactly one year).
+          with an exposure of exactly one year);
+        * ``total_amount``: ``sum(S)`` over all claims;
+        * ``observed_severity``: ``sum(S) / sum(N)``, ``None`` (JSON
+          ``null``) without claims;
+        * ``expected_severity``: ``sum(e * lambda * mu) / sum(e * lambda)``;
+        * ``observed_pure_premium``: ``sum(S) / sum(e)``;
+        * ``expected_pure_premium``: ``sum(e * pp) / sum(e)``;
+        * ``sd_log_mu``: standard deviation of ``log(mu)`` over the policies;
+        * ``largest_claim_share``: the largest amount over ``sum(S)``, ``None``
+          without claims.
 
         The targets hold exactly on the reference sample of the world; a
         portfolio deviates from them by sampling noise.
@@ -191,7 +241,7 @@ class Card:
 
     * the world, with any later version that still reads the format:
       ``World.from_dict(card.world)`` (`insbench.world.World`) evaluates
-      exactly the same true frequency;
+      exactly the same true frequency, severity and pure premium;
     * the whole task, with the same version of insbench:
       ``make_task(card.level, n_policies=card.n_policies,
       dgp_seed=card.dgp_seed, seed=card.seed, overrides=card.knobs)``.
@@ -208,13 +258,17 @@ class Card:
     Card(level=0, n_policies=1000, dgp_seed=7, seed=42, insbench_version=..., numpy_version=...)
     >>> card.knobs["target_freq"], card.calibration["targets"]["frequency"]
     (0.1, 0.1)
-    >>> sorted(card.calibration["achieved"])  # doctest: +NORMALIZE_WHITESPACE
-    ['claim_share', 'expected_frequency', 'full_year_share', 'mean_exposure', 'n_claims',
-     'observed_frequency', 'oracle_gini', 'sd_log_lambda', 'total_exposure']
+    >>> list(card.calibration["targets"])
+    ['frequency', 'sd_log_lambda', 'full_year_share', 'severity', 'sd_log_mu']
+    >>> list(card.calibration["achieved"])  # doctest: +NORMALIZE_WHITESPACE
+    ['n_claims', 'total_exposure', 'observed_frequency', 'expected_frequency', 'claim_share',
+     'sd_log_lambda', 'oracle_gini', 'mean_exposure', 'full_year_share', 'total_amount',
+     'observed_severity', 'expected_severity', 'observed_pure_premium',
+     'expected_pure_premium', 'sd_log_mu', 'largest_claim_share']
     >>> Card.from_json(card.to_json()) == card
     True
     >>> card.data_license, card.schema_version
-    ('CC0-1.0', 1)
+    ('CC0-1.0', 2)
     """
 
     schema_version: int = field(default=SCHEMA_VERSION, kw_only=True)
@@ -234,11 +288,7 @@ class Card:
     def __post_init__(self) -> None:
         put = object.__setattr__
         version = _count(self.schema_version, "schema_version", minimum=1)
-        if version != SCHEMA_VERSION:
-            raise ValueError(
-                f"the card has schema_version {version}; this version of insbench reads "
-                f"schema_version {SCHEMA_VERSION}"
-            )
+        _check_version(version)
         put(self, "schema_version", version)
         for name in ("insbench_version", "numpy_version", "data_license", "disclaimer"):
             put(self, name, _text(getattr(self, name), name))
@@ -255,7 +305,7 @@ class Card:
 
     @property
     def linear_coefficients(self) -> dict[str, float]:
-        """True coefficients on the linear design, by design column (spec §8.4).
+        """True coefficients of the frequency on the linear design, by design column (spec §8.4).
 
         A copy of ``world["linear_coefficients"]``: the intercept, the slopes
         of the transformed numeric features and the level effects relative to
@@ -265,7 +315,8 @@ class Card:
         design @ coefficients``, and what a correctly specified Poisson GLM
         estimates. Otherwise the slopes and level effects are those of the
         linear component alone (``nonlin`` has a linear part of its own), and
-        neither they nor the intercept are quantities a GLM estimates.
+        neither they nor the intercept are quantities a GLM estimates. The
+        severity has its own, `severity_linear_coefficients`.
 
         Raises
         ------
@@ -279,10 +330,36 @@ class Card:
         >>> len(coefficients), list(coefficients)[:3]
         (39, ['intercept', 'driver_age', 'licence_years'])
         """
-        coefficients = self.world.get("linear_coefficients")
-        if not isinstance(coefficients, dict):
-            raise ValueError("the world description of this card has no linear_coefficients")
-        return {name: float(value) for name, value in coefficients.items()}
+        return _coefficients(self.world, "the frequency")
+
+    @property
+    def severity_linear_coefficients(self) -> dict[str, float]:
+        """True coefficients of the severity on the linear design, by design column (spec §10.3).
+
+        A copy of ``world["severity"]["linear_coefficients"]``, keyed like
+        `linear_coefficients` (the names of
+        `insbench.portfolio.DESIGN_COLUMNS`, in their order). The intercept
+        is ``gamma_0 + log(1 + rho * phi)``, so at level 0, where the weight
+        of the linear component is 1, ``log(mu_true) = design @
+        coefficients`` exactly: what a correctly specified gamma GLM with a
+        log link estimates. At other levels the slopes and level effects are
+        those of the linear component of the severity alone.
+
+        Raises
+        ------
+        ValueError
+            If the world description has no severity part or no linear
+            coefficients in it.
+
+        Examples
+        --------
+        >>> from insbench import make_task
+        >>> card = make_task(0, n_policies=1_000).card()
+        >>> severity = card.severity_linear_coefficients
+        >>> len(severity), list(severity) == list(card.linear_coefficients)
+        (39, True)
+        """
+        return _coefficients(self.world.get("severity"), "the severity")
 
     def to_dict(self) -> dict[str, Any]:
         """Return the card as a nested ``dict`` of plain JSON values.
@@ -435,7 +512,12 @@ class Card:
             if isinstance(values, dict):
                 lines.append(f"calibration {section}:")
                 for name, value in values.items():
-                    shown = f"{value:.6g}" if isinstance(value, float) else f"{value!r}"
+                    if isinstance(value, float):
+                        shown = f"{value:.6g}"
+                    elif value is None:  # a statistic undefined for this portfolio
+                        shown = "n/a"
+                    else:
+                        shown = f"{value!r}"
                     lines.append(f"  {name} = {shown}")
         lines.append(f"data licence: {self.data_license}")
         lines.append(self.disclaimer)

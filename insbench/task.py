@@ -1,15 +1,16 @@
-"""Tasks and the datasets handed to models (spec §3 and §6).
+"""Tasks and the datasets handed to models (spec §3, §6 and §10.5).
 
 A `Task` is one generated benchmark problem: a world (chosen by ``dgp_seed``
 and the knobs), a portfolio of policies drawn in it (chosen by ``seed``), the
-observed claim counts and, kept apart, the true claim frequency of every
-policy. `make_task` builds one.
+observed claim counts and claim amounts and, kept apart, the true claim
+frequency, mean claim amount (severity) and pure premium of every policy.
+`make_task` builds one.
 
 A `Dataset` is what a model sees: the policies of a task, or of one part of
-its split, with their features, exposure and observed claim counts. It never
-holds the truth (invariant 4): the true frequency stays with the task, is
-looked up by ``policy_id`` when predictions are evaluated, and is handed out
-only by `Task.truth`.
+its split, with their features, exposure, observed claim counts and
+individual claims. It never holds the truth (invariant 4): the truth stays
+with the task, is looked up by ``policy_id`` when predictions are evaluated,
+and is handed out only by `Task.truth`.
 """
 
 import math
@@ -24,7 +25,7 @@ import pandas as pd
 from insbench import metrics
 from insbench.card import Card
 from insbench.ceilings import Ceilings, class_ceilings
-from insbench.claims import sample_claim_counts
+from insbench.claims import sample_claim_amounts, sample_claim_counts, sample_frailty
 from insbench.config import LEVELS, check_n_policies, resolve_knobs
 from insbench.portfolio import (
     CATEGORICAL_FEATURES,
@@ -60,6 +61,9 @@ _RESERVED_COLUMNS: Final[tuple[str, ...]] = (
     "mu_true",
     "pp_true",
 )
+
+CLAIM_COLUMNS: Final[tuple[str, str, str]] = ("policy_id", "claim_id", "amount")
+"""The columns of `Dataset.claims`, in their order."""
 
 
 def _vector(name: str, values: object) -> npt.NDArray[Any]:
@@ -104,14 +108,102 @@ def _read_only(array: npt.NDArray[Any]) -> Any:
     return view
 
 
+def _repeats(name: str, array: npt.NDArray[Any], repeated: npt.NDArray[np.bool_]) -> str:
+    first = int(np.argmax(repeated))
+    return (
+        f"{int(np.count_nonzero(repeated)):,} of the {array.size:,} values of {name} repeat an "
+        f"earlier one (first at index {first}: {array[first].item()!r})"
+    )
+
+
+def _claim_integers(name: str, column: pd.Series, size: int) -> npt.NDArray[np.int64]:
+    # An empty column has no values to check; built from an empty list it is float or object.
+    if size == 0:
+        return np.zeros(0, dtype=np.int64)
+    return _integers(name, column)
+
+
+def _claim_amounts(column: pd.Series, size: int) -> npt.NDArray[np.float64]:
+    if size == 0:
+        return np.zeros(0, dtype=np.float64)
+    values = _vector("claims['amount']", column)
+    if values.dtype.kind not in "iuf":
+        raise TypeError(
+            f"claims['amount'] must be an array of real numbers, got dtype {values.dtype}"
+        )
+    amount = values.astype(np.float64, copy=False)
+    bad = ~(np.isfinite(amount) & (amount > 0.0))
+    if bad.any():
+        raise ValueError(
+            _first_bad("claims['amount']", amount, bad, "finite and strictly positive")
+        )
+    return amount
+
+
+def _check_claims(
+    claims: object, policy_id: npt.NDArray[np.int64], claim_count: npt.NDArray[np.int64]
+) -> pd.DataFrame:
+    """Validate the claims of a dataset and return them as a new frame (spec §10.5).
+
+    Hash lookups and one ``bincount``: O(n + M) for n policies and M claims.
+    """
+    if not isinstance(claims, pd.DataFrame):
+        raise TypeError(f"claims must be a pandas DataFrame or None, got {type(claims).__name__}")
+    if len(claims.columns) != len(CLAIM_COLUMNS) or set(claims.columns) != set(CLAIM_COLUMNS):
+        raise ValueError(
+            "claims must have exactly the columns policy_id, claim_id and amount, got "
+            f"{[str(name) for name in claims.columns]}"
+        )
+    size = len(claims)
+    owner = _claim_integers("claims['policy_id']", claims["policy_id"], size)
+    number = _claim_integers("claims['claim_id']", claims["claim_id"], size)
+    amount = _claim_amounts(claims["amount"], size)
+
+    policies = pd.Index(policy_id)
+    if not policies.is_unique:
+        raise ValueError(
+            "claims can be attached only to a dataset whose policy_id values are unique, but "
+            f"{_repeats('policy_id', policy_id, np.asarray(policies.duplicated()))}; pass "
+            "claims=None for a resample of policies (Task.evaluate_severity and "
+            "Task.evaluate_pure_premium use the task's own claims)"
+        )
+    repeated = np.asarray(pd.Index(number).duplicated())
+    if repeated.any():
+        raise ValueError(
+            f"claims['claim_id'] must be unique: {_repeats('claim_id', number, repeated)}"
+        )
+    positions = np.asarray(policies.get_indexer(owner), dtype=np.intp)
+    unknown = positions < 0
+    if unknown.any():
+        first = int(np.argmax(unknown))
+        raise ValueError(
+            "every claim must belong to a policy of the dataset: "
+            f"{int(np.count_nonzero(unknown)):,} of the {size:,} claims have a policy_id that "
+            f"is not in the dataset's policy_id (first at index {first}: policy_id "
+            f"{int(owner[first])})"
+        )
+    listed = np.bincount(positions, minlength=policy_id.size)
+    differs = listed != claim_count
+    if differs.any():
+        first = int(np.argmax(differs))
+        raise ValueError(
+            "claims must have claim_count rows for every policy: "
+            f"{int(np.count_nonzero(differs)):,} of the {policy_id.size:,} policies have another "
+            f"number of rows (first at index {first}: policy_id {int(policy_id[first])} has "
+            f"{int(listed[first])} rows and claim_count {int(claim_count[first])})"
+        )
+    return pd.DataFrame({"policy_id": owner, "claim_id": number, "amount": amount}, copy=True)
+
+
 @dataclass(frozen=True, eq=False, repr=False)
 class Dataset:
-    """Policies as a model sees them: features, exposure and observed claim counts.
+    """Policies as a model sees them: features, exposure, claim counts and claims.
 
     `insbench.Task.split` returns two datasets, train and test. All fields
     describe the same policies in the same order: row ``i`` of `X` belongs to
-    ``policy_id[i]``, ``exposure[i]`` and ``claim_count[i]``. Predictions are
-    matched to a dataset by position.
+    ``policy_id[i]``, ``exposure[i]`` and ``claim_count[i]``, and `claims`
+    lists the individual claims of these policies. Predictions are matched to
+    a dataset by position.
 
     Parameters
     ----------
@@ -128,31 +220,59 @@ class Dataset:
         Observed number of claims, non-negative integers, shape ``(n,)``.
         Stored as int64.
     claims : pandas.DataFrame or None, default None
-        Individual claims (``policy_id``, ``claim_id``, ``amount``). Always
-        ``None`` before insbench 0.2.
+        The individual claims of the policies, one row per claim, with exactly
+        the columns ``policy_id`` and ``claim_id`` (integers) and ``amount``
+        (real numbers, finite and strictly positive), in any order. Every
+        ``policy_id`` must be one of the dataset's, every policy must have
+        exactly ``claim_count`` rows, and ``claim_id`` must be unique. Claims
+        can be attached only when `policy_id` has no duplicates: a resample
+        that repeats a policy would repeat its claims and their ``claim_id``;
+        pass ``None`` for it (the evaluation methods of `insbench.Task` use
+        the task's own claims anyway). ``None`` means that no claims are
+        given. The datasets of a task always carry their claims.
+
+    Attributes
+    ----------
+    claims : pandas.DataFrame or None
+        A copy of the claims passed in, with the columns ``policy_id``
+        (int64), ``claim_id`` (int64) and ``amount`` (float64) in this order,
+        the rows in the order given and a fresh ``RangeIndex``; or ``None``.
+        The datasets of a task list the claims in the order of the dataset's
+        policies and, within a policy, by ``claim_id``, the task-wide claim
+        number (spec §10.5).
 
     Raises
     ------
     TypeError
         If a field has the wrong type: `X` or `claims` is not a DataFrame, an
-        array is not numeric, or `policy_id` or `claim_count` is not of an
-        integer dtype (float counts usually mean that a rate was passed).
+        array is not numeric, `policy_id` or `claim_count` is not of an
+        integer dtype (float counts usually mean that a rate was passed), or
+        a column of `claims` has the wrong dtype.
     ValueError
         If an array is not one-dimensional, the lengths differ, `X` has
         duplicate or reserved column names, an exposure is not finite and
-        positive, or a claim count is negative.
+        positive, or a claim count is negative; or if `claims` does not have
+        exactly its three columns, has a repeated ``claim_id``, a claim of an
+        unknown policy, a number of rows per policy other than its
+        ``claim_count`` or an amount that is not finite and positive, or is
+        given while `policy_id` has duplicates.
 
     Notes
     -----
     The dataset is immutable: fields cannot be reassigned and the three arrays
     are read-only views (the arrays passed in keep their own flags, and no
     data is copied when they already have the stored dtype). `X` is kept as
-    given; do not modify it in place. The datasets that a task hands out
-    (`insbench.Task.data`, `insbench.Task.split`) share no writable memory
-    with the task, so changing them, `X` included, never changes the task.
+    given; do not modify it, or `claims`, in place. The datasets that a task
+    hands out (`insbench.Task.data`, `insbench.Task.split`) share no writable
+    memory with the task, so changing them, `X` and `claims` included, never
+    changes the task.
+
+    Validating `claims` costs O(n + M) for n policies and M claims (hash
+    lookups), about 0.01 s for 1,000,000 policies.
 
     ``len(dataset)`` is the number of policies. Two datasets are equal when
-    all their fields hold the same values; a dataset is not hashable.
+    all their fields hold the same values, `claims` included; a dataset is
+    not hashable.
 
     Examples
     --------
@@ -171,6 +291,22 @@ class Dataset:
     3
     >>> float(data.claim_count.sum() / data.exposure.sum())  # observed annual frequency
     0.5714285714285714
+
+    With the claims of the policies (policy 2 has one claim):
+
+    >>> claims = pd.DataFrame({"policy_id": [2], "claim_id": [1], "amount": [1250.0]})
+    >>> with_claims = Dataset(
+    ...     policy_id=np.array([1, 2, 3]),
+    ...     X=pd.DataFrame({"driver_age": [23, 41, 67]}),
+    ...     exposure=np.array([1.0, 0.5, 0.25]),
+    ...     claim_count=np.array([0, 1, 0]),
+    ...     claims=claims,
+    ... )
+    >>> with_claims.claims
+       policy_id  claim_id  amount
+    0          2         1  1250.0
+    >>> with_claims.claims is claims  # a copy
+    False
     """
 
     policy_id: npt.NDArray[np.int64]
@@ -220,14 +356,12 @@ class Dataset:
         if negative.any():
             raise ValueError(_first_bad("claim_count", claim_count, negative, "non-negative"))
 
-        if self.claims is not None and not isinstance(self.claims, pd.DataFrame):
-            raise TypeError(
-                f"claims must be a pandas DataFrame or None, got {type(self.claims).__name__}"
-            )
+        claims = None if self.claims is None else _check_claims(self.claims, policy_id, claim_count)
 
         object.__setattr__(self, "policy_id", _read_only(policy_id))
         object.__setattr__(self, "exposure", _read_only(exposure))
         object.__setattr__(self, "claim_count", _read_only(claim_count))
+        object.__setattr__(self, "claims", claims)
 
     def __len__(self) -> int:
         return int(self.policy_id.size)
@@ -249,8 +383,10 @@ class Dataset:
             ``RangeIndex``: ``policy_id`` (int64), the columns of `X`,
             ``exposure`` (float64) and ``claim_count`` (int64). This is the
             layout of freMTPL2freq-like data, ready for a formula interface or
-            for writing to a file. The table is an independent copy: changing
-            it does not change the dataset. It never holds the truth.
+            for writing to a file; the individual claims are the separate
+            table `claims` (freMTPL2sev-like). The table is an independent
+            copy: changing it does not change the dataset. It never holds the
+            truth.
 
         Examples
         --------
@@ -325,6 +461,20 @@ def _join_columns(features: pd.DataFrame, noise: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([features, noise], axis=1, copy=False)
 
 
+def _positive_copy(name: str, values: object, size: int) -> FloatArray:
+    """Return a read-only float64 copy of `values`: shape ``(size,)``, finite and positive."""
+    array = np.asarray(values)
+    if array.dtype.kind not in "iuf":
+        raise TypeError(f"{name} must be an array of real numbers, got dtype {array.dtype}")
+    out = np.array(array, dtype=np.float64)  # always a copy: the caller keeps its array
+    if out.shape != (size,):
+        raise ValueError(f"{name} has shape {out.shape}, expected ({size},)")
+    if not (np.isfinite(out).all() and (out > 0.0).all()):
+        raise ValueError(f"{name} must be finite and strictly positive")
+    out.flags.writeable = False
+    return out
+
+
 def _package_version() -> str:
     # Imported here: the package imports this module while it is being initialised.
     import insbench
@@ -342,11 +492,14 @@ class Task:
     of `split`, the table of `truth`, `knobs`, `card`) changes the task: each
     one is a new object that shares no writable memory with it.
 
-    The task keeps the true annual claim frequency ``lambda_true`` of every
-    policy apart from the data. Models get datasets (`split`, `data`) that do
-    not contain it; `evaluate` compares predictions with it; `truth` hands it
-    out on request; `ceilings` gives the best Score a linear and an additive
-    model can reach; `card` describes the world it comes from.
+    The task keeps the truth of every policy apart from the data: the true
+    annual claim frequency ``lambda_true``, the true mean claim amount
+    ``mu_true`` and the true pure premium ``pp_true = lambda_true *
+    mu_true`` (spec §10.3). Models get datasets (`split`, `data`) that do not
+    contain it; `evaluate`, `evaluate_severity` and `evaluate_pure_premium`
+    compare predictions with it; `truth` hands it out on request; `ceilings`
+    gives the best Score a linear and an additive model of the frequency can
+    reach; `card` describes the world it comes from.
 
     Parameters
     ----------
@@ -357,9 +510,19 @@ class Task:
     world : insbench.world.World
         The world; it carries the resolved knobs and ``dgp_seed``.
     data : Dataset
-        All policies, with ``policy_id`` equal to 1, 2, ..., n.
+        All policies, with ``policy_id`` equal to 1, 2, ..., n, without
+        claims (``data.claims is None``): they are passed as `claim_policy`
+        and `claim_amount`.
     lambda_true : numpy.ndarray
         The true annual claim frequency of the policies of `data`.
+    mu_true : numpy.ndarray
+        The true mean claim amount of the policies of `data`.
+    claim_policy : numpy.ndarray
+        The position (0 to n - 1) of the policy of every claim, in policy
+        order: ``np.repeat(np.arange(n), data.claim_count)``.
+    claim_amount : numpy.ndarray
+        The amount of every claim, in the order of `claim_policy`; claim
+        ``m`` (from 0) has ``claim_id`` ``m + 1``.
 
     Attributes
     ----------
@@ -370,13 +533,15 @@ class Task:
     dgp_seed : int
         The seed of the world.
     seed : int
-        The seed of the sample (features, exposure, claim counts, split).
+        The seed of the sample (features, exposure, claim counts, claim
+        amounts, split).
     knobs : dict
         All resolved knobs by name: the level preset with the overrides
         applied. A new ``dict`` on every access.
     data : Dataset
         All policies of the task, unsplit, in the order of ``policy_id``
-        (1 to ``n_policies``). A new, independent copy on every access.
+        (1 to ``n_policies``), with their claims. A new, independent copy on
+        every access.
 
     See Also
     --------
@@ -394,13 +559,34 @@ class Task:
     >>> report.score < 0.05  # 1 = the truth, 0 = the best constant
     True
     >>> list(task.truth(test).columns)
-    ['policy_id', 'lambda_true']
+    ['policy_id', 'lambda_true', 'mu_true', 'pp_true']
+    >>> list(train.claims.columns)  # the individual claims of the training policies
+    ['policy_id', 'claim_id', 'amount']
     """
 
-    __slots__ = ("_achieved", "_data", "_lambda_true", "_level", "_seed", "_world")
+    __slots__ = (
+        "_achieved",
+        "_claim_amount",
+        "_claim_start",
+        "_data",
+        "_lambda_true",
+        "_level",
+        "_mu_true",
+        "_seed",
+        "_world",
+    )
 
     def __init__(
-        self, *, level: int, seed: int, world: World, data: Dataset, lambda_true: FloatArray
+        self,
+        *,
+        level: int,
+        seed: int,
+        world: World,
+        data: Dataset,
+        lambda_true: FloatArray,
+        mu_true: FloatArray,
+        claim_policy: npt.NDArray[np.integer[Any]],
+        claim_amount: FloatArray,
     ) -> None:
         if not isinstance(world, World):
             raise TypeError(f"world must be a World, got {type(world).__name__}")
@@ -409,18 +595,33 @@ class Task:
         n = len(data)
         if n < 1 or not np.array_equal(data.policy_id, np.arange(1, n + 1, dtype=np.int64)):
             raise ValueError("the policies of a task are numbered 1, 2, ..., n_policies")
-        truth = np.array(lambda_true, dtype=np.float64)
-        if truth.shape != (n,):
-            raise ValueError(f"lambda_true has shape {truth.shape}, expected ({n},)")
-        if not (np.isfinite(truth).all() and (truth > 0.0).all()):
-            raise ValueError("lambda_true must be finite and strictly positive")
-        truth.flags.writeable = False
+        if data.claims is not None:
+            raise ValueError(
+                "data must not carry claims (data.claims must be None): the claims of a task "
+                "are passed as claim_policy and claim_amount"
+            )
+        counts = data.claim_count
+        policy = np.asarray(claim_policy)
+        if policy.dtype.kind not in "iu":
+            raise TypeError(f"claim_policy must be an array of integers, got dtype {policy.dtype}")
+        if not np.array_equal(policy, np.repeat(np.arange(n, dtype=np.int64), counts)):
+            raise ValueError(
+                "claim_policy must list the position of the policy of every claim, in policy "
+                "order: np.repeat(np.arange(n_policies), data.claim_count)"
+            )
         self._level = int(level)
         self._seed = check_seed(seed, "seed")
         self._world = world
         self._data = data
-        self._lambda_true = truth
-        self._achieved: dict[str, float | int] | None = None
+        self._lambda_true = _positive_copy("lambda_true", lambda_true, n)
+        self._mu_true = _positive_copy("mu_true", mu_true, n)
+        self._claim_amount = _positive_copy("claim_amount", claim_amount, policy.size)
+        # Claims of the policy at position i: rows _claim_start[i] to _claim_start[i + 1] - 1.
+        start = np.zeros(n + 1, dtype=np.int64)
+        np.cumsum(counts, out=start[1:])
+        start.flags.writeable = False
+        self._claim_start = start
+        self._achieved: dict[str, float | int | None] | None = None
 
     # --- attributes ------------------------------------------------------------------
 
@@ -441,7 +642,7 @@ class Task:
 
     @property
     def seed(self) -> int:
-        """The seed of the sample: features, exposure, claim counts and split."""
+        """The seed of the sample: features, exposure, claim counts, claim amounts and split."""
         return self._seed
 
     @property
@@ -454,15 +655,19 @@ class Task:
         """All policies of the task, unsplit, in the order of ``policy_id``.
 
         Every access returns a new, independent `Dataset`: its ``X`` is a copy
-        of the task's features and its three arrays are copies of the task's,
-        so nothing done to it (adding, overwriting or dropping columns of
-        ``X``, writing through ``X[col].to_numpy()``, setting an array
-        writeable again) changes the task, its `split` or its `evaluate`.
+        of the task's features, its three arrays are copies of the task's and
+        its ``claims`` is a new table of all claims of the task (``claim_id``
+        1 to the number of claims, in policy order), so nothing done to it
+        (adding, overwriting or dropping columns of ``X`` or ``claims``,
+        writing through ``X[col].to_numpy()``, setting an array writeable
+        again) changes the task, its `split` or its evaluation methods.
         Under pandas 3 the copy of ``X`` is lazy (copy-on-write: data is
         copied only when one side writes to it); under pandas 2.2 it is a
         full copy, 126 MB and about 0.02 s for 1,000,000 policies with ten
-        noise features. The three arrays add 24 MB at that size. Keep a
-        reference (``data = task.data``) instead of calling it in a loop.
+        noise features. The three arrays add 24 MB at that size, the claims
+        about 1.3 MB per 56,000 claims, and checking the claims about
+        0.01 s. Keep a reference (``data = task.data``) instead of calling
+        it in a loop.
         """
         data = self._data
         return Dataset(
@@ -472,6 +677,7 @@ class Task:
             X=data.X.copy(deep=not _PANDAS_HAS_COPY_ON_WRITE),
             exposure=data.exposure.copy(),
             claim_count=data.claim_count.copy(),
+            claims=self._claims_frame(np.arange(len(data), dtype=np.intp)),
         )
 
     # --- splitting -------------------------------------------------------------------
@@ -496,7 +702,11 @@ class Task:
         train, test : Dataset
             Two datasets that together hold every policy exactly once, each in
             increasing order of ``policy_id``, with a fresh ``RangeIndex`` on
-            ``X``. They own their data: changing one does not change the task.
+            ``X``. Each carries the claims of its policies (``claims``, in the
+            order of its policies and, within a policy, by ``claim_id``), so
+            the two tables of claims together hold every claim of the task
+            exactly once. They own their data: changing one does not change
+            the task.
 
         Raises
         ------
@@ -529,6 +739,8 @@ class Task:
         >>> small = task.split(test_size=0.1)[1]
         >>> bool(set(small.policy_id) <= set(test.policy_id))
         True
+        >>> len(train.claims) + len(test.claims) == int(task.data.claim_count.sum())
+        True
         """
         if not isinstance(kind, str):
             raise TypeError(f"kind must be a str, got {type(kind).__name__}")
@@ -558,6 +770,36 @@ class Task:
             X=features,
             exposure=data.exposure[positions],
             claim_count=data.claim_count[positions],
+            claims=self._claims_frame(positions),
+        )
+
+    # --- claims ----------------------------------------------------------------------
+
+    def _claim_rows(self, positions: npt.NDArray[np.integer[Any]]) -> npt.NDArray[np.int64]:
+        """Return the rows of the task's claims of the policies at `positions`, in their order.
+
+        A position that appears k times gives its rows k times. O(len(positions) + rows).
+        """
+        counts = self._data.claim_count[positions]
+        starts = self._claim_start[positions]
+        # Row k of the output in the block of policy j is starts[j] + (k - first[j]).
+        first = np.cumsum(counts) - counts
+        rows: npt.NDArray[np.int64] = np.arange(int(counts.sum()), dtype=np.int64) + np.repeat(
+            starts - first, counts
+        )
+        return rows
+
+    def _claims_frame(self, positions: npt.NDArray[np.integer[Any]]) -> pd.DataFrame:
+        """Return the claims table of the policies at `positions`, in new arrays."""
+        rows = self._claim_rows(positions)
+        return pd.DataFrame(
+            {
+                "policy_id": np.repeat(
+                    self._data.policy_id[positions], self._data.claim_count[positions]
+                ),
+                "claim_id": rows + 1,
+                "amount": self._claim_amount[rows],
+            }
         )
 
     # --- truth and evaluation --------------------------------------------------------
@@ -651,8 +893,168 @@ class Task:
             claim_count=on.claim_count,
         )
 
+    def _pp_true(self, positions: npt.NDArray[np.integer[Any]]) -> FloatArray:
+        """Return ``lambda_true * mu_true`` at `positions`, as `World.pp_true` computes it."""
+        with np.errstate(under="ignore"):  # only far outside the range of an insurance truth
+            product: FloatArray = self._lambda_true[positions] * self._mu_true[positions]
+        return product
+
+    def evaluate_severity(self, pred_severity: npt.ArrayLike, *, on: Dataset) -> metrics.Report:
+        """Score predicted mean claim amounts against the true severity (spec §10.7).
+
+        The prediction is scored on every policy of `on`, also on those
+        without claims, by the gamma deviance (Tweedie power 2) between
+        ``mu_true`` and the prediction, weighted by the expected number of
+        claims ``exposure * lambda_true``. Score 1 is the truth, Score 0 the
+        best constant.
+
+        Parameters
+        ----------
+        pred_severity : array-like
+            Predicted mean amount of one claim, one finite, strictly positive
+            number per policy of `on`, in the order of `on`.
+        on : Dataset
+            The policies the predictions are for: a dataset of this task (see
+            `evaluate`), usually the test part of `split`. Any subset,
+            reordering or resample of the policies of the task works. The
+            observed deviances use the task's own claims of these policies;
+            ``on.claims`` is not looked at (like ``on.X``), so a resample
+            (``claims=None``) works too, and a policy that appears ``k`` times
+            in `on` contributes its claims ``k`` times.
+
+        Returns
+        -------
+        Report
+            The report of `insbench.metrics.evaluate_severity`, with
+            ``target="severity"`` and ``power=2.0``: Score, Excess, Gini,
+            calibration and the rest. The observed deviances are per observed
+            claim and ``NaN`` when the policies of `on` have no claims.
+
+        Raises
+        ------
+        TypeError
+            If `on` is not a `Dataset`, or `pred_severity` is not numeric.
+        ValueError
+            If `on` does not belong to this task (unknown ``policy_id``, or
+            an exposure or claim count that differs from the task's) or has
+            no policies, or if `pred_severity` has the wrong length or shape,
+            or values that are missing, not finite or not positive.
+
+        See Also
+        --------
+        evaluate : The claim frequency.
+        evaluate_pure_premium : The expected total claim amount per year.
+
+        Examples
+        --------
+        >>> from insbench import make_task
+        >>> task = make_task(0, n_policies=2_000, dgp_seed=7, seed=42)
+        >>> train, test = task.split()
+        >>> truth = task.truth(test)
+        >>> task.evaluate_severity(truth["mu_true"], on=test).score  # the truth
+        1.0
+        >>> mean = train.claims["amount"].mean()  # the observed mean claim amount
+        >>> report = task.evaluate_severity([mean] * len(test), on=test)
+        >>> report.target, report.n_claims == len(test.claims), bool(report.score <= 0)
+        ('severity', True, True)
+        """
+        positions = self._positions(on, "Task.evaluate_severity")
+        if positions.size == 0:
+            raise ValueError("the dataset has no policies: there is nothing to evaluate")
+        rows = self._claim_rows(positions)
+        return metrics.evaluate_severity(
+            pred_severity,
+            mu_true=self._mu_true[positions],
+            lambda_true=self._lambda_true[positions],
+            exposure=on.exposure,
+            claim_count=on.claim_count,
+            claim_policy=np.repeat(np.arange(positions.size), on.claim_count),
+            claim_amount=self._claim_amount[rows],
+        )
+
+    def evaluate_pure_premium(
+        self, pred_premium: npt.ArrayLike, *, on: Dataset, power: float = 1.5
+    ) -> metrics.Report:
+        """Score predicted pure premiums against the true pure premium (spec §10.7).
+
+        The prediction of the expected total claim amount per year is scored
+        by the Tweedie deviance of power `power` between ``pp_true`` and the
+        prediction, weighted by the exposure. Score 1 is the truth, Score 0
+        the best constant. The product of a frequency and a severity
+        prediction is a pure-premium prediction.
+
+        Parameters
+        ----------
+        pred_premium : array-like
+            Predicted annual pure premium (expected total claim amount per
+            year of exposure, not per policy), one finite, strictly positive
+            number per policy of `on`, in the order of `on`.
+        on : Dataset
+            The policies the predictions are for: a dataset of this task (see
+            `evaluate_severity`). The observed deviances use the total amount
+            of the task's own claims of each policy; ``on.claims`` is not
+            looked at, and a policy that appears ``k`` times in `on` counts
+            ``k`` times.
+        power : float, default 1.5
+            The Tweedie power, a real number in ``(1, 2)``.
+
+        Returns
+        -------
+        Report
+            The report of `insbench.metrics.evaluate_pure_premium`, with
+            ``target="pure_premium"`` and the power.
+
+        Raises
+        ------
+        TypeError
+            If `on` is not a `Dataset`, `pred_premium` is not numeric or
+            `power` is not a real number.
+        ValueError
+            If `on` does not belong to this task or has no policies, if
+            `pred_premium` has the wrong length or shape, or values that are
+            missing, not finite or not positive, or if `power` is outside
+            ``(1, 2)``.
+
+        See Also
+        --------
+        evaluate : The claim frequency.
+        evaluate_severity : The mean claim amount.
+
+        Examples
+        --------
+        >>> from insbench import make_task
+        >>> task = make_task(0, n_policies=2_000, dgp_seed=7, seed=42)
+        >>> train, test = task.split()
+        >>> truth = task.truth(test)
+        >>> product = truth["lambda_true"] * truth["mu_true"]  # frequency times severity
+        >>> task.evaluate_pure_premium(product, on=test).score
+        1.0
+        >>> rate = train.claims["amount"].sum() / train.exposure.sum()  # amount per year
+        >>> report = task.evaluate_pure_premium([rate] * len(test), on=test, power=1.2)
+        >>> report.target, report.power, bool(report.score <= 0)
+        ('pure_premium', 1.2, True)
+        """
+        positions = self._positions(on, "Task.evaluate_pure_premium")
+        if positions.size == 0:
+            raise ValueError("the dataset has no policies: there is nothing to evaluate")
+        rows = self._claim_rows(positions)
+        # The claims of a policy are summed in claim order, the same sum in every dataset.
+        total_amount = np.bincount(
+            np.repeat(np.arange(positions.size), on.claim_count),
+            weights=self._claim_amount[rows],
+            minlength=positions.size,
+        )
+        return metrics.evaluate_pure_premium(
+            pred_premium,
+            pp_true=self._pp_true(positions),
+            exposure=on.exposure,
+            claim_count=on.claim_count,
+            total_amount=total_amount,
+            power=power,
+        )
+
     def truth(self, on: Dataset) -> pd.DataFrame:
-        """Return the true claim frequency of the policies of a dataset.
+        """Return the true frequency, severity and pure premium of the policies of a dataset.
 
         The truth is available on purpose: the data is synthetic and meant
         for research. A model must not be given it.
@@ -666,10 +1068,18 @@ class Task:
         Returns
         -------
         pandas.DataFrame
-            One row per policy of `on`, in its order, with a ``RangeIndex``:
-            ``policy_id`` (int64) and ``lambda_true`` (float64), the true
-            annual claim frequency: the expected number of claims of the
-            policy is ``exposure * lambda_true``. The table is a copy.
+            One row per policy of `on`, in its order, with a ``RangeIndex``
+            (spec §10.5): ``policy_id`` (int64) and three float64 columns:
+
+            * ``lambda_true``, the true annual claim frequency: the expected
+              number of claims of the policy is ``exposure * lambda_true``;
+            * ``mu_true``, the true mean amount of one claim: the expected
+              total amount divided by the expected number of claims;
+            * ``pp_true``, the true pure premium, ``lambda_true * mu_true``
+              (computed exactly so): the expected total amount is
+              ``exposure * pp_true``.
+
+            The table is a copy.
 
         Raises
         ------
@@ -683,16 +1093,27 @@ class Task:
         >>> from insbench import make_task
         >>> task = make_task(0, n_policies=1_000)
         >>> truth = task.truth(task.data)
-        >>> truth.shape, list(truth.columns), bool((truth["lambda_true"] > 0).all())
-        ((1000, 2), ['policy_id', 'lambda_true'], True)
+        >>> truth.shape, list(truth.columns)
+        ((1000, 4), ['policy_id', 'lambda_true', 'mu_true', 'pp_true'])
+        >>> bool((truth["pp_true"] == truth["lambda_true"] * truth["mu_true"]).all())
+        True
         """
         positions = self._positions(on, "Task.truth")
         return pd.DataFrame(
-            {"policy_id": on.policy_id.copy(), "lambda_true": self._lambda_true[positions]}
+            {
+                "policy_id": on.policy_id.copy(),
+                "lambda_true": self._lambda_true[positions],
+                "mu_true": self._mu_true[positions],
+                "pp_true": self._pp_true(positions),
+            }
         )
 
     def ceilings(self, *, on: Dataset) -> Ceilings:
         """Return the largest Score a linear and an additive model can reach on a dataset.
+
+        The ceilings are those of the claim frequency (`evaluate`) only: in
+        insbench 0.2 there are no ceilings for the severity
+        (`evaluate_severity`) or the pure premium (`evaluate_pure_premium`).
 
         The ceiling of a model class is the Score of its best predictor,
         ``1 - min Excess / Excess(c*)``: the Kullback-Leibler projection of
@@ -757,25 +1178,38 @@ class Task:
 
     # --- description -----------------------------------------------------------------
 
-    def _statistics(self) -> dict[str, float | int]:
-        """Achieved statistics of the portfolio, computed once."""
+    def _statistics(self) -> dict[str, float | int | None]:
+        """Achieved statistics of the portfolio, computed once (spec §6.1, §10.6)."""
         if self._achieved is None:
             exposure = self._data.exposure
             counts = self._data.claim_count
             lam = self._lambda_true
+            mu = self._mu_true
+            amount = self._claim_amount
             n = self.n_policies
             total = float(exposure.sum())
             n_claims = int(counts.sum())
+            expected = exposure * lam
+            total_expected = float(expected.sum())
+            total_amount = float(amount.sum())
+            pp = self._pp_true(np.arange(n, dtype=np.intp))
             self._achieved = {
                 "n_claims": n_claims,
                 "total_exposure": total,
                 "observed_frequency": n_claims / total,
-                "expected_frequency": float((exposure * lam).sum()) / total,
+                "expected_frequency": total_expected / total,
                 "claim_share": int(np.count_nonzero(counts)) / n,
                 "sd_log_lambda": float(np.std(np.log(lam))),
                 "oracle_gini": metrics.gini(lam, lam, exposure),
                 "mean_exposure": total / n,
                 "full_year_share": int(np.count_nonzero(exposure == 1.0)) / n,
+                "total_amount": total_amount,
+                "observed_severity": total_amount / n_claims if n_claims else None,
+                "expected_severity": float((expected * mu).sum()) / total_expected,
+                "observed_pure_premium": total_amount / total,
+                "expected_pure_premium": float((exposure * pp).sum()) / total,
+                "sd_log_mu": float(np.std(np.log(mu))),
+                "largest_claim_share": float(np.max(amount)) / total_amount if n_claims else None,
             }
         return dict(self._achieved)
 
@@ -786,10 +1220,11 @@ class Task:
         -------
         Card
             Versions, level, knobs, seeds, the feature DAG, the complete world
-            (enough to evaluate the true frequency again), calibration targets
-            and the statistics achieved on this portfolio, the data licence
-            and the disclaimer. A new, independent card on every call; equal
-            tasks give equal cards and byte-identical JSON.
+            (enough to evaluate the true frequency and severity again),
+            calibration targets and the statistics achieved on this portfolio,
+            claims included, the data licence and the disclaimer (card schema
+            version 2, spec §10.6). A new, independent card on every call;
+            equal tasks give equal cards and byte-identical JSON.
 
         Examples
         --------
@@ -797,6 +1232,8 @@ class Task:
         >>> card = make_task(0, n_policies=1_000, dgp_seed=7, seed=42).card()
         >>> card.level, card.n_policies, card.dgp_seed, card.seed
         (0, 1000, 7, 42)
+        >>> card.calibration["targets"]["severity"]  # the knob target_sev
+        2000.0
         >>> text = card.to_json()  # strict JSON, ready for a card.json file
         """
         knobs = self._world.knobs
@@ -815,6 +1252,8 @@ class Task:
                     "frequency": knobs.target_freq,
                     "sd_log_lambda": knobs.signal_strength,
                     "full_year_share": knobs.full_year_share,
+                    "severity": knobs.target_sev,
+                    "sd_log_mu": knobs.sev_signal_strength,
                 },
                 "achieved": self._statistics(),
             },
@@ -842,22 +1281,53 @@ class Task:
             f"  data: {data.X.shape[1]} features, {total:,.1f} policy-years, {n_claims:,} claims "
             f"(observed frequency {n_claims / total:.4f}, target_freq {knobs['target_freq']!r})"
         )
+        target_sev = f"target_sev {knobs['target_sev']!r}"
+        if n_claims:
+            amount = float(self._claim_amount.sum())
+            lines.append(
+                f"  amounts: {amount:,.2f} in total (observed severity {amount / n_claims:,.2f}, "
+                f"{target_sev})"
+            )
+        else:
+            lines.append(f"  amounts: none ({target_sev})")
         return "\n".join(lines)
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # A world is rebuilt from its description, exactly; the arrays travel as they are.
+        # A world is rebuilt from its description, exactly; the arrays travel as they are. The
+        # positions of the claims follow from the claim counts.
         return (
             _restore_task,
-            (self._level, self._seed, self._world.to_dict(), self._data, self._lambda_true),
+            (
+                self._level,
+                self._seed,
+                self._world.to_dict(),
+                self._data,
+                self._lambda_true,
+                self._mu_true,
+                self._claim_amount,
+            ),
         )
 
 
 def _restore_task(
-    level: int, seed: int, world: Mapping[str, Any], data: Dataset, lambda_true: FloatArray
+    level: int,
+    seed: int,
+    world: Mapping[str, Any],
+    data: Dataset,
+    lambda_true: FloatArray,
+    mu_true: FloatArray,
+    claim_amount: FloatArray,
 ) -> Task:
     """Rebuild a pickled or copied task."""
     return Task(
-        level=level, seed=seed, world=World.from_dict(world), data=data, lambda_true=lambda_true
+        level=level,
+        seed=seed,
+        world=World.from_dict(world),
+        data=data,
+        lambda_true=lambda_true,
+        mu_true=mu_true,
+        claim_policy=np.repeat(np.arange(len(data), dtype=np.int64), data.claim_count),
+        claim_amount=claim_amount,
     )
 
 
@@ -869,7 +1339,7 @@ def make_task(
     seed: int = 0,
     overrides: Mapping[str, object] | None = None,
 ) -> Task:
-    """Generate a task: a synthetic motor portfolio with a known true claim frequency.
+    """Generate a task: a synthetic motor portfolio with known true frequency and severity.
 
     Parameters
     ----------
@@ -880,20 +1350,23 @@ def make_task(
         Number of policies, at least 1.
     dgp_seed : int, default 0
         Chooses the world: the coefficients, shapes and interactions of the
-        true frequency. In ``[0, 2**128)``.
+        true frequency and of the true severity. In ``[0, 2**128)``.
     seed : int, default 0
         Chooses the sample drawn in that world: the features, the exposure,
-        the claim counts and the split. In ``[0, 2**128)``.
+        the claim counts, the claim amounts and the split. In
+        ``[0, 2**128)``.
     overrides : mapping, optional
         Knob values that replace those of the level, by knob name, for example
-        ``{"n_noise_features": 20, "frailty_var": 0.5}``.
+        ``{"n_noise_features": 20, "frailty_var": 0.5}`` or
+        ``{"severity_family": "lognormal", "tail_prob": 0.05}``.
 
     Returns
     -------
     Task
         The task. Its policies have ``policy_id`` 1 to `n_policies`; ``X``
         holds the ten features followed by the noise features ``aux_01``,
-        ``aux_02``, ...
+        ``aux_02``, ...; ``task.data.claims`` lists the claims with
+        ``claim_id`` 1 to the number of claims, in policy order (spec §10.4).
 
     Raises
     ------
@@ -911,15 +1384,25 @@ def make_task(
 
     The two seeds never interact. The world depends only on `dgp_seed` and
     the knobs; the features, the exposure and the split depend only on `seed`
-    and the knobs of the portfolio; the claim counts depend on both. The same
-    arguments always give the same task: integer and categorical data are
-    identical on every platform and supported numpy version, floats agree to
-    a relative tolerance of 1e-10.
+    and the knobs of the portfolio; the claim counts and amounts depend on
+    both. The same arguments always give the same task: integer and
+    categorical data are identical on every platform and supported numpy
+    version, floats agree to a relative tolerance of 1e-10.
+
+    The six severity knobs (``target_sev``, ``sev_signal_strength``,
+    ``severity_family``, ``tail_prob``, ``tail_alpha``,
+    ``freq_sev_dependence``) change only ``mu_true``, ``pp_true`` and the
+    claim amounts: the policies table, ``lambda_true``, the claim counts and
+    the split are the same for every value of them (spec §10.2).
 
     A task with fewer policies is a prefix: the first ``m`` policies of an
     ``n``-policy task are the policies of the ``m``-policy task with the same
-    other arguments (features, exposure, truth and claim counts; not the
-    split).
+    other arguments (features, exposure, truth, claim counts and claims; not
+    the split).
+
+    Cost: about 2 s and 0.7 GB for 1,000,000 policies at level 2 on one core
+    (``benchmarks/generation.py``), of which the true severity and the claim
+    amounts take about 0.6 s.
 
     Examples
     --------
@@ -934,6 +1417,9 @@ def make_task(
     ...                  overrides={"n_noise_features": 3})
     >>> same.data == task.data
     True
+    >>> claims = task.data.claims
+    >>> list(claims.columns), len(claims) == int(task.data.claim_count.sum())
+    (['policy_id', 'claim_id', 'amount'], True)
     """
     knobs = resolve_knobs(level, overrides)
     n = check_n_policies(n_policies)
@@ -960,10 +1446,35 @@ def make_task(
     claim_count = sample_claim_counts(
         sample_seed, lambda_true, exposure, frailty_var=knobs.frailty_var
     )
+    # The amounts share the frailty of the counts: the same draw of the stream 'frailty'
+    # (spec §10.2), so the counts above do not depend on the severity knobs.
+    theta = sample_frailty(sample_seed, n, knobs.frailty_var)
+    mu0 = world.severity.mu0(features)
+    mu_true = mu0 * world.severity.dependence_factor  # what world.mu_true gives, bit for bit
+    claim_policy, claim_amount = sample_claim_amounts(
+        sample_seed,
+        mu0,
+        claim_count,
+        theta,
+        family=knobs.severity_family,
+        tail_prob=knobs.tail_prob,
+        tail_alpha=knobs.tail_alpha,
+        freq_sev_dependence=knobs.freq_sev_dependence,
+        frailty_var=knobs.frailty_var,
+    )
     data = Dataset(
         policy_id=np.arange(1, n + 1, dtype=np.int64),
         X=_join_columns(features, noise),
         exposure=exposure,
         claim_count=claim_count,
     )
-    return Task(level=int(level), seed=sample_seed, world=world, data=data, lambda_true=lambda_true)
+    return Task(
+        level=int(level),
+        seed=sample_seed,
+        world=world,
+        data=data,
+        lambda_true=lambda_true,
+        mu_true=mu_true,
+        claim_policy=claim_policy,
+        claim_amount=claim_amount,
+    )

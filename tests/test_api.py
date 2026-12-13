@@ -68,6 +68,54 @@ def test_public_objects_have_docstrings_with_examples():
         assert "Examples" in doc, name
 
 
+@pytest.mark.parametrize(
+    "method",
+    [
+        "split",
+        "evaluate",
+        "evaluate_severity",
+        "evaluate_pure_premium",
+        "truth",
+        "ceilings",
+        "card",
+    ],
+)
+def test_task_methods_have_docstrings_with_examples(method):
+    doc = getattr(insbench.Task, method).__doc__
+    assert doc, method
+    for section in ("Returns", "Examples"):
+        assert section in doc, (method, section)
+
+
+def test_card_linear_coefficients_stay_properties():
+    # v0.1 API: Card.linear_coefficients is a property (frequency); v0.2 adds the severity one.
+    assert isinstance(insbench.Card.linear_coefficients, property)
+    assert isinstance(insbench.Card.severity_linear_coefficients, property)
+    assert insbench.card.SCHEMA_VERSION == 2
+
+
+def test_severity_workflow_of_the_public_api():
+    # Spec §10.5-10.7 through the public names only: claims, truth, the three targets.
+    task = insbench.make_task(1, n_policies=4_000, dgp_seed=7, seed=42)
+    train, test = task.split()
+    assert list(train.claims.columns) == ["policy_id", "claim_id", "amount"]
+    truth = task.truth(test)
+    assert list(truth.columns) == ["policy_id", "lambda_true", "mu_true", "pp_true"]
+    rate = train.claim_count.sum() / train.exposure.sum()
+    severity = train.claims["amount"].sum() / train.claim_count.sum()
+    frequency_report = task.evaluate([rate] * len(test), on=test)
+    severity_report = task.evaluate_severity([severity] * len(test), on=test)
+    premium_report = task.evaluate_pure_premium([rate * severity] * len(test), on=test)
+    reports = (frequency_report, severity_report, premium_report)
+    assert [report.target for report in reports] == ["frequency", "severity", "pure_premium"]
+    assert [report.power for report in reports] == [1.0, 2.0, 1.5]
+    assert all(report.score <= 0.0 for report in reports)  # constants: at best 0
+    assert "severity" in str(severity_report)
+    card = task.card()
+    assert card.calibration["targets"]["severity"] == task.knobs["target_sev"]
+    assert len(card.severity_linear_coefficients) == 39
+
+
 def test_baselines_exports():
     assert {"Oracle", "coefficient_recovery", "CoefficientRecovery"} <= set(
         insbench.baselines.__all__
@@ -102,6 +150,9 @@ def test_baselines_work_without_optional_packages():
         train, test = task.split()
         assert task.evaluate(Oracle(task).predict(test), on=test).score == 1.0
         task.evaluate(Null().fit(train).predict(test), on=test)
+        truth = task.truth(test)
+        assert task.evaluate_severity(truth["mu_true"], on=test).score == 1.0
+        assert task.evaluate_pure_premium(truth["pp_true"], on=test).score == 1.0
         for make in (PoissonGLM, lambda: coefficient_recovery(task)):
             try:
                 make()

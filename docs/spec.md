@@ -1643,11 +1643,16 @@ shared risk factor would give; with $\rho < 0$ the reverse.
   the dataset's policies, in the order of the dataset's policies and, within
   a policy, of `claim_id`. `Task.data` and both parts of `Task.split` carry
   their claims; `claim_id` is the task-wide number. When `claims` is not
-  `None`, `Dataset` validates it: exactly these three columns, integer
-  `policy_id` and `claim_id`, unique `claim_id`, every `policy_id` among the
-  dataset's, the number of rows per policy equal to its `claim_count`, every
-  amount finite and $> 0$; the stored frame is a copy with these dtypes.
-  `Dataset` equality compares `claims` too (already so in v0.1).
+  `None`, `Dataset` validates it: exactly these three columns (in any order),
+  integer `policy_id` and `claim_id`, unique `policy_id` of the dataset (a
+  resample with repeated policies cannot carry claims: pass `claims=None`;
+  evaluation uses the task's own claims anyway), unique `claim_id`, every
+  `policy_id` among the dataset's, the number of rows per policy equal to its
+  `claim_count`, every amount finite and $> 0$; an empty frame is accepted
+  whatever the dtypes of its columns. The stored frame is a copy with these
+  dtypes and columns in this order; rows keep the given order, which for the
+  datasets of a task is the order above. `Dataset` equality compares
+  `claims` too, row by row (already so in v0.1).
 - `Task.truth(on)`: `policy_id`, `lambda_true`, `mu_true`, `pp_true`
   (float64).
 - `Dataset.to_frame()` is unchanged (the policies table).
@@ -1661,8 +1666,11 @@ shared risk factor would give; with $\rho < 0$ the reverse.
 $p = 0$), the normaliser $m$ (`tail_normaliser`), $\mathbb E[\Theta^\rho]$
 (`theta_moment`), $1 + \rho\varphi$ (`dependence_factor`),
 `linear_coefficients` and `reference` (§10.3). `World.from_dict` rebuilds
-`mu_true` exactly like `lambda_true`. `Card.linear_coefficients(target=
-"frequency")` gains the keyword `target` (`"frequency"` or `"severity"`).
+`mu_true` exactly like `lambda_true`. `Card.linear_coefficients` stays the
+property of v0.1 (the frequency); the new property
+`Card.severity_linear_coefficients` returns
+`world["severity"]["linear_coefficients"]` with the same keys. A card of
+schema version 1 is refused with a message that says how to regenerate it.
 
 `calibration["targets"]` gains `severity` (`target_sev`) and `sd_log_mu`
 ($s_\text{sev}$). `calibration["achieved"]` gains `total_amount`,
@@ -1734,8 +1742,9 @@ policy, weighted by its expected number of claims.
 
 with $d_p(0, \hat t) = 2\hat t^{2-p}/(2 - p)$ for $p < 2$. The calibration
 field `exposure_share` holds the shares of $w$. `str(report)` names the
-target. Validation of predictions is that of §8 (length, real dtype,
-finite, $> 0$); `power` must be a real number in $(1, 2)$. The observed
+target for severity and pure premium; the frequency table keeps its v0.1
+title (D-035, D-076). Validation of predictions is that of §8 (length, real
+dtype, finite, $> 0$); `power` must be a real number in $(1, 2)$. The observed
 deviances use the task's own claims of the policies of `on`; `on.claims` is
 not looked at (like `on.X`).
 
@@ -1762,7 +1771,7 @@ not looked at (like `on.X`).
 - **`coefficient_recovery(task, model=None, *, target="frequency")`**: with
   `target="severity"` it compares a `GammaGLM` (by default fitted on the
   training part of `task.split()`) with
-  `task.card().linear_coefficients(target="severity")` by the robust joint
+  `task.card().severity_linear_coefficients` by the robust joint
   Wald test of §8.4. It needs a log-linear severity truth ($w_\text{lin} =
   1$).
 
