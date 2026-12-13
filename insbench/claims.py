@@ -43,10 +43,10 @@ body :math:`B` of mean 1 and coefficient of variation 1 (gamma of shape
 `GAMMA_SHAPE` or lognormal with :math:`\sigma` = `LOGNORMAL_SIGMA`), whose part
 above its :math:`(1 - p)` quantile :math:`x_m` (`tail_threshold`) is replaced
 by a Pareto tail of index :math:`\alpha` when :math:`p` = ``tail_prob`` > 0,
-divided by its mean :math:`m` (`tail_normaliser`). Given :math:`x_i` the
-claim-weighted mean of :math:`g` is :math:`1 + \rho\varphi`
-(`dependence_factor`), so the mean amount per expected claim is
-:math:`\mu^0_i (1 + \rho\varphi)` = ``mu_true``.
+divided by its mean :math:`m` over the :math:`2^{52}` keys
+(`tail_normaliser`). Given :math:`x_i` the claim-weighted mean of :math:`g` is
+:math:`1 + \rho\varphi` (`dependence_factor`), so the mean amount per expected
+claim is :math:`\mu^0_i (1 + \rho\varphi)` = ``mu_true``.
 
 Numerics. The keys give 52-bit uniforms, exactly representable and strictly
 inside :math:`(0, 1)`; for each of them :math:`1 - u` is exact as well, so the
@@ -54,21 +54,34 @@ tail is chosen by the exact comparison :math:`1 - u \le p`, and :math:`x_m` is
 computed with the complementary inverse functions, accurate also for a
 :math:`p` below :math:`2^{-53}` where :math:`1 - p` rounds to 1. The smallest
 :math:`1 - u` is :math:`2^{-53}`, so a sample never reaches the part of the
-Pareto tail beyond it. The share of that part in the mean of :math:`Y` is below
-:math:`10^{-8}` for :math:`\alpha \ge 2`, but up to about 3 % at :math:`\alpha
-= 1.1` and up to two thirds at :math:`\alpha = 1.01` (at :math:`p` = 0.5): there
-the expected amount is below ``mu_true`` by that share, since the normaliser
-:math:`m` is the mean of the continuous distribution, as the spec defines it.
+Pareto tail beyond it, which carries a share of the continuous mean that is
+below :math:`6 \times 10^{-9}` for :math:`\alpha \ge 2` but about 3 % at
+:math:`\alpha = 1.1` and two thirds at :math:`\alpha = 1.01`. The normaliser
+:math:`m` is therefore the mean of :math:`Y'` over the :math:`2^{52}` equally
+likely keys, the distribution that is actually sampled, in closed form (spec
+§10.4): the body integral, a first-order correction for the cell edge nearest
+to :math:`1 - p`, and the exact sum over the :math:`n_t` tail keys, a sum of
+powers of half-integers evaluated by the Euler-Maclaurin formula. So the
+expected amount over the keys is ``mu_true`` for every :math:`\alpha > 1`, up
+to the grid error of the body and a few ulps of rounding: the mean of
+:math:`Y` over the keys differs from 1 by less than the bound
+:math:`1.5 \times 10^{-14}`; measured, at most :math:`5.8 \times 10^{-15}`,
+the grid error of the lognormal body at :math:`p` = 0 (where :math:`m` = 1
+exactly) and as :math:`p \to 0`, and at most about :math:`10^{-15}` for the
+gamma body (:math:`-7.7 \times 10^{-17}` at :math:`p` = 0).
 """
 
-import difflib
+import functools
 import math
+from fractions import Fraction
 from typing import Final
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import special
 
+from insbench import config
+from insbench.config import SEVERITY_FAMILIES
 from insbench.rng import check_seed, sample_stream
 
 __all__ = [
@@ -96,9 +109,6 @@ MIN_FRAILTY_VAR: Final[float] = float(np.finfo(np.float64).tiny)
 """Smallest frailty variance used in the gamma draw; a positive ``frailty_var`` below it
 (a subnormal float) is raised to it, which keeps the shape ``1 / frailty_var`` finite."""
 
-SEVERITY_FAMILIES: Final[tuple[str, ...]] = ("gamma", "lognormal")
-"""Bodies of the claim-size distribution, the valid values of ``severity_family`` (§10.4)."""
-
 GAMMA_SHAPE: Final[float] = 1.0
 r"""Shape :math:`\kappa` of the gamma body; the body is Gamma(:math:`\kappa`, scale
 :math:`1/\kappa`), of mean 1 and coefficient of variation :math:`1/\sqrt\kappa` = 1
@@ -110,9 +120,27 @@ r""":math:`\sigma = \sqrt{\log 2} \approx 0.8326` of the lognormal body
 :math:`\sqrt{e^{\sigma^2} - 1}` = 1 (provisional, docs/calibration.md)."""
 
 _LOGNORMAL_SHIFT: Final[float] = LOGNORMAL_SIGMA * LOGNORMAL_SIGMA / 2.0
-_KEY_RANGE: Final[int] = 2**52
-_KEY_SCALE: Final[float] = 2.0**-52
+_KEY_BITS: Final[int] = 52
+_KEY_RANGE: Final[int] = 2**_KEY_BITS
+_KEY_SCALE: Final[float] = 2.0**-_KEY_BITS
 _MAX_TAIL_PROB: Final[float] = 0.5
+
+# Midpoint Euler-Maclaurin formula for S_s(n) = sum_{j=0}^{n-1} (j + 1/2)^(-s), 0 < s < 1:
+# the first _EM_HEAD terms are summed directly, the rest is
+#     integral_a^n x^(-s) dx + sum_{k=1}^{4} B_2k(1/2) / (2k)! [f^(2k-1)(n) - f^(2k-1)(a)]
+# with f(x) = x^(-s), a = _EM_HEAD and f^(2k-1)(x) = -(s)_(2k-1) x^(-s-2k+1) (rising
+# factorial). The coefficients are B_2k(1/2) / (2k)! = -(1 - 2^(1-2k)) B_2k / (2k)!. The
+# remainder after four terms is at most (|B_10(1/2)| + |B_10|) / 10! * (s)_9 * a^(-s-9)
+# < (5/33) / 10! * 9! * a^(-9) = 0.0152 * 2^-54 < 1e-18 (since f^(10) > 0, the remainder is
+# bounded by the integral of |f^(10)| times the largest |B_10(x)| plus |B_10(1/2)|), while
+# S_s(n) > 1 for n > _EM_HEAD: a relative error below 1e-18, far below rounding.
+_EM_HEAD: Final[int] = 64
+_EM_COEFFICIENTS: Final[tuple[float, ...]] = (
+    -1.0 / 24.0,
+    7.0 / 5760.0,
+    -31.0 / 967680.0,
+    127.0 / 154828800.0,
+)
 
 # Stirling series of log Gamma: log Gamma(x) = (x - 1/2) log x - x + log(2 pi) / 2 + c(x) with
 # c(x) = sum_k B_2k / (2k (2k - 1) x^(2k - 1)). Eight terms; for x >= _STIRLING_MIN the error
@@ -172,17 +200,13 @@ def _exponent(value: object, name: str, phi: float) -> float:
 
 
 def _family(family: object) -> str:
-    allowed = " or ".join(repr(name) for name in SEVERITY_FAMILIES)
-    if not isinstance(family, str):
-        raise TypeError(f"family must be a str, {allowed}, got {type(family).__name__}")
-    name = str(family)  # a numpy.str_ becomes a plain str
-    if name not in SEVERITY_FAMILIES:
-        closest = max(
-            SEVERITY_FAMILIES,
-            key=lambda known: difflib.SequenceMatcher(None, name.lower(), known).ratio(),
-        )
-        raise ValueError(f"family must be {allowed}, got {family!r} (did you mean {closest!r}?)")
-    return name
+    # The knob validator of insbench.config, with the message naming this module's parameter
+    # ``family`` instead of the knob ``severity_family``.
+    try:
+        return config._as_family(family)
+    except (TypeError, ValueError) as error:
+        message = str(error).removeprefix("severity_family")
+        raise type(error)(f"family{message}") from None
 
 
 def _tail_prob(tail_prob: object) -> float:
@@ -310,8 +334,67 @@ def _partial_expectation(family: str, x: float) -> float:
     return float(special.ndtr((math.log(x) - _LOGNORMAL_SHIFT) / LOGNORMAL_SIGMA))
 
 
-def _normaliser(family: str, p: float, alpha: float, threshold: float) -> float:
-    return _partial_expectation(family, threshold) + p * alpha * threshold / (alpha - 1.0)
+def _tail_key_count(p: float, bits: int) -> int:
+    # n_t = #{j >= 0 : (j + 1/2) 2^-bits <= p} = floor(p 2^bits + 1/2), in exact arithmetic:
+    # the number of keys with 1 - u <= p on a grid of 2^bits keys.
+    value = Fraction(p) * (1 << bits) + Fraction(1, 2)
+    return value.numerator // value.denominator
+
+
+def _half_integer_power_sum(s: float, n: int) -> float:
+    # S_s(n) = sum_{j=0}^{n-1} (j + 1/2)^(-s) for 0 < s < 1 and n >= 0: the head directly, the
+    # rest by the midpoint Euler-Maclaurin formula (see _EM_COEFFICIENTS). The integral
+    # (n^(1-s) - a^(1-s)) / (1-s) is formed as a^(1-s) expm1((1-s) log(n/a)) / (1-s) when
+    # (1-s) log(n/a) <= 1, which stays accurate as s -> 1, and as a difference of powers
+    # otherwise (no cancellation there); x^(1-s) = x * x^(-s) avoids rounding 1 - s inside
+    # a power. Relative error a few units in the last place (measured: below 2e-15 against
+    # direct sums and the Hurwitz zeta function, for n up to 2^51).
+    head = math.fsum(math.pow(j + 0.5, -s) for j in range(min(n, _EM_HEAD)))
+    if n <= _EM_HEAD:
+        return head
+    a, b = float(_EM_HEAD), float(n)  # n <= 2^52 is exact as a float
+    t = 1.0 - s
+    log_ratio = math.log(b / a)
+    if t * log_ratio <= 1.0:
+        integral = a * math.pow(a, -s) * math.expm1(t * log_ratio) / t
+    else:
+        integral = (b * math.pow(b, -s) - a * math.pow(a, -s)) / t
+    correction = 0.0
+    rising = s  # (s)_(2k-1)
+    for k, coefficient in enumerate(_EM_COEFFICIENTS, start=1):
+        order = 2 * k - 1
+        correction += coefficient * rising * (math.pow(a, -s - order) - math.pow(b, -s - order))
+        rising *= (s + order) * (s + order + 1)
+    return head + integral + correction
+
+
+def _normaliser_parts(family: str, p: float, alpha: float, bits: int) -> tuple[float, float]:
+    # Mean of Y' over the 2^bits keys of u = (K + 1/2) 2^-bits, for p > 0, as (body, tail).
+    # With h = 2^-bits the tail keys have 1 - u = (j + 1/2) h for j < n_t; the body keys are
+    # the cells covering [0, 1 - n_t h]: their mean is the body integral PE(x_m) plus the
+    # first-order correction (p - n_t h) x_m for the cell edge 1 - n_t h not lying on 1 - p
+    # (|p - n_t h| <= h/2, computed exactly). The tail mean is exact:
+    #     h sum_j x_m ((j + 1/2) h / p)^(-s) = x_m h (p/h)^s S_s(n_t),   s = 1/alpha.
+    threshold = _threshold(family, p)
+    n_tail = _tail_key_count(p, bits)
+    residual = float(Fraction(p) - Fraction(n_tail, 1 << bits))
+    body = _partial_expectation(family, threshold) + residual * threshold
+    if n_tail == 0:
+        return body, 0.0
+    cell = 2.0**-bits
+    s = 1.0 / alpha  # the exponent of the tail branch of _claim_size, -(1.0 / alpha)
+    tail = threshold * cell * math.pow(p / cell, s) * _half_integer_power_sum(s, n_tail)
+    return body, tail
+
+
+@functools.lru_cache(maxsize=256)
+def _normaliser(family: str, p: float, alpha: float, bits: int = _KEY_BITS) -> float:
+    # m: the mean of Y' over the keys (spec §10.4); exactly 1.0 without tail. Cached: it is
+    # a pure function of validated floats and costs a few tens of microseconds.
+    if p == 0.0:
+        return 1.0
+    body, tail = _normaliser_parts(family, p, alpha, bits)
+    return body + tail
 
 
 def _claim_size(u: NDArray[np.float64], family: str, p: float, alpha: float) -> NDArray[np.float64]:
@@ -322,7 +405,7 @@ def _claim_size(u: NDArray[np.float64], family: str, p: float, alpha: float) -> 
         complement = 1.0 - flat  # exact for u >= 1/2, and the tail needs u >= 1/2
         tail = complement <= p
         size[tail] = threshold * (complement[tail] / p) ** (-1.0 / alpha)
-        size /= _normaliser(family, p, alpha, threshold)
+        size /= _normaliser(family, p, alpha)
     return size.reshape(u.shape)
 
 
@@ -415,17 +498,37 @@ def tail_threshold(family: str, tail_prob: float) -> float | None:
 
 
 def tail_normaliser(family: str, tail_prob: float, tail_alpha: float) -> float:
-    r"""Return the mean :math:`m` of the spliced claim size :math:`Y'`.
+    r"""Return the mean :math:`m` of the spliced claim size :math:`Y'` over the keys.
+
+    :math:`m` is the mean of :math:`Y'(u)` over the :math:`2^{52}` equally
+    likely uniforms :math:`u = (K + 1/2)\, h`, :math:`h = 2^{-52}`, of
+    `keys_to_uniforms`: the distribution that is sampled, which never reaches
+    the Pareto tail beyond :math:`1 - u = 2^{-53}` (spec §10.4). With
+    :math:`s = 1/\alpha` and :math:`n_t = \lfloor p/h + 1/2 \rfloor` tail keys
+    (those with :math:`1 - u = (j + 1/2)\, h \le p`, counted exactly),
 
     .. math::
 
-        m = \operatorname{PE}(x_m) + p\,\frac{\alpha x_m}{\alpha - 1},
+        m = \operatorname{PE}(x_m) + (p - n_t h)\, x_m
+            + x_m\, h^{1-s} p^{s}\, S_s(n_t),
         \qquad
-        \operatorname{PE}(x) = \mathbb E[B\,\mathbf 1\{B < x\}],
+        S_s(n) = \sum_{j=0}^{n-1} (j + \tfrac12)^{-s},
 
-    with :math:`\operatorname{PE}(x) = P(\kappa + 1, \kappa x)` for the gamma
-    body and :math:`\Phi((\log x - \sigma^2/2)/\sigma)` for the lognormal body
-    (spec §10.4); exactly 1.0 when :math:`p` = 0. `claim_size` divides by it.
+    with :math:`\operatorname{PE}(x) = \mathbb E[B\,\mathbf 1\{B < x\}]`, that is
+    :math:`P(\kappa + 1, \kappa x)` for the gamma body and
+    :math:`\Phi((\log x - \sigma^2/2)/\sigma)` for the lognormal body. The first
+    two terms are the body keys (the integral of :math:`Q_B` over
+    :math:`[0, 1 - n_t h]` to first order in the cell edge), the third the exact
+    sum over the tail keys; :math:`S_s` is evaluated by the midpoint
+    Euler-Maclaurin formula, with a truncation error below :math:`10^{-18}`
+    relative. :math:`m` is exactly 1.0 when :math:`p` = 0. `claim_size`
+    divides by it, so the mean of :math:`Y` over the keys is 1 up to the grid
+    error of the body (a bound of :math:`1.5 \times 10^{-14}` for every valid
+    :math:`p` and :math:`\alpha`; measured at most :math:`5.8 \times
+    10^{-15}`) and a few ulps of rounding. The continuous mean
+    :math:`\operatorname{PE}(x_m) + p\,\alpha x_m / (\alpha - 1)` is larger,
+    by less than :math:`6 \times 10^{-9}` relative for :math:`\alpha \ge 2`
+    but by up to a factor 3.2 at :math:`\alpha` = 1.01.
 
     Parameters
     ----------
@@ -451,24 +554,29 @@ def tail_normaliser(family: str, tail_prob: float, tail_alpha: float) -> float:
 
     Examples
     --------
+    >>> import math
     >>> from insbench.claims import tail_normaliser
     >>> tail_normaliser("gamma", 0.0, 2.5)
     1.0
-    >>> round(tail_normaliser("gamma", 0.05, 2.5), 6)  # 1 - p (1 + x_m) + p * 2.5 x_m / 1.5
-    1.049858
+    >>> def continuous(alpha, p=0.05):  # exponential body: x_m = -log p
+    ...     x_m = -math.log(p)
+    ...     return 1.0 - p * (1.0 + x_m) + p * alpha * x_m / (alpha - 1.0)
+    >>> m = tail_normaliser("gamma", 0.05, 2.5)
+    >>> round(m, 6), bool(abs(m / continuous(2.5) - 1.0) < 1e-9)
+    (1.049858, True)
+    >>> round(tail_normaliser("gamma", 0.05, 1.1) / continuous(1.1), 4)  # 3 % of the mean unreached
+    0.9722
     """
     name = _family(family)
     p = _tail_prob(tail_prob)
     alpha = _tail_alpha(tail_alpha)
-    if p == 0.0:
-        return 1.0
-    return _normaliser(name, p, alpha, _threshold(name, p))
+    return _normaliser(name, p, alpha)
 
 
 def claim_size(
     u: ArrayLike, family: str, tail_prob: float, tail_alpha: float
 ) -> NDArray[np.float64]:
-    r"""Return the claim size :math:`Y(u) = Y'(u) / m` of mean 1 (spec §10.4).
+    r"""Return the claim size :math:`Y(u) = Y'(u) / m` of mean 1 over the keys (spec §10.4).
 
     .. math::
 
@@ -481,7 +589,12 @@ def claim_size(
     the inverse distribution function of a mixture of the body truncated below
     :math:`x_m = Q_B(1 - p)` (probability :math:`1 - p`) and a
     Pareto(:math:`x_m`, :math:`\alpha`) (probability :math:`p`). With :math:`p`
-    = 0 it is :math:`Q_B(u)` exactly. :math:`Y` has finite variance iff
+    = 0 it is :math:`Q_B(u)` exactly. :math:`m` = `tail_normaliser` is the mean
+    of :math:`Y'` over the :math:`2^{52}` uniforms of `keys_to_uniforms`, so
+    :math:`Y` has mean 1 over the keys the amounts are drawn from (within the
+    bound :math:`1.5 \times 10^{-14}`), not over :math:`u \sim U(0, 1)`: the
+    continuous mean is larger by the part of the Pareto tail beyond
+    :math:`1 - u = 2^{-53}`. The continuous :math:`Y` has finite variance iff
     :math:`p` = 0 or :math:`\alpha > 2`.
 
     Parameters

@@ -38,6 +38,8 @@ def test_primitives(golden):
         "uniform": primitive("uniform").uniform(1.0, 30.0, N),
         "integers_small": primitive("integers_small").integers(0, 100, N),
         "integers_wide": primitive("integers_wide").integers(0, 2**40, N),
+        # The claim keys of the amounts stream (spec §10.2, §10.4).
+        "integers_52": primitive("integers_52").integers(0, 2**52, N, dtype=np.int64),
         "standard_normal": primitive("standard_normal").standard_normal(N),
         "normal": primitive("normal").normal(3.0, 2.0, N),
         "lognormal": primitive("lognormal").lognormal(4.0, 1.3, N),

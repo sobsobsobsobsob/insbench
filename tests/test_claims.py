@@ -14,6 +14,7 @@ from hypothesis import strategies as st
 from scipy import integrate, special, stats
 
 import insbench.claims as claims_module
+from insbench import config
 from insbench.claims import (
     GAMMA_SHAPE,
     LOGNORMAL_SIGMA,
@@ -355,7 +356,7 @@ def test_decimal_reference_is_correct() -> None:
         for x in (0.05, 0.5, 1.0, 3.7, 59.5, 1e5):
             value = float(_decimal_log_gamma(Decimal(x)) + half_log_two_pi)
             assert value == pytest.approx(math.lgamma(x), rel=1e-14, abs=1e-15)
-    assert _reference_theta_moment(0.3, 2.0) == pytest.approx(1.3, rel=1e-16)
+    assert _reference_theta_moment(0.3, 2.0) == pytest.approx(1.3, rel=1e-16, abs=0.0)
     assert _reference_theta_moment(MIN_FRAILTY_VAR, 1.0) == 1.0
 
 
@@ -400,18 +401,18 @@ def test_theta_moment_exact_values_and_identities() -> None:
     # Gamma(x + 1) = x Gamma(x): E[Theta] = 1, E[Theta^2] = 1 + phi and
     # E[Theta^(1 + rho)] / E[Theta^rho] = 1 + rho phi, to the accuracy the spec requires.
     for phi in PHI_GRID:
-        assert theta_moment(phi, 1.0) == pytest.approx(1.0, rel=1e-13)
-        assert theta_moment(phi, 2.0) == pytest.approx(1.0 + phi, rel=1e-13)
+        assert theta_moment(phi, 1.0) == pytest.approx(1.0, rel=1e-13, abs=0.0)
+        assert theta_moment(phi, 2.0) == pytest.approx(1.0 + phi, rel=1e-13, abs=0.0)
         for rho in (-1.0, -0.6, -0.25, 0.2, 0.5, 1.0):
             if rho > -1.0 / (2.0 * phi):
                 ratio = theta_moment(phi, 1.0 + rho) / theta_moment(phi, rho)
-                assert ratio == pytest.approx(dependence_factor(phi, rho), rel=1e-13)
+                assert ratio == pytest.approx(dependence_factor(phi, rho), rel=1e-13, abs=0.0)
     # Small phi: log E[Theta^rho] = rho (rho - 1) phi / 2 - rho (rho - 1) (2 rho - 1) phi^2 / 12
     # + O(phi^3).
     for phi in (1e-8, 1e-6):
         for rho in (-1.0, 0.5, 2.0):
             series = rho * (rho - 1) * phi / 2 - rho * (rho - 1) * (2 * rho - 1) * phi**2 / 12
-            assert theta_moment(phi, rho) == pytest.approx(math.exp(series), rel=1e-15)
+            assert theta_moment(phi, rho) == pytest.approx(math.exp(series), rel=1e-15, abs=0.0)
 
 
 def test_theta_moment_and_dependence_factor_validation() -> None:
@@ -449,6 +450,7 @@ U_LOW, U_HIGH = 2.0**-53, 1.0 - 2.0**-53  # the extreme uniforms of the amounts 
 
 def test_body_constants() -> None:
     assert SEVERITY_FAMILIES == ("gamma", "lognormal")
+    assert SEVERITY_FAMILIES is config.SEVERITY_FAMILIES  # one list, defined in config
     assert GAMMA_SHAPE == 1.0
     assert math.sqrt(math.log(2.0)) == LOGNORMAL_SIGMA
     # Both bodies have mean 1 and coefficient of variation 1: E[B^2] = 2.
@@ -467,7 +469,7 @@ def test_body_constants() -> None:
             )
             # Beyond 1 - 2**-16 the moments are known in closed form (see _body_remainder).
             value += _body_remainder(family, 2.0**-16, power)
-            assert value == pytest.approx(expected, rel=1e-10), (family, power)
+            assert value == pytest.approx(expected, rel=1e-10, abs=0.0), (family, power)
 
 
 def _pieces(p: float, v_min: float) -> list[tuple[float, float]]:
@@ -495,31 +497,110 @@ def _body_remainder(family: str, v: float, power: int = 1) -> float:
     return math.exp(power * (power - 1) * s * s / 2.0) * float(special.ndtr(power * s - z))
 
 
-@pytest.mark.parametrize("family", FAMILIES)
-@pytest.mark.parametrize("p", TAIL_PROBS)
-@pytest.mark.parametrize("alpha", TAIL_ALPHAS)
-def test_claim_size_has_mean_one(family: str, p: float, alpha: float) -> None:
-    # E[Y] = integral of claim_size over u, by quad on (0, 1 - v_min), split at 1 - p, plus
-    # the part beyond 1 - v_min: for p > 0 the Pareto tail is self-similar there, so it is
-    # claim_size(1 - v_min) * v_min * alpha / (alpha - 1) (the shape is checked up to the
-    # last float below 1 by the next test); for p = 0 it is the body's closed form. quad's
-    # error estimates are below 1e-12 for every case and the remainder is exact up to
-    # rounding, so 1e-10 leaves a margin of 100.
+def _continuous_normaliser(family: str, p: float, alpha: float) -> float:
+    """PE(x_m) + p alpha x_m / (alpha - 1): the mean of Y' for u uniform on (0, 1).
+
+    PE(x_m), the integral of Q_B over (0, 1 - p), is formed as 1 - _body_remainder(p).
+    """
+    x_m = tail_threshold(family, p)
+    assert x_m is not None
+    return 1.0 - _body_remainder(family, p) + p * alpha * x_m / (alpha - 1.0)
+
+
+def _moment_of_continuous_claim_size(family: str, p: float, alpha: float, power: int) -> float:
+    """E[Y^power] for u uniform on (0, 1), with Y = claim_size, p > 0 and power < alpha.
+
+    quad on (0, 1 - v_min), split at 1 - p, plus the part beyond 1 - v_min: the Pareto tail
+    is self-similar there, so it is claim_size(1 - v_min)^power v_min / (1 - power / alpha)
+    (the shape is checked up to the last float below 1 by
+    test_tail_is_pareto_up_to_the_largest_uniform). quad's error estimates are below 1e-12
+    relative and the remainder is exact up to rounding.
+    """
     v_min = 2.0**-16
 
-    def size(u: float) -> float:
-        return float(claim_size(u, family, p, alpha))
+    def integrand(u: float) -> float:
+        return float(claim_size(u, family, p, alpha)) ** power
 
     total = 0.0
     for lo, hi in _pieces(p, v_min):
-        value, error = integrate.quad(size, lo, hi, epsabs=0.0, epsrel=1e-11, limit=100)
-        assert error < 1e-12
+        value, error = integrate.quad(integrand, lo, hi, epsabs=0.0, epsrel=1e-11, limit=100)
+        # absolute for the mean (every piece is below 1), relative for the second moment
+        assert error < (1e-12 if power == 1 else 1e-12 * max(value, 1.0))
         total += value
+    return total + integrand(1.0 - v_min) * v_min / (1.0 - power / alpha)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("p", TAIL_PROBS)
+@pytest.mark.parametrize("alpha", TAIL_ALPHAS)
+def test_claim_size_integrates_to_the_continuous_mean(family: str, p: float, alpha: float) -> None:
+    # The algebra of the continuous spliced distribution (spec §10.4): for u uniform on
+    # (0, 1) the mean of Y' = m * claim_size is PE(x_m) + p alpha x_m / (alpha - 1), so the
+    # integral of claim_size is that divided by m, and 1 for p = 0 (the body's closed form
+    # beyond 1 - v_min). It exceeds 1 for p > 0 because m is the mean over the 2**52 keys,
+    # which never reach the tail beyond 1 - u = 2**-53 (the grid tests below); by 2.9 % at
+    # alpha = 1.1 and p = 0.05. quad's error estimates are below 1e-12 for every case and the
+    # remainders are exact up to rounding, so 1e-10 leaves a margin of 100.
     if p > 0.0:
-        total += size(1.0 - v_min) * v_min * alpha / (alpha - 1.0)
+        total = _moment_of_continuous_claim_size(family, p, alpha, 1)
+        expected = _continuous_normaliser(family, p, alpha) / tail_normaliser(family, p, alpha)
     else:
+        v_min = 2.0**-16
+        total = 0.0
+        for lo, hi in _pieces(p, v_min):
+            value, error = integrate.quad(
+                lambda u: float(claim_size(u, family, p, alpha)),
+                lo,
+                hi,
+                epsabs=0.0,
+                epsrel=1e-11,
+                limit=100,
+            )
+            assert error < 1e-12
+            total += value
         total += _body_remainder(family, v_min)
-    assert abs(total - 1.0) < 1e-10
+        expected = 1.0
+    assert abs(total - expected) < 1e-10
+
+
+@pytest.mark.parametrize(
+    ("family", "alpha", "continuous", "over_the_keys"),
+    [
+        ("gamma", 2.5, 1.442, 1.442),
+        ("lognormal", 2.5, 1.336, 1.336),
+        ("gamma", 2.2, 2.066, 2.023),
+        ("lognormal", 2.2, 1.945, 1.903),
+    ],
+)
+def test_coefficients_of_variation_stated_in_the_spec(
+    family: str, alpha: float, continuous: float, over_the_keys: float
+) -> None:
+    # Spec §10.4, p = 0.05, to three decimals (|error| < 5e-4; the values computed here are
+    # 1.44239, 1.33617, 2.06629, 1.94464 and 1.44176, 1.33555, 2.02319, 1.90299). The
+    # coefficient of variation does not depend on m. Continuous: E[Y] and E[Y^2] by quad
+    # with the closed-form Pareto remainder (relative error below 1e-11). Over the 2**52
+    # keys: E[Y'^k] = integral of Q_B^k over (0, 1 - n_t h) (closed form) plus
+    # x_m^k h (p / h)^(k s) S_ks(n_t) for the tail keys (0 < k s < 1 since alpha > 2); the
+    # body's grid error is below 1e-14 and S is accurate to 1e-14 (tests below). At
+    # alpha = 2.2 the keys miss 4.1 % of the continuous second moment of the tail.
+    p = 0.05
+    mean = _moment_of_continuous_claim_size(family, p, alpha, 1)
+    second = _moment_of_continuous_claim_size(family, p, alpha, 2)
+    assert abs(math.sqrt(second / mean**2 - 1.0) - continuous) < 5e-4
+
+    h, s = 2.0**-52, 1.0 / alpha
+    x_m = tail_threshold(family, p)
+    assert x_m is not None
+    n_tail = claims_module._tail_key_count(p, 52)
+    moments = [
+        float(power == 1) + float(power == 2) * 2.0  # E[B] = 1, E[B^2] = 2
+        - _body_remainder(family, n_tail * h, power)
+        + x_m**power * h * (p / h) ** (power * s)
+        * claims_module._half_integer_power_sum(power * s, n_tail)
+        for power in (1, 2)
+    ]  # fmt: skip
+    assert moments[0] == pytest.approx(tail_normaliser(family, p, alpha), rel=1e-14, abs=0.0)
+    assert abs(math.sqrt(moments[1] / moments[0] ** 2 - 1.0) - over_the_keys) < 5e-4
 
 
 @pytest.mark.parametrize("family", FAMILIES)
@@ -556,21 +637,257 @@ def test_tail_threshold_and_normaliser_closed_forms() -> None:
     for family in FAMILIES:
         assert tail_threshold(family, 0.0) is None
         assert tail_normaliser(family, 0.0, 2.5) == 1.0
+    h = 2.0**-52
     for p in (5e-324, 1e-300, 1e-20, 2.0**-54, 2.0**-53, 1e-10, 0.01, 0.05, 0.5):
-        # Gamma body: x_m = -log p, m = P(2, x_m) + p alpha x_m / (alpha - 1) with
-        # P(2, x) = 1 - e^-x (1 + x); exact also where 1 - p rounds to 1.
-        x_m = -math.log(p)
-        assert tail_threshold("gamma", p) == pytest.approx(x_m, rel=1e-14)
-        for alpha in (1.1, 2.5, 20.0):
-            expected = 1.0 - p * (1.0 + x_m) + p * alpha * x_m / (alpha - 1.0)
-            assert tail_normaliser("gamma", p, alpha) == pytest.approx(expected, rel=1e-14)
+        # Gamma body: x_m = -log p, exact also where 1 - p rounds to 1.
+        assert tail_threshold("gamma", p) == pytest.approx(-math.log(p), rel=1e-14, abs=0.0)
         lognormal = stats.lognorm(s=LOGNORMAL_SIGMA, scale=math.exp(-(LOGNORMAL_SIGMA**2) / 2))
-        assert tail_threshold("lognormal", p) == pytest.approx(lognormal.isf(p), rel=1e-14)
+        assert tail_threshold("lognormal", p) == pytest.approx(lognormal.isf(p), rel=1e-14, abs=0.0)
+        # m over the 2**52 keys, by a second route: the integral of Q_B over the body cells
+        # (0, 1 - n_t h), 1 - _body_remainder(n_t h), instead of PE(x_m) + (p - n_t h) x_m,
+        # and S_s from direct sums or the Hurwitz zeta function instead of Euler-Maclaurin.
+        # The two body forms differ by at most h^2/8 times Q_B' near 1 - p (6e-15 at
+        # p = 2**-53, much less elsewhere) or, with no tail key, by the integral of
+        # Q_B - x_m over (1 - p, 1) (4.3e-15 at p = 2**-54); S agrees to 1e-14: 1e-14 relative.
+        n_tail = math.floor(Fraction(p) * 2**52 + Fraction(1, 2))
+        assert claims_module._tail_key_count(p, 52) == n_tail
+        for family in FAMILIES:
+            x_m = tail_threshold(family, p)
+            assert x_m is not None
+            body = 1.0 - _body_remainder(family, n_tail * h) if n_tail else 1.0
+            for alpha in (1.1, 2.5, 20.0):
+                s = 1.0 / alpha
+                tail = x_m * h * (p / h) ** s * _reference_power_sum(s, n_tail)
+                assert tail_normaliser(family, p, alpha) == pytest.approx(
+                    body + tail, rel=1e-14, abs=0.0
+                )
     for p in (0.5, 0.25, 2.0**-10, 2.0**-40):  # 1 - p is exact: x_m = Q_B(1 - p)
         for family in FAMILIES:
             assert tail_threshold(family, p) == pytest.approx(
-                float(body_quantile(family, 1.0 - p)), rel=1e-14
+                float(body_quantile(family, 1.0 - p)), rel=1e-14, abs=0.0
             )
+
+
+def _reference_power_sum(s: float, n: int) -> float:
+    """sum_{j<n} (j + 1/2)^(-s) without Euler-Maclaurin: direct for n <= 10**6, else zeta.
+
+    For large n: zeta(s, 1/2) - zeta(s, n + 1/2), with zeta(s, 1/2) = (2^s - 1) zeta(s)
+    (scipy's Riemann zeta, valid for s < 1) and the asymptotic series of the Hurwitz zeta
+    function zeta(s, q) for large q, truncated after q^(-s-3) (the next term is below
+    0.004 q^(-s-5), under 1e-30 relative for q > 10**6). zeta(s) is accurate to a few ulps;
+    near s = 1 it is about -1 / (1 - s) and cancels against q^(1-s) / (1 - s), a loss of a
+    factor below 3 for s <= 0.99, which is as close to 1 as this route is used.
+    """
+    if n <= 10**6:
+        return math.fsum(np.power(np.arange(n) + 0.5, -s).tolist())
+    assert s <= 0.99
+    q = n + 0.5  # exact for n <= 2**51
+    zeta_q = (
+        q ** (1.0 - s) / (s - 1.0)
+        + q**-s / 2.0
+        + s / 12.0 * q ** (-s - 1.0)
+        - s * (s + 1.0) * (s + 2.0) / 720.0 * q ** (-s - 3.0)
+    )
+    return (2.0**s - 1.0) * float(special.zeta(s)) - zeta_q
+
+
+@pytest.mark.parametrize("s", [0.05, 0.4, 0.5, 0.9, 0.99, 1.0 - 1e-6])
+def test_half_integer_power_sum_matches_direct_sums(s: float) -> None:
+    # S_s(n) = sum_{j<n} (j + 1/2)^(-s): summed directly up to n = 64, by the midpoint
+    # Euler-Maclaurin formula beyond. The reference is the correctly rounded sum (fsum) of
+    # terms with an error of at most one ulp each, so it is within about 2e-16 relative. The
+    # Euler-Maclaurin truncation is below 1e-18 relative (see claims._EM_COEFFICIENTS), and
+    # its rounding is a few ulps: the integral term, of the order of the sum, is formed from
+    # one log, one expm1 or two pows and a division (amplification below 1.6 by the choice
+    # of branch); head and corrections are smaller. 2e-15 leaves a margin of 6 over the
+    # 3.3e-16 measured, and fails if the Euler-Maclaurin series stops after two terms (about
+    # 9e-15 at n = 65 as s -> 1); s = 1 - 1e-6 checks the expm1 branch as alpha -> 1.
+    for n in (0, 1, 2, 63, 64):
+        direct = math.fsum(math.pow(j + 0.5, -s) for j in range(n))
+        assert claims_module._half_integer_power_sum(s, n) == direct
+    for n in (65, 66, 100, 127, 129, 1_000, 4_097, 12_345, 100_000, 333_333, 1_000_000):
+        value = claims_module._half_integer_power_sum(s, n)
+        assert value == pytest.approx(_reference_power_sum(s, n), rel=2e-15, abs=0.0), n
+
+
+@pytest.mark.parametrize("s", [0.05, 0.4, 0.5, 0.9, 0.99])
+def test_half_integer_power_sum_matches_the_hurwitz_zeta_function(s: float) -> None:
+    # Large n, up to n_t = 2**51 of p = 0.5, against the zeta route of _reference_power_sum
+    # (accurate to a few ulps times the cancellation factor, below 3); 1e-14 relative. The
+    # two routes agree to 1.3e-15 at most.
+    for n in (10**6 + 1, 10**7 + 1, 10**9, 2**40, 2**51 - 1, 2**51):
+        value = claims_module._half_integer_power_sum(s, n)
+        assert value == pytest.approx(_reference_power_sum(s, n), rel=1e-14, abs=0.0), n
+
+
+def test_tail_key_count_is_the_number_of_keys_in_the_tail() -> None:
+    # n_t = floor(p 2**52 + 1/2): key K is in the tail (1 - u <= p, exact) iff
+    # K >= 2**52 - n_t. Checked on both sides of the edge, for p on and next to the
+    # half-cell points (j + 1/2) 2**-52, below them and at the ends of the range.
+    h = 2.0**-52
+    expected = {
+        5e-324: 0,
+        2.0**-54: 0,
+        float(np.nextafter(2.0**-53, 0.0)): 0,
+        2.0**-53: 1,
+        1.5 * h: 2,
+        float(np.nextafter(1.5 * h, 0.0)): 1,
+        float(np.nextafter(1.5 * h, 1.0)): 2,
+        1e-10: 450_360,
+        0.05: 225_179_981_368_525,
+        0.0123456789: 55_599_994_893_676,  # p 2**52 = 55599994893675.80
+        0.25: 2**50,
+        0.5: 2**51,
+    }
+    for p, count in expected.items():
+        n_tail = claims_module._tail_key_count(p, 52)
+        assert n_tail == count, p
+        keys = np.array([2**52 - n_tail - 1, 2**52 - n_tail])
+        keys = keys[keys < 2**52]
+        in_tail = (1.0 - keys_to_uniforms(keys)) <= p
+        np.testing.assert_array_equal(in_tail, keys >= 2**52 - n_tail)
+    for bits in (1, 8, 52):
+        assert claims_module._tail_key_count(0.5, bits) == 2 ** (bits - 1)
+
+
+GRID_BITS = [16, 19, 22]
+GRID_ALPHAS = [1.01, 1.1, 1.5, 2.2, 20.0]
+
+
+def _quantile_slope(family: str, v: float) -> float:
+    """Q_B'(1 - v) for 0 < v < 1 (v exact): 1 / v, or sigma Q_B / phi(Phi^-1(1 - v))."""
+    if family == "gamma":
+        return 1.0 / v
+    z = -float(special.ndtri(v))
+    density = math.exp(-z * z / 2.0) / math.sqrt(2.0 * math.pi)
+    return LOGNORMAL_SIGMA * math.exp(LOGNORMAL_SIGMA * z - LOGNORMAL_SIGMA**2 / 2.0) / density
+
+
+def _grid_body_bound(family: str, p: float, bits: int) -> float:
+    """Bound on |m - mean of Y' over the 2**bits keys| from the body keys, p > 0.
+
+    With h = 2**-bits, n_t tail keys and c = 1 - n_t h, the mean of the body keys is the
+    midpoint rule for the integral of Q_B over (0, c), and that integral is
+    PE(x_m) + (p - n_t h) x_m + E_edge, E_edge = integral of Q_B - x_m from 1 - p to c.
+
+    * Midpoint rule (Peano kernel): on a cell, |integral - h Q_B(mid)| <= h^2/8 times the
+      variation of Q_B' over the cell. Q_B' increases for the exponential (from 1 at 0);
+      for the lognormal it falls from infinity at 0 to a minimum at Phi^-1(u) = -sigma and
+      rises again, so the first cell gets the monotone bound h Q_B(h) instead. The cells end
+      at 1 - max(n_t, 1) h; with n_t = 0 the last cell, where Q_B is unbounded, is added
+      exactly (closed form minus the midpoint value).
+    * Edge: with n_t >= 1, |c - (1 - p)| <= h/2 and both lie below 1 - (n_t - 1/2) h, where
+      Q_B' is increasing (u >= 1/2), so |E_edge| <= h^2/8 Q_B'(1 - (n_t - 1/2) h). With
+      n_t = 0, the body keys cover (0, 1) and E_edge = integral of Q_B - x_m over (1 - p, 1),
+      exactly _body_remainder(p) - p x_m.
+    """
+    h = 2.0**-bits
+    n_tail = claims_module._tail_key_count(p, bits)
+    x_m = tail_threshold(family, p)
+    assert x_m is not None
+    v_end = max(n_tail, 1) * h
+    if family == "gamma":
+        bound = h * h / 8.0 * (_quantile_slope(family, v_end) - 1.0)
+    else:
+        bound = h * h / 8.0 * (_quantile_slope(family, v_end) + _quantile_slope(family, 1.0 - h))
+        bound += h * float(body_quantile(family, h))
+    if n_tail == 0:
+        last_cell = _body_remainder(family, h) - h * float(body_quantile(family, 1.0 - h / 2.0))
+        return bound + abs(last_cell) + abs(_body_remainder(family, p) - p * x_m)
+    return bound + h * h / 8.0 * _quantile_slope(family, (n_tail - 0.5) * h)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("bits", GRID_BITS)
+def test_normaliser_is_the_mean_over_the_keys_of_a_small_grid(family: str, bits: int) -> None:
+    # Brute force over all 2**bits keys of a coarse grid (the helper takes the number of key
+    # bits): the tail part to 1e-13 relative (formula and sum agree to 1.1e-15), the whole
+    # m to the bound of _grid_body_bound plus 1e-13 m for rounding. p covers a cell multiple
+    # (0.5), values that are not (0.01, 0.05, 0.0123456789, 3.3 h, 1.5 h, where the cell edge
+    # is half a cell from 1 - p) and values below half a cell (1e-9, 0.3 h: no tail key).
+    # Power: wherever the edge correction (p - n_t h) x_m is non-zero and there is a tail key,
+    # the bound is below half of it, so a formula without it would fail.
+    n_keys, h = 2**bits, 2.0**-bits
+    u = (np.arange(n_keys) + 0.5) * h  # increasing, exact
+    body_values = body_quantile(family, u)
+    v = 1.0 - u  # exact
+    for p in (1e-9, 0.01, 0.05, 0.5, 0.0123456789, 0.3 * h, 1.5 * h, 3.3 * h):
+        x_m = tail_threshold(family, p)
+        assert x_m is not None
+        n_tail = claims_module._tail_key_count(p, bits)
+        first_tail = n_keys - n_tail
+        assert bool((v[first_tail:] <= p).all())  # the tail keys are the last n_t
+        assert not bool((v[:first_tail] <= p).any())
+        body_mean = math.fsum(body_values[:first_tail].tolist()) / n_keys
+        bound = _grid_body_bound(family, p, bits)
+        edge = (p - n_tail * h) * x_m
+        if n_tail > 0 and edge != 0.0:
+            assert bound < abs(edge) / 2.0, (p, bound, edge)
+        for alpha in GRID_ALPHAS:
+            tail_values = x_m * (v[first_tail:] / p) ** (-1.0 / alpha)
+            tail_mean = math.fsum(tail_values.tolist()) / n_keys
+            _, tail_part = claims_module._normaliser_parts(family, p, alpha, bits)
+            assert tail_part == pytest.approx(tail_mean, rel=1e-13, abs=0.0), (p, alpha)
+            m = claims_module._normaliser(family, p, alpha, bits)
+            assert abs(m - (body_mean + tail_mean)) <= bound + 1e-13 * m, (p, alpha)
+
+
+def test_grid_error_of_the_normaliser_over_the_2_52_keys() -> None:
+    # The bound of the previous test on the actual grid: for every p > 0 the mean of Y over
+    # the 2**52 keys is 1 within 1.5e-14 (2.1e-16 for the gamma body), as the module and
+    # spec state; largest just below p = 2**-53, the last p without a tail key.
+    probs = [
+        *np.geomspace(1e-320, 0.5, 300).tolist(),
+        *np.geomspace(1e-17, 1e-14, 300).tolist(),
+        float(np.nextafter(2.0**-53, 0.0)),
+        2.0**-53,
+        0.05,
+        0.5,
+    ]
+    for family, limit in (("gamma", 2.1e-16), ("lognormal", 1.5e-14)):
+        worst = max(
+            _grid_body_bound(family, p, 52) / tail_normaliser(family, p, 2.0) for p in probs
+        )
+        assert limit / 2.0 < worst < limit, (family, worst)
+    # With p = 0 (m = 1 exactly) the mean of Y over the keys is the midpoint rule for the
+    # body over (0, 1): for the exponential -h log(2) / 2 + O(h^2) by Stirling's formula; for
+    # the lognormal the 10**4 cells nearest to u = 1 summed directly against the closed
+    # form, the rest within h^2/8 (Q_B'(1 - 10**4 h) + Q_B'(h)) + h Q_B(h) < 1e-18.
+    h, cells = 2.0**-52, 10_000
+    v = (np.arange(cells) + 0.5) * h
+    for family, expected in (("gamma", -h * math.log(2.0) / 2.0), ("lognormal", -5.754e-15)):
+        near_one = math.fsum((h * body_quantile(family, 1.0 - v)).tolist())
+        error = near_one - _body_remainder(family, cells * h)
+        rest = h * h / 8.0 * (_quantile_slope(family, cells * h) + _quantile_slope(family, 1 - h))
+        rest += h * float(body_quantile(family, h)) if family == "lognormal" else 0.0
+        assert rest < 1e-18
+        assert error == pytest.approx(expected, rel=1e-3, abs=0.0)
+
+
+def test_normaliser_against_the_continuous_mean() -> None:
+    # For alpha >= 2 the keys miss less than 6e-9 of the continuous mean for every p
+    # (5.8e-9 at most, near p = 0.12-0.14 and alpha = 2); the grid mean is never larger, up to
+    # rounding.
+    probs = [*np.geomspace(1e-300, 0.5, 100).tolist(), 2.0**-53, 0.0123456789, 0.05, 0.5]
+    probs += np.linspace(0.05, 0.15, 101).tolist()
+    for family in FAMILIES:
+        for alpha in (2.0, 2.2, 2.5, 5.0, 20.0):
+            for p in probs:
+                grid = tail_normaliser(family, p, alpha)
+                shortfall = 1.0 - grid / _continuous_normaliser(family, p, alpha)
+                assert -1e-15 < shortfall < 6e-9, (family, alpha, p)
+    # Reference values of the review (mpmath, Hurwitz zeta): the grid mean of Y' over the
+    # continuous mean, which is the mean over the keys of Y'/m_continuous, gamma body,
+    # p = 0.05.
+    for alpha, expected, digits in (
+        (1.01, 0.3285, 4),
+        (1.05, 0.8497, 4),
+        (1.1, 0.9722, 4),
+        (1.2, 0.9985, 4),
+        (1.5, 0.999997, 6),
+    ):
+        ratio = tail_normaliser("gamma", 0.05, alpha) / _continuous_normaliser("gamma", 0.05, alpha)
+        assert round(ratio, digits) == expected, alpha
 
 
 @pytest.mark.parametrize("family", FAMILIES)
@@ -626,8 +943,13 @@ def test_claim_size_is_finite_and_positive_at_the_extremes(family: str) -> None:
 
 
 def test_claim_size_validation() -> None:
-    with pytest.raises(TypeError, match="family must be a str, 'gamma' or 'lognormal', got int"):
+    # The knob validator of insbench.config, naming the parameter family.
+    with pytest.raises(
+        TypeError, match=r"^family must be a str, 'gamma' or 'lognormal', got 1 \(int\)$"
+    ):
         claim_size(0.5, 1, 0.0, 2.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=r"^family must be 'gamma' or 'lognormal', got 'x'"):
+        tail_normaliser("x", 0.05, 2.5)
     with pytest.raises(ValueError, match=r"got 'Gama' \(did you mean 'gamma'\?\)"):
         claim_size(0.5, "Gama", 0.0, 2.5)
     with pytest.raises(ValueError, match=r"did you mean 'lognormal'"):
@@ -849,7 +1171,22 @@ def test_claim_weighted_mean_amount_is_mu_true(
     # means differ). |error| < 4 standard errors: a false alarm has probability 6e-5 per
     # setting under the normal approximation (finite variance: alpha > 2, rho > -1/(2 phi)),
     # and the standard error is required to be below 2.5 % of the target, so the test has
-    # power against an error in theta_moment, the tail normaliser or the dependence factor.
+    # power against an error of a few per cent in theta_moment, the tail normaliser or the
+    # dependence factor (the normaliser is checked exactly by the grid tests above).
+    #
+    # No setting with alpha < 2: there the claims of a sample this size behave as a Pareto
+    # sample of index alpha (the variance over the keys is finite, but it comes from keys of
+    # probability near 2**-52), the central limit theorem does not apply, and the ratio
+    # (estimate - target) / standard error has a skewed, heavier-tailed limit (a sample
+    # without its share of large claims has a low mean and a small standard error). Measured
+    # on sample seeds 5000-5299 and 10000-11999 with this design (p = 0.05, both bodies): at
+    # alpha = 1.5 the ratio exceeds 4 in absolute value in 1.3-2.3 % of seeds (mean -0.8,
+    # sd 1.34) and the standard error exceeds 2.5 % of the target in 37 %; at alpha = 1.9
+    # the ratio has mean -0.26, exceeds 3.5 in 0.25 % of seeds (0.05 % for a normal ratio),
+    # and the standard error exceeds 2.5 % of the target in 5.5 % of seeds. So
+    # the 4-standard-error rule has neither its false-alarm rate nor its power there, and the
+    # bias the grid normaliser removes (below 2e-3 for alpha >= 1.2) is far below the
+    # sampling noise, which shrinks only like n^(1/alpha - 1).
     n = 300_000
     group = np.arange(n) % 4
     mu0 = np.array([400.0, 2_000.0, 1_000.0, 9_000.0])[group]

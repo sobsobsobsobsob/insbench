@@ -1532,11 +1532,36 @@ x_m \big((1 - u)/p\big)^{-1/\alpha}, & u \ge 1 - p,
 $$
 
 a mixture of the body truncated below $x_m$ (probability $1 - p$) and a
-Pareto($x_m$, $\alpha$) (probability $p$), continuous at $x_m$. Its mean is
+Pareto($x_m$, $\alpha$) (probability $p$), continuous at $x_m$. In floating
+point the tail is chosen by the exact comparison $1 - u \le p$ ($1 - u$ is
+exact for every $u_m$), and $x_m$ is computed from $p$ with the complementary
+inverse functions ($P^{-1}(\kappa, 1 - p)$ as `gammainccinv(kappa, p)`,
+$\Phi^{-1}(1 - p)$ as $-\Phi^{-1}(p)$), accurate also for $p < 2^{-53}$ where
+$1 - p$ rounds to 1.
+
+**Normaliser.** The amounts are drawn from the $2^{52}$ equally likely
+values $u_m$, whose smallest $1 - u$ is $2^{-53}$, so the Pareto tail beyond
+it is never sampled. Its share of the continuous mean
+$\operatorname{PE}(x_m) + p\,\alpha x_m/(\alpha - 1)$ is below $6 \times
+10^{-9}$ for $\alpha \ge 2$, but about 3 % at $\alpha = 1.1$ and two thirds
+at $\alpha = 1.01$. The normaliser $m$ is therefore the mean of $Y'$ over the
+keys, the distribution that is sampled. With $h = 2^{-52}$, $s = 1/\alpha$
+and
 
 $$
-m = \mathbb E[Y'] = \operatorname{PE}(x_m) + p\,\frac{\alpha x_m}{\alpha - 1},
+n_t = \#\{j \ge 0 : (j + \tfrac12)\, h \le p\} = \lfloor p/h + \tfrac12 \rfloor
+$$
+
+tail keys (computed in exact arithmetic; their $1 - u$ are $(j + \frac12)\,
+h$, $j < n_t$, and $n_t \le 2^{51}$),
+
+$$
+m = \operatorname{PE}(x_m) + (p - n_t h)\, x_m + x_m\, h^{1-s} p^{s}\, S_s(n_t),
 \qquad
+S_s(n) = \sum_{j=0}^{n-1} (j + \tfrac12)^{-s},
+$$
+
+$$
 \operatorname{PE}(x) = \mathbb E[B\,\mathbf 1\{B < x\}] =
 \begin{cases}
 P(\kappa + 1, \kappa x) & \text{gamma},\\
@@ -1545,9 +1570,39 @@ P(\kappa + 1, \kappa x) & \text{gamma},\\
 $$
 
 ($P$ = `scipy.special.gammainc`, $\Phi$ = `scipy.special.ndtr`), with $m = 1$
-when $p = 0$. $Y = Y'/m$ has mean exactly 1, and finite variance iff $p = 0$
-or $\alpha > 2$. At $p$ = 0.05, $\alpha$ = 2.5 the coefficient of variation
-of $Y$ is 1.44 (gamma) and 1.34 (lognormal); at $\alpha$ = 2.2, 2.07 and 1.95.
+when $p = 0$. The first two terms are the mean of the body keys, the cells
+covering $[0, 1 - n_t h]$: the body integral with a first-order correction
+for the cell edge, which lies within $h/2$ of $1 - p$. The third is the exact
+mean of the tail keys, $h \sum_{j < n_t} x_m \big((j + \frac12) h /
+p\big)^{-s}$. $S_s(n)$ is summed directly for $n \le 64$; beyond, the first
+64 terms are summed and the rest is given by the midpoint Euler–Maclaurin
+formula with $f(x) = x^{-s}$ and $a = 64$,
+
+$$
+\sum_{j=a}^{n-1} f(j + \tfrac12) = \int_a^n f(x)\,dx + \sum_{k=1}^{4}
+\frac{B_{2k}(\frac12)}{(2k)!} \big[f^{(2k-1)}(n) - f^{(2k-1)}(a)\big] + R,
+$$
+
+with $B_2(\frac12) = -\frac1{12}$, $B_4(\frac12) = \frac7{240}$,
+$B_6(\frac12) = -\frac{31}{1344}$, $B_8(\frac12) = \frac{127}{3840}$ and
+$f^{(k)}(x) = (-1)^k (s)_k\, x^{-s-k}$ (rising factorial). The integral is
+evaluated as $a^{1-s} \operatorname{expm1}\big((1-s)\log(n/a)\big)/(1-s)$
+when $(1-s)\log(n/a) \le 1$, which stays accurate as $s \to 1$, and as
+$(n^{1-s} - a^{1-s})/(1-s)$ otherwise. Since $f^{(10)} > 0$, $|R| \le
+(|B_{10}(\frac12)| + |B_{10}|)/10! \cdot (s)_9\, a^{-s-9} < 10^{-18}$, against
+$S_s(n) > 1$; with rounding, $S_s$ is accurate to a few units in the last
+place. The mean of $Y = Y'/m$ over the $2^{52}$ keys is then 1 within the
+bound $1.5 \times 10^{-14}$ for every valid $p$ and $\alpha$ (the grid error
+of the body, plus a few ulps of rounding). Measured, the deviation is at most
+$5.8 \times 10^{-15}$, the grid error of the lognormal body at $p = 0$ (where
+$m = 1$ exactly) and as $p \to 0$, and about $10^{-15}$ at most for the gamma
+body ($-7.7 \times 10^{-17}$ at $p = 0$). So the expected amount is
+`mu_true` for every $\alpha > 1$ (D-067).
+
+The continuous $Y$ has finite variance iff $p = 0$ or $\alpha > 2$. At $p$ =
+0.05, $\alpha$ = 2.5 the coefficient of variation of $Y$ is 1.44 (gamma) and
+1.34 (lognormal); at $\alpha$ = 2.2, 2.07 and 1.94 (continuous; over the keys,
+which miss 4.1 % of the tail's second moment there, 2.02 and 1.90).
 
 **Dependence.** For $\varphi > 0$ and $\rho \ne 0$,
 
