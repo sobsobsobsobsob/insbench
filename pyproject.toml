@@ -36,7 +36,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# `baselines` and `polars` are added in v0.1 together with the code that uses them.
+# Baseline models (insbench.baselines). Not needed to generate data or to evaluate
+# predictions. `polars` is added together with the code that uses it.
+baselines = [
+    "statsmodels>=0.14.4",
+    "patsy>=1.0.1",
+    "lightgbm>=4.5.0",
+]
 dev = [
     "pytest>=8.3",
     "pytest-cov>=6.0",
@@ -53,7 +59,10 @@ Changelog = "https://github.com/sobsobsobsobsob/insbench/blob/main/CHANGELOG.md"
 path = "insbench/__init__.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["insbench", "tests", "docs", "CHANGELOG.md", "README.md", "LICENSE", "DATA_LICENSE"]
+include = [
+    "insbench", "tests", "benchmarks", "notebooks", "docs", "conftest.py",
+    "CHANGELOG.md", "README.md", "CONTRIBUTING.md", "LICENSE", "DATA_LICENSE",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["insbench"]
@@ -93,6 +102,12 @@ python_version = "3.11"
 files = ["insbench"]
 strict = true
 warn_unreachable = true
+
+# These libraries ship neither inline types nor a py.typed marker; their objects are
+# treated as Any (D-026). numpy and lightgbm are typed.
+[[tool.mypy.overrides]]
+module = ["pandas", "pandas.*", "scipy", "scipy.*", "statsmodels", "statsmodels.*", "patsy", "patsy.*"]
+ignore_missing_imports = true
 
 # --- pytest -----------------------------------------------------------------
 

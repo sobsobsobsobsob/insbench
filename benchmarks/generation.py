@@ -1,0 +1,205 @@
+"""Time and memory of generating a large frequency task (performance criterion).
+
+The overview requires that 1,000,000 policies (frequency only) are generated in
+under 10 seconds on one laptop core and within 2 GB of memory. For each level
+this script runs ``make_task(level, n_policies=...)`` in a fresh Python process
+whose BLAS and OpenMP libraries are limited to one thread, measures the wall
+time of the call and the peak resident set size of the process, prints a
+table, and exits with status 1 when a budget is exceeded.
+
+The peak resident set size covers the whole child process (interpreter,
+imports and the task). It comes from `resource.getrusage`, which reports
+kilobytes on Linux and bytes on macOS; on Windows the module does not exist
+and only the time is reported and checked.
+
+Usage::
+
+    python benchmarks/generation.py
+    python benchmarks/generation.py --levels 0 2 --n-policies 200000
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Sequence
+
+THREAD_VARIABLES = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "MKL_NUM_THREADS",
+)
+"""Environment variables that limit numerical libraries to one thread."""
+
+N_POLICIES = 1_000_000
+"""Policies of the performance criterion (overview, quality criteria)."""
+TIME_BUDGET_S = 10.0
+"""Wall-time budget of one ``make_task`` call, in seconds (overview)."""
+MEMORY_BUDGET_MB = 2_000.0
+"""Peak resident set size budget of the process, in MB of 10**6 bytes (overview: 2 GB)."""
+
+
+def peak_rss_mb() -> float | None:
+    """Return the peak resident set size of this process in MB, or None on Windows.
+
+    Returns
+    -------
+    float or None
+        Peak resident set size in units of 10**6 bytes; ``None`` where the
+        `resource` module is not available.
+    """
+    try:
+        import resource
+    except ImportError:
+        return None
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    unit = 1 if sys.platform == "darwin" else 1024  # bytes on macOS, KiB on Linux
+    return peak * unit / 1e6
+
+
+def measure(level: int, n_policies: int, dgp_seed: int, seed: int) -> dict[str, float | None]:
+    """Generate one task in this process and measure it.
+
+    Parameters
+    ----------
+    level : int
+        Difficulty level.
+    n_policies : int
+        Number of policies.
+    dgp_seed, seed : int
+        World and sample seeds.
+
+    Returns
+    -------
+    dict
+        ``import_s`` (seconds to import insbench), ``make_task_s`` (seconds of
+        the ``make_task`` call), ``peak_rss_mb`` (see `peak_rss_mb`) and
+        ``observed_frequency`` (sum of claims over sum of exposure).
+    """
+    start = time.perf_counter()
+    from insbench import make_task
+
+    imported = time.perf_counter()
+    task = make_task(level, n_policies=n_policies, dgp_seed=dgp_seed, seed=seed)
+    done = time.perf_counter()
+    data = task.data
+    return {
+        "import_s": imported - start,
+        "make_task_s": done - imported,
+        "peak_rss_mb": peak_rss_mb(),
+        "observed_frequency": float(data.claim_count.sum() / data.exposure.sum()),
+    }
+
+
+def run_child(level: int, n_policies: int, dgp_seed: int, seed: int) -> dict[str, float | None]:
+    """Run `measure` in a fresh Python process limited to one numerical thread.
+
+    Parameters
+    ----------
+    level : int
+        Difficulty level.
+    n_policies : int
+        Number of policies.
+    dgp_seed, seed : int
+        World and sample seeds.
+
+    Returns
+    -------
+    dict
+        The measurements of the child process (see `measure`).
+
+    Raises
+    ------
+    subprocess.CalledProcessError
+        If the child process fails.
+    """
+    env = {**os.environ, **dict.fromkeys(THREAD_VARIABLES, "1")}
+    command = [
+        sys.executable,
+        os.path.abspath(__file__),
+        "--child",
+        "--levels",
+        str(level),
+        "--n-policies",
+        str(n_policies),
+        "--dgp-seed",
+        str(dgp_seed),
+        "--seed",
+        str(seed),
+    ]
+    completed = subprocess.run(command, env=env, check=True, capture_output=True, text=True)
+    result: dict[str, float | None] = json.loads(completed.stdout.strip().splitlines()[-1])
+    return result
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse the command line.
+
+    Parameters
+    ----------
+    argv : sequence of str, optional
+        Arguments without the program name; by default ``sys.argv[1:]``.
+
+    Returns
+    -------
+    argparse.Namespace
+        The parsed options.
+    """
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--levels", type=int, nargs="+", default=[0, 1, 2])
+    parser.add_argument("--n-policies", type=int, default=N_POLICIES)
+    parser.add_argument("--dgp-seed", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--time-budget", type=float, default=TIME_BUDGET_S, help="seconds")
+    parser.add_argument("--memory-budget", type=float, default=MEMORY_BUDGET_MB, help="MB")
+    parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Measure every requested level and print the table.
+
+    Parameters
+    ----------
+    argv : sequence of str, optional
+        Command-line arguments; by default ``sys.argv[1:]``.
+
+    Returns
+    -------
+    int
+        0 if every level is within both budgets, 1 otherwise.
+    """
+    args = parse_args(argv)
+    if args.child:
+        (level,) = args.levels
+        print(json.dumps(measure(level, args.n_policies, args.dgp_seed, args.seed)))
+        return 0
+
+    print(
+        f"make_task(n_policies={args.n_policies:,}, dgp_seed={args.dgp_seed}, seed={args.seed}),"
+        f" fresh process, one thread; budgets {args.time_budget} s and {args.memory_budget} MB\n"
+    )
+    print("| level | import (s) | make_task (s) | peak RSS (MB) | sum(N)/sum(e) | within budget |")
+    print("| ---: | ---: | ---: | ---: | ---: | :---: |")
+    ok = True
+    for level in args.levels:
+        result = run_child(level, args.n_policies, args.dgp_seed, args.seed)
+        seconds = float(result["make_task_s"] or 0.0)
+        rss = result["peak_rss_mb"]
+        within = seconds <= args.time_budget and (rss is None or rss <= args.memory_budget)
+        ok = ok and within
+        rss_text = "n/a" if rss is None else f"{rss:,.0f}"
+        print(
+            f"| {level} | {result['import_s']:.2f} | {seconds:.2f} | {rss_text} |"
+            f" {result['observed_frequency']:.4f} | {'yes' if within else 'NO'} |"
+        )
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
