@@ -1,0 +1,134 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "insbench"
+dynamic = ["version"]
+description = "Synthetic insurance datasets with known ground truth and tunable difficulty, plus oracle-relative model evaluation."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE", "DATA_LICENSE"]
+authors = [{ name = "The insbench contributors" }]
+keywords = ["insurance", "actuarial", "benchmark", "synthetic data", "pricing", "GLM"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Education",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Typing :: Typed",
+]
+# Core dependencies are fixed by the overview (invariant 7): numpy, scipy, pandas only.
+# numpy is bounded above because Generator distribution methods are not guaranteed
+# to be stable across releases (NEP 19); CI runs the golden tests at both ends of the range.
+dependencies = [
+    "numpy>=2.1,<3",
+    "scipy>=1.14.1",
+    "pandas>=2.2.3",
+]
+
+[project.optional-dependencies]
+# Baseline models (insbench.baselines). Not needed to generate data or to evaluate
+# predictions. `polars` is added together with the code that uses it.
+baselines = [
+    "statsmodels>=0.14.4",
+    "patsy>=1.0.1",
+    "lightgbm>=4.5.0",
+]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "hypothesis>=6.100",
+    "ruff==0.16.10",
+    "mypy==2.4.0",
+]
+
+[project.urls]
+Source = "https://github.com/sobsobsobsobsob/insbench"
+Changelog = "https://github.com/sobsobsobsobsob/insbench/blob/main/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "insbench/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "insbench", "tests", "benchmarks", "notebooks", "docs", "conftest.py",
+    "CHANGELOG.md", "README.md", "CONTRIBUTING.md", "LICENSE", "DATA_LICENSE",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["insbench"]
+
+# --- ruff -------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+# The overview is the owner's document: ruff must not reformat its code samples.
+extend-exclude = ["docs/PROJECT_OVERVIEW.md"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",  # pycodestyle, pyflakes
+    "I",            # isort
+    "B",            # bugbear
+    "UP",           # pyupgrade
+    "N",            # pep8-naming
+    "D",            # docstrings (numpydoc convention below)
+    "NPY",          # numpy-specific rules, incl. NPY002: no legacy global np.random
+    "PT",           # pytest style
+    "SIM", "C4", "RUF",
+]
+ignore = ["D105", "D107"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+
+# --- mypy -------------------------------------------------------------------
+
+[tool.mypy]
+python_version = "3.11"
+files = ["insbench"]
+strict = true
+warn_unreachable = true
+
+# These libraries ship neither inline types nor a py.typed marker; their objects are
+# treated as Any (D-026). numpy and lightgbm are typed.
+[[tool.mypy.overrides]]
+module = ["pandas", "pandas.*", "scipy", "scipy.*", "statsmodels", "statsmodels.*", "patsy", "patsy.*"]
+ignore_missing_imports = true
+
+# --- pytest -----------------------------------------------------------------
+
+[tool.pytest.ini_options]
+minversion = "8.3"
+testpaths = ["tests", "insbench"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--doctest-modules"]
+markers = [
+    "slow: statistical checks; skipped unless --runslow is given (nightly CI and before releases)",
+]
+xfail_strict = true
+filterwarnings = ["error"]
+
+# --- coverage ---------------------------------------------------------------
+
+[tool.coverage.run]
+source = ["insbench"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "@overload"]

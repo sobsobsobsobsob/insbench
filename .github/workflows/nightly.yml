@@ -1,0 +1,52 @@
+name: Nightly
+
+# Statistical tests (marked slow) and an early warning for upcoming numpy, scipy and
+# pandas releases that could change generated data.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HYPOTHESIS_PROFILE: ci
+  FORCE_COLOR: "1"
+
+jobs:
+  slow:
+    # Includes the acceptance protocol of docs/spec.md section 9 (tests/test_acceptance.py):
+    # class ceilings in twenty worlds per level at 200,000 policies, about 40 s in one process.
+    name: Full suite incl. statistical and acceptance tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          python-version: "3.14"
+          activate-environment: true
+      - run: uv pip install -e ".[dev,baselines]"
+      - run: python -m pytest --runslow
+
+  prerelease:
+    # Non-blocking: a failure here means an upcoming dependency release changes a
+    # golden snapshot or breaks a test, before users see it.
+    name: Pre-release dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          python-version: "3.14"
+          activate-environment: true
+      - run: uv pip install --prerelease allow -e ".[dev,baselines]"
+      - name: Versions
+        run: python -c "import numpy, scipy, pandas; print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__)"
+      # The acceptance protocol runs in the job above; here the question is whether
+      # upcoming releases change data or break tests.
+      - run: python -m pytest --runslow --ignore=tests/test_acceptance.py

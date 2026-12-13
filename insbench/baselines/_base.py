@@ -1,0 +1,222 @@
+"""Shared pieces of the baseline models: the model protocol and input handling."""
+
+import importlib
+from types import ModuleType
+from typing import Final, Protocol, Self, runtime_checkable
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+
+from insbench.portfolio import FEATURES
+from insbench.task import Dataset
+
+FloatArray = npt.NDArray[np.float64]
+
+INSTALL_HINT: Final = "pip install 'insbench[baselines]'"
+
+# exp() of a float64 is finite and positive for arguments within about +-708. Log rates
+# are clipped to this band so that a prediction is always a positive finite number;
+# no sensible prediction is affected (exp(-700) is about 1e-304 claims per year).
+_MAX_LOG_RATE: Final = 700.0
+
+
+@runtime_checkable
+class FrequencyModel(Protocol):
+    """The interface of a claim-frequency model: ``fit`` and ``predict``.
+
+    Every baseline of `insbench.baselines` implements it, and a model of your
+    own can be used wherever a baseline is used if it does too. No base class
+    is needed: any object with these two methods qualifies.
+
+    Rules
+    -----
+    * ``fit(data)`` learns from ``data.X``, ``data.exposure`` and
+      ``data.claim_count`` and returns the model itself, so that
+      ``Model().fit(train).predict(test)`` works.
+    * ``predict(data)`` returns one **annual claim frequency** per policy of
+      `data`, in the order of the dataset: a float64 array of shape
+      ``(len(data),)`` with finite, strictly positive values. It is a rate per
+      unit of exposure, not an expected number of claims: the exposure is used
+      when fitting (as an offset, or by modelling ``claim_count / exposure``
+      with exposure weights) and is **not** multiplied in when predicting.
+      ``Task.evaluate`` accounts for the exposure itself.
+    * ``predict`` reads only ``data.X``; it must not depend on the claim
+      counts or the exposure of the dataset it predicts for.
+
+    Examples
+    --------
+    A model that predicts the observed frequency of each fuel type:
+
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from insbench.baselines import FrequencyModel
+    >>> from insbench.task import Dataset
+    >>> class FuelFrequency:
+    ...     def fit(self, data):
+    ...         table = pd.DataFrame(
+    ...             {"fuel": data.X["fuel"], "e": data.exposure, "n": data.claim_count}
+    ...         )
+    ...         sums = table.groupby("fuel")[["n", "e"]].sum()
+    ...         self.rate = sums["n"] / sums["e"]
+    ...         return self
+    ...
+    ...     def predict(self, data):
+    ...         return data.X["fuel"].map(self.rate).to_numpy(dtype=np.float64)
+    >>> train = Dataset(
+    ...     policy_id=np.arange(1, 5),
+    ...     X=pd.DataFrame({"fuel": ["petrol", "petrol", "diesel", "diesel"]}),
+    ...     exposure=np.array([1.0, 1.0, 0.5, 0.5]),
+    ...     claim_count=np.array([0, 1, 1, 0]),
+    ... )
+    >>> model = FuelFrequency().fit(train)
+    >>> isinstance(model, FrequencyModel)
+    True
+    >>> model.predict(train)
+    array([0.5, 0.5, 1. , 1. ])
+    """
+
+    def fit(self, data: Dataset) -> Self:
+        """Learn from a training dataset and return the model itself."""
+        ...
+
+    def predict(self, data: Dataset) -> FloatArray:
+        """Return the predicted annual claim frequency of every policy of `data`."""
+        ...
+
+
+def optional_import(module: str, model: str) -> ModuleType:
+    """Import an optional dependency, or explain how to install it.
+
+    Parameters
+    ----------
+    module : str
+        Dotted name of the module to import, e.g. ``"statsmodels.genmod.families"``.
+    model : str
+        Name of the baseline that needs it, for the error message.
+
+    Returns
+    -------
+    module
+        The imported module.
+
+    Raises
+    ------
+    ImportError
+        If the module cannot be imported. The message names the missing package
+        and the ``baselines`` extra that provides it.
+    """
+    try:
+        return importlib.import_module(module)
+    except ImportError as error:
+        package = module.partition(".")[0]
+        raise ImportError(
+            f"{model} needs the optional dependency {package!r}, which could not be imported "
+            f"({error}). Install the baseline models with: {INSTALL_HINT}"
+        ) from error
+
+
+def not_fitted(model: str) -> RuntimeError:
+    """Return the error raised when a model is used before ``fit``."""
+    return RuntimeError(f"this {model} is not fitted yet: call fit(train) first")
+
+
+def check_dataset(data: object, where: str) -> Dataset:
+    """Return `data` if it is a `Dataset`, otherwise raise a ``TypeError``.
+
+    Parameters
+    ----------
+    data : object
+        The argument of ``fit`` or ``predict``.
+    where : str
+        ``"<Model>.fit"`` or ``"<Model>.predict"``, for the error message.
+    """
+    if not isinstance(data, Dataset):
+        raise TypeError(
+            f"{where} expects an insbench Dataset (as returned by Task.split), "
+            f"got {type(data).__name__}"
+        )
+    return data
+
+
+def training_arrays(data: Dataset, model: str) -> tuple[FloatArray, FloatArray]:
+    """Return the claim counts (as float64) and the exposure of a training dataset.
+
+    Raises
+    ------
+    ValueError
+        If the dataset has no policies or no claims: the frequency is then not
+        estimable (the Poisson likelihood grows as the rate falls to 0, so its
+        maximum-likelihood estimate does not exist).
+    """
+    if len(data) == 0:
+        raise ValueError(f"{model}.fit needs at least one policy, but the dataset is empty")
+    counts = data.claim_count.astype(np.float64)
+    if not counts.any():
+        raise ValueError(
+            f"{model}.fit needs at least one claim, but the {len(data):,} policies of the "
+            "dataset have none: the Poisson maximum-likelihood estimate of a claim "
+            "frequency does not exist"
+        )
+    return counts, np.asarray(data.exposure, dtype=np.float64)
+
+
+def check_column_names(X: pd.DataFrame, model: str) -> None:  # noqa: N803
+    """Require string column names, which the models use to name their terms."""
+    bad = [name for name in X.columns if not isinstance(name, str)]
+    if bad:
+        raise TypeError(
+            f"{model} needs string column names in X, got {bad[0]!r} ({type(bad[0]).__name__})"
+        )
+
+
+def extra_numeric_columns(X: pd.DataFrame) -> tuple[str, ...]:  # noqa: N803
+    """Return the numeric columns of `X` that are not part of the feature schema.
+
+    These are the noise features ``aux_*`` (and any numeric column a user
+    added). Boolean, integer and floating columns count as numeric; the order
+    is that of `X`.
+    """
+    types = pd.api.types
+    return tuple(
+        name
+        for name, dtype in X.dtypes.items()
+        if name not in FEATURES
+        and (
+            types.is_bool_dtype(dtype)
+            or types.is_integer_dtype(dtype)
+            or types.is_float_dtype(dtype)
+        )
+    )
+
+
+def require_columns(X: pd.DataFrame, names: tuple[str, ...], model: str) -> None:  # noqa: N803
+    """Raise a ``ValueError`` if `X` lacks a column the model uses."""
+    missing = [name for name in names if name not in X.columns]
+    if missing:
+        raise ValueError(
+            f"X lacks the columns {missing} that {model} uses; "
+            "predict needs the same feature columns as fit"
+        )
+
+
+def numeric_values(X: pd.DataFrame, name: str, model: str) -> FloatArray:  # noqa: N803
+    """Return a numeric column as a float64 array, rejecting missing and infinite values."""
+    values = np.asarray(X[name].to_numpy(dtype=np.float64, na_value=np.nan), dtype=np.float64)
+    bad = ~np.isfinite(values)
+    if bad.any():
+        raise ValueError(
+            f"column {name!r} of X has {int(np.count_nonzero(bad)):,} missing or infinite "
+            f"values (first at row {int(np.argmax(bad))}); {model} needs finite numbers"
+        )
+    return values
+
+
+def rate_from_log(log_rate: FloatArray) -> FloatArray:
+    """Return ``exp(log_rate)``, kept finite and strictly positive.
+
+    The argument is clipped to ``[-700, 700]`` before the exponential, which
+    only matters for absurd extrapolations: without it such a prediction would
+    be 0 or infinite, and neither is a valid frequency.
+    """
+    return np.asarray(np.exp(np.clip(log_rate, -_MAX_LOG_RATE, _MAX_LOG_RATE)), dtype=np.float64)

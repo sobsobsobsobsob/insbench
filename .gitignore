@@ -20,7 +20,7 @@ coverage.xml
 htmlcov/
 
 # Local data: real datasets must never be committed (see docs/calibration.md)
-data/
+/data/
 *.parquet
 *.arff
 
