@@ -2564,3 +2564,40 @@ def test_severity_report_names_the_truth_when_the_score_is_undefined():
     assert lines[2].split()[:2] == ["score", "n/a"]
     assert lines[2].endswith("undefined: all mu_true are equal")
     assert lines[9].endswith("undefined: oracle_gini is 0")
+
+
+def test_gini_of_tiny_weights_does_not_underflow():
+    # Severity weights e * lambda near the smallest normal float: the product of the totals
+    # of the concentration curve underflows to 0 and used to raise ZeroDivisionError. The
+    # Gini is scale-free, so it must equal that of the same portfolio at a normal scale.
+    tiny = metrics.evaluate_severity(
+        [2000.0, 1000.0, 1500.0],
+        mu_true=[2000.0, 1000.0, 1200.0],
+        lambda_true=[1e-300, 3e-300, 2e-300],
+        exposure=[0.5, 1.0, 0.25],
+        claim_count=[0, 0, 0],
+        claim_policy=[],
+        claim_amount=[],
+    )
+    normal = metrics.evaluate_severity(
+        [2000.0, 1000.0, 1500.0],
+        mu_true=[2000.0, 1000.0, 1200.0],
+        lambda_true=[1.0, 3.0, 2.0],
+        exposure=[0.5, 1.0, 0.25],
+        claim_count=[0, 0, 0],
+        claim_policy=[],
+        claim_amount=[],
+    )
+    assert tiny.gini == pytest.approx(normal.gini, rel=1e-14, abs=0.0)
+    assert tiny.oracle_gini == pytest.approx(normal.oracle_gini, rel=1e-14, abs=0.0)
+    assert tiny.score == pytest.approx(normal.score, rel=1e-14, abs=0.0)
+    single = metrics.evaluate_severity(
+        [2000.0],
+        mu_true=[2000.0],
+        lambda_true=[2.2250738585072014e-308],
+        exposure=[0.02],
+        claim_count=[0],
+        claim_policy=[],
+        claim_amount=[],
+    )
+    assert single.gini == 0.0

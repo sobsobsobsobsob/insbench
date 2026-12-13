@@ -959,8 +959,13 @@ def _gini_from_curve(cum_exposure: FloatArray, cum_expected: FloatArray) -> floa
     """
     width = np.diff(cum_exposure, prepend=0.0)
     height = cum_expected + np.concatenate(([0.0], cum_expected[:-1]))
-    twice_area = float(np.sum(width * height))
-    return 1.0 - twice_area / float(cum_exposure[-1] * cum_expected[-1])
+    total_width, total_height = float(cum_exposure[-1]), float(cum_expected[-1])
+    if total_width * total_height >= _TINY:
+        twice_area = float(np.sum(width * height))
+        return 1.0 - twice_area / (total_width * total_height)
+    # Tiny weights (e.g. e * lambda with lambda near 1e-300): the product of the totals
+    # underflows, so scale both axes to the unit square first.
+    return 1.0 - float(np.sum((width / total_width) * (height / total_height)))
 
 
 def _calibration(
