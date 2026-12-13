@@ -18,6 +18,8 @@ import insbench
 from insbench import Card, Dataset, Task, list_levels, make_task
 from insbench.cli import main
 
+PANDAS_BEFORE_3_1 = tuple(int(part) for part in pd.__version__.split(".")[:2]) < (3, 1)
+
 cli = sys.modules["insbench.cli"]
 
 FILES = ["card.json", "claims.csv", "policies.csv", "truth.csv"]
@@ -49,7 +51,10 @@ def snapshot(directory):
 
 
 def read_csv(path):
-    return pd.read_csv(path, float_precision="round_trip")
+    # pandas 3.1 made the correctly rounding parser the default and deprecated the option.
+    if PANDAS_BEFORE_3_1:
+        return pd.read_csv(path, float_precision="round_trip")
+    return pd.read_csv(path)
 
 
 def assert_same_table(read, expected):

@@ -507,9 +507,9 @@ parquet` without pyarrow or a lack of memory exit with status 1, each with a
 one-line message (130 after Ctrl-C).
 
 CSV floats are written as the shortest text that reads back exactly with a
-correctly rounding reader, such as Python's `float` or
-`pandas.read_csv(path, float_precision="round_trip")`. pandas' default parser is
-faster but can be off by about 1e-12 relative.
+correctly rounding reader, such as Python's `float` or `pandas.read_csv` from
+pandas 3.1 on. Before pandas 3.1, pass `float_precision="round_trip"`: the old
+default parser is faster but can be off by about 1e-12 relative.
 
 ## Reproducibility
 

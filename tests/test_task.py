@@ -567,7 +567,7 @@ def _mutate_claims(claims: pd.DataFrame) -> None:
     claims["amount"] = claims["amount"] * 2.0
     claims.loc[0, "policy_id"] = -5
     claims["capped"] = claims["amount"].clip(upper=1_000.0)
-    claims.drop(index=claims.index[-1], inplace=True)
+    claims.loc[claims.index[-1] + 1] = claims.iloc[0]  # a row added in place
 
 
 def _mutate_arrays(data: Dataset) -> None:

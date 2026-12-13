@@ -1839,9 +1839,9 @@ JSON when possible (`weights=[0.3,0.3,0.4]`, `tail_prob=0.05`) and taken as a
 string otherwise (`severity_family=lognormal`); one `--set` may take several
 items. CSV is written by pandas without the index, with LF line endings and
 floats as their shortest repr, which reads back exactly with a correctly
-rounding reader (Python `float`, `pandas.read_csv(...,
-float_precision="round_trip")`; pandas' default parser can be about 1e-12
-relative off). Parquet needs the optional extra `insbench[parquet]`
+rounding reader (Python `float`, `pandas.read_csv` from pandas 3.1 on, or
+with `float_precision="round_trip"` before; the default parser of pandas
+before 3.1 can be about 1e-12 relative off). Parquet needs the optional extra `insbench[parquet]`
 (pyarrow); without it the command fails with a message naming the extra.
 Existing files are not overwritten without `--overwrite`; nothing is
 written until every input is checked, and a failed run leaves DIR as it was.

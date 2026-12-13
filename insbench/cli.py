@@ -19,9 +19,10 @@ Files
 -----
 CSV is written by pandas without the index, with ``\n`` line endings and
 UTF-8. Every float is written as the shortest text that reads back exactly
-with a correctly rounding reader, such as Python's ``float`` or
-``pandas.read_csv(..., float_precision="round_trip")``. pandas' default CSV
-float parser is faster but does not round correctly: for numbers of magnitude
+with a correctly rounding reader, such as Python's ``float``,
+``pandas.read_csv`` from pandas 3.1 on, or ``pandas.read_csv(...,
+float_precision="round_trip")`` before. The default CSV float parser of pandas
+before 3.1 is faster but does not round correctly: for numbers of magnitude
 below 0.1 written without an exponent it can be off by about 1e-12 relative,
 thousands of units in the last place, still far inside the ``rtol`` 1e-10 of
 invariant 1. Categorical columns are written as their labels. Parquet (the
@@ -153,7 +154,8 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Example: insbench generate --out data --level 2 --dgp-seed 7 --seed 42 "
             "--set severity_family=lognormal --set tail_prob=0.05. "
-            "Read CSV floats exactly with pandas.read_csv(path, float_precision='round_trip')."
+            "pandas.read_csv reads CSV floats exactly from pandas 3.1 on; before 3.1, pass "
+            "float_precision='round_trip'."
         ),
         allow_abbrev=False,
     )

@@ -1062,7 +1062,8 @@ def test_amounts_are_the_documented_function_of_the_stream(
     expected = AMOUNT_MU0[policy] * claim_size(keys_to_uniforms(keys), family, p, alpha)
     theta = sample_frailty(4, N, phi)
     if theta is not None and rho != 0.0:
-        expected = expected * (theta[policy] ** rho / theta_moment(phi, rho))
+        # np.power as documented: with numpy 2.1, `** 0.5` is computed by sqrt instead.
+        expected = expected * (np.power(theta[policy], rho) / theta_moment(phi, rho))
     np.testing.assert_array_equal(amount, expected)
     assert bool(((amount > 0) & np.isfinite(amount)).all())
 

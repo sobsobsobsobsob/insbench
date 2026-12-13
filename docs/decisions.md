@@ -2175,9 +2175,10 @@ Amended by D-080: `LightGBMTweedie` is trained in the unit c = ΣS Σe /
   - CSV: `to_csv(index=False, lineterminator="\n", encoding="utf-8")`, floats
     as their shortest repr, categories as labels, `card.json` with LF and a
     final newline. Floats read back exactly with a correctly rounding reader
-    (Python `float`, `pandas.read_csv(..., float_precision="round_trip")`);
-    pandas' default parser is not correctly rounding (up to about 1e-12
-    relative, inside invariant 1's 1e-10).
+    (Python `float`, `pandas.read_csv` from pandas 3.1 on, which deprecates
+    `float_precision`, or with `float_precision="round_trip"` before); the
+    default parser of pandas before 3.1 is not correctly rounding (up to
+    about 1e-12 relative, inside invariant 1's 1e-10).
   - All-or-nothing writes: hidden temporaries next to the targets, renamed
     only when all four are complete; with `--overwrite` the old files are
     moved aside and restored if a rename fails; on any failure, Ctrl-C
