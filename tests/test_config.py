@@ -16,6 +16,7 @@ from insbench.config import (
     LEVELS,
     MAX_INTERACTIONS,
     MAX_NOISE_FEATURES,
+    SEVERITY_FAMILIES,
     Knobs,
     LevelPreset,
     check_level,
@@ -57,9 +58,16 @@ SPEC_ALL_LEVELS = {
     "interaction_order": 2,
     "dependence_strength": 1.0,
     "full_year_share": 0.25,
+    # Spec §10.1: the severity knobs have the same defaults at levels 0, 1 and 2.
+    "target_sev": 2000.0,
+    "sev_signal_strength": 0.3,
+    "severity_family": "gamma",
+    "tail_prob": 0.0,
+    "tail_alpha": 2.5,
+    "freq_sev_dependence": 0.0,
 }
 
-# Spec §5.7: knob -> (low, high, low is excluded).
+# Spec §5.7 and §10.1: knob -> (low, high, low is excluded).
 SPEC_INTERVALS = {
     "target_freq": (0.0, 2.0, True),
     "signal_strength": (0.0, 3.0, True),
@@ -67,7 +75,25 @@ SPEC_INTERVALS = {
     "frailty_var": (0.0, 10.0, False),
     "dependence_strength": (0.0, 1.0, False),
     "full_year_share": (0.0, 1.0, False),
+    "target_sev": (1e-6, 1e9, False),
+    "sev_signal_strength": (0.0, 3.0, True),
+    "tail_prob": (0.0, 0.5, False),
+    "tail_alpha": (1.0, 20.0, True),
+    "freq_sev_dependence": (-1.0, 1.0, False),
 }
+# An integral and a fractional value inside each interval, for the coercion tests.
+REAL_SAMPLES = dict.fromkeys(SPEC_INTERVALS, (1, 0.5)) | {
+    "tail_prob": (0, 0.25),
+    "tail_alpha": (2, 2.5),
+}
+SEVERITY_KNOBS = (
+    "target_sev",
+    "sev_signal_strength",
+    "severity_family",
+    "tail_prob",
+    "tail_alpha",
+    "freq_sev_dependence",
+)
 INTEGER_KNOBS = ("n_interactions", "interaction_order", "n_noise_features")
 
 # What each level adds (spec §7), written out independently of insbench.config.
@@ -88,12 +114,10 @@ SPEC_STRUCTURE = {
     4: "level 3 plus a heavy severity tail, drift and data defects",
 }
 
-# Overview knob table: knobs of later versions with their defaults.
+# Overview knob table: knobs of later versions with their defaults. The four v0.2 knobs
+# of the overview (severity_family, tail_prob, tail_alpha, freq_sev_dependence) are
+# implemented since v0.2 (spec §10.1) and are no longer future knobs.
 SPEC_FUTURE = {
-    "severity_family": ("0.2", "gamma"),
-    "tail_prob": ("0.2", 0),
-    "tail_alpha": ("0.2", 2.5),
-    "freq_sev_dependence": ("0.2", 0),
     "n_vehicle_models": ("0.3", None),
     "n_postcodes": ("0.3", None),
     "spatial_range": ("0.3", None),
@@ -115,7 +139,7 @@ def base(**changes):
 # --- presets ---------------------------------------------------------------------
 
 
-def test_knob_names_are_the_v01_knobs_in_card_order():
+def test_knob_names_are_the_v01_and_v02_knobs_in_card_order():
     assert KNOB_NAMES == (
         "target_freq",
         "signal_strength",
@@ -127,6 +151,13 @@ def test_knob_names_are_the_v01_knobs_in_card_order():
         "n_noise_features",
         "dependence_strength",
         "full_year_share",
+        # v0.2, appended (spec §10.1).
+        "target_sev",
+        "sev_signal_strength",
+        "severity_family",
+        "tail_prob",
+        "tail_alpha",
+        "freq_sev_dependence",
     )
     assert tuple(f.name for f in dataclasses.fields(Knobs)) == KNOB_NAMES
 
@@ -173,6 +204,8 @@ def test_tables_are_read_only():
 def test_future_knobs_match_the_overview():
     assert dict(FUTURE_KNOBS) == {name: version for name, (version, _) in SPEC_FUTURE.items()}
     assert set(FUTURE_KNOBS).isdisjoint(KNOB_NAMES)
+    assert set(FUTURE_KNOBS).isdisjoint(SEVERITY_KNOBS)
+    assert set(FUTURE_KNOBS.values()) == {"0.3", "0.4"}
 
 
 def test_whitelist_sizes():
@@ -281,9 +314,30 @@ def test_make_task_arguments_are_not_knobs(key):
 
 
 def test_typo_of_a_future_knob_names_its_version():
-    with pytest.raises(ValueError, match=r"'tail_prb' \(did you mean 'tail_prob'\?") as info:
-        resolve_knobs(0, {"tail_prb": 0.1})
-    assert "It arrives in insbench 0.2)" in str(info.value)
+    with pytest.raises(ValueError, match=r"'inflaton' \(did you mean 'inflation'\?") as info:
+        resolve_knobs(0, {"inflaton": 0.1})
+    assert "It arrives in insbench 0.3)" in str(info.value)
+
+
+@pytest.mark.parametrize(
+    ("typo", "name"),
+    [
+        ("tail_prb", "tail_prob"),
+        ("tail_probability", "tail_prob"),
+        ("tail_alfa", "tail_alpha"),
+        ("severity_familly", "severity_family"),
+        ("sev_family", "severity_family"),
+        ("target_severity", "target_sev"),
+        ("sev_signal_strenght", "sev_signal_strength"),
+        ("freq_sev_dependance", "freq_sev_dependence"),
+    ],
+)
+def test_typo_of_a_severity_knob_suggests_it_without_a_version(typo, name):
+    with pytest.raises(ValueError, match="unknown knob in overrides") as info:
+        resolve_knobs(0, {typo: 0.1})
+    message = str(info.value)
+    assert f"{typo!r} (did you mean {name!r}?)" in message, message
+    assert "arrives in insbench" not in message
 
 
 def test_all_unknown_keys_are_reported_at_once():
@@ -309,9 +363,21 @@ def test_future_knob_is_rejected_even_at_its_default(name):
 
 def test_unknown_key_is_reported_before_future_knob_and_bad_values():
     with pytest.raises(ValueError, match="unknown knob in overrides: 'nope'"):
-        resolve_knobs(0, {"tail_prob": 0.0, "nope": 1, "target_freq": -1})
-    with pytest.raises(NotImplementedError, match="tail_prob"):
-        resolve_knobs(0, {"tail_prob": 0.0, "target_freq": -1})
+        resolve_knobs(0, {"inflation": 0.0, "nope": 1, "target_freq": -1})
+    with pytest.raises(NotImplementedError, match="inflation"):
+        resolve_knobs(0, {"inflation": 0.0, "target_freq": -1})
+
+
+@pytest.mark.parametrize(
+    "name", ["severity_family", "tail_prob", "tail_alpha", "freq_sev_dependence"]
+)
+def test_former_future_knobs_can_be_set(name):
+    # v0.1 raised NotImplementedError for these four (D-024); v0.2 implements them.
+    value = {"severity_family": "lognormal", "tail_prob": 0.1, "tail_alpha": 3.0}.get(name, 0.5)
+    for level in (0, 1, 2):
+        assert getattr(resolve_knobs(level, {name: value}), name) == value
+        default = getattr(resolve_knobs(level), name)
+        assert resolve_knobs(level, {name: default}) == resolve_knobs(level)
 
 
 # --- values: real-valued knobs -------------------------------------------------------
@@ -325,7 +391,7 @@ def test_interval_boundaries(name):
         inside.append(low)
     for value in inside:
         assert getattr(resolve_knobs(1, {name: value}), name) == value
-    outside = [math.nextafter(low, -math.inf), math.nextafter(high, math.inf), -1.0, high + 1]
+    outside = [math.nextafter(low, -math.inf), math.nextafter(high, math.inf), low - 1, high + 1]
     if low_open:
         outside.append(low)
     bracket = "(" if low_open else "["
@@ -342,9 +408,20 @@ def test_interval_table_matches_the_spec():
 
 @pytest.mark.parametrize("name", sorted(SPEC_INTERVALS))
 @pytest.mark.parametrize(
-    "value", [1, 0.5, np.float64(0.5), np.float32(0.5), np.int64(1), np.int8(1), np.uint16(1)]
+    ("kind", "integral"),
+    [
+        (int, True),
+        (float, False),
+        (np.float64, False),
+        (np.float32, False),
+        (np.int64, True),
+        (np.int8, True),
+        (np.uint16, True),
+    ],
 )
-def test_real_knobs_accept_python_and_numpy_numbers(name, value):
+def test_real_knobs_accept_python_and_numpy_numbers(name, kind, integral):
+    value = kind(REAL_SAMPLES[name][0 if integral else 1])
+    assert type(value) is kind
     result = getattr(resolve_knobs(1, {name: value}), name)
     assert type(result) is float
     assert result == float(value)
@@ -584,6 +661,8 @@ def test_to_dict_is_json_ready_and_round_trips(level):
             assert all(type(w) is float for w in value)
         elif name in INTEGER_KNOBS:
             assert type(value) is int
+        elif name == "severity_family":
+            assert type(value) is str
         else:
             assert type(value) is float
     text = json.dumps(data)
@@ -601,12 +680,123 @@ def test_from_dict_requires_exactly_the_knob_keys():
     missing = {k: v for k, v in data.items() if k not in ("weights", "step_share")}
     with pytest.raises(ValueError, match="missing keys: weights, step_share"):
         Knobs.from_dict(missing)
-    with pytest.raises(ValueError, match="unexpected keys: 'tail_prob'"):
-        Knobs.from_dict({**data, "tail_prob": 0})
+    with pytest.raises(ValueError, match="unexpected keys: 'inflation'"):
+        Knobs.from_dict({**data, "inflation": 0})
+    v01 = {k: v for k, v in data.items() if k not in SEVERITY_KNOBS}
+    with pytest.raises(ValueError, match="missing keys: " + ", ".join(SEVERITY_KNOBS)):
+        Knobs.from_dict(v01)
     with pytest.raises(TypeError, match="knobs must be a mapping"):
         Knobs.from_dict(list(data.items()))  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="target_freq must be in"):
         Knobs.from_dict({**data, "target_freq": 3})
+
+
+# --- values: severity knobs (spec §10.1) ----------------------------------------------
+
+
+@pytest.mark.parametrize("family", ["gamma", "lognormal", np.str_("gamma"), np.str_("lognormal")])
+def test_severity_family_accepts_the_two_names(family):
+    knobs = resolve_knobs(1, {"severity_family": family})
+    assert knobs.severity_family == family
+    assert type(knobs.severity_family) is str
+    assert type(knobs.to_dict()["severity_family"]) is str
+    assert SEVERITY_FAMILIES == ("gamma", "lognormal")
+
+
+@pytest.mark.parametrize(
+    "family", [1, 0.5, None, True, b"gamma", ["gamma"], ("gamma",), np.array("gamma")]
+)
+def test_severity_family_of_wrong_kind(family):
+    with pytest.raises(TypeError, match="severity_family must be a str, 'gamma' or 'lognormal'"):
+        resolve_knobs(1, {"severity_family": family})
+
+
+@pytest.mark.parametrize(
+    ("family", "closest"),
+    [
+        ("Gamma", "gamma"),
+        ("GAMMA", "gamma"),
+        (" gamma", "gamma"),
+        ("gama", "gamma"),
+        ("lognorm", "lognormal"),
+        ("LogNormal", "lognormal"),
+        ("log-normal", "lognormal"),
+        ("pareto", "gamma"),
+        ("", "gamma"),
+        (np.str_("lognormall"), "lognormal"),
+    ],
+)
+def test_unknown_severity_family_names_the_closest(family, closest):
+    with pytest.raises(ValueError, match="severity_family must be 'gamma' or 'lognormal'") as e:
+        resolve_knobs(1, {"severity_family": family})
+    assert str(e.value).endswith(f"got {family!r} (did you mean {closest!r}?)")
+
+
+@pytest.mark.parametrize(
+    ("frailty_var", "rho"),
+    [
+        (0.0, -1.0),  # frailty off: rho is checked against [-1, 1] only
+        (0.0, 1.0),
+        (0.3, -1.0),  # bound -1/0.6 = -1.67 lies below -1
+        (0.5, -0.999),  # bound exactly -1, strict
+        (10.0, -0.0499),  # bound -0.05
+        (10.0, 1.0),
+        (2.0, math.nextafter(-0.25, 0.0)),
+    ],
+)
+def test_freq_sev_dependence_inside_the_cross_constraint(frailty_var, rho):
+    knobs = resolve_knobs(2, {"frailty_var": frailty_var, "freq_sev_dependence": rho})
+    assert (knobs.frailty_var, knobs.freq_sev_dependence) == (frailty_var, rho)
+
+
+@pytest.mark.parametrize(
+    ("frailty_var", "rho", "bound"),
+    [
+        (10.0, -0.05, "-0.05"),  # exactly on the bound: refused (strict)
+        (10.0, -1.0, "-0.05"),
+        (2.0, -0.25, "-0.25"),
+        (0.5, -1.0, "-1.0"),
+        (1.0, -0.5, "-0.5"),
+        (1.0, math.nextafter(-0.5, -1.0), "-0.5"),
+    ],
+)
+def test_freq_sev_dependence_outside_the_cross_constraint(frailty_var, rho, bound):
+    with pytest.raises(
+        ValueError, match="freq_sev_dependence must be > -1/\\(2 frailty_var\\)"
+    ) as e:
+        resolve_knobs(2, {"frailty_var": frailty_var, "freq_sev_dependence": rho})
+    assert str(e.value) == (
+        f"freq_sev_dependence must be > -1/(2 frailty_var) = {bound} when frailty_var > 0, "
+        f"got freq_sev_dependence = {rho!r} with frailty_var = {frailty_var!r}"
+    )
+
+
+def test_cross_constraint_applies_whichever_knob_is_overridden():
+    # The preset rho is 0, so raising frailty_var alone never fails ...
+    assert resolve_knobs(0, {"frailty_var": 10}).frailty_var == 10.0
+    # ... but a negative rho set earlier is checked against the new frailty_var.
+    knobs = resolve_knobs(0, {"freq_sev_dependence": -0.5})
+    with pytest.raises(ValueError, match="freq_sev_dependence must be >"):
+        dataclasses.replace(knobs, frailty_var=1.0)
+    with pytest.raises(ValueError, match="freq_sev_dependence must be >"):
+        Knobs.from_dict({**knobs.to_dict(), "frailty_var": 1.0})
+    # rho is range-checked before the cross-constraint, also without frailty.
+    with pytest.raises(ValueError, match=r"freq_sev_dependence must be in \[-1, 1\], got -1.5"):
+        resolve_knobs(0, {"frailty_var": 0, "freq_sev_dependence": -1.5})
+
+
+def test_tail_alpha_is_validated_without_a_tail():
+    # tail_alpha matters only when tail_prob > 0 but is always validated (spec §10.1).
+    with pytest.raises(ValueError, match=r"tail_alpha must be in \(1, 20\], got 1"):
+        resolve_knobs(0, {"tail_prob": 0.0, "tail_alpha": 1})
+    assert resolve_knobs(0, {"tail_prob": 0.5, "tail_alpha": 20}).tail_alpha == 20.0
+
+
+def test_severity_knobs_are_the_same_at_every_level():
+    for name in SEVERITY_KNOBS:
+        assert {getattr(resolve_knobs(level), name) for level in (0, 1, 2)} == {
+            SPEC_ALL_LEVELS[name]
+        }
 
 
 # --- n_policies ----------------------------------------------------------------------
@@ -662,7 +852,7 @@ def test_list_levels_layout():
     assert levels["available"].tolist() == [True, True, True, False, False]
     assert levels["since"].tolist() == ["0.1", "0.1", "0.1", "0.3", "0.4"]
     for name in KNOB_NAMES:
-        if name == "weights":
+        if name in ("weights", "severity_family"):
             assert levels[name].dtype == object
         elif name in INTEGER_KNOBS:
             assert str(levels[name].dtype) == "Int64"
@@ -737,8 +927,16 @@ def valid_overrides(draw):
     order = draw(st.sampled_from([2, 3]))
     weights = draw(weight_triples())
     minimum = 1 if weights[2] > 0 else 0
+    frailty = draw(interval("frailty_var"))
+    # rho > -1 / (2 frailty_var) when frailty_var > 0 (spec §10.1). The presets have
+    # frailty_var <= 0.3 and rho = 0, so either knob alone is always consistent.
+    bound = -1.0 / (2.0 * frailty) if frailty > 0 else -math.inf
+    rho = draw(st.floats(max(-1.0, bound), 1.0, exclude_min=bound >= -1.0, allow_nan=False))
     full = {
         **{name: draw(interval(name)) for name in SPEC_INTERVALS},
+        "frailty_var": frailty,
+        "freq_sev_dependence": rho,
+        "severity_family": draw(st.sampled_from(["gamma", "lognormal"])),
         "weights": weights,
         "interaction_order": order,
         "n_interactions": draw(st.integers(minimum, MAX_INTERACTIONS[order])),

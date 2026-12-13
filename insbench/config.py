@@ -17,6 +17,9 @@ Coercion rules
   one-dimensional numpy array) and is stored as a tuple of three floats.
 * ``bool`` is never a number here, ``NaN`` and infinities are rejected, and
   strings are not parsed.
+* ``severity_family``, the only string knob, accepts ``str`` (a
+  ``numpy.str_`` is a ``str``) and is stored as a plain Python ``str``; it must
+  be exactly one of `SEVERITY_FAMILIES`.
 
 A value of the wrong type raises ``TypeError``; a value of the right type
 outside its valid range raises ``ValueError``. Messages name the knob, the
@@ -39,6 +42,7 @@ __all__ = [
     "LEVELS",
     "MAX_INTERACTIONS",
     "MAX_NOISE_FEATURES",
+    "SEVERITY_FAMILIES",
     "Knobs",
     "LevelPreset",
     "check_level",
@@ -53,7 +57,11 @@ MAX_INTERACTIONS: Final[Mapping[int, int]] = MappingProxyType({2: 8, 3: 4})
 MAX_NOISE_FEATURES: Final[int] = 200
 """Largest accepted ``n_noise_features``."""
 
-# Valid values of the real-valued knobs (spec §5.7): low, high, whether low is excluded.
+SEVERITY_FAMILIES: Final[tuple[str, ...]] = ("gamma", "lognormal")
+"""Valid values of ``severity_family``: the body of the claim-size distribution (spec §10.4)."""
+
+# Valid values of the real-valued knobs (spec §5.7 and §10.1): low, high, whether low is
+# excluded. freq_sev_dependence has a cross-constraint with frailty_var on top (Knobs).
 _INTERVALS: Final[Mapping[str, tuple[float, float, bool]]] = MappingProxyType(
     {
         "target_freq": (0.0, 2.0, True),
@@ -62,6 +70,11 @@ _INTERVALS: Final[Mapping[str, tuple[float, float, bool]]] = MappingProxyType(
         "frailty_var": (0.0, 10.0, False),
         "dependence_strength": (0.0, 1.0, False),
         "full_year_share": (0.0, 1.0, False),
+        "target_sev": (1e-6, 1e9, False),
+        "sev_signal_strength": (0.0, 3.0, True),
+        "tail_prob": (0.0, 0.5, False),
+        "tail_alpha": (1.0, 20.0, True),
+        "freq_sev_dependence": (-1.0, 1.0, False),
     }
 )
 
@@ -151,17 +164,35 @@ def _as_weights(value: object) -> tuple[float, float, float]:
     return weights
 
 
+def _as_family(value: object) -> str:
+    """Check ``severity_family``: a ``str`` that is exactly one of `SEVERITY_FAMILIES`."""
+    allowed = " or ".join(repr(family) for family in SEVERITY_FAMILIES)
+    if not isinstance(value, str):
+        raise TypeError(f"severity_family must be a str, {allowed}, got {_describe(value)}")
+    name = str(value)  # a numpy.str_ becomes a plain str
+    if name not in SEVERITY_FAMILIES:
+        # Case-insensitive similarity; on a tie the first family wins.
+        closest = max(
+            SEVERITY_FAMILIES,
+            key=lambda family: difflib.SequenceMatcher(None, name.lower(), family).ratio(),
+        )
+        raise ValueError(
+            f"severity_family must be {allowed}, got {value!r} (did you mean {closest!r}?)"
+        )
+    return name
+
+
 # --- knobs ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, kw_only=True)
 class Knobs:
-    """Resolved values of the v0.1 knobs.
+    """Resolved values of the knobs: frequency (v0.1) and severity (v0.2).
 
     Every instance is valid: the constructor coerces the values (see the module
-    docstring) and checks the ranges and cross-constraints of spec §5.7, so an
-    invalid combination cannot exist. Use `resolve_knobs` to build one from a
-    level and overrides.
+    docstring) and checks the ranges and cross-constraints of spec §5.7 and
+    §10.1, so an invalid combination cannot exist. Use `resolve_knobs` to build
+    one from a level and overrides.
 
     Parameters
     ----------
@@ -202,6 +233,28 @@ class Knobs:
         feature, and so their marginal shape (normal at ``d = 0``).
     full_year_share : float
         Probability that a policy has a full year of exposure, in ``[0, 1]``.
+    target_sev : float
+        Claim-weighted mean of the true mean severity ``mu_true`` on the
+        reference sample, in ``[1e-6, 1e9]``.
+    sev_signal_strength : float
+        Standard deviation of ``log(mu)`` on the reference sample, in
+        ``(0, 3]``.
+    severity_family : str
+        Body of the claim-size distribution, ``"gamma"`` or ``"lognormal"``
+        (see `SEVERITY_FAMILIES`). Both bodies have mean 1 and coefficient of
+        variation 1, so the family changes the shape, not the first two
+        moments.
+    tail_prob : float
+        Probability of the Pareto tail, in ``[0, 0.5]``; 0 switches it off.
+    tail_alpha : float
+        Pareto index of the tail, in ``(1, 20]``. Used only when `tail_prob` is
+        positive, but always validated and recorded.
+    freq_sev_dependence : float
+        Exponent ``rho`` in ``[-1, 1]``: claim amounts scale with ``Theta**rho``,
+        where ``Theta`` is the frailty shared with the counts. When
+        `frailty_var` is positive, ``rho > -1 / (2 frailty_var)`` is also
+        required, so that ``Theta**rho`` has a finite variance. With
+        ``frailty_var = 0`` it has no effect.
 
     Raises
     ------
@@ -218,6 +271,12 @@ class Knobs:
     ((0.3, 0.3, 0.4), 3, 20)
     >>> Knobs.from_dict(knobs.to_dict()) == knobs
     True
+    >>> knobs.target_sev, knobs.severity_family, knobs.tail_prob
+    (2000.0, 'gamma', 0.0)
+    >>> resolve_knobs(2, {"frailty_var": 10, "freq_sev_dependence": -0.05})  # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+        ...
+    ValueError: freq_sev_dependence must be > -1/(2 frailty_var) = -0.05 when frailty_var > 0, ...
     """
 
     target_freq: float
@@ -230,6 +289,12 @@ class Knobs:
     n_noise_features: int
     dependence_strength: float
     full_year_share: float
+    target_sev: float
+    sev_signal_strength: float
+    severity_family: str
+    tail_prob: float
+    tail_alpha: float
+    freq_sev_dependence: float
 
     def __post_init__(self) -> None:
         put = object.__setattr__  # the dataclass is frozen
@@ -260,6 +325,16 @@ class Knobs:
                 f"n_interactions must be at least 1 when the inter weight is positive, got "
                 f"n_interactions = {self.n_interactions} with weights = {self.weights!r}"
             )
+        put(self, "severity_family", _as_family(self.severity_family))
+        # Var(Theta**rho) is finite iff rho > -1 / (2 frailty_var) (spec §10.1).
+        if self.frailty_var > 0.0:
+            bound = -1.0 / (2.0 * self.frailty_var)
+            if not self.freq_sev_dependence > bound:
+                raise ValueError(
+                    f"freq_sev_dependence must be > -1/(2 frailty_var) = {bound!r} when "
+                    f"frailty_var > 0, got freq_sev_dependence = {self.freq_sev_dependence!r} "
+                    f"with frailty_var = {self.frailty_var!r}"
+                )
 
     @property
     def w_lin(self) -> float:
@@ -340,18 +415,19 @@ class Knobs:
 
 
 KNOB_NAMES: Final[tuple[str, ...]] = tuple(field.name for field in fields(Knobs))
-"""Names of the v0.1 knobs: the valid keys of ``overrides``, in card order."""
+"""Names of the knobs: the valid keys of ``overrides``, in card order.
+
+The ten frequency knobs of v0.1 come first, then the six severity knobs of v0.2
+(``target_sev`` to ``freq_sev_dependence``).
+"""
 
 _INTEGER_KNOBS: Final[frozenset[str]] = frozenset(
     {"n_interactions", "interaction_order", "n_noise_features"}
 )
+_OBJECT_KNOBS: Final[frozenset[str]] = frozenset({"weights", "severity_family"})
 
 FUTURE_KNOBS: Final[Mapping[str, str]] = MappingProxyType(
     {
-        "severity_family": "0.2",
-        "tail_prob": "0.2",
-        "tail_alpha": "0.2",
-        "freq_sev_dependence": "0.2",
         "n_vehicle_models": "0.3",
         "n_postcodes": "0.3",
         "spatial_range": "0.3",
@@ -419,7 +495,9 @@ class LevelPreset:
 
 # Preset values of spec §7, tuned on dgp_seed 0-99 against the ceiling criteria of
 # spec §9 (D-023); this table is the only place where they live. Every level uses
-# target_freq 0.10, dependence_strength 1.0 and full_year_share 0.25. Level 1 at
+# target_freq 0.10, dependence_strength 1.0 and full_year_share 0.25, and the severity
+# knobs of spec §10.1 at the same values: target_sev 2000.0, sev_signal_strength 0.3,
+# severity_family "gamma", tail_prob 0.0, tail_alpha 2.5, freq_sev_dependence 0.0. Level 1 at
 # signal_strength 0.6 and weights 0.1 / 0.9 / 0 meets its criteria in all 100 tuning
 # worlds (tuning record in D-053).
 _PRESETS: Final[tuple[LevelPreset, ...]] = (
@@ -447,6 +525,12 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             n_noise_features=0,
             dependence_strength=1.0,
             full_year_share=0.25,
+            target_sev=2000.0,
+            sev_signal_strength=0.3,
+            severity_family="gamma",
+            tail_prob=0.0,
+            tail_alpha=2.5,
+            freq_sev_dependence=0.0,
         ),
     ),
     LevelPreset(
@@ -472,6 +556,12 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             n_noise_features=0,
             dependence_strength=1.0,
             full_year_share=0.25,
+            target_sev=2000.0,
+            sev_signal_strength=0.3,
+            severity_family="gamma",
+            tail_prob=0.0,
+            tail_alpha=2.5,
+            freq_sev_dependence=0.0,
         ),
     ),
     LevelPreset(
@@ -497,6 +587,12 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             n_noise_features=10,
             dependence_strength=1.0,
             full_year_share=0.25,
+            target_sev=2000.0,
+            sev_signal_strength=0.3,
+            severity_family="gamma",
+            tail_prob=0.0,
+            tail_alpha=2.5,
+            freq_sev_dependence=0.0,
         ),
     ),
     LevelPreset(
@@ -636,7 +732,7 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     Parameters
     ----------
     level : int
-        Level number. Levels 0 to 2 are available in v0.1.
+        Level number. Levels 0 to 2 are available.
     overrides : mapping, optional
         Knob values that replace the level's preset; keys from `KNOB_NAMES`.
 
@@ -653,7 +749,7 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     ValueError
         If `level` is out of range, a key is unknown (the message names the
         closest valid knob and lists all of them), a value is outside its range,
-        or a cross-constraint of spec §5.7 fails.
+        or a cross-constraint of spec §5.7 or §10.1 fails.
     NotImplementedError
         If the level, or a knob in `overrides`, belongs to a later version. A
         future knob is rejected whenever it is present, even at its default
@@ -670,10 +766,12 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     Traceback (most recent call last):
         ...
     ValueError: unknown knob in overrides: 'frailty_vr' (did you mean 'frailty_var'?). Valid ...
-    >>> resolve_knobs(0, {"tail_prob": 0.0})
+    >>> resolve_knobs(0, {"severity_family": "lognormal", "tail_prob": 0.05}).severity_family
+    'lognormal'
+    >>> resolve_knobs(0, {"inflation": 0.0})
     Traceback (most recent call last):
         ...
-    NotImplementedError: knob 'tail_prob' arrives in insbench 0.2 and cannot be set yet
+    NotImplementedError: knob 'inflation' arrives in insbench 0.3 and cannot be set yet
     """
     preset = LEVELS[check_level(level)].knobs
     assert preset is not None  # check_level accepts implemented levels only
@@ -714,9 +812,11 @@ def list_levels() -> pd.DataFrame:
           version implements it), ``structure`` (what the level adds to the
           true frequency) and ``description``;
         * one column per knob, named as in ``overrides``: the level's preset
-          value. ``weights`` holds ``(lin, nonlin, inter)`` tuples; integer
-          knobs use the nullable ``Int64`` dtype. Knob values are missing
-          (``isna``) for levels that are not available yet.
+          value. ``weights`` holds ``(lin, nonlin, inter)`` tuples and
+          ``severity_family`` strings (both ``object`` dtype); integer knobs
+          use the nullable ``Int64`` dtype and the other knobs ``float64``.
+          Knob values are missing (``isna``) for levels that are not available
+          yet.
 
     See Also
     --------
@@ -746,7 +846,7 @@ def list_levels() -> pd.DataFrame:
     }
     for name in KNOB_NAMES:
         values = [None if p.knobs is None else getattr(p.knobs, name) for p in _PRESETS]
-        if name == "weights":
+        if name in _OBJECT_KNOBS:
             column = pd.Series(values, dtype=object)
         elif name in _INTEGER_KNOBS:
             column = pd.Series(values, dtype="Int64")

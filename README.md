@@ -247,7 +247,7 @@ on the reference sample, not exactly on the portfolio.
 
 Any knob can be overridden; the level supplies the rest. Values are validated
 before anything is generated, and knobs of later versions (for example
-`tail_prob`) raise `NotImplementedError`.
+`inflation`) raise `NotImplementedError`.
 
 ```python
 task2 = make_task(
