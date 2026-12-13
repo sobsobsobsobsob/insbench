@@ -9,17 +9,35 @@ the linear design without forming the design.
 
 Everything here is evaluated with elementwise operations, so the value for one
 policy never depends on the other policies in the frame.
+
+The summaries that a world stores of its reference sample are computed here
+too, for the frequency (`insbench.world`) and the severity
+(`insbench.severity`) alike: `evaluate_components` (every component on a
+view, after validating every feature of the truth), `linear_share` and
+`additive_share` (the shares of spec §5.6) and `main_effect_summary` with
+`check_main_effect_values` (the main effects of spec §5.6).
 """
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
 import numpy as np
 import pandas as pd
+from scipy import linalg, sparse
 from scipy.interpolate import BSpline
+from scipy.linalg import lapack
 
-from insbench.components._numerics import FloatArray, IntArray, WorldError, frozen, spread
+from insbench.ceilings import RANK_TOLERANCE, additive_class_design
+from insbench.components._numerics import (
+    FloatArray,
+    IntArray,
+    WorldError,
+    frozen,
+    moments,
+    solve_centred,
+    spread,
+)
 from insbench.portfolio import (
     CATEGORICAL_FEATURES,
     CATEGORIES,
@@ -34,16 +52,37 @@ from insbench.portfolio import (
 )
 
 __all__ = [
+    "GRID_FEATURES",
+    "MAIN_EFFECT_POINTS",
+    "MAIN_EFFECT_RANGE",
+    "QUANTILE_LEVELS",
     "FeatureView",
     "Reference",
     "Spline",
+    "additive_share",
+    "check_main_effect_values",
     "design_coefficients",
     "design_dot",
+    "evaluate_components",
     "linear_columns",
+    "linear_share",
+    "main_effect_summary",
     "spline_basis",
 ]
 
 _TRUTH_FEATURES: Final[tuple[str, ...]] = (*NUMERIC_FEATURES, *CATEGORICAL_FEATURES)
+
+QUANTILE_LEVELS: Final[tuple[float, ...]] = (0.01, 0.25, 0.5, 0.75, 0.99)
+"""Levels of the quantiles of the truth stored in a reference summary."""
+
+MAIN_EFFECT_RANGE: Final[tuple[float, float]] = (0.01, 0.99)
+"""Quantiles of ``R`` between which the main effects of a reference summary are measured."""
+
+MAIN_EFFECT_POINTS: Final[int] = 201
+"""Points of the grid on which the main effect of ``density`` is measured."""
+
+GRID_FEATURES: Final[frozenset[str]] = frozenset({"density"})
+"""Numeric features with continuous values; the others are integers."""
 
 
 class FeatureView:
@@ -80,6 +119,11 @@ class FeatureView:
         self._raw: dict[str, FloatArray] = {}
         self._t: dict[str, FloatArray] = {}
         self._codes: dict[str, IntArray] = {}
+
+    @property
+    def frame(self) -> pd.DataFrame:
+        """The feature frame the view reads (not copied; never modified)."""
+        return self._frame
 
     def raw(self, name: str) -> FloatArray:
         """Return the values of a numeric feature as float64, validated (read-only)."""
@@ -334,6 +378,7 @@ class Reference:
                 )
         self._standardised: dict[str, FloatArray] = {}
         self._distinct: dict[str, tuple[FloatArray, IntArray]] = {}
+        self._additive: _AdditiveFactor | None = None  # see additive_share
 
     def moments(self, name: str) -> tuple[float, float]:
         """Return mean and sd of ``t_j`` on ``R`` for a numeric feature."""
@@ -435,4 +480,195 @@ def design_coefficients(
         else:
             out[position[label]] = value
     out[0] = constant
+    return out
+
+
+def evaluate_components(
+    view: FeatureView, components: Mapping[str, Callable[[FeatureView], FloatArray] | None]
+) -> dict[str, FloatArray]:
+    """Validate every feature of the truth and evaluate the components that are present.
+
+    Parameters
+    ----------
+    view : FeatureView
+        The policies.
+    components : mapping of str to component or None
+        The components by name, ``None`` for a component with zero weight.
+
+    Returns
+    -------
+    dict of str to numpy.ndarray
+        One entry per component that is not ``None``, in the order of
+        `components`.
+
+    Notes
+    -----
+    Every numeric and categorical feature of the truth is validated, also
+    those that no present component reads (``inter`` reads only the features
+    of its terms); the view caches what it read.
+    """
+    for name in NUMERIC_FEATURES:
+        view.raw(name)
+    for name in CATEGORICAL_FEATURES:
+        view.codes(name)
+    return {
+        name: component(view) for name, component in components.items() if component is not None
+    }
+
+
+def linear_share(reference: Reference, eta: FloatArray) -> float:
+    """Return the R^2 of a least-squares fit of `eta` on the linear design on ``R``."""
+    width = len(DESIGN_COLUMNS) - 1
+    work = np.empty((reference.n, width + 1), dtype=np.float64, order="F")
+    labels = linear_columns(reference, work)
+    work[:, width] = eta
+    coef, intercept, _ = solve_centred(work, labels, what="the linear share of the truth")
+    del work
+    fit = design_coefficients(reference, labels, coef[:, 0], float(intercept[0]))
+    residual = eta - design_dot(reference.view, fit)
+    return 1.0 - moments(residual)[1] ** 2 / moments(eta)[1] ** 2
+
+
+@dataclass(frozen=True, eq=False)
+class _AdditiveFactor:
+    """The additive class design on ``R`` and the pivoted Cholesky factor of its Gram matrix."""
+
+    design: Any  # scipy.sparse array, n x p
+    transposed: Any  # its transpose, CSR
+    columns: IntArray  # the kept columns, in pivot order
+    scale: FloatArray  # 1 / sqrt of their Gram diagonal
+    upper: FloatArray  # P' A P = U' U on the kept columns, A scaled to unit diagonal
+
+
+def _additive_factor(reference: Reference) -> _AdditiveFactor:
+    """Return the factorisation of the additive class design of ``R``, computed once.
+
+    It depends on the reference features only, so the frequency and the severity of a
+    world share it (`Reference` caches it).
+    """
+    if reference._additive is None:
+        design, _ = additive_class_design(reference.view.frame)
+        transposed = sparse.csr_array(design.T)
+        gram = np.asarray((transposed @ design).toarray(), dtype=np.float64)
+        gram = (gram + gram.T) / 2.0
+        diagonal = np.diag(gram)
+        nonzero = np.flatnonzero(diagonal > 0.0)
+        scale = 1.0 / np.sqrt(diagonal[nonzero])
+        unit = gram[np.ix_(nonzero, nonzero)] * np.outer(scale, scale)
+        factor, pivots, rank, info = lapack.dpstrf(unit, tol=RANK_TOLERANCE)
+        if info < 0:  # pragma: no cover - an argument error of the LAPACK call
+            raise RuntimeError(f"LAPACK dpstrf failed with info={info}")
+        kept = np.asarray(pivots[:rank], dtype=np.int64) - 1
+        reference._additive = _AdditiveFactor(
+            design=design,
+            transposed=transposed,
+            columns=np.asarray(nonzero[kept], dtype=np.int64),
+            scale=np.asarray(scale[kept], dtype=np.float64),
+            # P' A P = U' U; the strict lower part of the factor is A's
+            upper=np.triu(factor[:rank, :rank]),
+        )
+    return reference._additive
+
+
+def additive_share(reference: Reference, eta: FloatArray) -> float:
+    """Return the R^2 of a least-squares fit of `eta` on the additive class design on ``R``.
+
+    The design is `insbench.ceilings.additive_class_design` of the reference features,
+    sparse (at most 13 entries per row). The normal equations are formed from it, scaled
+    to unit diagonal and factorised by a Cholesky factorisation with diagonal pivoting
+    (LAPACK ``dpstrf``) that stops at pivots below `insbench.ceilings.RANK_TOLERANCE`;
+    the columns after the stop are linear combinations of the kept ones and get a zero
+    coefficient. The residual is evaluated from the design, not from the normal equations.
+    The factorisation depends on ``R`` only and is computed once per `Reference`.
+    """
+    fit = _additive_factor(reference)
+    target = eta - float(np.mean(eta))  # the design holds the intercept; this only helps rounding
+    rhs = np.asarray(fit.transposed @ target, dtype=np.float64)[fit.columns] * fit.scale
+    inner = linalg.solve_triangular(fit.upper, rhs, trans="T", check_finite=False)
+    solution = linalg.solve_triangular(fit.upper, inner, check_finite=False)
+    coef = np.zeros(fit.design.shape[1], dtype=np.float64)
+    coef[fit.columns] = solution * fit.scale
+    residual = target - np.asarray(fit.design @ coef, dtype=np.float64)
+    return 1.0 - moments(residual)[1] ** 2 / moments(eta)[1] ** 2
+
+
+def check_main_effect_values(feature: str, values: Any) -> FloatArray:
+    """Validate the arguments of a main effect and return the values as float64.
+
+    Parameters
+    ----------
+    feature : str
+        Must be one of `insbench.portfolio.NUMERIC_FEATURES`.
+    values : array-like
+        One-dimensional raw values of the feature, finite and inside its
+        logical range (`insbench.portfolio.FEATURE_RANGE`).
+
+    Returns
+    -------
+    numpy.ndarray
+        The values as a new float64 array.
+
+    Raises
+    ------
+    ValueError
+        If `feature` is not a numeric feature of the truth, `values` is not
+        one-dimensional, or a value is not finite or outside the range.
+    """
+    if feature not in NUMERIC_FEATURES:
+        raise ValueError(
+            f"{feature!r} is not a numeric feature of the truth; expected one of "
+            f"{', '.join(NUMERIC_FEATURES)}"
+        )
+    raw = np.array(values, dtype=np.float64)
+    if raw.ndim != 1:
+        raise ValueError(f"values must be one-dimensional, got shape {raw.shape}")
+    low, high = FEATURE_RANGE[feature]
+    if not (np.isfinite(raw).all() and (raw >= low).all() and (raw <= high).all()):
+        raise ValueError(
+            f"values of {feature!r} must be finite and lie in its range [{low:g}, {high:g}]"
+        )
+    return raw
+
+
+def main_effect_summary(
+    reference: Reference, curve: Callable[[str, FloatArray], FloatArray]
+) -> dict[str, dict[str, float]]:
+    """Summarise the main effect of each numeric feature between the 1 % and 99 % quantiles of R.
+
+    Parameters
+    ----------
+    reference : Reference
+        The reference sample.
+    curve : callable
+        ``curve(feature, raw_values)``: the main effect of a feature at raw
+        values inside its logical range.
+
+    Returns
+    -------
+    dict
+        For each numeric feature, the ``log_range`` (largest minus smallest
+        value of `curve` between the `MAIN_EFFECT_RANGE` quantiles of the
+        feature on ``R``, ``inverted_cdf``) and the values ``argmin`` and
+        ``argmax`` of the feature where it is smallest and largest. The curve
+        is evaluated on the distinct values of ``R`` in that range for the
+        integer features and on `MAIN_EFFECT_POINTS` geometrically spaced
+        points for `GRID_FEATURES`.
+    """
+    out = {}
+    for feature in NUMERIC_FEATURES:
+        raw = reference.view.raw(feature)
+        low, high = (
+            float(value) for value in np.quantile(raw, MAIN_EFFECT_RANGE, method="inverted_cdf")
+        )
+        if feature in GRID_FEATURES:
+            values = np.geomspace(low, high, MAIN_EFFECT_POINTS)
+        else:
+            distinct, _ = reference.distinct(feature)
+            values = distinct[(distinct >= low) & (distinct <= high)]
+        effect = curve(feature, values)
+        out[feature] = {
+            "log_range": float(np.max(effect) - np.min(effect)),
+            "argmin": float(values[int(np.argmin(effect))]),
+            "argmax": float(values[int(np.argmax(effect))]),
+        }
     return out

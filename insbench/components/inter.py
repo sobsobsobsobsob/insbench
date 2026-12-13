@@ -120,6 +120,12 @@ sign, so the positions in the stream do not depend on the rule). The
 parameters and moments of a term depend only on the reference sample and on
 its own stream, so raising ``n_interactions`` leaves the terms selected
 before unchanged.
+
+The same code builds the ``inter`` component of the true severity (spec §10.3),
+with the same whitelists, prior, saturation and residualisation, from the
+streams ``sev_inter/pairs`` or ``sev_inter/triples`` and ``sev_inter/term_<kk>``
+with the same draws. Its terms, weights, signs and scores are therefore drawn
+independently of those of the frequency.
 """
 
 import math
@@ -141,12 +147,14 @@ from insbench.components._features import (
 from insbench.components._numerics import (
     FloatArray,
     IntArray,
+    check_target,
     frozen,
     moments,
     residual_scale,
     saturate,
     solve_centred,
     spread,
+    stream_root,
 )
 from insbench.portfolio import (
     CATEGORICAL_FEATURES,
@@ -213,17 +221,22 @@ N_BASIS_KNOTS: Final[int] = 5
 _STREAM: Final[Mapping[int, str]] = MappingProxyType({2: "pairs", 3: "triples"})
 
 
-def select_terms(dgp_seed: int, order: int, n_terms: int) -> tuple[int, ...]:
+def select_terms(
+    dgp_seed: int, order: int, n_terms: int, *, target: str = "frequency"
+) -> tuple[int, ...]:
     """Return the whitelist positions of the interaction terms of a world.
 
     Parameters
     ----------
     dgp_seed : int
-        World seed; the stream ``inter/pairs`` or ``inter/triples`` is used.
+        World seed; the stream ``inter/pairs`` or ``inter/triples`` is used
+        (``sev_inter/...`` for the severity).
     order : int
         2 or 3.
     n_terms : int
         Number of terms, from 0 to the size of the whitelist.
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``: the stream root.
 
     Returns
     -------
@@ -245,7 +258,7 @@ def select_terms(dgp_seed: int, order: int, n_terms: int) -> tuple[int, ...]:
     size = len(WHITELISTS[order])
     if not 0 <= n_terms <= size:
         raise ValueError(f"n_interactions must be from 0 to {size}, got {n_terms!r}")
-    ranks = world_stream(dgp_seed, "inter", _STREAM[order]).random(size)
+    ranks = world_stream(dgp_seed, stream_root("inter", target), _STREAM[order]).random(size)
     return tuple(int(index) for index in np.argsort(ranks, kind="stable")[:n_terms])
 
 
@@ -442,6 +455,9 @@ class InterComponent:
     condition : float
         Condition number of the additive design on the reference sample
         (diagnostic).
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``; the construction is the same for
+        both, only the streams differ.
 
     Raises
     ------
@@ -477,9 +493,11 @@ class InterComponent:
     mean: float
     sd: float
     condition: float
+    target: str = "frequency"
 
     def __post_init__(self) -> None:
         put = object.__setattr__
+        put(self, "target", check_target(self.target))
         if self.order not in WHITELISTS:
             raise ValueError(f"inter: order must be 2 or 3, got {self.order!r}")
         put(self, "terms", tuple(self.terms))
@@ -610,7 +628,9 @@ class InterComponent:
         Returns
         -------
         dict
-            ``order``; ``terms`` (whitelist position, factors, weight, sign,
+            ``target`` (only for the severity; a description without it is a
+            frequency component); ``order``; ``terms`` (whitelist position,
+            factors, weight, sign,
             whether the driver-age factor is reversed, categorical scores,
             moments of the product); ``numeric`` (centre
             and scale of every ``t_j``); ``fit`` with ``linear`` (one
@@ -619,7 +639,8 @@ class InterComponent:
             ``splines`` (one per numeric feature of the terms); ``mean``,
             ``sd`` and ``condition``.
         """
-        return {
+        head = {} if self.target == "frequency" else {"target": self.target}
+        return head | {
             "order": self.order,
             "terms": [term.to_dict() for term in self.terms],
             "numeric": {
@@ -650,13 +671,19 @@ class InterComponent:
             mean=float(data["mean"]),
             sd=float(data["sd"]),
             condition=float(data["condition"]),
+            target=data.get("target", "frequency"),
         )
 
 
 def _draw_term(
-    dgp_seed: int, reference: Reference, number: int, position: int, features: tuple[str, ...]
+    dgp_seed: int,
+    reference: Reference,
+    number: int,
+    position: int,
+    features: tuple[str, ...],
+    target: str,
 ) -> InterTerm:
-    stream = world_stream(dgp_seed, "inter", f"term_{number:02d}")
+    stream = world_stream(dgp_seed, stream_root("inter", target), f"term_{number:02d}")
     weight = float(stream.uniform(*WEIGHT_RANGE))
     youth = set(features) >= PRIOR_FEATURES
     scores: dict[str, FloatArray] = {}
@@ -716,20 +743,24 @@ def _level_columns(reference: Reference, work: FloatArray, features: tuple[str, 
     return labels
 
 
-def build_inter(dgp_seed: int, reference: Reference, *, order: int, n_terms: int) -> InterComponent:
+def build_inter(
+    dgp_seed: int, reference: Reference, *, order: int, n_terms: int, target: str = "frequency"
+) -> InterComponent:
     r"""Draw the ``inter`` component of a world and orthogonalise it on the reference sample.
 
     Parameters
     ----------
     dgp_seed : int
         World seed; the streams ``inter/pairs`` or ``inter/triples`` and
-        ``inter/term_<kk>`` are used.
+        ``inter/term_<kk>`` are used (``sev_inter/...`` for the severity).
     reference : Reference
         The reference sample.
     order : int
         The knob ``interaction_order``.
     n_terms : int
         The knob ``n_interactions``, at least 1.
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``: the stream root.
 
     Returns
     -------
@@ -748,12 +779,13 @@ def build_inter(dgp_seed: int, reference: Reference, *, order: int, n_terms: int
         ill-conditioned, or (almost) nothing of the products is left after the
         additive fit.
     """
-    chosen = select_terms(dgp_seed, order, n_terms)
+    target = check_target(target)
+    chosen = select_terms(dgp_seed, order, n_terms, target=target)
     if not chosen:
         raise ValueError("the inter component needs at least one term")
     whitelist = WHITELISTS[order]
     terms = tuple(
-        _draw_term(dgp_seed, reference, number, position, whitelist[position])
+        _draw_term(dgp_seed, reference, number, position, whitelist[position], target)
         for number, position in enumerate(chosen, start=1)
     )
     view = reference.view
@@ -775,6 +807,7 @@ def build_inter(dgp_seed: int, reference: Reference, *, order: int, n_terms: int
         mean=0.0,
         sd=1.0,
         condition=1.0,
+        target=target,
     )
     products = draft.raw(view)
 

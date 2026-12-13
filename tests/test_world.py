@@ -19,7 +19,7 @@ import insbench.components.nonlin as nonlin_module
 import insbench.world as world_module
 from insbench.ceilings import additive_class_design
 from insbench.components import FeatureView, WorldError
-from insbench.components._numerics import MAX_CONDITION, SATURATION
+from insbench.components._numerics import MAX_CONDITION, SATURATION, guarded_exp
 from insbench.config import MAX_INTERACTIONS, Knobs, resolve_knobs
 from insbench.metrics import best_constant, poisson_deviance
 from insbench.portfolio import (
@@ -955,8 +955,10 @@ def test_description_is_plain_json_data(rich: Case) -> None:
         "components",
         "linear_coefficients",
         "reference",
+        "severity",
     ]
     assert list(description["components"]) == list(COMPONENTS)
+    assert list(description["severity"]["components"]) == list(COMPONENTS)
     assert list(description["linear_coefficients"]) == list(DESIGN_COLUMNS)
     assert description["knobs"] == rich.world.knobs.to_dict()
 
@@ -1088,6 +1090,11 @@ SMOOTH_STREAMS = {f"nonlin/{name}" for name in nonlin_module.SMOOTH_FEATURES}
 STEP_STREAMS = {f"nonlin/steps_{name}" for name in nonlin_module.STEP_FEATURES}
 
 
+def sev(streams: set[str]) -> set[str]:
+    """The severity streams with the same sub-streams (spec §10.2)."""
+    return {f"sev_{name}" for name in streams}
+
+
 def _roots(calls: list[tuple[str, str, int]]) -> set[str]:
     return {name for name, _, _ in calls}
 
@@ -1103,14 +1110,15 @@ def test_level_0_uses_only_the_reference_and_lin_streams(
     stream_calls: list[tuple[str, str, int]],
 ) -> None:
     build_world(resolve_knobs(0, {"step_share": 0.5, "n_interactions": 4}), 5, n_ref=2_000)
-    assert _roots(stream_calls) == REF_STREAMS | LIN_STREAMS
+    assert _roots(stream_calls) == REF_STREAMS | LIN_STREAMS | sev(LIN_STREAMS)
 
 
 def test_level_1_uses_no_step_and_no_interaction_streams(
     stream_calls: list[tuple[str, str, int]],
 ) -> None:
     build_world(resolve_knobs(1, {"n_interactions": 4}), 5, n_ref=2_000)
-    assert _roots(stream_calls) == REF_STREAMS | LIN_STREAMS | SMOOTH_STREAMS
+    expected = LIN_STREAMS | SMOOTH_STREAMS
+    assert _roots(stream_calls) == REF_STREAMS | expected | sev(expected)
 
 
 def test_level_2_uses_the_documented_streams_in_the_documented_order(
@@ -1118,58 +1126,64 @@ def test_level_2_uses_the_documented_streams_in_the_documented_order(
 ) -> None:
     world = build_world(resolve_knobs(2), 5, n_ref=2_000)
     assert world.inter is not None
+    assert world.severity.inter is not None
     terms = {f"inter/term_{number:02d}" for number in (1, 2, 3)}
-    assert (
-        _roots(stream_calls)
-        == REF_STREAMS | LIN_STREAMS | SMOOTH_STREAMS | STEP_STREAMS | {"inter/pairs"} | terms
-    )
+    frequency = LIN_STREAMS | SMOOTH_STREAMS | STEP_STREAMS | {"inter/pairs"} | terms
+    assert _roots(stream_calls) == REF_STREAMS | frequency | sev(frequency)
     by_stream: dict[str, list[tuple[str, int]]] = {}
     for name, method, size in stream_calls:
         by_stream.setdefault(name, []).append((method, size))
     for name in REF_STREAMS:
         assert len(by_stream[name]) == 1, name
         assert by_stream[name][0][1] == 2_000, name
-    for name in NUMERIC_FEATURES:
-        assert by_stream[f"lin/{name}"] == [("uniform", 1)]
-    for name in CATEGORICAL_FEATURES:
-        assert by_stream[f"lin/{name}"] == [("standard_normal", len(CATEGORIES[name]))]
-    for name in nonlin_module.SMOOTH_FEATURES:
-        assert by_stream[f"nonlin/{name}"] == [
-            ("random", 6),
-            ("standard_normal", 10),
-            ("uniform", 1),
-        ]
-    for name in nonlin_module.STEP_FEATURES:
-        assert by_stream[f"nonlin/steps_{name}"] == [
-            ("random", 2),
-            ("standard_normal", 3),
-            ("uniform", 1),
-        ]
-    assert by_stream["inter/pairs"] == [("random", 8)]
-    for number, term in enumerate(world.inter.terms, start=1):
-        expected = [("uniform", 1)]
-        expected += [
-            ("standard_normal", len(CATEGORIES[name]))
-            for name in term.features
-            if name in CATEGORIES
-        ]
-        expected += [("random", 1)]  # the sign, drawn also for the prior term
-        assert by_stream[f"inter/term_{number:02d}"] == expected
+    # The severity components draw exactly as the frequency components (spec §10.2).
+    for root, inter in (("", world.inter), ("sev_", world.severity.inter)):
+        for name in NUMERIC_FEATURES:
+            assert by_stream[f"{root}lin/{name}"] == [("uniform", 1)]
+        for name in CATEGORICAL_FEATURES:
+            assert by_stream[f"{root}lin/{name}"] == [("standard_normal", len(CATEGORIES[name]))]
+        for name in nonlin_module.SMOOTH_FEATURES:
+            assert by_stream[f"{root}nonlin/{name}"] == [
+                ("random", 6),
+                ("standard_normal", 10),
+                ("uniform", 1),
+            ]
+        for name in nonlin_module.STEP_FEATURES:
+            assert by_stream[f"{root}nonlin/steps_{name}"] == [
+                ("random", 2),
+                ("standard_normal", 3),
+                ("uniform", 1),
+            ]
+        assert by_stream[f"{root}inter/pairs"] == [("random", 8)]
+        for number, term in enumerate(inter.terms, start=1):
+            expected = [("uniform", 1)]
+            expected += [
+                ("standard_normal", len(CATEGORIES[name]))
+                for name in term.features
+                if name in CATEGORIES
+            ]
+            expected += [("random", 1)]  # the sign, drawn also for the prior term
+            assert by_stream[f"{root}inter/term_{number:02d}"] == expected
+    # The frequency streams are used before the severity streams: the severity is built
+    # after the frequency part.
+    order = [name for name, _, _ in stream_calls]
+    first_severity = min(index for index, name in enumerate(order) if name.startswith("sev_"))
+    assert not any(name in frequency for name in order[first_severity:])
 
 
 def test_zero_weight_components_use_no_streams(stream_calls: list[tuple[str, str, int]]) -> None:
     overrides = {"weights": (0.0, 0.0, 1.0), "n_interactions": 2, "interaction_order": 3}
     world = build_world(resolve_knobs(2, overrides), 5, n_ref=2_000)
     assert (world.lin, world.nonlin) == (None, None)
-    assert _roots(stream_calls) == REF_STREAMS | {
-        "inter/triples",
-        "inter/term_01",
-        "inter/term_02",
-    }
+    assert (world.severity.lin, world.severity.nonlin) == (None, None)
+    inter = {"inter/triples", "inter/term_01", "inter/term_02"}
+    assert _roots(stream_calls) == REF_STREAMS | inter | sev(inter)
     stream_calls.clear()
     world = build_world(resolve_knobs(2, {"weights": (0.0, 1.0, 0.0)}), 5, n_ref=2_000)
     assert (world.lin, world.inter) == (None, None)
-    assert _roots(stream_calls) == REF_STREAMS | SMOOTH_STREAMS | STEP_STREAMS
+    assert (world.severity.lin, world.severity.inter) == (None, None)
+    nonlin = SMOOTH_STREAMS | STEP_STREAMS
+    assert _roots(stream_calls) == REF_STREAMS | nonlin | sev(nonlin)
 
 
 def test_evaluating_a_world_draws_nothing(
@@ -1182,7 +1196,10 @@ def test_evaluating_a_world_draws_nothing(
         monkeypatch.setattr(module, "world_stream", forbidden)
     for case in cases.values():
         case.world.lambda_true(fresh.head(100))
+        case.world.mu_true(fresh.head(100))
+        case.world.pp_true(fresh.head(100))
         case.world.linear_coefficients()
+        case.world.severity.linear_coefficients()
         World.from_dict(case.world.to_dict())
 
 
@@ -1367,8 +1384,8 @@ def test_overflow_guard_bounds_log_lambda_at_impossible_policies() -> None:
 def test_frequency_guards() -> None:
     scaled = np.array([-1e6, -LOG_CLIP, 0.0, LOG_CLIP, 1e6, np.inf, -np.inf])
     with np.errstate(all="raise"):
-        lam = world_module._frequency(0.0, scaled)
-        floor = world_module._frequency(-700.0, scaled)
+        lam = guarded_exp(0.0, scaled)
+        floor = guarded_exp(-700.0, scaled)
     np.testing.assert_array_equal(lam[[0, 4, 5, 6]], lam[[1, 3, 3, 1]])
     assert lam[2] == 1.0
     assert lam[3] == math.exp(LOG_CLIP)

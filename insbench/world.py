@@ -1,7 +1,8 @@
-r"""The world: everything that ``dgp_seed`` and the knobs determine (spec §3 and §5).
+r"""The world: everything that ``dgp_seed`` and the knobs determine (spec §3, §5 and §10.3).
 
 A world is built once per task and then evaluates the true annual claim
-frequency of any policy without randomness:
+frequency, the true mean claim amount and the true pure premium of any policy
+without randomness. The frequency is
 
 .. math::
 
@@ -22,6 +23,16 @@ of :math:`\lambda` on ``R`` equals ``target_freq`` (D-021). The world depends on
 ``dgp_seed`` and the knobs of the truth only, never on ``seed``,
 ``n_policies`` or the portfolio knobs; components with zero weight are not
 evaluated and their streams are not used (D-024).
+
+The severity part (`World.severity`, an `insbench.severity.SeverityWorld`) is
+built after the frequency part on the same reference sample, by the same
+component code with its own world streams (``sev_lin``, ``sev_nonlin``,
+``sev_inter``) and the severity directions (``density`` lowers the severity),
+and calibrated so that the claim-weighted mean of ``mu_true`` on ``R`` equals
+``target_sev``. It does not change the frequency part: ``lambda_true``,
+:math:`\beta_0` and the frequency components are the same for every value of
+the severity knobs. `World.mu_true` and `World.pp_true` (``lambda_true *
+mu_true``) evaluate it.
 
 The reference sample
 --------------------
@@ -72,7 +83,10 @@ diagonal that drops the columns that are linear combinations of others (pivots
 below `insbench.ceilings.RANK_TOLERANCE`), as the class ceilings do; the
 residual is then evaluated directly, so the :math:`R^2` is accurate to rounding
 although the normal equations square the condition number. It adds about 0.12 s
-to building a level-2 world on 200,000 policies.
+to building a level-2 world on 200,000 policies; the factorisation depends on
+``R`` only and is shared with the shares of the severity. Building a level-2
+world with its severity part takes about 0.75 s on one laptop core (0.43 s for
+the frequency part alone).
 
 Guards of the floating-point range
 ----------------------------------
@@ -118,15 +132,11 @@ claim frequency.
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Any, Final
 
 import numpy as np
 import pandas as pd
-from scipy import linalg, sparse
-from scipy.linalg import lapack
 
-from insbench.ceilings import RANK_TOLERANCE, additive_class_design
 from insbench.components import (
     FeatureView,
     InterComponent,
@@ -138,20 +148,36 @@ from insbench.components import (
     build_lin,
     build_nonlin,
 )
-from insbench.components._features import design_coefficients, design_dot, linear_columns
-from insbench.components._numerics import FloatArray, moments, solve_centred, spread
+from insbench.components._features import (
+    QUANTILE_LEVELS,
+    additive_share,
+    check_main_effect_values,
+    evaluate_components,
+    linear_share,
+    main_effect_summary,
+)
+from insbench.components._numerics import (
+    LOG_CLIP,
+    MIN_NORMAL,
+    FloatArray,
+    combine,
+    freeze,
+    guarded_exp,
+    log_mean_exp,
+    moments,
+    plain,
+    spread,
+)
 from insbench.config import Knobs
 from insbench.portfolio import (
-    CATEGORICAL_FEATURES,
     DESIGN_COLUMNS,
     DESIGN_SLICES,
-    FEATURE_RANGE,
-    NUMERIC_FEATURES,
     sample_exposure,
     sample_features,
     transform,
 )
 from insbench.rng import check_seed, world_stream
+from insbench.severity import SeverityWorld, build_severity
 
 __all__ = [
     "COMPONENTS",
@@ -179,25 +205,14 @@ REFERENCE_DEPENDENCE: Final[float] = 1.0
 REFERENCE_FULL_YEAR_SHARE: Final[float] = 0.25
 """``full_year_share`` of the reference sample, whatever the knob of the task (spec §5.6)."""
 
-LOG_CLIP: Final[float] = 300.0
-r"""Bound on :math:`|s\, \tilde\eta|`, an overflow guard; see the module docstring."""
+# LOG_CLIP (300.0), the bound on |s * eta~|, is defined in insbench.components._numerics and
+# shared with the severity; see the module docstring.
 
-MIN_LAMBDA: Final[float] = float(np.finfo(np.float64).tiny)
+MIN_LAMBDA: Final[float] = MIN_NORMAL
 """Floor of the true frequency, the smallest positive normal float (about ``2.2e-308``)."""
 
 COMPONENTS: Final[tuple[str, str, str]] = ("lin", "nonlin", "inter")
 """Names of the components, in the order of the knob ``weights``."""
-
-_QUANTILES: Final[tuple[float, ...]] = (0.01, 0.25, 0.5, 0.75, 0.99)
-
-_MAIN_EFFECT_RANGE: Final[tuple[float, float]] = (0.01, 0.99)
-"""Quantiles of ``R`` between which ``reference["main_effects"]`` is measured."""
-
-_MAIN_EFFECT_POINTS: Final[int] = 201
-"""Points of the grid on which the main effect of ``density`` is measured."""
-
-_GRID_FEATURES: Final[frozenset[str]] = frozenset({"density"})
-"""Numeric features with continuous values; the others are integers."""
 
 
 def _check_n_ref(n_ref: object) -> int:
@@ -268,24 +283,8 @@ def reference_sample(dgp_seed: int, *, n_ref: int = N_REF) -> tuple[pd.DataFrame
     return features, exposure
 
 
-def _frequency(beta_0: float, scaled: FloatArray) -> FloatArray:
-    """Return ``max(exp(beta_0 + clip(scaled)), MIN_LAMBDA)``: finite and positive."""
-    log_rate = beta_0 + np.clip(scaled, -LOG_CLIP, LOG_CLIP)
-    with np.errstate(under="ignore"):  # an underflow is what the floor is for
-        rate = np.exp(log_rate)
-    return np.asarray(np.maximum(rate, MIN_LAMBDA), dtype=np.float64)
-
-
-def _combine(parts: Mapping[str, FloatArray], weights: tuple[float, float, float]) -> FloatArray:
-    """Return ``sum_k sqrt(w_k) z_k`` over the components that are present."""
-    total: FloatArray | None = None
-    for name, weight in zip(COMPONENTS, weights, strict=True):
-        if name in parts:
-            term = math.sqrt(weight) * parts[name]
-            total = term if total is None else total + term
-    if total is None:
-        raise ValueError("a world needs at least one component with a positive weight")
-    return total
+def _weights(knobs: Knobs) -> dict[str, float]:
+    return dict(zip(COMPONENTS, knobs.weights, strict=True))
 
 
 def _main_effect(
@@ -331,7 +330,7 @@ class World:
     beta_0 : float
         The intercept :math:`\beta_0`.
     reference : mapping
-        Summary statistics on the reference sample: ``n``, ``total_exposure``,
+        Summary statistics of the frequency on the reference sample: ``n``, ``total_exposure``,
         ``mean_exposure``, ``mean_lambda_weighted`` (exposure-weighted mean of
         :math:`\lambda`, equal to ``target_freq``), ``mean_lambda``,
         ``sd_log_lambda`` (equal to ``signal_strength``), ``min_lambda``,
@@ -350,6 +349,9 @@ class World:
         integer feature, on 201 geometrically spaced points for ``density``)
         and the values of the feature where the main effect is smallest
         (``argmin``) and largest (``argmax``).
+    severity : SeverityWorld
+        The severity part (`insbench.severity.SeverityWorld`), built on the
+        same reference sample with the same knobs.
 
     Examples
     --------
@@ -362,6 +364,9 @@ class World:
     0.1
     >>> sorted(world.components(X))
     ['inter', 'lin', 'nonlin']
+    >>> pp = world.pp_true(X)  # lambda_true * mu_true
+    >>> round(float((exposure * pp).sum() / exposure.sum()), 6)  # target_freq * target_sev
+    200.0
     """
 
     knobs: Knobs
@@ -373,6 +378,7 @@ class World:
     sd_eta: float
     beta_0: float
     reference: Mapping[str, Any]
+    severity: SeverityWorld
 
     def __post_init__(self) -> None:
         put = object.__setattr__
@@ -387,6 +393,12 @@ class World:
                 f"{knobs.weights} do not match the components present "
                 f"{dict(zip(COMPONENTS, present, strict=True))}"
             )
+        for name, component in zip(COMPONENTS, (self.lin, self.nonlin, self.inter), strict=True):
+            if component is not None and component.target != "frequency":
+                raise ValueError(
+                    f"the frequency needs frequency components; its {name} component is for "
+                    f"the {component.target}"
+                )
         if self.nonlin is not None and self.nonlin.step_share != knobs.step_share:
             raise ValueError("the nonlin component does not match the knob step_share")
         if self.inter is not None and (self.inter.order, len(self.inter.terms)) != (
@@ -402,25 +414,26 @@ class World:
             raise ValueError("sd_eta must be positive and beta_0 finite")
         if not isinstance(self.reference, Mapping):
             raise TypeError(f"reference must be a mapping, got {type(self.reference).__name__}")
-        put(self, "reference", _freeze(_plain(self.reference)))
+        put(self, "reference", freeze(plain(self.reference)))
+        if not isinstance(self.severity, SeverityWorld):
+            raise TypeError(
+                f"severity must be an insbench.severity.SeverityWorld, "
+                f"got {type(self.severity).__name__}"
+            )
+        if self.severity.knobs != knobs:
+            raise ValueError("the severity part of a world must have the knobs of the world")
 
     # --- evaluation ------------------------------------------------------------------
 
     def _parts(self, view: FeatureView) -> dict[str, FloatArray]:
-        # Validate every feature of the truth, also those that no present component reads
-        # (inter reads only the features of its terms); the view caches what it read.
-        for name in NUMERIC_FEATURES:
-            view.raw(name)
-        for name in CATEGORICAL_FEATURES:
-            view.codes(name)
-        parts: dict[str, FloatArray] = {}
-        if self.lin is not None:
-            parts["lin"] = self.lin(view)
-        if self.nonlin is not None:
-            parts["nonlin"] = self.nonlin(view)
-        if self.inter is not None:
-            parts["inter"] = self.inter(view)
-        return parts
+        # Every feature of the truth is validated, also those that no present component reads.
+        return evaluate_components(
+            view, {"lin": self.lin, "nonlin": self.nonlin, "inter": self.inter}
+        )
+
+    def _lambda(self, view: FeatureView) -> FloatArray:
+        eta = combine(self._parts(view), _weights(self.knobs)) / self.sd_eta
+        return guarded_exp(self.beta_0, self.knobs.signal_strength * eta)
 
     def components(self, X: pd.DataFrame) -> dict[str, FloatArray]:  # noqa: N803
         """Evaluate the components of the linear predictor.
@@ -478,7 +491,7 @@ class World:
         >>> round(float(world.eta(X).std()), 12)
         1.0
         """
-        return _combine(self._parts(FeatureView(X)), self.knobs.weights) / self.sd_eta
+        return combine(self._parts(FeatureView(X)), _weights(self.knobs)) / self.sd_eta
 
     def lambda_true(self, X: pd.DataFrame) -> FloatArray:  # noqa: N803
         r"""Evaluate the true annual claim frequency :math:`\lambda`.
@@ -521,7 +534,73 @@ class World:
         >>> lam.shape, bool((lam > 0).all())
         ((3,), True)
         """
-        return _frequency(self.beta_0, self.knobs.signal_strength * self.eta(X))
+        return self._lambda(FeatureView(X))
+
+    def mu_true(self, X: pd.DataFrame) -> FloatArray:  # noqa: N803
+        r"""Evaluate the true mean claim amount ``mu_true`` (spec §10.3).
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Features; see `lambda_true`.
+
+        Returns
+        -------
+        numpy.ndarray
+            float64, one value per policy, finite and strictly positive:
+            :math:`\mu^0 (1 + \rho\varphi)`, the expected claim amount per
+            expected claim (`insbench.severity.SeverityWorld.mu_true`).
+
+        Raises
+        ------
+        TypeError, ValueError
+            As `lambda_true`.
+
+        Examples
+        --------
+        >>> from insbench.config import resolve_knobs
+        >>> from insbench.world import build_world
+        >>> world = build_world(resolve_knobs(0), dgp_seed=7, n_ref=5_000)
+        >>> X, exposure = world.reference_sample()
+        >>> claims = exposure * world.lambda_true(X)  # expected numbers of claims
+        >>> round(float((claims * world.mu_true(X)).sum() / claims.sum()), 6)  # target_sev
+        2000.0
+        """
+        return self.severity.mu_true(X)
+
+    def pp_true(self, X: pd.DataFrame) -> FloatArray:  # noqa: N803
+        r"""Evaluate the true pure premium ``pp_true = lambda_true * mu_true`` (spec §10.3).
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            Features; see `lambda_true`.
+
+        Returns
+        -------
+        numpy.ndarray
+            float64, one value per policy: the expected total claim amount per
+            year of exposure, :math:`\lambda\, \texttt{mu\_true}`, computed
+            from the same values as `lambda_true` and `mu_true`.
+
+        Raises
+        ------
+        TypeError, ValueError
+            As `lambda_true`.
+
+        Examples
+        --------
+        >>> from insbench.config import resolve_knobs
+        >>> from insbench.world import build_world
+        >>> world = build_world(resolve_knobs(1), dgp_seed=7, n_ref=5_000)
+        >>> X, _ = world.reference_sample()
+        >>> bool((world.pp_true(X) == world.lambda_true(X) * world.mu_true(X)).all())
+        True
+        """
+        view = FeatureView(X)
+        rate, mu = self._lambda(view), self.severity._mu_true(view)
+        with np.errstate(under="ignore"):  # only far outside the range of an insurance truth
+            return rate * mu
 
     def linear_coefficients(self) -> FloatArray:
         r"""Return the log-linear coefficients of the truth (spec §8.4).
@@ -651,19 +730,7 @@ class World:
         >>> bool((np.diff(effect) >= -1e-12).all())  # non-decreasing
         True
         """
-        if feature not in NUMERIC_FEATURES:
-            raise ValueError(
-                f"{feature!r} is not a numeric feature of the truth; expected one of "
-                f"{', '.join(NUMERIC_FEATURES)}"
-            )
-        raw = np.array(values, dtype=np.float64)
-        if raw.ndim != 1:
-            raise ValueError(f"values must be one-dimensional, got shape {raw.shape}")
-        low, high = FEATURE_RANGE[feature]
-        if not (np.isfinite(raw).all() and (raw >= low).all() and (raw <= high).all()):
-            raise ValueError(
-                f"values of {feature!r} must be finite and lie in its range [{low:g}, {high:g}]"
-            )
+        raw = check_main_effect_values(feature, values)
         return _main_effect(self.knobs, self.lin, self.nonlin, self.sd_eta, feature, raw)
 
     # --- serialisation ---------------------------------------------------------------
@@ -685,10 +752,13 @@ class World:
               scores, and every normalisation and residualisation constant;
             * ``linear_coefficients``: `linear_coefficients` by design column
               (derived; ignored by `from_dict`);
-            * ``reference``: summary statistics on the reference sample.
+            * ``reference``: summary statistics on the reference sample;
+            * ``severity``: the severity part,
+              `insbench.severity.SeverityWorld.to_dict`.
 
             Floats survive ``json.dumps`` and ``json.loads`` exactly, so the
-            rebuilt world gives bit-identical frequencies on the same machine.
+            rebuilt world gives bit-identical frequencies and severities on the
+            same machine.
 
         Examples
         --------
@@ -700,6 +770,8 @@ class World:
         >>> X, _ = world.reference_sample()
         >>> bool((clone.lambda_true(X) == world.lambda_true(X)).all()), clone == world
         (True, True)
+        >>> bool((clone.mu_true(X) == world.mu_true(X)).all())
+        True
         """
         return {
             "dgp_seed": self.dgp_seed,
@@ -716,7 +788,8 @@ class World:
             "linear_coefficients": dict(
                 zip(DESIGN_COLUMNS, self.linear_coefficients().tolist(), strict=True)
             ),
-            "reference": _plain(self.reference),
+            "reference": plain(self.reference),
+            "severity": self.severity.to_dict(),
         }
 
     @classmethod
@@ -731,8 +804,9 @@ class World:
         Returns
         -------
         World
-            A world whose `lambda_true` is bit-identical to the original's on
-            the same machine and package version.
+            A world whose `lambda_true`, `mu_true` and `pp_true` are
+            bit-identical to the original's on the same machine and package
+            version.
 
         Raises
         ------
@@ -760,8 +834,9 @@ class World:
                 )
             parts = data["components"]
             lin, nonlin, inter = (parts[name] for name in COMPONENTS)
+            knobs = Knobs.from_dict(data["knobs"])
             return cls(
-                knobs=Knobs.from_dict(data["knobs"]),
+                knobs=knobs,
                 dgp_seed=data["dgp_seed"],
                 n_ref=data["n_ref"],
                 lin=None if lin is None else LinComponent.from_dict(lin),
@@ -770,6 +845,7 @@ class World:
                 sd_eta=data["sd_eta"],
                 beta_0=data["beta_0"],
                 reference=data["reference"],
+                severity=SeverityWorld.from_dict(data["severity"], knobs=knobs),
             )
         except KeyError as error:
             raise ValueError(f"the world description lacks the key {error.args[0]!r}") from None
@@ -779,103 +855,6 @@ class World:
         if not isinstance(other, World):
             return NotImplemented
         return self.to_dict() == other.to_dict()
-
-
-def _plain(value: Any) -> Any:
-    """Copy nested mappings and sequences into plain dicts and lists."""
-    if isinstance(value, Mapping):
-        return {key: _plain(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
-        return [_plain(item) for item in value]
-    return value
-
-
-def _freeze(value: Any) -> Any:
-    """Return a read-only version of plain nested dicts and lists (inverse: `_plain`).
-
-    Dicts become ``MappingProxyType`` over a private dict and lists become tuples, at
-    every depth; other values are returned as they are. `_plain` turns the result back
-    into equal plain dicts and lists.
-    """
-    if isinstance(value, dict):
-        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
-    if isinstance(value, list):
-        return tuple(_freeze(item) for item in value)
-    return value
-
-
-def _linear_share(reference: Reference, eta: FloatArray) -> float:
-    """Return the R^2 of a least-squares fit of `eta` on the linear design on ``R``."""
-    width = len(DESIGN_COLUMNS) - 1
-    work = np.empty((reference.n, width + 1), dtype=np.float64, order="F")
-    labels = linear_columns(reference, work)
-    work[:, width] = eta
-    coef, intercept, _ = solve_centred(work, labels, what="the linear share of the truth")
-    del work
-    fit = design_coefficients(reference, labels, coef[:, 0], float(intercept[0]))
-    residual = eta - design_dot(reference.view, fit)
-    return 1.0 - moments(residual)[1] ** 2 / moments(eta)[1] ** 2
-
-
-def _additive_share(features: pd.DataFrame, eta: FloatArray) -> float:
-    """Return the R^2 of a least-squares fit of `eta` on the additive class design on ``R``.
-
-    The design is `insbench.ceilings.additive_class_design` of the reference features,
-    sparse (at most 13 entries per row). The normal equations are formed from it, scaled
-    to unit diagonal and factorised by a Cholesky factorisation with diagonal pivoting
-    (LAPACK ``dpstrf``) that stops at pivots below `insbench.ceilings.RANK_TOLERANCE`;
-    the columns after the stop are linear combinations of the kept ones and get a zero
-    coefficient. The residual is evaluated from the design, not from the normal equations.
-    """
-    design, _ = additive_class_design(features)
-    target = eta - float(np.mean(eta))  # the design holds the intercept; this only helps rounding
-    transposed = sparse.csr_array(design.T)
-    gram = np.asarray((transposed @ design).toarray(), dtype=np.float64)
-    gram = (gram + gram.T) / 2.0
-    diagonal = np.diag(gram)
-    nonzero = np.flatnonzero(diagonal > 0.0)
-    scale = 1.0 / np.sqrt(diagonal[nonzero])
-    unit = gram[np.ix_(nonzero, nonzero)] * np.outer(scale, scale)
-    factor, pivots, rank, info = lapack.dpstrf(unit, tol=RANK_TOLERANCE)
-    if info < 0:  # pragma: no cover - an argument error of the LAPACK call
-        raise RuntimeError(f"LAPACK dpstrf failed with info={info}")
-    kept = np.asarray(pivots[:rank], dtype=np.int64) - 1
-    upper = np.triu(factor[:rank, :rank])  # P' A P = U' U; the strict lower part is A's
-    rhs = np.asarray(transposed @ target, dtype=np.float64)[nonzero[kept]] * scale[kept]
-    inner = linalg.solve_triangular(upper, rhs, trans="T", check_finite=False)
-    solution = linalg.solve_triangular(upper, inner, check_finite=False)
-    coef = np.zeros(design.shape[1], dtype=np.float64)
-    coef[nonzero[kept]] = solution * scale[kept]
-    residual = target - np.asarray(design @ coef, dtype=np.float64)
-    return 1.0 - moments(residual)[1] ** 2 / moments(eta)[1] ** 2
-
-
-def _main_effects(
-    reference: Reference,
-    knobs: Knobs,
-    lin: LinComponent | None,
-    nonlin: NonlinComponent | None,
-    sd_eta: float,
-) -> dict[str, dict[str, float]]:
-    """Summarise the main effect of each numeric feature between the 1 % and 99 % quantiles of R."""
-    out = {}
-    for feature in NUMERIC_FEATURES:
-        raw = reference.view.raw(feature)
-        low, high = (
-            float(value) for value in np.quantile(raw, _MAIN_EFFECT_RANGE, method="inverted_cdf")
-        )
-        if feature in _GRID_FEATURES:
-            values = np.geomspace(low, high, _MAIN_EFFECT_POINTS)
-        else:
-            distinct, _ = reference.distinct(feature)
-            values = distinct[(distinct >= low) & (distinct <= high)]
-        effect = _main_effect(knobs, lin, nonlin, sd_eta, feature, values)
-        out[feature] = {
-            "log_range": float(np.max(effect) - np.min(effect)),
-            "argmin": float(values[int(np.argmin(effect))]),
-            "argmax": float(values[int(np.argmax(effect))]),
-        }
-    return out
 
 
 def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
@@ -895,8 +874,9 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
     Returns
     -------
     World
-        The world. It does not depend on ``seed`` or ``n_policies``, and
-        building it twice gives equal worlds.
+        The world, with its severity part. It does not depend on ``seed`` or
+        ``n_policies``, and building it twice gives equal worlds. The
+        frequency part does not depend on the severity knobs.
 
     Raises
     ------
@@ -926,6 +906,8 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
     (['linear', 'nonlinear', 'interaction'], 0.0)
     >>> world == build_world(resolve_knobs(1), dgp_seed=7)
     True
+    >>> round(world.severity.reference["mean_mu_weighted"], 6)  # target_sev
+    2000.0
     """
     knobs = _check_knobs(knobs)
     seed = check_seed(dgp_seed, "dgp_seed")
@@ -948,21 +930,17 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
         )
         parts["inter"] = inter(view)
 
-    eta = _combine(parts, knobs.weights)
+    eta = combine(parts, _weights(knobs))
     _, sd_eta = spread(eta, scale=1.0, what="the linear predictor")
     unclipped = knobs.signal_strength * (eta / sd_eta)
     scaled = np.clip(unclipped, -LOG_CLIP, LOG_CLIP)
     # log of the exposure-weighted mean of exp(scaled), without overflow.
-    peak = float(np.max(scaled))
     total_exposure = float(exposure.sum())
-    with np.errstate(under="ignore"):  # terms far below the peak may underflow to zero
-        relative = np.exp(scaled - peak)
-    log_mean = peak + math.log(float(np.sum(exposure * relative)) / total_exposure)
-    beta_0 = math.log(knobs.target_freq) - log_mean
+    beta_0 = math.log(knobs.target_freq) - log_mean_exp(scaled, exposure)
 
     # Summary statistics. With a target frequency near the smallest float they underflow.
     with np.errstate(under="ignore"):
-        rate = _frequency(beta_0, unclipped)
+        rate = guarded_exp(beta_0, unclipped)
         expected = exposure * rate
         total_expected = float(expected.sum())
         # P(N = 0) = (1 + phi m)^(-1/phi) = exp(-m log1p(x) / x) with x = phi m; the ratio
@@ -972,9 +950,9 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
         small = x < 1e-8
         ratio = np.where(small, 1.0 - 0.5 * x, np.log1p(x) / np.where(small, 1.0, x))
         no_claim = np.exp(-expected * ratio)
-        linear = _linear_share(reference, eta)
+        linear = linear_share(reference, eta)
         # Without inter the truth is additive by construction (see the module docstring).
-        additive = _additive_share(features, eta) if "inter" in parts else 1.0
+        additive = additive_share(reference, eta) if "inter" in parts else 1.0
         summary: dict[str, Any] = {
             "n": reference.n,
             "total_exposure": total_exposure,
@@ -986,7 +964,9 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
             "max_lambda": float(np.max(rate)),
             "lambda_quantiles": {
                 f"{level:g}": float(value)
-                for level, value in zip(_QUANTILES, np.quantile(rate, _QUANTILES), strict=True)
+                for level, value in zip(
+                    QUANTILE_LEVELS, np.quantile(rate, QUANTILE_LEVELS), strict=True
+                )
             },
             "expected_claim_share": 1.0 - float(no_claim.mean()),
             "largest_policy_share": float(np.max(expected)) / total_expected,
@@ -995,9 +975,15 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
                 "nonlinear": additive - linear,
                 "interaction": 1.0 - additive,
             },
-            "main_effects": _main_effects(reference, knobs, lin, nonlin, sd_eta),
+            "main_effects": main_effect_summary(
+                reference,
+                lambda feature, raw: _main_effect(knobs, lin, nonlin, sd_eta, feature, raw),
+            ),
             "n_clipped": int(np.count_nonzero(np.abs(unclipped) > LOG_CLIP)),
         }
+    # The severity part, on the same reference sample with the claim weights e * lambda; it
+    # uses its own streams, so the frequency part above does not depend on it.
+    severity = build_severity(knobs, seed, reference, rate)
     return World(
         knobs=knobs,
         dgp_seed=seed,
@@ -1008,4 +994,5 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
         sd_eta=sd_eta,
         beta_0=beta_0,
         reference=summary,
+        severity=severity,
     )

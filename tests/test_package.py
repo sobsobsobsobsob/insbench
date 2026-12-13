@@ -32,6 +32,7 @@ def test_public_namespace_is_minimal():
         "metrics",
         "portfolio",
         "rng",
+        "severity",
         "task",
         "world",
     }
