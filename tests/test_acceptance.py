@@ -34,7 +34,7 @@ acceptance worlds are run only to accept the final presets): per world about
 policies and its Wald test), 0.35 s at level 1 and 0.6 s at level 2
 (generation, ceilings and two trivial models); 0.3-0.8 s per level for the
 frequency check on 1,000,000 policies. The module takes about 40 s; peak
-memory is about 1.4 GB, set by the frequency check. `_world_row` collects
+memory is about 1.2 GB, set by the frequency check. `_world_row` collects
 garbage after each world, because the fitted statsmodels objects hold reference
 cycles and the memory of several worlds would otherwise add up.
 """

@@ -18,11 +18,14 @@ invariants → the rest of the overview → decisions recorded in
 pip install -e ".[dev,baselines]"   # on macOS, LightGBM also needs: brew install libomp
 ruff check . && ruff format --check . && mypy
 pytest --cov                # fast suite
-pytest --runslow            # with statistical tests and the acceptance protocol (about 15 min, one process)
+pytest --runslow            # with statistical tests and the acceptance protocol (about 3 min; acceptance about 40 s)
 pytest --update-golden      # only for intended data changes; record them in CHANGELOG
 python benchmarks/generation.py                         # time and memory budget, before a release
-python benchmarks/score_table.py run scores.jsonl --levels 0 1 2 --first 0 --last 99
-# tune presets on dgp_seed 0-99 only; acceptance worlds 1000-1019 are never used for tuning (D-023)
+python benchmarks/score_table.py run tuning.jsonl --levels 0 1 2 --first 0 --last 99 --seed 0 --ceilings-only
+# tune presets against the ceiling criteria on dgp_seed 0-99 only (--ceilings-only fits no model);
+# acceptance worlds 1000-1019 are never used for tuning (D-023)
+python benchmarks/score_table.py run scores.jsonl --levels 0 1 2 --first 0 --last 19   # Scores for reports
+python benchmarks/learning_curves.py run curves.jsonl --levels 1 2   # Scores against n_policies
 ```
 
 ## Rules

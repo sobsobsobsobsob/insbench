@@ -39,8 +39,9 @@ frequency, and for a log-linear truth the Wald p-value of the coefficient
 recovery).
 
 - `--seed N` uses one sample seed for every world instead of `seed = dgp_seed`
-  (`--seed 0` is the sampling of the v0.1 tuning runs of D-028, in which all
-  worlds had the same features and exposures).
+  (`--seed 0` is the sampling of the tuning runs, those of D-028 and those of
+  the revision recorded in D-053, in which all worlds have the same features
+  and exposures).
 - `--ceilings-only` fits no model: about 0.2-0.6 s per world instead of 5-25 s,
   enough to tune the presets against the ceiling criteria.
 - `--overrides` takes knob overrides as JSON.
@@ -51,7 +52,7 @@ recovery).
   thread each). Per world with the models, expect about 5 s at levels 0 and 1
   and up to about 25 s at level 2 on one laptop core. A process that fits
   `PoissonGAM` at levels 0 and 1 (83 columns) peaks at about 2.7 GB; at level 2
-  (165 columns) it needs more, so keep `--workers` small on a 16 GB machine.
+  (173 columns: it also splines the ten noise features) it needs more, so keep `--workers` small on a 16 GB machine.
 
 `summary` prints, per level, sample seeds, overrides and set of models, the
 median, minimum and maximum of the ceilings (with `additive - linear` and
@@ -61,9 +62,10 @@ highest Score, and the gap between the two best medians). The ranking is a
 result, not an acceptance criterion.
 
 ```bash
-python benchmarks/score_table.py run tuning.jsonl --levels 0 1 2 --first 0 --last 99 --ceilings-only
-python benchmarks/score_table.py run tuning.jsonl --levels 1 --first 0 --last 99 --ceilings-only \
-    --overrides '{"signal_strength": 0.5}'
+python benchmarks/score_table.py run tuning.jsonl --levels 0 1 2 --first 0 --last 99 --seed 0 \
+    --ceilings-only                              # the tuning record of D-053
+python benchmarks/score_table.py run tuning-s05.jsonl --levels 1 --first 0 --last 99 --seed 0 \
+    --ceilings-only --overrides '{"signal_strength": 0.5}'
 python benchmarks/score_table.py run scores.jsonl --levels 0 1 2 --first 0 --last 19 --workers 2
 python benchmarks/score_table.py summary scores.jsonl
 ```
@@ -87,9 +89,12 @@ default worlds are `dgp_seed` 0-4.
 with a row per n: the number of worlds, the median Score of each model, the
 median linear and additive ceilings and the median seconds per job, followed by
 the fits that raised warnings. A Score is comparable between models at the same
-n, not across n or levels: the ceilings show what each class could reach on the
-same test part, and the gap between a model and its class's ceiling is its
-estimation cost.
+n, not across n or levels. The ceilings are the in-sample optima of each class
+on the same test part. The gap between a model and its class's ceiling is its
+estimation cost, which shrinks with n, plus its approximation error against the
+class (for `PoissonGAM`, fixed-knot clamped splines: 0.001-0.011 at 200,000
+policies), which does not; and on a small test part the in-sample optimum is
+itself optimistic (by 0.05-0.08 at n = 10,000, about 0.003 at n = 200,000).
 
 ```bash
 python benchmarks/learning_curves.py run curves.jsonl --levels 1 2 --first 0 --last 9 --workers 2
@@ -113,13 +118,16 @@ All criteria hold in each of the 20 acceptance worlds `dgp_seed` 1000-1019
 | Frequency: ΣN / Σe within ±2 % of `target_freq` on 1,000,000 policies (`dgp_seed` 1000, `seed` 1000, levels 0-2) | docs/spec.md §9 | `tests/test_acceptance.py` (slow) |
 | 1,000,000 policies in < 10 s on one core and < 2 GB | docs/PROJECT_OVERVIEW.md | `benchmarks/generation.py` |
 
-The margin 0.08 is about four times the estimation cost of the 83-parameter
-`PoissonGAM` at the protocol size (spec §9). Which baseline scores best is not
+At level 1 the margin 0.08 is about four times the estimation cost of the
+83-parameter `PoissonGAM` at the protocol size (spec §9). At level 2 the
+`PoissonGAM` has 173 columns and costs about 0.05, so there 0.08 is only about
+1.6 times its cost; the level-2 preset is far above the margin on the tuning
+worlds (spec §9 gives the numbers). Which baseline scores best is not
 a criterion: `score_table.py` and `learning_curves.py` report it.
 
 `pytest --runslow tests/test_acceptance.py` runs the acceptance protocol in one
-process: about 40 s on a laptop (measured on tuning worlds), peak memory about
-1.4 GB, set by the frequency check. The only model it fits is `PoissonGLM` at
+process: about 40 s on a laptop, peak memory about 1.2 GB, set by the frequency
+check. The only model it fits is `PoissonGLM` at
 level 0; `Null` and `Oracle` check the protocol itself. `score_table.py`
 computes the same ceilings and adds the Scores of all baselines for reports;
 its criteria lines are for reading, the tests are the check.

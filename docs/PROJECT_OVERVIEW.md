@@ -4,7 +4,7 @@ Oct 8, 2026 · @InsaneDeveloper
 
 > **Revisions of 2026-10-08** (agreed with the owner after the analysis of stage v0.0): the key of a random stream includes the domain (world/sample), seeds are limited to 2¹²⁸, invariant 1 accounts for the numpy version, Python ≥ 3.11, the components of η are orthogonalised, λ is not rounded, exposure is in days, new knobs `full_year_share` and `step_share`, Score is computed relative to the best constant, coefficient recovery is checked with a joint Wald test. Reasons are in `docs/decisions.md` (D-0xx), the mathematics in `docs/spec.md`.
 
-> **Revisions of 2026-12-12** (approved by the owner after the design review of v0.1): the overview is in English; `lin` and `nonlin` are no longer orthogonalised, so the weights are nominal and the shares of the components are measured (D-016 now applies to `inter` only); main effects are monotone or U-shaped with guaranteed directions; interaction terms have random signs; the reference sample and the marginals of the features do not depend on `dependence_strength`; levels are defined by class ceilings instead of an expected winner, and baseline rankings are reported as results with learning curves. Reasons are in `docs/decisions.md`, the mathematics in `docs/spec.md`.
+> **Revisions of 2026-12-12** (approved by the owner after the design review of v0.1): the overview is in English; `lin` and `nonlin` are no longer orthogonalised, so the weights are nominal and the shares of the components are measured (D-016 now applies to `inter` only); main effects are monotone or U-shaped with guaranteed directions; interaction terms have random signs; the reference sample and the marginals of the features do not depend on `dependence_strength`; levels are defined by class ceilings instead of an expected winner, and baseline rankings are reported as results with learning curves. After the review of the revision, `inter` is residualised only on the additive functions of the features of its own terms (D-063); this change awaits the owner's approval with the stage. Reasons are in `docs/decisions.md`, the mathematics in `docs/spec.md`.
 
 ## How to use this document
 
@@ -84,7 +84,7 @@ N_i \mid x_i, \Theta_i &\sim \operatorname{Poisson}(e_i \lambda_i \Theta_i), \qq
 ```
 
 - `z_k` are the components `lin`, `nonlin`, `inter`. Each is centred and scaled to sd = 1 on the reference sample.
-- `w_k` are the nominal weights of the components, set by the level. `lin` and `nonlin` are not orthogonalised; `inter` is orthogonalised on the reference sample to the `lin` design, to `nonlin` and to every additive function of its own features, so it is a pure interaction (D-016 now applies to `inter` only). The shares of η (linear, non-linear additive, interaction) are measured on the reference sample and stored in the card. `s` (`signal_strength`) is the overall spread of log λ.
+- `w_k` are the nominal weights of the components, set by the level. `lin` and `nonlin` are not orthogonalised. `inter` depends only on the features of its own terms and is residualised on the reference sample on the additive functions of those features, so no additive function of them in that design can represent it, and a feature in no interaction term moves log λ by exactly its main effect; it is not orthogonal to `lin` or `nonlin` (D-016 as revised by D-063). The shares of η (linear, non-linear additive, interaction) are measured on the reference sample and stored in the card. `s` (`signal_strength`) is the overall spread of log λ.
 - Reference sample: 200,000 policies from the same world, a separate stream `ref`. It is drawn with the default portfolio knobs (`dependence_strength` 1, `full_year_share` 0.25), so the world (the truth function) depends on neither `dependence_strength` nor `full_year_share`: other values change only the portfolio, and `target_freq` then holds on the reference sample, not exactly on the portfolio. The normalisation does not depend on `n_policies`.
 - β₀ is computed in closed form, so that the exposure-weighted mean λ on the reference sample equals `target_freq`: β₀ = log(target\_freq) − log(Σ_ref e·exp(s·η̃) / Σ_ref e), where η̃ = η / sd_ref(η) (D-021).
 - Θ is the unobserved heterogeneity with mean 1 and variance φ (`frailty_var`). The oracle is λᵢ, not λᵢΘᵢ: Θ cannot be recovered from the features.
@@ -94,7 +94,7 @@ N_i \mid x_i, \Theta_i &\sim \operatorname{Poisson}(e_i \lambda_i \Theta_i), \qq
 
 - **`lin`:** linear effects of the numeric features and one-hot effects of the categorical ones. The signs are plausible (bonus-malus and density raise the risk), the magnitudes are random per `dgp_seed`.
 - **`nonlin`:** anchored shapes with random perturbations constrained to the anchor's shape: increasing for bonus-malus and density, decreasing and saturating for vehicle age, U-shaped for driver age. Implementation: B-splines with random coefficients around the anchor and random knots that do not coincide with the knots of `PoissonGAM`, plus monotone step functions of vehicle age and bonus-malus. Every summand is standardised and saturated (D-027). The share of steps is set by the knob `step_share`; level 1 has smooth shapes only (D-022). The main effect of every numeric feature (its `lin` and `nonlin` parts together) has a guaranteed direction: non-decreasing in bonus-malus, density and vehicle power, non-increasing in vehicle age and licence years, non-increasing and then non-decreasing in driver age. On level 1 the U-shape of driver age is exaggerated relative to real portfolios, so that non-linear shapes carry a measurable share of the attainable Score: plausible monotone shapes are otherwise mostly captured by a log-linear model on the right transforms.
-- **`inter`:** products of normalised functions for pairs from a whitelist of plausible pairs, for example driver\_age × vehicle\_power, density × vehicle\_age, bonus\_malus × driver\_age. The sign of each term is random, except for a documented prior: power raises the risk more for young drivers. The number of pairs and the order (2 or 3) are set by the level.
+- **`inter`:** products of normalised functions for pairs from a whitelist of plausible pairs, for example driver\_age × vehicle\_power, density × vehicle\_age, bonus\_malus × driver\_age. The sign of each term is random, except for a documented prior: in the pair driver\_age × vehicle\_power, power raises the risk more for young drivers (in the triple with density the direction flips with density, D-054). The number of pairs and the order (2 or 3) are set by the level.
 
 ### Severity (v0.2)
 
@@ -125,7 +125,7 @@ Difficulty is set by knobs. A level is a named preset of knobs with a defining s
 | `full_year_share` | share of policies with a full year of exposure | 0.25 | 0.1 |
 | `frailty_var` | heterogeneity | 0.3 | 0.1 |
 | `n_noise_features` | redundant features | 0 | 0.1 |
-| `dependence_strength` | share of policies whose features follow the DAG couplings; the others take their parents from independent draws of the same marginals; range [0, 1]; the marginals do not depend on it | 1.0 | 0.1 |
+| `dependence_strength` | for each coupled feature separately, the probability that a policy's value follows its actual parent in the DAG (otherwise the parent is an independent draw of its marginal); range [0, 1]; the marginals of the DAG features do not depend on it | 1.0 | 0.1 |
 | `severity_family`, `tail_prob`, `tail_alpha`, `freq_sev_dependence` | severity | gamma, 0, 2.5, 0 | 0.2 |
 | `n_vehicle_models`, `n_postcodes`, `spatial_range` | cardinality, geography | off | 0.3 |
 | `covariate_drift`, `concept_drift`, `inflation` | time | 0 | 0.3 |
@@ -143,7 +143,7 @@ An unknown key in `overrides` raises `ValueError` that suggests the closest name
 | 3 | Cardinality and geography | 0.3 / 0.3 / 0.4 | hundreds of vehicle models, postcodes with spatial correlation | high-cardinality hierarchy (brand → model) and spatially correlated risk | 0.3 |
 | 4 | Real life | as level 3 | heavy tail, drift, data defects | no single structure; robustness is checked | 0.4 |
 
-The weights and φ in the table are initial. In v0.1 the agent tunes the level weights and the signal strength so that the acceptance criteria hold and records the result in the decision log; the tuned presets are in `docs/spec.md`, §7.
+The weights and φ in the table are initial (the tuned level-1 weights are 0.1 / 0.9 / 0, D-053). In v0.1 the agent tunes the level weights and the signal strength so that the acceptance criteria hold and records the result in the decision log; the tuned presets are in `docs/spec.md`, §7.
 
 ## Evaluation against the oracle
 
@@ -180,7 +180,7 @@ The ceiling of a model class on a dataset is the largest Score that any predicto
 ```
 
 - **linear:** the linear design of the GLM (the `lin` design, D-025);
-- **additive:** any function of each feature of the truth, summed over the features.
+- **additive:** any function of each integer and categorical feature of the truth and a cubic spline with 20 interior knots of log density, summed over the features.
 
 At interaction order 2 the truth is a sum of pairwise functions, so a pairwise ceiling is 1 by construction and is not computed. `Task.ceilings(on=dataset)` computes the ceilings on a dataset of the task. Levels are defined by their ceilings. Baseline rankings are results, reported with learning curves over n, not acceptance criteria.
 
@@ -201,7 +201,7 @@ All baseline models implement `fit(Dataset) -> self` and `predict(Dataset) -> np
 - `Null`: a constant.
 - `PoissonGLM`: statsmodels, offset log e, numeric features linear, categorical ones one-hot.
 - `PoissonGAM`: the same GLM with B-splines of the numeric features (patsy `bs`), without a dependency on pygam.
-- `LightGBMPoisson`: objective `poisson`, `init_score` = log e, fixed hyperparameters.
+- `LightGBMPoisson`: objective `poisson`, `init_score` = log e + log(ΣN/Σe) of the training data, fixed hyperparameters.
 - `Oracle`: returns `lambda_true`. Serves as a check of the metrics: Excess = 0, Score = 1.
 
 ## Public API
@@ -341,7 +341,7 @@ Stages are carried out strictly in order. The next one starts only after the hum
 - Level 0, in each of the 20 acceptance worlds: the linear ceiling is 1 (≥ 1 − 10⁻⁶), `PoissonGLM` has Score ≥ 0.95, and the coefficients are recovered (the robust joint Wald test gives p ≥ 0.001). The original wording "all coefficients within two SE" would fail with ~40 coefficients even for a perfect generator (it holds with probability ≈ 13 %), D-018.
 - Level 1: additive ceiling ≥ 0.98 and additive minus linear ceiling ≥ 0.08 in each world.
 - Level 2: interactions carry ≥ 0.08 of the attainable Score (1 − additive ceiling ≥ 0.08) in each world.
-- The margin 0.08 is about four times the estimation cost of the 83-parameter `PoissonGAM` at the protocol size (200,000 policies; ceilings and Scores on the test part).
+- At level 1 the margin 0.08 is about four times the estimation cost of the 83-parameter `PoissonGAM` at the protocol size (200,000 policies; ceilings and Scores on the test part). At level 2 the `PoissonGAM` has 173 columns and costs about 0.05 of the Score, so 0.08 is only about 1.6 times its cost; there the criterion states that interactions carry a visible share of the attainable Score, and the level-2 preset is far above it on the tuning worlds.
 - The acceptance worlds are fixed in advance: `dgp_seed` 1000–1019 with `seed` = `dgp_seed`; the presets are tuned on `dgp_seed` 0–99 with `seed` 0 (D-023). The protocol is in `docs/spec.md`, §9.
 - The performance requirements of the section "Code standards" are met.
 - The human goes through the quickstart from scratch in less than 10 minutes.
@@ -393,7 +393,7 @@ Tests check three things: that the code is correct, that the data are reproducib
 
 | Layer | What is checked | When it runs |
 | --- | --- | --- |
-| Unit tests | components have mean 0 and sd 1 on the reference sample; `inter` is orthogonal to `lin`, `nonlin` and the additive functions of its features; main effects have their guaranteed directions; β₀ gives `target_freq`; Excess(oracle) = 0, Excess ≥ 0, Score(c\*) = 0; ceilings: the linear ceiling is 1 at level 0, additive ≥ linear | every PR |
+| Unit tests | components have mean 0 and sd 1 on the reference sample; `inter` depends only on the features of its terms and is orthogonal to their additive functions; main effects have their guaranteed directions, and so does λ itself in every feature outside the interaction terms; β₀ gives `target_freq`; Excess(oracle) = 0, Excess ≥ 0, Score(c\*) = 0; ceilings: the linear ceiling is 1 at level 0, additive ≥ linear | every PR |
 | Property tests (hypothesis) | for any valid `overrides`: exposure ∈ (0, 1\], counts ≥ 0, λ > 0, no NaN with corruption switched off | every PR |
 | Golden tests | hashes of integer and categorical columns, floating-point columns with `rtol=1e-10`; 3 worlds × 3 levels × 5,000 policies | every PR, the whole OS and numpy matrix |
 | Monte Carlo check of the metric | the mean difference between the observed deviances of a model and of the oracle over 1,000 simulations of N converges to the analytical Excess | every PR, small sample |
