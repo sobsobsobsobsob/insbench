@@ -51,14 +51,19 @@ jobs:
       - name: OpenMP runtime for LightGBM
         if: runner.os == 'macOS'
         run: brew install libomp
-      - run: uv pip install -e ".[dev,baselines]"
+      # The parquet extra (pyarrow) runs the Parquet tests of the command line. It is
+      # installed on Python 3.14 only, one cell per OS: with pyarrow present pandas 3
+      # stores its default string dtype in pyarrow, so the other cells test the
+      # python-backed string storage.
+      - run: uv pip install -e ".[dev,baselines${{ matrix.python == '3.14' && ',parquet' || '' }}]"
       - name: Versions
-        run: python -c "import sys, numpy, scipy, pandas, statsmodels, patsy, lightgbm; print(sys.version); print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__, 'statsmodels', statsmodels.__version__, 'patsy', patsy.__version__, 'lightgbm', lightgbm.__version__)"
+        run: python -c "import importlib.util, sys, numpy, scipy, pandas, statsmodels, patsy, lightgbm; print(sys.version); print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__, 'statsmodels', statsmodels.__version__, 'patsy', patsy.__version__, 'lightgbm', lightgbm.__version__); print('pyarrow', __import__('pyarrow').__version__ if importlib.util.find_spec('pyarrow') else 'not installed')"
       - run: python -m pytest --cov
 
   core-only:
-    # Without the baselines extra: the package, the generator and the metrics must work
-    # with numpy, scipy and pandas alone (invariant 7); model tests are skipped.
+    # Without the baselines and parquet extras: the package, the generator, the metrics and
+    # the CSV command line must work with numpy, scipy and pandas alone (invariant 7);
+    # model and Parquet tests are skipped.
     name: Core dependencies only (Python 3.12)
     runs-on: ubuntu-latest
     steps:
@@ -69,7 +74,7 @@ jobs:
           activate-environment: true
       - run: uv pip install -e ".[dev]"
       - name: The optional packages are absent
-        run: python -c "import importlib.util as u; assert not any(u.find_spec(m) for m in ('statsmodels', 'patsy', 'lightgbm'))"
+        run: python -c "import importlib.util as u; assert not any(u.find_spec(m) for m in ('statsmodels', 'patsy', 'lightgbm', 'pyarrow'))"
       - run: python -m pytest
 
   minimum-versions:

@@ -4,22 +4,56 @@ from typing import Self
 
 import numpy as np
 
-from insbench.baselines._base import FloatArray, check_dataset, not_fitted, training_arrays
+from insbench.baselines._base import (
+    FloatArray,
+    check_dataset,
+    check_target,
+    claim_totals,
+    not_fitted,
+    training_arrays,
+)
 from insbench.task import Dataset
 
 __all__ = ["Null"]
 
 
 class Null:
-    """Predict the observed claim frequency of the training data for every policy.
+    """Predict one constant of the training data for every policy.
 
-    The constant is ``sum(claim_count) / sum(exposure)``, the maximum-likelihood
-    estimate of an intercept-only Poisson model with offset ``log(exposure)``.
-    It is the reference every other model should beat. Its Score is slightly
-    below 0: the Score is 0 for the best constant on the evaluated policies,
-    which this model can only estimate (D-017).
+    The constant depends on the `target` (spec §8.6, §10.8); each is the
+    maximum-likelihood estimate of an intercept-only model of that target:
+
+    =================  ==========================  =======================================
+    target             constant                    intercept-only model
+    =================  ==========================  =======================================
+    ``frequency``      ``sum(N) / sum(exposure)``  Poisson, offset ``log(exposure)``
+    ``severity``       ``sum(S) / sum(N)``         gamma, on the individual claims
+    ``pure_premium``   ``sum(S) / sum(exposure)``  Tweedie, ``S / exposure``, weight exposure
+    =================  ==========================  =======================================
+
+    with ``N`` the claim counts and ``S`` the total claim amounts of the
+    training policies. It is the reference every other model should beat. Its
+    Score is at most 0: the Score is 0 for the best constant on the evaluated
+    policies, which this model can only estimate (D-017).
 
     It needs no optional dependency.
+
+    Parameters
+    ----------
+    target : str, default "frequency"
+        What to predict: ``"frequency"`` (the annual claim frequency, scored
+        by `insbench.Task.evaluate`), ``"severity"`` (the mean amount of one
+        claim, `insbench.Task.evaluate_severity`) or ``"pure_premium"`` (the
+        expected claim amount per year, `insbench.Task.evaluate_pure_premium`).
+        Severity and pure premium need the claims of the training data
+        (``data.claims``). Keyword only.
+
+    Raises
+    ------
+    TypeError
+        If `target` is not a string.
+    ValueError
+        If `target` is not one of the three names.
 
     Examples
     --------
@@ -38,23 +72,47 @@ class Null:
     0.5
     >>> model.predict(train)
     array([0.5, 0.5, 0.5, 0.5])
+
+    The mean claim amount and the pure premium need the claims:
+
+    >>> from insbench import make_task
+    >>> task = make_task(0, n_policies=2_000, dgp_seed=7, seed=42)
+    >>> train, test = task.split()
+    >>> severity = Null(target="severity").fit(train)
+    >>> severity
+    Null(target='severity')
+    >>> amount = train.claims["amount"].sum()
+    >>> bool(np.isclose(severity.constant, amount / train.claim_count.sum(), rtol=1e-12))
+    True
+    >>> premium = Null(target="pure_premium").fit(train)
+    >>> bool(np.isclose(premium.constant, amount / train.exposure.sum(), rtol=1e-12))
+    True
     """
 
     _rate: float | None
 
-    def __init__(self) -> None:
+    def __init__(self, *, target: str = "frequency") -> None:
+        self._target = check_target(target, "Null")
         self._rate = None
 
     def __repr__(self) -> str:
-        return "Null()"
+        if self._target == "frequency":
+            return "Null()"
+        return f"Null(target={self._target!r})"
+
+    @property
+    def target(self) -> str:
+        """What the model predicts: ``"frequency"``, ``"severity"`` or ``"pure_premium"``."""
+        return self._target
 
     def fit(self, data: Dataset) -> Self:
-        """Estimate the constant frequency.
+        """Estimate the constant.
 
         Parameters
         ----------
         data : Dataset
-            Training data.
+            Training data; for the severity and the pure premium with its
+            claims (``data.claims``), as returned by `insbench.Task.split`.
 
         Returns
         -------
@@ -66,16 +124,36 @@ class Null:
         TypeError
             If `data` is not a `Dataset`.
         ValueError
-            If the dataset is empty or has no claims (the estimate would be 0,
-            which is not a valid frequency).
+            If the dataset is empty or has no claims (the constant would be 0
+            or undefined, neither of which is a valid prediction), or if the
+            target is the severity or the pure premium and the dataset
+            carries no claims table (``claims=None``).
         """
         dataset = check_dataset(data, "Null.fit")
-        counts, exposure = training_arrays(dataset, "Null")
-        self._rate = float(counts.sum() / exposure.sum())
+        if self._target == "frequency":
+            counts, exposure = training_arrays(dataset, "Null")
+            self._rate = float(counts.sum() / exposure.sum())
+            return self
+        if len(dataset) == 0:
+            raise ValueError("Null.fit needs at least one policy, but the dataset is empty")
+        total = float(claim_totals(dataset, "Null").sum())
+        n_claims = int(dataset.claim_count.sum())
+        if n_claims == 0:
+            what = (
+                "the mean claim amount is undefined"
+                if self._target == "severity"
+                else "the pure premium would be 0, which is not a valid prediction"
+            )
+            raise ValueError(
+                f"Null.fit needs at least one claim for the target {self._target!r}, but the "
+                f"{len(dataset):,} policies of the dataset have none: {what}"
+            )
+        denominator = n_claims if self._target == "severity" else float(dataset.exposure.sum())
+        self._rate = total / denominator
         return self
 
     def predict(self, data: Dataset) -> FloatArray:
-        """Return the constant frequency for every policy.
+        """Return the constant for every policy.
 
         Parameters
         ----------
@@ -85,7 +163,7 @@ class Null:
         Returns
         -------
         numpy.ndarray
-            float64 array of shape ``(len(data),)`` filled with `rate`.
+            float64 array of shape ``(len(data),)`` filled with `constant`.
 
         Raises
         ------
@@ -99,8 +177,21 @@ class Null:
         return np.full(len(dataset), rate, dtype=np.float64)
 
     @property
-    def rate(self) -> float:
-        """The fitted annual claim frequency, ``sum(claim_count) / sum(exposure)``."""
+    def constant(self) -> float:
+        """The fitted constant: the prediction of the model's `target` for every policy.
+
+        ``sum(N) / sum(exposure)`` for the frequency, ``sum(S) / sum(N)`` for
+        the severity, ``sum(S) / sum(exposure)`` for the pure premium.
+        """
         if self._rate is None:
             raise not_fitted("Null")
         return self._rate
+
+    @property
+    def rate(self) -> float:
+        """The fitted constant, the same number as `constant`.
+
+        The name is that of insbench 0.1, where `Null` predicted only the
+        annual claim frequency, ``sum(claim_count) / sum(exposure)``.
+        """
+        return self.constant

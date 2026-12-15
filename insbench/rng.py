@@ -85,12 +85,22 @@ STREAMS: Final[Mapping[str, Domain]] = MappingProxyType(
         "claims": Domain.SAMPLE,  # claim counts
         "corruption": Domain.SAMPLE,  # data-quality defects (v0.4)
         "split": Domain.SAMPLE,  # train/test splits
+        # v0.2 (appended; spec §10.2).
+        "sev_lin": Domain.WORLD,  # linear and one-hot effects of the true severity
+        "sev_nonlin": Domain.WORLD,  # smooth shapes and step functions of the true severity
+        "sev_inter": Domain.WORLD,  # interaction terms of the true severity
+        "amounts": Domain.SAMPLE,  # claim sizes, one draw per claim
     }
 )
 """Registry of stream roots and their domains.
 
 Append only: a root's name determines its stream, so never rename a root, move
-it to another domain, or reuse a retired name.
+it to another domain, or reuse a retired name. New roots go at the end.
+
+World roots: ``lin``, ``nonlin``, ``inter``, ``ref`` (v0.1) and ``sev_lin``,
+``sev_nonlin``, ``sev_inter`` (v0.2). Sample roots: ``features``, ``exposure``,
+``frailty``, ``claims``, ``corruption`` (reserved for v0.4), ``split`` (v0.1) and
+``amounts`` (v0.2).
 """
 
 _NAME_RE: Final = re.compile(r"[a-z][a-z0-9_]*")

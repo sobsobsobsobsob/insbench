@@ -10,12 +10,18 @@ r"""Component ``lin``: linear effects of the numeric features, level effects of 
 (spec §5.2). :math:`c_j` and :math:`\sigma_j` are the mean and standard
 deviation of :math:`t_j` on the reference sample; they only put the six
 numeric features on one scale. The coefficients carry plausible signs
-(`insbench.portfolio.LINEAR_SIGN`) and random magnitudes; every level of a
-categorical feature, the reference level included, gets a normal effect.
+(`LINEAR_SIGNS`) and random magnitudes; every level of a categorical feature,
+the reference level included, gets a normal effect.
+
+The same code builds the ``lin`` component of the true severity (spec §10.3):
+its signs are those of the frequency except for ``density``, which lowers the
+severity (`LINEAR_SIGNS` ``["severity"]``), and it draws from the streams
+``sev_lin/...`` instead of ``lin/...``.
 
 Streams (world, one per feature, so nothing shifts when a feature is added):
 ``lin/<numeric feature>`` gives one uniform, the magnitude of :math:`b_j`;
-``lin/<categorical feature>`` gives one standard normal per level.
+``lin/<categorical feature>`` gives one standard normal per level. The severity
+uses ``sev_lin/<feature>`` with the same draws.
 """
 
 from collections.abc import Mapping
@@ -26,7 +32,7 @@ from typing import Any, Final
 import numpy as np
 
 from insbench.components._features import FeatureView, Reference
-from insbench.components._numerics import FloatArray, frozen, spread
+from insbench.components._numerics import FloatArray, check_target, frozen, spread, stream_root
 from insbench.portfolio import (
     CATEGORICAL_FEATURES,
     CATEGORIES,
@@ -37,7 +43,14 @@ from insbench.portfolio import (
 )
 from insbench.rng import world_stream
 
-__all__ = ["COEFFICIENT_RANGE", "LEVEL_SD", "LinComponent", "build_lin"]
+__all__ = [
+    "COEFFICIENT_RANGE",
+    "LEVEL_SD",
+    "LINEAR_SIGNS",
+    "SEVERITY_LINEAR_SIGN",
+    "LinComponent",
+    "build_lin",
+]
 
 COEFFICIENT_RANGE: Final[tuple[float, float]] = (0.3, 1.0)
 """Range of the magnitude of a numeric coefficient :math:`b_j` (uniform)."""
@@ -46,6 +59,18 @@ LEVEL_SD: Final[Mapping[str, float]] = MappingProxyType(
     {"vehicle_brand": 0.25, "fuel": 0.20, "region": 0.30}
 )
 r"""Standard deviation :math:`\tau_v` of the level effects of each categorical feature."""
+
+SEVERITY_LINEAR_SIGN: Final[Mapping[str, int]] = MappingProxyType({**LINEAR_SIGN, "density": -1})
+"""Sign of the linear effect of ``t_j`` on the log severity (spec §10.3).
+
+Those of the frequency (`insbench.portfolio.LINEAR_SIGN`) except ``density``:
+claims in dense areas are more frequent but smaller.
+"""
+
+LINEAR_SIGNS: Final[Mapping[str, Mapping[str, int]]] = MappingProxyType(
+    {"frequency": LINEAR_SIGN, "severity": SEVERITY_LINEAR_SIGN}
+)
+"""Signs of the linear effects for each target of the truth."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -66,6 +91,15 @@ class LinComponent:
     mean, sd : float
         Mean and standard deviation of :math:`r_\text{lin}` on the reference
         sample.
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``. The sign of every numeric
+        coefficient must be that of ``LINEAR_SIGNS[target]``.
+
+    Raises
+    ------
+    ValueError
+        If a parameter is invalid or a numeric coefficient does not have the
+        sign of its target.
 
     Examples
     --------
@@ -86,9 +120,11 @@ class LinComponent:
     level_effects: Mapping[str, FloatArray]
     mean: float
     sd: float
+    target: str = "frequency"
 
     def __post_init__(self) -> None:
         put = object.__setattr__
+        put(self, "target", check_target(self.target))
         size = len(NUMERIC_FEATURES)
         for name in ("coefficients", "centre", "scale"):
             values = frozen(getattr(self, name))
@@ -97,6 +133,14 @@ class LinComponent:
             put(self, name, values)
         if not (self.scale > 0.0).all():
             raise ValueError("lin: scale must be positive")
+        signs = LINEAR_SIGNS[self.target]
+        wrong = [
+            name
+            for name, value in zip(NUMERIC_FEATURES, self.coefficients.tolist(), strict=True)
+            if np.sign(value) != signs[name]
+        ]
+        if wrong:
+            raise ValueError(f"lin: the coefficients of {wrong} lack the {self.target} signs")
         effects = {}
         for name in CATEGORICAL_FEATURES:
             if name not in self.level_effects:
@@ -160,11 +204,14 @@ class LinComponent:
         Returns
         -------
         dict
-            ``numeric``: per feature its ``coefficient``, ``centre`` and
-            ``scale``; ``levels``: per categorical feature the effect of every
-            level; ``mean`` and ``sd`` of the raw sum on the reference sample.
+            ``target`` (only for the severity; a description without it is a
+            frequency component); ``numeric``: per feature its
+            ``coefficient``, ``centre`` and ``scale``; ``levels``: per
+            categorical feature the effect of every level; ``mean`` and ``sd``
+            of the raw sum on the reference sample.
         """
-        return {
+        head = {} if self.target == "frequency" else {"target": self.target}
+        return head | {
             "numeric": {
                 name: {
                     "coefficient": float(self.coefficients[index]),
@@ -196,18 +243,23 @@ class LinComponent:
             },
             mean=float(data["mean"]),
             sd=float(data["sd"]),
+            target=data.get("target", "frequency"),
         )
 
 
-def build_lin(dgp_seed: int, reference: Reference) -> LinComponent:
+def build_lin(dgp_seed: int, reference: Reference, *, target: str = "frequency") -> LinComponent:
     """Draw the ``lin`` component of a world and standardise it on the reference sample.
 
     Parameters
     ----------
     dgp_seed : int
-        World seed; the streams ``lin/<feature>`` are used.
+        World seed; the streams ``lin/<feature>`` are used for the frequency,
+        ``sev_lin/<feature>`` for the severity.
     reference : Reference
         The reference sample.
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``: the stream root and the signs
+        (`LINEAR_SIGNS`).
 
     Returns
     -------
@@ -220,15 +272,17 @@ def build_lin(dgp_seed: int, reference: Reference) -> LinComponent:
     WorldError
         If the raw sum has (near) zero variance on the reference sample.
     """
+    root = stream_root("lin", target)
+    signs = LINEAR_SIGNS[target]
     low, high = COEFFICIENT_RANGE
     coefficients = [
-        LINEAR_SIGN[name] * float(world_stream(dgp_seed, "lin", name).uniform(low, high))
+        signs[name] * float(world_stream(dgp_seed, root, name).uniform(low, high))
         for name in NUMERIC_FEATURES
     ]
     effects = {
         name: frozen(
             LEVEL_SD[name]
-            * world_stream(dgp_seed, "lin", name).standard_normal(len(CATEGORIES[name]))
+            * world_stream(dgp_seed, root, name).standard_normal(len(CATEGORIES[name]))
         )
         for name in CATEGORICAL_FEATURES
     }
@@ -239,6 +293,7 @@ def build_lin(dgp_seed: int, reference: Reference) -> LinComponent:
         level_effects=effects,
         mean=0.0,
         sd=1.0,
+        target=target,
     )
     mean, sd = spread(draft.raw(reference.view), scale=low, what="the lin component")
     return replace(draft, mean=mean, sd=sd)

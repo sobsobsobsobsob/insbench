@@ -2,9 +2,14 @@
 
 Integer and categorical columns must match bit for bit, float columns with
 rtol=1e-10, on every OS and numpy version in CI. Each snapshot holds both parts
-of the default split (policy ids, X, exposure, claim counts) and the truth of
-each part, so a change in the world, the portfolio, the claims or the split is
-caught.
+of the default split (policy ids, X, exposure, claim counts) and the true
+frequency of each part, so a change in the world, the portfolio, the claim
+counts or the split is caught.
+
+The snapshots are those of v0.1: only ``lambda_true`` of the truth is in them,
+so the files stay byte-identical in v0.2 (spec §10.10, "Frequency unchanged").
+The severity, the pure premium and the claims are pinned by
+``test_golden_severity.py``.
 """
 
 import pytest
@@ -15,6 +20,8 @@ DGP_SEEDS = (0, 1, 2)
 LEVELS = (0, 1, 2)
 N_POLICIES = 5_000
 SEED = 0
+TRUTH_COLUMNS = ("lambda_true",)
+"""The truth columns of the v0.1 snapshots."""
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -30,6 +37,6 @@ def test_world(golden, dgp_seed, level):
         for name, values in data.X.items():
             columns[f"{part}/X/{name}"] = values
         truth = task.truth(on=data)
-        for name in truth.columns.drop("policy_id"):
+        for name in TRUTH_COLUMNS:
             columns[f"{part}/truth/{name}"] = truth[name].to_numpy()
     golden(f"world_l{level}_d{dgp_seed}", columns)

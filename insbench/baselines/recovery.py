@@ -1,8 +1,10 @@
-r"""Coefficient recovery: does a GLM find the true coefficients? (spec §8.4, D-018).
+r"""Coefficient recovery: does a GLM find the true coefficients? (spec §8.4, §10.8, D-018).
 
 When the truth is log-linear (the weight of the linear component is 1, as at
-level 0), a Poisson GLM on the linear design is correctly specified, and its
-coefficients estimate the true ones, which the card of the task records. The
+level 0), a Poisson GLM on the linear design is correctly specified for the
+claim frequency, and a gamma GLM on the same design for the mean claim
+amount; their coefficients estimate the true ones, which the card of the task
+records (``linear_coefficients`` and ``severity_linear_coefficients``). The
 helper here compares the two: per coefficient with robust standard errors,
 and jointly with a Wald test
 
@@ -23,6 +25,8 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from insbench.baselines._base import check_target
+from insbench.baselines.gamma import GammaGLM
 from insbench.baselines.glm import PoissonGLM
 from insbench.portfolio import DESIGN_COLUMNS
 from insbench.task import Task
@@ -34,7 +38,8 @@ __all__ = ["CoefficientRecovery", "coefficient_recovery"]
 class CoefficientRecovery:
     """Fitted GLM coefficients against the true ones.
 
-    Returned by `coefficient_recovery`.
+    Returned by `coefficient_recovery`, for the frequency (`PoissonGLM`) or
+    the severity (`GammaGLM`).
 
     Parameters
     ----------
@@ -58,6 +63,8 @@ class CoefficientRecovery:
         Upper tail probability of `wald` under the chi-squared distribution
         with `df` degrees of freedom. Small values say that the estimates are
         further from the truth than sampling noise explains.
+    target : str, default "frequency"
+        Whose coefficients are compared: ``"frequency"`` or ``"severity"``.
 
     Examples
     --------
@@ -76,27 +83,37 @@ class CoefficientRecovery:
     wald: float
     df: int
     p_value: float
+    target: str = "frequency"
 
     def __str__(self) -> str:
+        what = "" if self.target == "frequency" else f" ({self.target})"
         header = (
-            f"coefficient recovery: Wald = {self.wald:.2f} on {self.df} df, "
+            f"coefficient recovery{what}: Wald = {self.wald:.2f} on {self.df} df, "
             f"p = {self.p_value:.4g}; {self.share_within_2se:.1%} of the coefficients "
             "within 2 SE"
         )
         return f"{header}\n{self.table.to_string(float_format=lambda value: f'{value:.5f}')}"
 
 
-def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> CoefficientRecovery:
-    """Compare the coefficients of a Poisson GLM with the true ones.
+def coefficient_recovery(
+    task: Task, model: PoissonGLM | GammaGLM | None = None, *, target: str = "frequency"
+) -> CoefficientRecovery:
+    """Compare the coefficients of a GLM with the true ones.
 
     Parameters
     ----------
     task : insbench.Task
         A task with a log-linear truth: the weight of the linear component
         must be 1, as at level 0.
-    model : PoissonGLM, optional
-        A GLM fitted on data of `task`. By default a new `PoissonGLM` is
-        fitted on the training part of ``task.split()``.
+    model : PoissonGLM or GammaGLM, optional
+        A GLM fitted on data of `task`: a `PoissonGLM` for the frequency, a
+        `GammaGLM` for the severity. By default a new one is fitted on the
+        training part of ``task.split()``.
+    target : str, default "frequency"
+        ``"frequency"`` compares a `PoissonGLM` with
+        ``task.card().linear_coefficients``; ``"severity"`` compares a
+        `GammaGLM` with ``task.card().severity_linear_coefficients``
+        (spec §10.8). Keyword only.
 
     Returns
     -------
@@ -108,11 +125,15 @@ def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> Coeffic
     Raises
     ------
     TypeError
-        If `task` is not a `Task` or `model` is not a `PoissonGLM`.
+        If `task` is not a `Task`, `target` is not a string, or `model` is
+        not a `PoissonGLM` (frequency) or a `GammaGLM` (severity).
     ValueError
-        If the truth of `task` is not log-linear, or the covariance of the
-        model is not available (a rank-deficient design). The truth is
-        checked before a model is fitted, so this error needs no statsmodels.
+        If `target` is not ``"frequency"`` or ``"severity"``, the truth of
+        `task` is not log-linear, the claim amounts of `task` have infinite
+        variance (``target="severity"`` with ``tail_prob > 0`` and
+        ``tail_alpha <= 2``), or the covariance of the model is not
+        available (a rank-deficient design). The task is checked before a
+        model is fitted, so these errors need no statsmodels.
     RuntimeError
         If `model` is not fitted.
     ImportError
@@ -121,12 +142,15 @@ def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> Coeffic
     Notes
     -----
     The true coefficients come from the card of the task
-    (``task.card().linear_coefficients``) and are matched to the estimates by
-    column name. Columns of the model that the truth does not use, namely the
-    noise features ``aux_*`` and any other numeric column of ``X``, have the
-    true coefficient 0 and take part in the test.
+    (``task.card().linear_coefficients``, or
+    ``task.card().severity_linear_coefficients`` for the severity) and are
+    matched to the estimates by column name. Columns of the model that the
+    truth does not use, namely the noise features ``aux_*`` and any other
+    numeric column of ``X``, have the true coefficient 0 and take part in the
+    test.
 
-    A task whose linear weight is below 1 is refused: its truth has smooth or
+    A task whose linear weight is below 1 is refused: its truth (of the
+    frequency and of the severity, which share the weights) has smooth or
     interaction parts that a GLM cannot represent, so the GLM coefficients
     converge to a projection of the truth, not to the coefficients of the
     linear component that the card records (the smooth part has a linear part
@@ -141,6 +165,27 @@ def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> Coeffic
     The chi-squared reference distribution is asymptotic. With few claims per
     coefficient the sandwich covariance is too small and the test rejects too
     often; the acceptance protocol of insbench uses 160,000 training policies.
+    That is enough for the frequency. For the severity the same portfolio
+    holds only about 9,000 training claims, at which the clustered Wald
+    statistic is stochastically larger than chi-squared (measured size about
+    0.33 % at the 0.001 level on tuning worlds), so its chi-squared reference
+    is approximate. With about 45,000 training claims (a portfolio of
+    1,000,000 policies) the measured size is nominal.
+
+    For the severity, the covariance of `GammaGLM` is clustered by policy, so
+    the test keeps its size when the claims of a policy are dependent
+    (``freq_sev_dependence`` not 0 with a positive ``frailty_var``). The
+    severity truth is estimated from the claims only, roughly 0.05 to 0.1
+    claims per policy at the level presets, so it needs more policies than
+    the frequency for the same precision.
+
+    The scores of the gamma fit are linear in the claim amounts, so the test
+    needs amounts of finite variance: a task with a Pareto tail of index
+    ``tail_alpha <= 2`` (and ``tail_prob > 0``) is refused, since the Wald
+    statistic then has no chi-squared limit and its p-value means nothing.
+    Just above 2 the variance is finite but the fourth moment is not, the
+    sandwich covariance is noisy, and the test rejects somewhat more often
+    than its level; so do very heavy frailties with strong dependence.
 
     Examples
     --------
@@ -154,9 +199,24 @@ def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> Coeffic
     ['intercept', 'driver_age', 'licence_years', 'bonus_malus']
     >>> bool(recovery.wald >= 0.0), recovery.df
     (True, 39)
+
+    The severity, with a `GammaGLM` fitted on the training claims:
+
+    >>> severity = coefficient_recovery(task, target="severity")
+    >>> severity.target, severity.df
+    ('severity', 39)
+    >>> bool(severity.table.loc["intercept", "true"] > 7.0)  # log of about 2,000
+    True
     """
     if not isinstance(task, Task):
         raise TypeError(f"task must be an insbench Task, got {type(task).__name__}")
+    target = check_target(target, "coefficient_recovery")
+    if target == "pure_premium":
+        raise ValueError(
+            "coefficient_recovery: target must be 'frequency' or 'severity', got "
+            "'pure_premium': there is no GLM of the pure premium to compare; recover the "
+            "frequency and the severity coefficients separately"
+        )
     weights = task.knobs["weights"]
     if float(weights[0]) != 1.0:
         raise ValueError(
@@ -164,16 +224,28 @@ def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> Coeffic
             f"0), but this task has weights = {tuple(weights)}: the truth then has terms "
             "outside the linear design, so a GLM's coefficients have no true values to compare"
         )
+    tail_prob, tail_alpha = float(task.knobs["tail_prob"]), float(task.knobs["tail_alpha"])
+    if target == "severity" and tail_prob > 0.0 and tail_alpha <= 2.0:
+        raise ValueError(
+            "coefficient recovery of the severity needs claim amounts of finite variance "
+            f"(tail_prob = 0 or tail_alpha > 2), but this task has tail_prob = {tail_prob!r} "
+            f"and tail_alpha = {tail_alpha!r}: the Wald test then has no chi-squared limit"
+        )
+    expected: type[PoissonGLM] | type[GammaGLM] = PoissonGLM if target == "frequency" else GammaGLM
     if model is None:
         train, _ = task.split()
-        model = PoissonGLM().fit(train)
-    elif not isinstance(model, PoissonGLM):
-        raise TypeError(f"model must be a fitted PoissonGLM, got {type(model).__name__}")
+        model = expected().fit(train)
+    elif not isinstance(model, expected):
+        where = "" if target == "frequency" else f" for target={target!r}"
+        raise TypeError(
+            f"model must be a fitted {expected.__name__}{where}, got {type(model).__name__}"
+        )
 
     columns = model.columns
     estimate = np.asarray(model.params.to_numpy(), dtype=np.float64)
     covariance = np.asarray(model.covariance.to_numpy(), dtype=np.float64)
-    truth = task.card().linear_coefficients
+    card = task.card()
+    truth = card.linear_coefficients if target == "frequency" else card.severity_linear_coefficients
     missing = [name for name in DESIGN_COLUMNS if name not in columns]
     if missing:
         raise ValueError(f"the model lacks the design columns {missing}")
@@ -223,4 +295,5 @@ def coefficient_recovery(task: Task, model: PoissonGLM | None = None) -> Coeffic
         wald=wald,
         df=df,
         p_value=float(stats.chi2.sf(wald, df)),
+        target=target,
     )

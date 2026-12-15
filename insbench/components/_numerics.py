@@ -1,11 +1,27 @@
 """Numerical building blocks of the truth components (internal).
 
-Three things live here:
+What lives here:
 
 * `WorldError`, raised when a quantity that must be standardised or solved for
   is degenerate on the reference sample;
 * moments with a guard against a (near) zero standard deviation;
-* `solve_centred`, the only least-squares solver of the package.
+* `solve_centred`, the only least-squares solver of the package;
+* the targets of the truth (`TARGETS`) and the stream root of a component for a
+  target (`stream_root`);
+* the overflow guard of a log-linear truth (`LOG_CLIP`, `MIN_NORMAL`,
+  `guarded_exp`), the log of a weighted mean of exponentials without overflow
+  (`log_mean_exp`), and `plain` and `freeze` for the summaries a world stores.
+  They are shared by the frequency (`insbench.world`) and the severity
+  (`insbench.severity`).
+
+Targets
+-------
+The frequency and the severity are built by the same component code (spec
+§10.3). A component of the severity draws its parameters from the world
+streams ``sev_lin``, ``sev_nonlin`` and ``sev_inter`` instead of ``lin``,
+``nonlin`` and ``inter``, with the same sub-streams, and has the severity
+directions (`insbench.components.lin.LINEAR_SIGNS`,
+`insbench.components.nonlin.TARGET_SHAPES`).
 
 Least squares
 -------------
@@ -26,28 +42,39 @@ degenerate designs, not a reproducibility bound.
 """
 
 import math
-from collections.abc import Sequence
-from typing import Final, TypeAlias
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
+from typing import Any, Final, TypeAlias
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy import linalg
 
 __all__ = [
+    "LOG_CLIP",
     "MAX_CONDITION",
+    "MIN_NORMAL",
     "MIN_RELATIVE_SD",
     "MIN_RESIDUAL_SHARE",
     "SATURATION",
+    "TARGETS",
     "FloatArray",
     "IndexArray",
     "IntArray",
     "WorldError",
+    "check_target",
+    "combine",
+    "freeze",
     "frozen",
+    "guarded_exp",
+    "log_mean_exp",
     "moments",
+    "plain",
     "residual_scale",
     "saturate",
     "solve_centred",
     "spread",
+    "stream_root",
 ]
 
 FloatArray: TypeAlias = NDArray[np.float64]
@@ -65,6 +92,15 @@ MIN_RESIDUAL_SHARE: Final[float] = 1e-6
 
 SATURATION: Final[float] = 3.0
 """Limit of a saturated standardised summand, in standard deviations (D-027)."""
+
+TARGETS: Final[tuple[str, ...]] = ("frequency", "severity")
+"""Targets of the truth that the components are built for (spec §5 and §10.3)."""
+
+LOG_CLIP: Final[float] = 300.0
+r"""Bound on the scaled predictor :math:`|s\, \tilde\eta|` of a log-linear truth (spec §5.5)."""
+
+MIN_NORMAL: Final[float] = float(np.finfo(np.float64).tiny)
+"""The smallest positive normal float64 (about ``2.2e-308``), the floor of `guarded_exp`."""
 
 _REPORT: Final = (
     "This cannot happen with the default reference sample of 200,000 policies unless the "
@@ -90,6 +126,171 @@ class WorldError(RuntimeError):
     ...     print(str(error).split(":")[0])
     a constant has (near) zero variance on the reference sample
     """
+
+
+def check_target(target: object) -> str:
+    """Validate the target of a component and return it.
+
+    Parameters
+    ----------
+    target : object
+        ``"frequency"`` or ``"severity"`` (`TARGETS`).
+
+    Returns
+    -------
+    str
+        The target as a plain ``str``.
+
+    Raises
+    ------
+    TypeError
+        If `target` is not a ``str``.
+    ValueError
+        If `target` is not one of `TARGETS`.
+
+    Examples
+    --------
+    >>> from insbench.components._numerics import check_target
+    >>> check_target("severity")
+    'severity'
+    """
+    if not isinstance(target, str):
+        raise TypeError(f"target must be a str, got {type(target).__name__}")
+    if target not in TARGETS:
+        raise ValueError(f"target must be 'frequency' or 'severity', got {target!r}")
+    return str(target)
+
+
+def stream_root(component: str, target: str) -> str:
+    """Return the world stream root of a component for a target (spec §10.2).
+
+    Parameters
+    ----------
+    component : str
+        ``"lin"``, ``"nonlin"`` or ``"inter"``.
+    target : str
+        ``"frequency"`` or ``"severity"``.
+
+    Returns
+    -------
+    str
+        `component` for the frequency, ``"sev_" + component`` for the severity.
+
+    Examples
+    --------
+    >>> from insbench.components._numerics import stream_root
+    >>> stream_root("nonlin", "frequency"), stream_root("nonlin", "severity")
+    ('nonlin', 'sev_nonlin')
+    """
+    return component if check_target(target) == "frequency" else f"sev_{component}"
+
+
+def combine(parts: Mapping[str, FloatArray], weights: Mapping[str, float]) -> FloatArray:
+    r"""Return the linear predictor :math:`\eta = \sum_k \sqrt{w_k}\, z_k` (spec §5.5, §10.3).
+
+    Parameters
+    ----------
+    parts : mapping of str to numpy.ndarray
+        The components that are present, in the order of the knob ``weights``
+        (``lin``, ``nonlin``, ``inter``); the terms are added in this order.
+    weights : mapping of str to float
+        The weight of every component in `parts`.
+
+    Returns
+    -------
+    numpy.ndarray
+        The weighted sum.
+
+    Raises
+    ------
+    ValueError
+        If `parts` is empty.
+    """
+    total: FloatArray | None = None
+    for name, part in parts.items():
+        term = math.sqrt(weights[name]) * part
+        total = term if total is None else total + term
+    if total is None:
+        raise ValueError("a world needs at least one component with a positive weight")
+    return total
+
+
+def guarded_exp(intercept: float, scaled: FloatArray) -> FloatArray:
+    r"""Return ``max(exp(intercept + clip(scaled, -LOG_CLIP, LOG_CLIP)), MIN_NORMAL)``.
+
+    The overflow guard of spec §5.5, shared by the frequency
+    (:math:`\lambda`, intercept :math:`\beta_0`) and the severity
+    (:math:`\mu^0`, intercept :math:`\gamma_0`): the result is finite and
+    strictly positive for every finite intercept below about 400.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from insbench.components._numerics import guarded_exp
+    >>> guarded_exp(0.0, np.array([0.0, 1e6, -1e6])) > 0
+    array([ True,  True,  True])
+    """
+    log_value = intercept + np.clip(scaled, -LOG_CLIP, LOG_CLIP)
+    with np.errstate(under="ignore"):  # an underflow is what the floor is for
+        value = np.exp(log_value)
+    return np.asarray(np.maximum(value, MIN_NORMAL), dtype=np.float64)
+
+
+def log_mean_exp(scaled: FloatArray, weights: FloatArray) -> float:
+    """Return ``log(sum(weights * exp(scaled)) / sum(weights))`` without overflow.
+
+    The exponentials are shifted by the largest value of `scaled`, so the sum
+    neither overflows nor (at the peak) underflows. This is how the intercepts
+    of the frequency and the severity are calibrated (spec §5.5, §10.3).
+
+    Parameters
+    ----------
+    scaled : numpy.ndarray
+        Finite values.
+    weights : numpy.ndarray
+        Non-negative weights with a positive sum, same shape.
+
+    Returns
+    -------
+    float
+        The log of the weighted mean of ``exp(scaled)``.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from insbench.components._numerics import log_mean_exp
+    >>> round(log_mean_exp(np.array([1000.0, 1000.0]), np.array([1.0, 3.0])), 12)
+    1000.0
+    """
+    peak = float(np.max(scaled))
+    total = float(weights.sum())
+    with np.errstate(under="ignore"):  # terms far below the peak may underflow to zero
+        relative = np.exp(scaled - peak)
+        weighted = float(np.sum(weights * relative))
+    return peak + math.log(weighted / total)
+
+
+def plain(value: Any) -> Any:
+    """Copy nested mappings and sequences into plain dicts and lists (inverse: `freeze`)."""
+    if isinstance(value, Mapping):
+        return {key: plain(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [plain(item) for item in value]
+    return value
+
+
+def freeze(value: Any) -> Any:
+    """Return a read-only version of plain nested dicts and lists (inverse: `plain`).
+
+    Dicts become ``MappingProxyType`` over a private dict and lists become tuples, at
+    every depth; other values are returned as they are. `plain` turns the result back
+    into equal plain dicts and lists.
+    """
+    if isinstance(value, dict):
+        return MappingProxyType({key: freeze(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(freeze(item) for item in value)
+    return value
 
 
 def frozen(values: object) -> FloatArray:

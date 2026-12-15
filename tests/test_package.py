@@ -27,11 +27,13 @@ def test_public_namespace_is_minimal():
         "card",
         "ceilings",
         "claims",
+        "cli",
         "components",
         "config",
         "metrics",
         "portfolio",
         "rng",
+        "severity",
         "task",
         "world",
     }

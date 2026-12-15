@@ -1,10 +1,12 @@
-"""Poisson regression with a log link and an exposure offset, shared by the GLM and the GAM.
+"""Regressions on a design built from the features: the shared parts and the Poisson fit.
 
 `PoissonGLM` and `PoissonGAM` differ only in their design (the columns they
 build from the features). This module holds everything else: the fit with
 statsmodels, the robust covariance, the handling of columns that the training
 data cannot estimate, the detection of fits whose estimate does not exist, and
-the public attributes of a fitted model.
+the public attributes of a fitted model. `Regression` (prediction and the
+fitted attributes) is shared with `GammaGLM`, which has a fit of its own
+(`insbench.baselines.gamma`).
 """
 
 import warnings
@@ -67,8 +69,8 @@ class Design(ABC):
 
 
 @dataclass(frozen=True)
-class PoissonFit:
-    """Result of `fit_poisson`."""
+class RegressionFit:
+    """Result of `fit_poisson` and of `insbench.baselines.gamma.fit_gamma`."""
 
     params: FloatArray
     """Coefficients, shape ``(p,)``; 0 for a column the training data cannot estimate."""
@@ -80,7 +82,11 @@ class PoissonFit:
     n_iter: int
 
 
-def _column_names(columns: Sequence[str] | None, mask: BoolArray) -> list[str]:
+PoissonFit = RegressionFit
+"""The name of `RegressionFit` before the gamma regression shared it."""
+
+
+def column_names(columns: Sequence[str] | None, mask: BoolArray) -> list[str]:
     """Return the names of the columns selected by `mask` (their positions without names)."""
     positions = np.flatnonzero(mask)
     if columns is None:
@@ -95,7 +101,7 @@ def fit_poisson(
     *,
     model: str,
     columns: Sequence[str] | None = None,
-) -> PoissonFit:
+) -> RegressionFit:
     """Fit ``counts ~ Poisson(exposure * exp(design @ params))`` by maximum likelihood.
 
     The fit is statsmodels' ``GLM`` (Poisson family, log link, offset
@@ -157,7 +163,7 @@ def fit_poisson(
 
     Returns
     -------
-    PoissonFit
+    RegressionFit
 
     Raises
     ------
@@ -213,7 +219,7 @@ def fit_poisson(
     if dropped:
         warnings.warn(
             f"{model}: the training policies of the columns "
-            f"{_column_names(columns, without_claims)} have no claims, so their coefficients "
+            f"{column_names(columns, without_claims)} have no claims, so their coefficients "
             "have no maximum-likelihood estimate; they are set to 0 (their covariance is "
             f"NaN) and those {n - n_fit:,} policies are left out of the fit",
             RuntimeWarning,
@@ -278,14 +284,20 @@ def fit_poisson(
             RuntimeWarning,
             stacklevel=3,
         )
-    return PoissonFit(params=params, covariance=covariance, converged=converged, n_iter=n_iter)
+    return RegressionFit(params=params, covariance=covariance, converged=converged, n_iter=n_iter)
 
 
-class PoissonRegression(ABC):
-    """Base class of `PoissonGLM` and `PoissonGAM`: fit, predict and the fitted attributes."""
+class Regression(ABC):
+    """Base class of the regressions: predict and the fitted attributes.
+
+    A subclass learns its design from the training features (`_learn_design`)
+    and implements `fit`, which sets ``_design`` and ``_result``. `predict`
+    returns ``exp(design @ params)``: an annual frequency for the Poisson
+    regressions, a mean claim amount for `GammaGLM`.
+    """
 
     _design: Design | None
-    _result: PoissonFit | None
+    _result: RegressionFit | None
 
     def __init__(self) -> None:
         # Fail when the model is created, not after the data has been prepared.
@@ -296,6 +308,108 @@ class PoissonRegression(ABC):
     @abstractmethod
     def _learn_design(self, X: pd.DataFrame) -> Design:  # noqa: N803
         """Learn the design from the training features."""
+
+    @abstractmethod
+    def fit(self, data: Dataset) -> Self:
+        """Fit the model on a training dataset and return it."""
+
+    def predict(self, data: Dataset) -> FloatArray:
+        """Predict the annual claim frequency of every policy.
+
+        Parameters
+        ----------
+        data : Dataset
+            Policies to predict for. Only ``data.X`` is read: the prediction is
+            a rate per unit of exposure and does not depend on the exposure or
+            the claim counts of `data`.
+
+        Returns
+        -------
+        numpy.ndarray
+            float64 array of shape ``(len(data),)``, finite and strictly
+            positive.
+
+        Raises
+        ------
+        RuntimeError
+            If the model is not fitted.
+        TypeError
+            If `data` is not a `Dataset`.
+        ValueError
+            If a feature the model uses is missing or has missing, infinite or
+            out-of-domain values.
+        """
+        name = type(self).__name__
+        design, result = self._fitted()
+        dataset = check_dataset(data, f"{name}.predict")
+        return rate_from_log(design.linear_predictor(dataset.X, result.params))
+
+    def _fitted(self) -> tuple[Design, RegressionFit]:
+        if self._design is None or self._result is None:
+            raise not_fitted(type(self).__name__)
+        return self._design, self._result
+
+    @property
+    def columns(self) -> tuple[str, ...]:
+        """Names of the design columns, in the order of the coefficients."""
+        return self._fitted()[0].columns
+
+    @property
+    def params(self) -> pd.Series:
+        """Fitted coefficients on the log scale, indexed by design column.
+
+        The coefficient of a column that the training data cannot estimate is
+        0. For the Poisson regressions, that is a column that is zero for
+        every training policy (a categorical level without policies), or a
+        non-negative column whose training policies have no claims (a level
+        with policies but without claims); for `GammaGLM`, a column that is
+        zero for every training policy with claims. A policy of such a level
+        is predicted like one of the reference level.
+        """
+        design, result = self._fitted()
+        return pd.Series(result.params.copy(), index=pd.Index(design.columns, dtype=object))
+
+    @property
+    def covariance(self) -> pd.DataFrame:
+        """Robust (sandwich) covariance matrix of `params`.
+
+        For the Poisson regressions it is White's HC0, which remains valid
+        when the counts are overdispersed relative to the Poisson
+        distribution; for `GammaGLM` the sandwich with one score per policy
+        (clustered by policy). Rows and columns are labelled by design column.
+        Entries are NaN where the training data do not identify a coefficient:
+        the row and column of a column whose coefficient is set to 0 (see
+        `params`), and the whole matrix when the design is rank deficient.
+        """
+        design, result = self._fitted()
+        index = pd.Index(design.columns, dtype=object)
+        return pd.DataFrame(result.covariance.copy(), index=index, columns=index)
+
+    @property
+    def std_errors(self) -> pd.Series:
+        """Robust standard errors of `params`: the square roots of the diagonal of `covariance`."""
+        design, result = self._fitted()
+        return pd.Series(
+            np.sqrt(np.diag(result.covariance)), index=pd.Index(design.columns, dtype=object)
+        )
+
+    @property
+    def converged(self) -> bool:
+        """Whether IRLS converged (change of the deviance below 1e-8) within 100 iterations.
+
+        For `GammaGLM` after an IRLS that failed or did not converge: whether
+        the Newton fallback converged.
+        """
+        return self._fitted()[1].converged
+
+    @property
+    def n_iter(self) -> int:
+        """Number of IRLS iterations used (for a `GammaGLM` fallback: Newton steps taken)."""
+        return self._fitted()[1].n_iter
+
+
+class PoissonRegression(Regression):
+    """Base class of `PoissonGLM` and `PoissonGAM`: the Poisson fit."""
 
     def fit(self, data: Dataset) -> Self:
         """Fit the model by maximum likelihood.
@@ -341,89 +455,3 @@ class PoissonRegression(ABC):
         )
         self._design, self._result = design, result
         return self
-
-    def predict(self, data: Dataset) -> FloatArray:
-        """Predict the annual claim frequency of every policy.
-
-        Parameters
-        ----------
-        data : Dataset
-            Policies to predict for. Only ``data.X`` is read: the prediction is
-            a rate per unit of exposure and does not depend on the exposure or
-            the claim counts of `data`.
-
-        Returns
-        -------
-        numpy.ndarray
-            float64 array of shape ``(len(data),)``, finite and strictly
-            positive.
-
-        Raises
-        ------
-        RuntimeError
-            If the model is not fitted.
-        TypeError
-            If `data` is not a `Dataset`.
-        ValueError
-            If a feature the model uses is missing or has missing, infinite or
-            out-of-domain values.
-        """
-        name = type(self).__name__
-        design, result = self._fitted()
-        dataset = check_dataset(data, f"{name}.predict")
-        return rate_from_log(design.linear_predictor(dataset.X, result.params))
-
-    def _fitted(self) -> tuple[Design, PoissonFit]:
-        if self._design is None or self._result is None:
-            raise not_fitted(type(self).__name__)
-        return self._design, self._result
-
-    @property
-    def columns(self) -> tuple[str, ...]:
-        """Names of the design columns, in the order of the coefficients."""
-        return self._fitted()[0].columns
-
-    @property
-    def params(self) -> pd.Series:
-        """Fitted coefficients on the log scale, indexed by design column.
-
-        The coefficient of a column that the training data cannot estimate is
-        0: a column that is zero for every training policy (a categorical level
-        without policies), or a non-negative column whose training policies
-        have no claims (a level with policies but without claims). A policy of
-        such a level is predicted like one of the reference level.
-        """
-        design, result = self._fitted()
-        return pd.Series(result.params.copy(), index=pd.Index(design.columns, dtype=object))
-
-    @property
-    def covariance(self) -> pd.DataFrame:
-        """Robust (sandwich, HC0) covariance matrix of `params`.
-
-        It remains valid when the counts are overdispersed relative to the
-        Poisson distribution. Rows and columns are labelled by design column.
-        Entries are NaN where the training data do not identify a coefficient:
-        the row and column of a column whose coefficient is set to 0 (see
-        `params`), and the whole matrix when the design is rank deficient.
-        """
-        design, result = self._fitted()
-        index = pd.Index(design.columns, dtype=object)
-        return pd.DataFrame(result.covariance.copy(), index=index, columns=index)
-
-    @property
-    def std_errors(self) -> pd.Series:
-        """Robust standard errors of `params`: the square roots of the diagonal of `covariance`."""
-        design, result = self._fitted()
-        return pd.Series(
-            np.sqrt(np.diag(result.covariance)), index=pd.Index(design.columns, dtype=object)
-        )
-
-    @property
-    def converged(self) -> bool:
-        """Whether IRLS converged (change of the deviance below 1e-8) within 100 iterations."""
-        return self._fitted()[1].converged
-
-    @property
-    def n_iter(self) -> int:
-        """Number of IRLS iterations used."""
-        return self._fitted()[1].n_iter

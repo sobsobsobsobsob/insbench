@@ -1,7 +1,10 @@
-"""Tests of the coefficient-recovery helper (spec 8.4, D-018).
+"""Tests of the coefficient-recovery helper (spec 8.4, 10.8, D-018).
 
 The tests that fit a GLM need statsmodels and skip without it; the argument
-checks need no model and run in every environment.
+checks need no model and run in every environment. The severity tests use
+level-0 tasks of 200,000 policies (about 9,000 training claims): the severity
+is estimated from the claims only. All worlds are non-acceptance worlds
+(dgp_seed below 1000), except the one marked slow test of the frequency.
 """
 
 import numpy as np
@@ -10,8 +13,14 @@ import pytest
 from scipy.stats import chi2
 
 from insbench import Dataset, Task, make_task
-from insbench.baselines import CoefficientRecovery, Null, PoissonGLM, coefficient_recovery
-from insbench.portfolio import DESIGN_COLUMNS
+from insbench.baselines import (
+    CoefficientRecovery,
+    GammaGLM,
+    Null,
+    PoissonGLM,
+    coefficient_recovery,
+)
+from insbench.portfolio import DESIGN_COLUMNS, linear_design
 
 N = 20_000
 GATE = 0.001
@@ -177,3 +186,209 @@ def test_wald_p_value_on_an_acceptance_world():
     recovery = coefficient_recovery(task)
     assert recovery.df == len(DESIGN_COLUMNS)
     assert recovery.p_value >= GATE, str(recovery)
+
+
+# --- severity (spec §10.8) ------------------------------------------------------------
+
+N_SEVERITY = 200_000
+
+
+@pytest.fixture(scope="module")
+def severity_task() -> Task:
+    return make_task(0, n_policies=N_SEVERITY, dgp_seed=4, seed=4)
+
+
+@pytest.fixture(scope="module")
+def severity(severity_task: Task) -> CoefficientRecovery:
+    needs_statsmodels()
+    return coefficient_recovery(severity_task, target="severity")
+
+
+def test_severity_table_compares_with_the_severity_truth(severity_task, severity):
+    table = severity.table
+    assert severity.target == "severity"
+    assert list(table.columns) == ["estimate", "std_error", "true", "z", "within_2se"]
+    assert table.index.tolist() == list(DESIGN_COLUMNS)
+    card = severity_task.card()
+    truth = card.severity_linear_coefficients
+    assert table["true"].tolist() == [truth[name] for name in DESIGN_COLUMNS]
+    # The frequency truth is another set of numbers.
+    assert table["true"].tolist() != [card.linear_coefficients[n] for n in DESIGN_COLUMNS]
+    assert (table["std_error"] > 0).all()
+    z = (table["estimate"] - table["true"]) / table["std_error"]
+    assert np.allclose(table["z"], z, rtol=1e-12, atol=0.0)
+    assert severity.df == len(DESIGN_COLUMNS)
+    assert severity.p_value == chi2.sf(severity.wald, severity.df)
+
+
+def test_default_severity_model_is_a_gamma_glm_on_the_training_part(severity_task, severity):
+    model = GammaGLM().fit(severity_task.split()[0])
+    again = coefficient_recovery(severity_task, model, target="severity")
+    assert again.table.equals(severity.table)
+    assert again.wald == severity.wald
+    difference = model.params.to_numpy() - severity.table["true"].to_numpy()
+    expected = difference.dot(np.linalg.solve(model.covariance.to_numpy(), difference))
+    assert severity.wald == pytest.approx(expected, rel=1e-8)
+
+
+@pytest.mark.parametrize("dgp_seed", [0, 1, 2, 3, 4])
+def test_a_gamma_glm_recovers_the_severity_coefficients_at_level_0(dgp_seed):
+    needs_statsmodels()
+    # At level 0 the severity is log-linear in the design and the claim sizes have a gamma
+    # body, so GammaGLM is correctly specified and W is chi-squared with 39 df in the limit.
+    # At this size (about 9,000 claims) the clustered covariance is noisy and the test
+    # rejects more often than its level: in 30,000 draws of the claim amounts on the tuning
+    # worlds 0-199, p < 0.001 in 0.33 % (95 % interval 0.26-0.41 %; see
+    # LEVEL_0_MIN_SEVERITY_WALD_P in test_acceptance.py). A correct generator then fails
+    # at least one of these five worlds with probability about 1.7 % (1.3-2.0 %). The outcome is
+    # fixed by the seeds; the risk applies when a change redraws the data. Measured p: 0.79,
+    # 0.11, 0.998, 0.25, 0.20.
+    task = make_task(0, n_policies=N_SEVERITY, dgp_seed=dgp_seed, seed=dgp_seed)
+    recovery = coefficient_recovery(task, target="severity")
+    assert recovery.df == len(DESIGN_COLUMNS)
+    assert recovery.p_value >= GATE, str(recovery)
+
+
+def test_a_gamma_glm_of_another_world_fails_the_gate(severity_task):
+    needs_statsmodels()
+    # Negative control, as for the frequency: the severity coefficients of world 5 differ
+    # from those of world 4 by draws of the coefficient prior. Measured p for such pairs of
+    # worlds at this size: 1e-36, 2e-13, 3e-39 and 7e-46, far below the gate.
+    other = make_task(0, n_policies=N_SEVERITY, dgp_seed=5, seed=4)
+    recovery = coefficient_recovery(
+        severity_task, GammaGLM().fit(other.split()[0]), target="severity"
+    )
+    assert recovery.p_value < GATE, str(recovery)
+
+
+def test_severity_noise_features_have_a_true_coefficient_of_zero():
+    needs_statsmodels()
+    task = make_task(
+        0, n_policies=N_SEVERITY, dgp_seed=4, seed=4, overrides={"n_noise_features": 3}
+    )
+    recovery = coefficient_recovery(task, target="severity")
+    names = ["aux_01", "aux_02", "aux_03"]
+    assert recovery.table.index.tolist() == [*DESIGN_COLUMNS, *names]
+    assert recovery.table.loc[names, "true"].tolist() == [0.0, 0.0, 0.0]
+    assert recovery.df == len(DESIGN_COLUMNS) + 3
+    assert recovery.p_value >= GATE, str(recovery)  # measured 0.19
+
+
+@pytest.mark.parametrize(
+    ("level", "overrides"),
+    [(1, None), (2, None), (0, {"weights": (0.9, 0.1, 0.0)})],
+)
+def test_a_severity_that_is_not_log_linear_is_refused(level, overrides):
+    # The severity world has the weights of the frequency world.
+    task = make_task(level, n_policies=200, overrides=overrides)
+    with pytest.raises(ValueError, match="needs a log-linear truth"):
+        coefficient_recovery(task, target="severity")
+
+
+@pytest.mark.parametrize("tail_alpha", [1.01, 1.5, 2.0])
+def test_a_severity_with_infinite_variance_is_refused(tail_alpha):
+    # The scores are linear in the amounts; a Pareto tail of index <= 2 has infinite
+    # variance, and the Wald statistic has no chi-squared limit. Refused before fitting.
+    task = make_task(0, n_policies=200, overrides={"tail_prob": 0.05, "tail_alpha": tail_alpha})
+    message = (
+        rf"needs claim amounts of finite variance \(tail_prob = 0 or tail_alpha > 2\), but "
+        rf"this task has tail_prob = 0.05 and tail_alpha = {tail_alpha!r}"
+    )
+    with pytest.raises(ValueError, match=message):
+        coefficient_recovery(task, target="severity")
+    # The frequency is not concerned: the check of the model comes next.
+    with pytest.raises(TypeError, match="model must be a fitted PoissonGLM"):
+        coefficient_recovery(task, Null())  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "overrides", [{"tail_prob": 0.0, "tail_alpha": 1.5}, {"tail_prob": 0.05, "tail_alpha": 2.01}]
+)
+def test_a_severity_with_finite_variance_is_not_refused(overrides):
+    task = make_task(0, n_policies=200, overrides=overrides)
+    with pytest.raises(TypeError, match="model must be a fitted GammaGLM"):
+        coefficient_recovery(task, Null(target="severity"), target="severity")  # type: ignore[arg-type]
+
+
+def test_the_model_must_match_the_target(task, severity_task):
+    needs_statsmodels()
+    train, _ = task.split()
+    with pytest.raises(
+        TypeError, match=r"model must be a fitted GammaGLM for target='severity', got PoissonGLM"
+    ):
+        coefficient_recovery(task, PoissonGLM().fit(train), target="severity")
+    with pytest.raises(TypeError, match=r"model must be a fitted PoissonGLM, got GammaGLM"):
+        coefficient_recovery(task, GammaGLM().fit(train))
+    with pytest.raises(TypeError, match=r"model must be a fitted GammaGLM .* got Null"):
+        coefficient_recovery(task, Null(target="severity").fit(train), target="severity")  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="this GammaGLM is not fitted yet"):
+        coefficient_recovery(severity_task, GammaGLM(), target="severity")
+
+
+def test_bad_targets(task):
+    with pytest.raises(
+        ValueError, match=r"target must be 'frequency' or 'severity', got 'pure_premium'"
+    ):
+        coefficient_recovery(task, target="pure_premium")
+    with pytest.raises(ValueError, match=r"got 'severty' \(did you mean 'severity'\?\)"):
+        coefficient_recovery(task, target="severty")
+    with pytest.raises(TypeError, match="coefficient_recovery: target must be a str"):
+        coefficient_recovery(task, target=2)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="positional"):
+        coefficient_recovery(task, None, "severity")  # type: ignore[misc]
+
+
+def test_severity_str(severity, recovery):
+    assert str(severity).startswith("coefficient recovery (severity): Wald = ")
+    assert str(recovery).startswith("coefficient recovery: Wald = ")
+    assert recovery.target == "frequency"
+
+
+def independent_claims_wald(task: Task, model: GammaGLM, true: np.ndarray) -> float:
+    """The Wald statistic with the sandwich of one score per claim (claims as independent)."""
+    train, _ = task.split()
+    owner = np.repeat(np.arange(len(train)), train.claim_count)
+    design = linear_design(train.X)[0][owner]
+    mean = model.predict(train)[owner]
+    residual = (train.claims["amount"].to_numpy() - mean) / mean
+    bread = np.linalg.inv(design.T.dot(design))
+    covariance = bread.dot(design.T.dot(design * (residual**2)[:, None])).dot(bread)
+    difference = model.params.to_numpy() - true
+    return float(difference.dot(np.linalg.solve(covariance, difference)))
+
+
+@pytest.mark.slow
+def test_the_severity_wald_test_keeps_its_size_when_claims_share_theta():
+    needs_statsmodels()
+    # 30 level-0 worlds (dgp_seed 80 to 109) in which the amounts of a policy share its
+    # frailty (freq_sev_dependence 0.5, frailty_var 0.5) and many policies have several
+    # claims (target_freq 2: about 90,000 training claims on about 38,000 claiming policies,
+    # of 80,000 training policies). In the limit W is chi-squared with 39 df, mean 39 and
+    # variance 78, so the mean of 30 statistics has a standard error of sqrt(78 / 30) =
+    # 1.61; the band is four of them, 39 +- 6.45.
+    # In one of these worlds, over 100 samples, the clustered variances matched the variance
+    # of the estimates (median ratio 1.00) and W averaged 40.4: noise in the estimated
+    # covariance and an O(1/n) bias of the estimates add about 1.4 at this size. Measured
+    # here: mean 42.1. In the 170 tuning worlds 0-79 and 110-199 of this setting, W had
+    # mean 40.7 (standard error 0.6) and sd 8.2, so a correct generator leaves the band
+    # with probability about 0.1 % (1 % at a mean of 42.0, two standard errors above the
+    # measured one; normal approximation with sd 8.2). Power: with the covariance of
+    # one score per claim, which treats the claims of a policy as independent, the
+    # variances are about 20 % too small and the mean W was 54.8 here and 52.3 in the worlds
+    # 50 to 79 (sd of a mean of 30: about 2.6), so a covariance that ignored the clustering
+    # would leave the band with probability above 0.999.
+    overrides = {"target_freq": 2.0, "frailty_var": 0.5, "freq_sev_dependence": 0.5}
+    clustered, independent = [], []
+    for dgp_seed in range(80, 110):
+        task = make_task(
+            0, n_policies=100_000, dgp_seed=dgp_seed, seed=dgp_seed, overrides=overrides
+        )
+        model = GammaGLM().fit(task.split()[0])
+        recovery = coefficient_recovery(task, model, target="severity")
+        assert recovery.df == len(DESIGN_COLUMNS)
+        clustered.append(recovery.wald)
+        independent.append(independent_claims_wald(task, model, recovery.table["true"].to_numpy()))
+    df = len(DESIGN_COLUMNS)
+    band = 4.0 * np.sqrt(2.0 * df / len(clustered))
+    assert abs(np.mean(clustered) - df) <= band, np.round(clustered, 1)
+    assert np.mean(independent) > df + band, np.round(independent, 1)

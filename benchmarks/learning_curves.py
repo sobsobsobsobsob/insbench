@@ -4,21 +4,33 @@ For each level, world and size n (``--n-policies``; by default 10,000,
 25,000, 50,000, 100,000 and 200,000) ``run`` generates
 ``make_task(level, n_policies=n, dgp_seed=..., seed=...)`` with
 ``seed = dgp_seed`` (``--seed`` fixes one sample seed for every world
-instead), splits it with ``split("random", test_size=0.2)``, fits
-`PoissonGLM`, `PoissonGAM` and `LightGBMPoisson` on the training part and
-scores them on the test part, and computes the class ceilings of the test part
-(``Task.ceilings``). The policies of a smaller task are the first policies of
-a larger one with the same seeds (spec §2), so the curve of a world follows one
-growing portfolio; the split is drawn anew for each n. At n = 200,000 this is
-the data protocol of spec §9 and of ``score_table.py``.
+instead), splits it with ``split("random", test_size=0.2)``, fits the models
+of the target (``--target``) on the training part and scores them on the test
+part:
 
-Each (level, world, n) becomes one JSON line of the output file, with the
-Score, the seconds and the number of warnings of each fit (at small n the GLM
-and the GAM may warn about columns without claims, spec §8.6). The run is
+* ``frequency`` (the default): `PoissonGLM`, `PoissonGAM` and
+  `LightGBMPoisson`, scored by ``Task.evaluate``, together with the class
+  ceilings of the test part (``Task.ceilings``);
+* ``severity``: `GammaGLM`, scored by ``Task.evaluate_severity`` (spec §10.7);
+* ``pure_premium``: `LightGBMTweedie` and the product ``PoissonGLM x
+  GammaGLM`` of a frequency and a severity prediction, scored by
+  ``Task.evaluate_pure_premium`` at its default power 1.5.
+
+The ceilings are those of the frequency, so they are computed only for it. The
+policies of a smaller task are the first policies of a larger one with the
+same seeds (spec §2), so the curve of a world follows one growing portfolio;
+the split is drawn anew for each n. At n = 200,000 this is the data protocol
+of spec §9 and of ``score_table.py``.
+
+Each (level, world, n, target) becomes one JSON line of the output file, with
+the Score of each model and the seconds and the number of warnings of its fit,
+prediction and evaluation (at small n the GLMs and the GAM may warn about
+columns without claims, spec §8.6; for a product, of both factors). The run is
 resumable: a line already in the file with the same level, world, n, sample
-seeds and overrides is skipped. Jobs run in parallel in ``--workers``
-processes (spawn context), each limited to one BLAS/OpenMP thread; every
-fitted model is deleted and garbage collected before the next fit.
+seeds, overrides and target is skipped (lines written before ``--target``
+existed are frequency lines). Jobs run in parallel in ``--workers`` processes
+(spawn context), each limited to one BLAS/OpenMP thread; every fitted model is
+deleted and garbage collected once it has been scored.
 
 A Score is comparable between models at the same n, not across n, levels or
 signal strengths. The ceilings are the in-sample optima of the linear and of
@@ -32,10 +44,11 @@ exceeds the Score of the additive class's best model fitted on 200,000
 policies by 0.05-0.08 at n = 10,000 (2,000 test policies), 0.01-0.014 at
 n = 50,000 and about 0.003 at n = 200,000 (level 2, tuning worlds).
 
-``summary`` prints, for each level, sample seeds and overrides, a Markdown
-table of the median Score of each model and the median ceilings by n, with
-the number of worlds, and the fits that raised warnings. Which model is best
-at which n is a result, not an acceptance criterion.
+``summary`` prints, for each level, sample seeds, overrides and target, a
+Markdown table of the median Score of each model (and, for the frequency, the
+median ceilings, otherwise the median number of training claims) by n, with
+the number of worlds, and the fits that raised warnings. Which model is best at
+which n is a result, not an acceptance criterion.
 
 Presets are tuned on ``dgp_seed`` 0-99 only; ``dgp_seed`` 1000-1019 are the
 pre-registered acceptance worlds (D-023) and must not be used to choose knobs.
@@ -46,6 +59,7 @@ Usage::
         --workers 2
     python benchmarks/learning_curves.py run small.jsonl --levels 1 --first 0 --last 0 \
         --n-policies 10000 25000
+    python benchmarks/learning_curves.py run severity.jsonl --levels 0 1 2 --target severity
     python benchmarks/learning_curves.py summary curves.jsonl
 """
 
@@ -54,6 +68,7 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import math
 import multiprocessing
 import os
 import statistics
@@ -86,7 +101,17 @@ TEST_SIZE = 0.2
 ACCEPTANCE_WORLDS = range(1000, 1020)
 """Pre-registered acceptance worlds (spec §9, D-023)."""
 MODELS = ("PoissonGLM", "PoissonGAM", "LightGBMPoisson")
-"""Models fitted at every size, by class name in insbench.baselines."""
+"""Frequency models fitted at every size, by class name in insbench.baselines."""
+TARGETS = ("frequency", "severity", "pure_premium")
+"""Values of ``--target``."""
+PRODUCT = " x "
+"""Separator in the name of a product of a frequency and a severity model."""
+TARGET_MODELS = {
+    "frequency": MODELS,
+    "severity": ("GammaGLM",),
+    "pure_premium": ("LightGBMTweedie", f"PoissonGLM{PRODUCT}GammaGLM"),
+}
+"""Models of each target, by class name or product of two class names."""
 
 
 # --- run -------------------------------------------------------------------------------
@@ -124,13 +149,37 @@ def sampling_key(seed: int | None) -> str:
     return "seed = dgp_seed" if seed is None else f"seed = {seed}"
 
 
-def score_size(job: tuple[int, int, int, int | None, dict[str, Any] | None]) -> dict[str, Any]:
+def _score(name: str, train: Any, test: Any, evaluate: Any) -> tuple[float, float, int]:
+    """Fit model `name` (both factors of a product) on `train` and score it on `test`.
+
+    Returns the Score, the seconds of the fits, predictions and evaluation, and
+    the number of warnings they raised.
+    """
+    start = time.perf_counter()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        factors = name.split(PRODUCT)
+        models = [getattr(insbench.baselines, factor)().fit(train) for factor in factors]
+        prediction = math.prod([model.predict(test) for model in models])
+        score = evaluate(prediction, on=test).score
+    seconds = time.perf_counter() - start
+    count = len(caught)
+    del models, caught
+    gc.collect()  # fitted statsmodels objects hold reference cycles
+    return score, seconds, count
+
+
+def score_size(
+    job: tuple[int, int, int, int | None, dict[str, Any] | None]
+    | tuple[int, int, int, int | None, dict[str, Any] | None, str],
+) -> dict[str, Any]:
     """Generate one task of one size, fit the baselines and score them on its test part.
 
     Parameters
     ----------
     job : tuple
-        ``(level, dgp_seed, n_policies, seed, overrides)``; ``seed`` ``None``
+        ``(level, dgp_seed, n_policies, seed, overrides)`` or the same with
+        the target appended (default ``"frequency"``); ``seed`` ``None``
         means ``seed = dgp_seed``.
 
     Returns
@@ -138,15 +187,18 @@ def score_size(job: tuple[int, int, int, int | None, dict[str, Any] | None]) -> 
     dict
         One output line: ``level``, ``dgp_seed``, ``n_policies``, ``seed``
         (the sample seed used), ``sampling`` (see `sampling_key`),
-        ``overrides`` (canonical JSON text), ``n_train``, ``n_test``,
-        ``n_test_claims``, ``make_task_s``, the ceilings of the test part
-        (``linear_ceiling``, ``additive_ceiling``) with
-        ``best_constant_excess`` and ``ceilings_s``, and for each model its
-        Score under its class name, the seconds of its fit and prediction
-        (``<name>_s``) and the number of warnings they raised
-        (``<name>_warnings``).
+        ``overrides`` (canonical JSON text), ``target``, ``n_train``,
+        ``n_test``, ``n_train_claims``, ``n_test_claims``, ``make_task_s``,
+        for the frequency the ceilings of the test part (``linear_ceiling``,
+        ``additive_ceiling``) with ``best_constant_excess`` and
+        ``ceilings_s``, and for each model of the target (`TARGET_MODELS`) its
+        Score under its name, the seconds of its fit, prediction and
+        evaluation (``<name>_s``) and the number of warnings they raised
+        (``<name>_warnings``); for a product, the seconds and warnings of both
+        factors.
     """
-    level, dgp_seed, n_policies, seed, overrides = job
+    level, dgp_seed, n_policies, seed, overrides = job[:5]
+    target = job[5] if len(job) > 5 else "frequency"
     sample_seed = dgp_seed if seed is None else seed
     start = time.perf_counter()
     task = make_task(
@@ -160,30 +212,49 @@ def score_size(job: tuple[int, int, int, int | None, dict[str, Any] | None]) -> 
         "seed": sample_seed,
         "sampling": sampling_key(seed),
         "overrides": overrides_key(overrides),
+        "target": target,
         "n_train": len(train),
         "n_test": len(test),
+        "n_train_claims": int(train.claim_count.sum()),
         "n_test_claims": int(test.claim_count.sum()),
         "make_task_s": round(time.perf_counter() - start, 3),
     }
-    start = time.perf_counter()
-    ceilings = task.ceilings(on=test)
-    row["linear_ceiling"] = ceilings.linear
-    row["additive_ceiling"] = ceilings.additive
-    row["best_constant_excess"] = ceilings.best_constant_excess
-    row["ceilings_s"] = round(time.perf_counter() - start, 3)
-    for name in MODELS:
+    if target == "frequency":
         start = time.perf_counter()
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            model = getattr(insbench.baselines, name)().fit(train)
-            row[name] = task.evaluate(model.predict(test), on=test).score
-        row[f"{name}_s"] = round(time.perf_counter() - start, 3)
-        row[f"{name}_warnings"] = len(caught)
-        del model, caught
-        gc.collect()  # fitted statsmodels objects hold reference cycles
+        ceilings = task.ceilings(on=test)
+        row["linear_ceiling"] = ceilings.linear
+        row["additive_ceiling"] = ceilings.additive
+        row["best_constant_excess"] = ceilings.best_constant_excess
+        row["ceilings_s"] = round(time.perf_counter() - start, 3)
+    evaluate = {
+        "frequency": task.evaluate,
+        "severity": task.evaluate_severity,
+        "pure_premium": task.evaluate_pure_premium,
+    }[target]
+    for name in TARGET_MODELS[target]:
+        score, seconds, count = _score(name, train, test, evaluate)
+        row[name] = score
+        row[f"{name}_s"] = round(seconds, 3)
+        row[f"{name}_warnings"] = count
     del task, train, test
     gc.collect()
     return row
+
+
+def row_target(row: dict[str, Any]) -> str:
+    """Return the target of an output line; lines written before ``--target`` have the frequency.
+
+    Parameters
+    ----------
+    row : dict
+        An output line of ``run``.
+
+    Returns
+    -------
+    str
+        A name from `TARGETS`.
+    """
+    return str(row.get("target", "frequency"))
 
 
 def resume_key(row: dict[str, Any]) -> tuple[Any, ...]:
@@ -197,9 +268,16 @@ def resume_key(row: dict[str, Any]) -> tuple[Any, ...]:
     Returns
     -------
     tuple
-        ``(level, dgp_seed, n_policies, sampling, overrides)``.
+        ``(level, dgp_seed, n_policies, sampling, overrides, target)``.
     """
-    return (row["level"], row["dgp_seed"], row["n_policies"], row["sampling"], row["overrides"])
+    return (
+        row["level"],
+        row["dgp_seed"],
+        row["n_policies"],
+        row["sampling"],
+        row["overrides"],
+        row_target(row),
+    )
 
 
 def read_rows(path: str) -> list[dict[str, Any]]:
@@ -230,6 +308,7 @@ def run(
     workers: int,
     *,
     seed: int | None = None,
+    target: str = "frequency",
 ) -> int:
     """Score every missing (level, world, size) and append it to `path`.
 
@@ -249,23 +328,32 @@ def run(
         Number of worker processes; 1 runs in this process.
     seed : int, optional
         Sample seed of every world; by default ``seed = dgp_seed``.
+    target : str, default "frequency"
+        Target whose models are fitted and scored (`TARGET_MODELS`).
 
     Returns
     -------
     int
         Number of jobs scored by this call.
+
+    Raises
+    ------
+    ValueError
+        If `target` is not in `TARGETS`.
     """
+    if target not in TARGETS:
+        raise ValueError(f"target must be one of {TARGETS}, got {target!r}")
     key = overrides_key(overrides)
     sampling = sampling_key(seed)
     done = {resume_key(row) for row in read_rows(path)}
     seeds = list(dgp_seeds)
     sizes = list(sizes)
     jobs = [
-        (level, dgp_seed, n_policies, seed, overrides)
+        (level, dgp_seed, n_policies, seed, overrides, target)
         for level in levels
         for dgp_seed in seeds
         for n_policies in sizes
-        if (level, dgp_seed, n_policies, sampling, key) not in done
+        if (level, dgp_seed, n_policies, sampling, key, target) not in done
     ]
     if overrides and set(seeds) & set(ACCEPTANCE_WORLDS):
         print(
@@ -290,8 +378,14 @@ def run(
 # --- summary ---------------------------------------------------------------------------
 
 
-def summarize_group(level: int, sampling: str, overrides: str, rows: list[dict[str, Any]]) -> str:
-    """Format the learning curves of one level, sample seeds and overrides as Markdown.
+def summarize_group(
+    level: int,
+    sampling: str,
+    overrides: str,
+    rows: list[dict[str, Any]],
+    target: str = "frequency",
+) -> str:
+    """Format the learning curves of one level, sample seeds, overrides and target as Markdown.
 
     Parameters
     ----------
@@ -303,45 +397,63 @@ def summarize_group(level: int, sampling: str, overrides: str, rows: list[dict[s
         Canonical JSON text of the overrides of the rows.
     rows : list of dict
         Output lines of ``run``.
+    target : str, default "frequency"
+        Target of the rows.
 
     Returns
     -------
     str
         A heading and a table with one row per size: the number of worlds, the
-        median Score of each model, the median ceilings and the median
-        seconds per job; then the fits that raised warnings, if any.
+        median Score of each model, for the frequency the median ceilings
+        (otherwise the median number of training claims), and the median
+        seconds per job; then the fits that raised warnings, if
+        any. For the frequency, the text is that of the script before
+        ``--target``.
     """
+    models = TARGET_MODELS[target]
+    frequency = target == "frequency"
     by_size: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         by_size[row["n_policies"]].append(row)
     worlds = sorted({row["dgp_seed"] for row in rows})
+    if frequency:
+        heading = f"### Level {level}, {sampling}, overrides {overrides}"
+        scored = "Scores and ceilings"
+        extra = ["linear ceiling", "additive ceiling"]
+    else:
+        heading = f"### Level {level}, {sampling}, overrides {overrides}, target {target}"
+        scored = "Scores"
+        extra = ["training claims"]
     lines = [
-        f"### Level {level}, {sampling}, overrides {overrides}",
+        heading,
         "",
-        f"Median over the worlds (dgp_seed {', '.join(map(str, worlds))}); Scores and ceilings "
+        f"Median over the worlds (dgp_seed {', '.join(map(str, worlds))}); {scored} "
         f"on the test part ({TEST_SIZE:.0%} of the policies).",
         "",
-        "| n_policies | worlds | "
-        + " | ".join(MODELS)
-        + " | linear ceiling | additive ceiling | seconds |",
-        "| ---: | ---: | " + " | ".join("---:" for _ in MODELS) + " | ---: | ---: | ---: |",
+        "| n_policies | worlds | " + " | ".join([*models, *extra]) + " | seconds |",
+        "| ---: | ---: | " + " | ".join("---:" for _ in [*models, *extra]) + " | ---: |",
     ]
     notes: list[str] = []
     for n_policies in sorted(by_size):
         group = by_size[n_policies]
         cells = [f"{n_policies:,}", str(len(group))]
-        cells += [f"{statistics.median(row[name] for row in group):.4f}" for name in MODELS]
-        cells += [
-            f"{statistics.median(row['linear_ceiling'] for row in group):.4f}",
-            f"{statistics.median(row['additive_ceiling'] for row in group):.4f}",
-        ]
+        cells += [f"{statistics.median(row[name] for row in group):.4f}" for name in models]
+        if frequency:
+            cells += [
+                f"{statistics.median(row['linear_ceiling'] for row in group):.4f}",
+                f"{statistics.median(row['additive_ceiling'] for row in group):.4f}",
+            ]
+        else:
+            cells.append(f"{statistics.median(row['n_train_claims'] for row in group):,.0f}")
         seconds = [
-            row["make_task_s"] + row["ceilings_s"] + sum(row[f"{name}_s"] for name in MODELS)
+            row["make_task_s"]
+            + row.get("ceilings_s", 0.0)
+            + sum(row[f"{name}_s"] for name in models)
             for row in group
         ]
         cells.append(f"{statistics.median(seconds):.1f}")
         lines.append("| " + " | ".join(cells) + " |")
-        for name in MODELS:
+        for name in models:
             warned = sum(row[f"{name}_warnings"] > 0 for row in group)
             if warned:
                 notes.append(
@@ -354,7 +466,7 @@ def summarize_group(level: int, sampling: str, overrides: str, rows: list[dict[s
 
 
 def summary(path: str) -> str:
-    """Summarize an output file of ``run`` by level, sample seeds and overrides.
+    """Summarize an output file of ``run`` by level, sample seeds, overrides and target.
 
     Parameters
     ----------
@@ -364,12 +476,16 @@ def summary(path: str) -> str:
     Returns
     -------
     str
-        Markdown, one section per (level, sample seeds, overrides).
+        Markdown, one section per (level, sample seeds, overrides, target),
+        the targets in the order of `TARGETS`.
     """
-    groups: dict[tuple[int, str, str], list[dict[str, Any]]] = defaultdict(list)
+    groups: dict[tuple[int, str, str, int], list[dict[str, Any]]] = defaultdict(list)
     for row in read_rows(path):
-        groups[row["level"], row["sampling"], row["overrides"]].append(row)
-    return "\n\n".join(summarize_group(*key, groups[key]) for key in sorted(groups))
+        target = TARGETS.index(row_target(row))
+        groups[row["level"], row["sampling"], row["overrides"], target].append(row)
+    return "\n\n".join(
+        summarize_group(*key[:3], groups[key], TARGETS[key[3]]) for key in sorted(groups)
+    )
 
 
 # --- command line ----------------------------------------------------------------------
@@ -414,6 +530,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help="knob overrides as JSON, e.g. '{\"signal_strength\": 0.45}'",
     )
+    run_parser.add_argument(
+        "--target",
+        choices=TARGETS,
+        default="frequency",
+        help="target whose models are fitted and scored (default: frequency)",
+    )
     run_parser.add_argument("--workers", type=int, default=1, help="worker processes")
     summary_parser = commands.add_parser("summary", help="print the Markdown summary of a file")
     summary_parser.add_argument("path", help="output file of run")
@@ -456,6 +578,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.overrides or None,
             args.workers,
             seed=args.seed,
+            target=args.target,
         )
         print(f"scored {count} jobs into {args.path} in {time.perf_counter() - start:.1f} s")
     else:

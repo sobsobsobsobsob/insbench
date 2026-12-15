@@ -1,7 +1,8 @@
 # insbench specification: data generating process and evaluation
 
-Status: **the specification of v0.1, in agreement with the code of that
-version.** Requirements come from [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md);
+Status: **the specification of v0.1 and v0.2, in agreement with the code of
+those versions** (v0.2, severity and pure premium: §10, which extends and
+overrides the earlier sections where they disagree). Requirements come from [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md);
 deviations and their reasons are in [decisions.md](decisions.md) (cited as
 D-0xx). Numbers marked *(prov.)* are provisional: the feature-distribution
 parameters have no calibration source yet (see
@@ -17,13 +18,15 @@ decisions within that design). The design keeps the saturation of D-027,
 which for splines now acts on the coefficients (D-052). D-028 (level 1 at
 `signal_strength` 0.45) is reverted (D-053). After the review of the
 revision, `inter` is residualised only on additive functions of the features
-of its own terms (§5.4; D-063, which revises D-016 for `inter`). The owner
-decisions still open for this text are the approval of D-063 (with the stage)
-and the calibration of §4, of the level presets and of the provisional priors
+of its own terms (§5.4; D-063, which revises D-016 for `inter`; approved by
+the owner on 2026-12-12). The owner decisions still open for this text are
+the calibration of §4, of the level presets and of the provisional priors,
+and for v0.2 the acceptance criterion "Severity coefficients" of §10.10,
+which fails in acceptance world 1015 (D-071), and the severity priors
 (§11).
 
-Severity (v0.2), high-cardinality features and time (v0.3) and data defects
-(v0.4) are out of scope here, except for §10.
+High-cardinality features and time (v0.3) and data defects (v0.4) are out of
+scope here.
 
 ## 1. Notation
 
@@ -64,14 +67,16 @@ bit generator: PCG64DXSM
   (`domain = 1`) by `seed`. Seeds are integers in $[0, 2^{128})$.
 - Roots are registered in `insbench.rng.STREAMS` (append-only): `lin`,
   `nonlin`, `inter`, `ref` (world); `features`, `exposure`, `frailty`,
-  `claims`, `split`, and `corruption`, reserved for v0.4 (sample).
+  `claims`, `split`, and `corruption`, reserved for v0.4 (sample). v0.2
+  appends `sev_lin`, `sev_nonlin`, `sev_inter` (world) and `amounts`
+  (sample), §10.2.
 - Every quantity that may grow later gets its own sub-stream, so growth never
   shifts existing draws: one stream per feature, per noise column, per
   interaction term.
-- Every sample generator is used for exactly one vectorised draw of length
-  $n$, so a task with fewer policies is a prefix of a task with more
-  (features, exposure, truth and counts; not the split), at every knob
-  setting. A stream that needs two draws spawns two child generators
+- Every sample generator is used for exactly one vectorised draw, of length
+  $n$ (of length $M = \sum_i N_i$ for `amounts`, §10.2), so a task with
+  fewer policies is a prefix of a task with more (features, exposure, truth,
+  counts and claims; not the split), at every knob setting. A stream that needs two draws spawns two child generators
   (`numpy.random.Generator.spawn`, children of its `SeedSequence`) and makes
   one draw with each, first child first; a spawned child counts as one
   generator. Two draws in a row from one generator would not be
@@ -112,6 +117,8 @@ Stream map for v0.1. The order of the draws matters only within a stream.
 | `frailty` | sample | 1 Gamma per policy, only if $\varphi > 0$ | $\Theta$ |
 | `claims` | sample | 1 Poisson per policy | $N$ |
 | `split/random` | sample | 1 uniform per policy | train/test split (§3.1) |
+| `sev_lin/...`, `sev_nonlin/...`, `sev_inter/...` | world | as the frequency roots | true severity (§10.2) |
+| `amounts` | sample | 1 `integers(0, 2**52)` per claim | claim amounts (§10.4) |
 
 The nine sampled features are `driver_age`, `licence_years`, `bonus_malus`,
 `vehicle_age`, `vehicle_power`, `vehicle_brand`, `fuel`, `region` and
@@ -133,7 +140,8 @@ The world depends on `dgp_seed` and the knobs of the truth only, not on
 `seed`, `n_policies` or the portfolio knobs `dependence_strength` and
 `full_year_share` (§5.6). The truth is a deterministic function of the world
 and the features. Models see train and test data without the truth; `metrics`
-compares their predictions with λ.
+compares their predictions with λ and, since v0.2, with `mu_true` and
+`pp_true` (§10.7); the claims step also draws the amounts (§10.4).
 
 ### 3.1 Random split
 
@@ -821,6 +829,7 @@ strings, NaN and infinities are rejected. A value of the wrong kind raises
 `TypeError`; a value of the right kind outside its range raises `ValueError`.
 Unknown keys raise `ValueError` naming the closest valid key; a knob from a
 future version raises `NotImplementedError` whenever it is present (D-024).
+The six severity knobs of v0.2 and their ranges are in §10.1.
 
 ## 6. Output tables (v0.1)
 
@@ -828,7 +837,8 @@ future version raises `NotImplementedError` whenever it is present (D-024).
   of §4 in the order of `portfolio.FEATURES`, `aux_01`…`aux_k`, `exposure`
   (float64), `claim_count` (int64), with a fresh `RangeIndex`.
 - `truth` = `Task.truth(on)`: `policy_id` (int64) and `lambda_true` (float64),
-  one row per policy of `on`, in its order. Never part of `X`.
+  one row per policy of `on`, in its order. Never part of `X`. v0.2 adds
+  `mu_true` and `pp_true`, and the claims table `Dataset.claims` (§10.5).
 
 `Task.data` returns a new, independent `Dataset` on every access; nothing
 done to it, to split parts or to the tables above changes the task.
@@ -840,24 +850,27 @@ done to it, to split parts or to the tables above changes the task.
 `seed`, `knobs` (all resolved knobs), `feature_dag`, `world`
 (`World.to_dict()`: `dgp_seed`, `n_ref`, `knobs`, `sd_eta`, `beta_0`,
 `log_clip`, the parameters of each component (§5.2–5.4),
-`linear_coefficients` (§8.4) and `reference` (§5.6)), `calibration`,
+`linear_coefficients` (§8.4), `reference` (§5.6) and, since v0.2,
+`severity` (§10.6)), `calibration`,
 `data_license` and `disclaimer`.
 
-`schema_version` (`card.SCHEMA_VERSION`, now 1; D-060) is the first key of the
+`schema_version` (`card.SCHEMA_VERSION`, 1 in v0.1 and 2 since v0.2, §10.6;
+D-060) is the first key of the
 card's dict and JSON forms. It is raised whenever a key changes its meaning or
 goes away. Version 1 is the first; it marks the layout of the revision of
 2026-12-12 (`reference["shares"]` instead of the earlier `variance_shares`,
 `main_effects`, the `sign` and `youth` of interaction terms), with the
 `inter` section of §5.4: the keys `on_nonlin` and `nonlin_share` of the
-first revised layout were removed before any release (D-063), so the version
-stays 1. A card with another version is refused with `ValueError`, and so is
+first revised layout were removed before any release (D-063), so that layout
+kept version 1. A card with another version is refused with `ValueError`, and so is
 a dict or JSON form without the key (`Card.from_dict`, `Card.from_json`), so
 a reader never misreads a key whose meaning changed; `str(card)` shows the
 version.
 Ceilings (§8.7) are not part of the card.
 
 `calibration["targets"]`: `frequency` (`target_freq`), `sd_log_lambda`
-($s$), `full_year_share`. They hold exactly on $R$. `calibration["achieved"]`,
+($s$), `full_year_share` (v0.2 adds `severity` and `sd_log_mu`, §10.6).
+They hold exactly on $R$. `calibration["achieved"]`,
 on the portfolio: `n_claims`, `total_exposure` (years), `observed_frequency`
 $\sum N / \sum e$, `expected_frequency` $\sum e\lambda / \sum e$,
 `claim_share` (share of policies with $N \ge 1$), `sd_log_lambda`
@@ -968,7 +981,8 @@ strictly positive. `lambda_true` and `exposure` must be finite and $> 0$,
 `claim_count` non-negative integers of an integer dtype. A wrong kind raises
 `TypeError`, a wrong value `ValueError`; values so extreme that a metric
 over- or underflows float64 raise `ValueError`. Exposure is accounted for
-inside.
+inside. Severity and pure premium are evaluated by `Task.evaluate_severity`
+and `Task.evaluate_pure_premium` (§10.7).
 
 ### 8.1 Expected excess deviance
 
@@ -1017,7 +1031,8 @@ when $\text{Excess}(c^*) = 0$, that is when all $\lambda_i$ are equal
 
 ### 8.3 `Report`
 
-Fields, in order (deviances per unit of exposure):
+Fields, in order (deviances per unit of exposure; v0.2 appends `target` and
+`power`, §10.7):
 
 | Field | Definition |
 | --- | --- |
@@ -1078,7 +1093,8 @@ of that decomposition. They are not the log-linear part of the truth
 (`nonlin` has a linear part of its own, §5.3), and none of them is a quantity
 a GLM estimates.
 
-`coefficient_recovery(task, model=None)` refuses a task with $w_\text{lin} <
+`coefficient_recovery(task, model=None, *, target="frequency")` (severity:
+§10.8) refuses a task with $w_\text{lin} <
 1$ (`ValueError`: its truth has terms outside the linear design, so the GLM's
 coefficients have no true values to compare); by default it fits
 `PoissonGLM` on the training part of `task.split()`. It reports per
@@ -1108,11 +1124,14 @@ a non-Poisson two-point distribution with mean $e\lambda$.
 
 ### 8.6 Baselines
 
-All baselines predict annual frequencies; the regressions fit
+The baselines of v0.1 predict annual frequencies (the severity and
+pure-premium baselines, and the `target` keyword of `Null` and `Oracle`, are
+in §10.8); the Poisson regressions fit
 $N \sim \text{Poisson}(e \exp(\text{design} \cdot \theta))$ by IRLS
 (statsmodels, log link, offset $\log e$).
 
-- **`Null`**: the constant $\sum N / \sum e$ of the training data.
+- **`Null`** (`target="frequency"`): the constant $\sum N / \sum e$ of the
+  training data.
 - **`Oracle`**: λ of the task, looked up by `policy_id`.
 - **`PoissonGLM`**: the 39 columns of $X_\text{lin}$, then every other numeric
   column of `X` (the noise features) linearly. `area` is not used.
@@ -1133,7 +1152,7 @@ $N \sim \text{Poisson}(e \exp(\text{design} \cdot \theta))$ by IRLS
 - **`LightGBMPoisson`**: objective `poisson`, `init_score` $= \log e +
   \log(\sum N / \sum e)$ on the training data; `vehicle_brand`, `fuel`,
   `region` as LightGBM categorical features, `area` by its rank, numeric
-  columns as they are. Fixed hyperparameters (D-022): `num_boost_round` 400,
+  columns as they are. Fixed hyperparameters (D-044): `num_boost_round` 400,
   `learning_rate` 0.05, `num_leaves` 16, `min_data_in_leaf` 200,
   `min_sum_hessian_in_leaf` 5.0, `lambda_l2` 1.0, `feature_fraction` 0.8,
   `bagging_fraction` 0.8, `bagging_freq` 1, `max_bin` 255, `cat_smooth` 10.0,
@@ -1317,13 +1336,16 @@ Score of a model has a standard deviation of about 0.01, so differences of
 about 0.02 on one seed are noise.
 
 The protocol is implemented by `tests/test_acceptance.py` (marked slow; run
-with `pytest --runslow`). The only model it fits is `PoissonGLM` at level 0;
+with `pytest --runslow`). For §9 the only model it fits is `PoissonGLM` at
+level 0 (v0.2 adds `GammaGLM`, §10.10);
 `Null` and `Oracle` are scored at every level as a check of the split and the
 evaluation, and a failure prints the whole per-world table of its level. On a
-laptop with two BLAS threads the module takes about 40 s and about 1.2 GB
+laptop with two BLAS threads the v0.1 module took about 40 s (with v0.2,
+about 75 s) and about 1.2 GB
 peak memory (measured on tuning worlds: per world about 0.8 s at level 0,
 0.35 s at level 1 and 0.6 s at level 2; 0.3–0.8 s per level for the
-frequency check); the whole `pytest --runslow` takes about 3 min.
+frequency check); the whole `pytest --runslow` takes about 6 min with
+v0.2.
 `benchmarks/generation.py` checks the performance criterion of the overview
 (1 000 000 policies).
 
@@ -1369,30 +1391,498 @@ relative sd of ΣN/Σe on 1 M policies is about 0.5 % (Poisson and
 Θ noise, plus about 0.15 % from the finite reference sample), so ±2 % is a
 4-sigma band.
 
-## 10. Severity preview (v0.2)
+## 10. Severity and pure premium (v0.2)
 
-For $\Theta \sim \text{Gamma}(1/\varphi, \text{scale } \varphi)$,
-$\mathbb E[\Theta^r] = \varphi^r\, \Gamma(1/\varphi + r) / \Gamma(1/\varphi)$
-for $r > -1/\varphi$, hence
+This section is the specification of v0.2. It extends §2–§9 and overrides them
+where they disagree; §9-style acceptance for v0.2 is §10.10. Owner decisions
+of 2026-12-12: the default target mean severity is 2 000 (provisional, no
+source; calibration.md), severity and pure-premium evaluation are separate
+methods of `Task`, and the true severity is built like the true frequency
+with density reversed (D-064, D-065, D-069; the other design decisions of
+the stage are D-066 to D-068 and D-070 to D-083).
+
+### 10.1 Knobs (v0.2)
+
+Six knobs are appended to `KNOB_NAMES`, in this order, after
+`full_year_share`. Their defaults are the same at levels 0, 1 and 2.
+
+| Knob | Default | Valid values | Meaning |
+| --- | --- | --- | --- |
+| `target_sev` | 2000.0 | $[10^{-6}, 10^{9}]$ | claim-weighted mean of `mu_true` on $R$ (§10.3) |
+| `sev_signal_strength` | 0.3 | $(0, 3]$ | $s_\text{sev}$: sd of $\log\mu$ on $R$ |
+| `severity_family` | `"gamma"` | `"gamma"` or `"lognormal"` | body of the claim-size distribution (§10.4) |
+| `tail_prob` | 0.0 | $[0, 0.5]$ | probability $p$ of the Pareto tail; 0 switches it off |
+| `tail_alpha` | 2.5 | $(1, 20]$ | Pareto index $\alpha$ |
+| `freq_sev_dependence` | 0.0 | $[-1, 1]$ and, if $\varphi > 0$, $\rho > -1/(2\varphi)$ | $\rho$: amounts scale with $\Theta^\rho$ (§10.4) |
+
+`severity_family` accepts `str` only (a `numpy.str_` is a `str`), exactly
+`"gamma"` or `"lognormal"`; anything else raises `TypeError` (wrong kind) or
+`ValueError` (unknown name, naming the closest valid one). The other five
+follow §5.7. The cross-constraint on $\rho$ makes $\operatorname{Var}
+\Theta^\rho$ finite, so the mean severity of a portfolio converges at the
+usual rate; with $\varphi = 0$, $\rho$ has no effect but is still validated
+against $[-1, 1]$. The four knobs of the overview (`severity_family`,
+`tail_prob`, `tail_alpha`, `freq_sev_dependence`) leave `FUTURE_KNOBS`;
+`target_sev` and `sev_signal_strength` are new (D-064). `tail_alpha` is used
+only when `tail_prob` > 0 but is always validated and recorded.
+
+Body constants (not knobs, provisional; calibration.md): gamma shape
+$\kappa = 1$ (`GAMMA_SHAPE`) and lognormal $\sigma = \sqrt{\log 2} \approx
+0.8326$ (`LOGNORMAL_SIGMA`). Both bodies have mean 1 and coefficient of
+variation 1, so `severity_family` changes the shape of the body, not its
+first two moments (D-066).
+
+### 10.2 Streams (v0.2)
+
+New roots, appended to `insbench.rng.STREAMS`:
+
+| Stream | Domain | Draws, in order | Used for |
+| --- | --- | --- | --- |
+| `sev_lin/<feature>` | world | as `lin/<feature>` | $z^\text{sev}_\text{lin}$ |
+| `sev_nonlin/<feature>`, `sev_nonlin/steps_<feature>` | world | as `nonlin/...` | $z^\text{sev}_\text{nonlin}$ |
+| `sev_inter/pairs` or `sev_inter/triples`, `sev_inter/term_<kk>` | world | as `inter/...` | $z^\text{sev}_\text{inter}$ |
+| `amounts` | sample | 1 `integers(0, 2**52)` per claim | claim sizes (§10.4) |
+
+The `frailty` draw is unchanged and shared: $\Theta$ drives both the counts
+and the amounts. No existing stream gains or loses a draw, so the features,
+exposure, $\lambda$, counts and split are identical to v0.1 for every value
+of the six new knobs (invariant 2; acceptance in §10.10). `amounts` is one
+vectorised draw of length $M = \sum_i N_i$; the claims of the first $m$
+policies are the first $\sum_{i \le m} N_i$ rows, so the claims table is
+prefix-stable like everything else (§2). A component with zero weight creates
+none of its `sev_*` streams (D-024).
+
+### 10.3 True severity
+
+The severity world reuses the component code of §5.2–5.4 with the level's
+`weights`, `step_share`, `n_interactions` and `interaction_order`, but its own
+world streams (§10.2) and the **severity directions**: those of the
+frequency except `density`, which lowers severity (D-065):
+
+| Feature | Frequency direction | Severity direction |
+| --- | --- | --- |
+| `driver_age` | valley | valley |
+| `licence_years` | non-increasing | non-increasing |
+| `bonus_malus` | non-decreasing | non-decreasing |
+| `vehicle_age` | non-increasing | non-increasing |
+| `vehicle_power` | non-decreasing | non-decreasing |
+| `density` | non-decreasing | **non-increasing** |
+
+Concretely, for severity: the linear sign of `density` is −1 (§5.2), the
+smooth shape of `density` is `"decreasing"` with the anchor $+e^{-t/3}$ (the
+frequency anchor negated, §5.3), and everything else in §5.2–5.4 is as for the
+frequency (same anchors, saturation, step features, interaction whitelist,
+random signs, the young-driver/power prior of D-054, the residualisation of
+D-063). The construction for the frequency must stay bit-identical.
 
 $$
-\frac{\mathbb E[\Theta^{1+\rho}]}{\mathbb E[\Theta^{\rho}]} = 1 + \rho\varphi,
+\eta^\text{sev} = \sum_{k:\, w_k > 0} \sqrt{w_k}\, z^\text{sev}_k,
 \qquad
-\texttt{pp\_true} = \lambda\mu(1 + \rho\varphi),
+\tilde\eta^\text{sev} = \eta^\text{sev} / \operatorname{sd}_R(\eta^\text{sev}),
 \qquad
-\texttt{mu\_true} = \mu(1 + \rho\varphi)
+\log \mu^0_i = \gamma_0 + s_\text{sev}\, \tilde\eta^\text{sev}_i
 $$
 
-valid for $\rho > -1/\varphi$ (validation constraint on
-`freq_sev_dependence`). `mu_true` is the claim-weighted expected severity: what a
-severity model fitted on claims estimates.
+with the guards of §5.5 (clip of $s_\text{sev}\tilde\eta^\text{sev}$ to
+$[-300, 300]$, floor at the smallest normal float). With $\varphi$ the
+frailty variance as used by the counts (§5.5, a positive subnormal raised to
+the smallest normal float):
 
-To settle in v0.2: tail model (a mixture whose Pareto component itself has
-mean 1 is not a tail; proposal: splice a Pareto tail above a high quantile of
-the body, then rescale to mean 1); knobs for `s_sev` and target mean severity;
-Tweedie power for the pure-premium metric; weighting of the severity metric by
-expected counts $e\lambda$ rather than observed $N$ (removes noise); how
-severity is "switched off" for the v0.2 equality criterion.
+$$
+\texttt{mu\_true}_i = \mu^0_i\,(1 + \rho\varphi),
+\qquad
+\texttt{pp\_true}_i = \lambda_i\, \texttt{mu\_true}_i,
+$$
+
+$$
+\gamma_0 = \log(\texttt{target\_sev}) - \log(1 + \rho\varphi)
+- \log \frac{\sum_R e\lambda\, \exp(s_\text{sev}\tilde\eta^\text{sev})}{\sum_R e\lambda}
+$$
+
+(log-sum-exp with a shift, as for $\beta_0$), so the claim-weighted mean of
+`mu_true` on $R$, $\sum_R e\lambda\,\texttt{mu\_true} / \sum_R e\lambda$,
+equals `target_sev`, and the exposure-weighted mean of `pp_true` on $R$
+equals `target_freq` × `target_sev`, both up to rounding. `mu_true` is what a
+severity model fitted on claims estimates (§10.4); $1 + \rho\varphi > 0$ by
+the cross-constraint.
+
+**Reference statistics** (`severity.reference`, on $R$): `mean_mu_weighted`
+(= `target_sev`), `mean_mu`, `sd_log_mu` (= $s_\text{sev}$), `min_mu`,
+`max_mu`, `mu_quantiles` (1, 25, 50, 75, 99 %), `mean_pp_weighted`
+(exposure-weighted mean of `pp_true`), `corr_log_lambda_log_mu` (Pearson
+correlation of $\log\lambda$ and $\log\mu$ over $R$), `shares` and
+`main_effects` (as in §5.6, for $\log\mu$; the main effects have the severity
+directions of the table above), `n_clipped`.
+
+**Linear coefficients.** As §8.4 for the severity: the coefficients of
+$\log\texttt{mu\_true}$ in the 39 columns of $X_\text{lin}$ (intercept
+$\gamma_0 + \log(1 + \rho\varphi)$ plus the intercept and slopes of the
+standardised `sev_lin` component scaled by $s_\text{sev}\sqrt{w_\text{lin}} /
+\operatorname{sd}_R(\eta^\text{sev})$). At level 0 they are exactly the
+truth; elsewhere they describe only the `sev_lin` part.
+
+### 10.4 Claim amounts
+
+Claims of policy $i$ are numbered $j = 1..N_i$; the claims table lists them in
+policy order, then $j$, with `claim_id` $= 1..M$. For claim $m$ the `amounts`
+stream gives $K_m$ uniform on $\{0, \dots, 2^{52} - 1\}$ and
+
+$$
+u_m = (K_m + \tfrac12)\, 2^{-52} \in [2^{-53},\ 1 - 2^{-53}],
+$$
+
+exactly (IEEE), strictly inside $(0, 1)$. Each amount is a deterministic
+function of its $u$ (inverse CDF), of its policy's $\mu^0$ and of its
+policy's $\Theta$.
+
+**Body** $B$ (mean 1): quantile function $Q_B(u) = P^{-1}(\kappa, u)/\kappa$
+for the gamma body (`scipy.special.gammaincinv`) and $Q_B(u) =
+\exp(\sigma\,\Phi^{-1}(u) - \sigma^2/2)$ for the lognormal body
+(`scipy.special.ndtri`).
+
+**Spliced tail** (D-067). With $p$ = `tail_prob` > 0 the body above its
+$(1 - p)$ quantile is replaced by a Pareto tail of index $\alpha$ starting
+there:
+
+$$
+x_m = Q_B(1 - p),
+\qquad
+Y'(u) =
+\begin{cases}
+Q_B(u), & u < 1 - p \text{ or } p = 0,\\
+x_m \big((1 - u)/p\big)^{-1/\alpha}, & u \ge 1 - p,
+\end{cases}
+$$
+
+a mixture of the body truncated below $x_m$ (probability $1 - p$) and a
+Pareto($x_m$, $\alpha$) (probability $p$), continuous at $x_m$. In floating
+point the tail is chosen by the exact comparison $1 - u \le p$ ($1 - u$ is
+exact for every $u_m$), and $x_m$ is computed from $p$ with the complementary
+inverse functions ($P^{-1}(\kappa, 1 - p)$ as `gammainccinv(kappa, p)`,
+$\Phi^{-1}(1 - p)$ as $-\Phi^{-1}(p)$), accurate also for $p < 2^{-53}$ where
+$1 - p$ rounds to 1.
+
+**Normaliser.** The amounts are drawn from the $2^{52}$ equally likely
+values $u_m$, whose smallest $1 - u$ is $2^{-53}$, so the Pareto tail beyond
+it is never sampled, and the mean of $Y'$ over the keys falls short of the
+continuous mean $\operatorname{PE}(x_m) + p\,\alpha x_m/(\alpha - 1)$: by
+less than $6 \times 10^{-9}$ (relative) for $\alpha \ge 2$, but by about
+3 % at $\alpha = 1.1$ and two thirds at $\alpha = 1.01$. The normaliser $m$ is therefore the mean of $Y'$ over the
+keys, the distribution that is sampled. With $h = 2^{-52}$, $s = 1/\alpha$
+and
+
+$$
+n_t = \#\{j \ge 0 : (j + \tfrac12)\, h \le p\} = \lfloor p/h + \tfrac12 \rfloor
+$$
+
+tail keys (computed in exact arithmetic; their $1 - u$ are $(j + \frac12)\,
+h$, $j < n_t$, and $n_t \le 2^{51}$),
+
+$$
+m = \operatorname{PE}(x_m) + (p - n_t h)\, x_m + x_m\, h^{1-s} p^{s}\, S_s(n_t),
+\qquad
+S_s(n) = \sum_{j=0}^{n-1} (j + \tfrac12)^{-s},
+$$
+
+$$
+\operatorname{PE}(x) = \mathbb E[B\,\mathbf 1\{B < x\}] =
+\begin{cases}
+P(\kappa + 1, \kappa x) & \text{gamma},\\
+\Phi\big((\log x - \sigma^2/2)/\sigma\big) & \text{lognormal},
+\end{cases}
+$$
+
+($P$ = `scipy.special.gammainc`, $\Phi$ = `scipy.special.ndtr`), with $m = 1$
+when $p = 0$. The first two terms are the mean of the body keys, the cells
+covering $[0, 1 - n_t h]$: the body integral with a first-order correction
+for the cell edge, which lies within $h/2$ of $1 - p$. The third is the exact
+mean of the tail keys, $h \sum_{j < n_t} x_m \big((j + \frac12) h /
+p\big)^{-s}$. $S_s(n)$ is summed directly for $n \le 64$; beyond, the first
+64 terms are summed and the rest is given by the midpoint Euler–Maclaurin
+formula with $f(x) = x^{-s}$ and $a = 64$,
+
+$$
+\sum_{j=a}^{n-1} f(j + \tfrac12) = \int_a^n f(x)\,dx + \sum_{k=1}^{4}
+\frac{B_{2k}(\frac12)}{(2k)!} \big[f^{(2k-1)}(n) - f^{(2k-1)}(a)\big] + R,
+$$
+
+with $B_2(\frac12) = -\frac1{12}$, $B_4(\frac12) = \frac7{240}$,
+$B_6(\frac12) = -\frac{31}{1344}$, $B_8(\frac12) = \frac{127}{3840}$ and
+$f^{(k)}(x) = (-1)^k (s)_k\, x^{-s-k}$ (rising factorial). The integral is
+evaluated as $a^{1-s} \operatorname{expm1}\big((1-s)\log(n/a)\big)/(1-s)$
+when $(1-s)\log(n/a) \le 1$, which stays accurate as $s \to 1$, and as
+$(n^{1-s} - a^{1-s})/(1-s)$ otherwise. Since $f^{(10)} > 0$, $|R| \le
+(|B_{10}(\frac12)| + |B_{10}|)/10! \cdot (s)_9\, a^{-s-9} < 10^{-18}$, against
+$S_s(n) > 1$; with rounding, $S_s$ is accurate to a few units in the last
+place. The mean of $Y = Y'/m$ over the $2^{52}$ keys is then 1 within the
+bound $1.5 \times 10^{-14}$ for every valid $p$ and $\alpha$ (the grid error
+of the body, plus a few ulps of rounding). Measured, the deviation is at most
+$5.8 \times 10^{-15}$, the grid error of the lognormal body at $p = 0$ (where
+$m = 1$ exactly) and as $p \to 0$, and about $10^{-15}$ at most for the gamma
+body ($-7.7 \times 10^{-17}$ at $p = 0$). So the expected amount is
+`mu_true` for every $\alpha > 1$ (D-067).
+
+The continuous $Y$ has finite variance iff $p = 0$ or $\alpha > 2$. At $p$ =
+0.05, $\alpha$ = 2.5 the coefficient of variation of $Y$ is 1.44 (gamma) and
+1.34 (lognormal); at $\alpha$ = 2.2, 2.07 and 1.94 (continuous; over the keys,
+which miss 4.1 % of the tail's second moment there, 2.02 and 1.90).
+
+**Dependence** (D-068). For $\varphi > 0$ and $\rho \ne 0$,
+
+$$
+g_i = \Theta_i^{\rho} / \mathbb E[\Theta^\rho],
+\qquad
+\mathbb E[\Theta^\rho] = \varphi^\rho\, \frac{\Gamma(1/\varphi + \rho)}{\Gamma(1/\varphi)},
+$$
+
+otherwise $g_i = 1$ exactly. $\mathbb E[\Theta^\rho]$ must be accurate to a
+relative $10^{-13}$ for every valid $(\varphi, \rho)$, also for tiny
+$\varphi$ where a difference of `gammaln` values cancels (use the Stirling
+series of $\log\Gamma(a+\rho) - \log\Gamma(a) - \rho\log a$ there, D-074;
+`scipy.special.poch` is not accurate enough).
+
+$$
+\texttt{amount}_{ij} = \mu^0_i \; Y(u_{ij}) \; g_i .
+$$
+
+Given $x_i$, claims arrive at rate $e_i\lambda_i\Theta_i$, so the
+claim-weighted mean of $g$ is $\mathbb E[\Theta^{1+\rho}] / \mathbb
+E[\Theta^\rho] = 1 + \rho\varphi$ for gamma $\Theta$, and
+
+$$
+\mathbb E\Big[\sum_j \texttt{amount}_{ij} \,\Big|\, x_i\Big] = e_i\,\texttt{pp\_true}_i,
+\qquad
+\mathbb E\Big[\sum_j \texttt{amount}_{ij} \,\Big|\, x_i\Big] \Big/ \mathbb E[N_i \mid x_i] = \texttt{mu\_true}_i .
+$$
+
+Every amount is finite and strictly positive for valid knobs; a non-finite
+or zero amount raises `ValueError` (not reachable with the knob ranges
+above). With $\rho > 0$ policies with more claims have larger claims, as a
+shared risk factor would give; with $\rho < 0$ the reverse.
+
+### 10.5 Output tables (v0.2)
+
+Decisions on the details: D-078.
+
+- `Dataset.claims`: a `DataFrame` with `policy_id` (int64), `claim_id`
+  (int64) and `amount` (float64), a fresh `RangeIndex`, one row per claim of
+  the dataset's policies, in the order of the dataset's policies and, within
+  a policy, of `claim_id`. `Task.data` and both parts of `Task.split` carry
+  their claims; `claim_id` is the task-wide number. When `claims` is not
+  `None`, `Dataset` validates it: exactly these three columns (in any order),
+  integer `policy_id` and `claim_id`, unique `policy_id` of the dataset (a
+  resample with repeated policies cannot carry claims: pass `claims=None`;
+  evaluation uses the task's own claims anyway), unique `claim_id`, every
+  `policy_id` among the dataset's, the number of rows per policy equal to its
+  `claim_count`, every amount finite and $> 0$; an empty frame is accepted
+  whatever the dtypes of its columns. The stored frame is a copy with these
+  dtypes and columns in this order; rows keep the given order, which for the
+  datasets of a task is the order above. `Dataset` equality compares
+  `claims` too, row by row (already so in v0.1).
+- `Task.truth(on)`: `policy_id`, `lambda_true`, `mu_true`, `pp_true`
+  (float64).
+- `Dataset.to_frame()` is unchanged (the policies table).
+
+### 10.6 Card (schema version 2)
+
+`card.SCHEMA_VERSION` becomes 2 (keys change: new knobs, `world["severity"]`).
+`world["severity"]` = `SeverityWorld.to_dict()`: `components` (`lin`,
+`nonlin`, `inter`: `None` for a zero weight, otherwise the component's
+description with `"target": "severity"`),
+`sd_eta`, `gamma_0`, `log_clip`, the body constants (`gamma_shape`,
+`lognormal_sigma`), the tail threshold $x_m$ (`tail_threshold`, `null` when
+$p = 0$), the normaliser $m$ (`tail_normaliser`), $\mathbb E[\Theta^\rho]$
+(`theta_moment`), $1 + \rho\varphi$ (`dependence_factor`),
+`linear_coefficients` and `reference` (§10.3). `World.from_dict` rebuilds
+`mu_true` exactly like `lambda_true`. `Card.linear_coefficients` stays the
+property of v0.1 (the frequency); the new property
+`Card.severity_linear_coefficients` returns
+`world["severity"]["linear_coefficients"]` with the same keys. A card of
+schema version 1 is refused with a message that says how to regenerate it.
+
+`calibration["targets"]` gains `severity` (`target_sev`) and `sd_log_mu`
+($s_\text{sev}$). `calibration["achieved"]` gains `total_amount`,
+`observed_severity` ($\sum \texttt{amount} / \sum N$; `null` without claims),
+`expected_severity` ($\sum e\lambda\,\texttt{mu\_true} / \sum e\lambda$),
+`observed_pure_premium` ($\sum \texttt{amount} / \sum e$),
+`expected_pure_premium` ($\sum e\,\texttt{pp\_true} / \sum e$), `sd_log_mu`
+and `largest_claim_share` (largest amount over the total amount; `null`
+without claims).
+
+### 10.7 Evaluation of severity and pure premium
+
+Decisions: D-069 (owner-approved API and weights) and D-076 (implementation).
+
+Every target is scored by a Tweedie deviance, which is a Bregman divergence;
+with weight $w_i$, truth $t_i$ and prediction $\hat t_i$:
+
+| Target | Method | $t$ | $\hat t$ | $w$ | Tweedie power |
+| --- | --- | --- | --- | --- | --- |
+| frequency | `Task.evaluate(pred_rate, on=)` | $\lambda$ | $\hat\lambda$ | $e$ | 1 (Poisson) |
+| severity | `Task.evaluate_severity(pred_severity, on=)` | `mu_true` | $\hat\mu$ | $e\lambda$ | 2 (gamma) |
+| pure premium | `Task.evaluate_pure_premium(pred_premium, on=, power=1.5)` | `pp_true` | $\widehat{pp}$ | $e$ | $p \in (1, 2)$ |
+
+$$
+D_p(t, \hat t) = 2\, t^{2-p} f_p\big(\log(\hat t / t)\big),
+\qquad
+f_p(L) = \frac{(1 - p)\, e^{(2-p)L} - (2 - p)\, e^{(1-p)L} + 1}{(1 - p)(2 - p)}
+= \sum_{k \ge 2} \frac{(2-p)^{k-1} - (1-p)^{k-1}}{k!} L^k
+$$
+
+($f_1(L) = e^L - 1 - L$, $f_2(L) = e^{-L} - 1 + L$; the series is used for
+small $|L|$, so $D_p(t, t) = 0$ exactly and the relative error is about
+$10^{-15}$ for every ratio). Then
+
+$$
+\text{Excess} = \frac{\sum_i w_i D_p(t_i, \hat t_i)}{\sum_i w_i},
+\qquad
+c^* = \frac{\sum_i w_i t_i}{\sum_i w_i},
+\qquad
+\text{Score} = 1 - \frac{\text{Excess}(\hat t)}{\text{Excess}(c^*)} .
+$$
+
+$c^*$ minimises Excess over constants for every $p$ (Bregman), clipped to
+$[\min t, \max t]$. The frequency target keeps its v0.1 implementation and
+results unchanged.
+
+**Why these weights.** The unit deviance difference $d_p(y, \hat t) - d_p(y,
+t)$ is affine in $y$. For severity, summing over the claims of policy $i$ and
+taking expectations with $\mathbb E[\sum_j Y_{ij} \mid x_i] = e_i\lambda_i
+\texttt{mu\_true}_i$ and $\mathbb E[N_i \mid x_i] = e_i\lambda_i$ gives
+$\mathbb E[\sum_j d_2(Y_{ij}, \hat\mu_i) - d_2(Y_{ij}, \texttt{mu\_true}_i)
+\mid x_i] = e_i\lambda_i D_2(\texttt{mu\_true}_i, \hat\mu_i)$, for every
+family, tail ($\alpha > 1$) and $\rho$. For the pure premium, with $S_i$ the
+total amount of policy $i$, $\mathbb E[e_i d_p(S_i/e_i, \widehat{pp}_i) - e_i
+d_p(S_i/e_i, \texttt{pp\_true}_i) \mid x_i] = e_i D_p(\texttt{pp\_true}_i,
+\widehat{pp}_i)$. Excess therefore is the expected excess observed deviance,
+without noise from the claims (§8.1), and a severity model is scored on every
+policy, weighted by its expected number of claims.
+
+**`Report`** gains two fields at the end: `target` (`"frequency"`,
+`"severity"` or `"pure_premium"`; default `"frequency"`) and `power` (1.0,
+2.0 or $p$). For severity and pure premium the fields mean:
+
+| Field | Severity | Pure premium |
+| --- | --- | --- |
+| `observed_deviance` | $\sum_{\text{claims}} d_2(Y_{ij}, \hat\mu_i) / \sum_i N_i$ (NaN without claims) | $\sum_i e_i\, d_p(S_i/e_i, \widehat{pp}_i) / \sum_i e_i$ |
+| `oracle_observed_deviance` | the same with `mu_true` | the same with `pp_true` |
+| `gini`, `oracle_gini`, `gini_ratio` | §8.3 with $x$ = cumulative $e\lambda$, $y$ = cumulative $e\lambda\,\texttt{mu\_true}$, sorted by $\hat\mu$ | §8.3 with $x$ = cumulative $e$, $y$ = cumulative $e\,\texttt{pp\_true}$, sorted by $\widehat{pp}$ |
+| `calibration` | ratios $\sum w\hat\mu / \sum w\,\texttt{mu\_true}$, deciles of $\hat\mu$ by $w = e\lambda$ | ratios $\sum e\widehat{pp} / \sum e\,\texttt{pp\_true}$, deciles of $\widehat{pp}$ by $e$ |
+| `n_policies`, `n_claims`, `total_exposure` | as in §8.3 | as in §8.3 |
+
+with $d_p(0, \hat t) = 2\hat t^{2-p}/(2 - p)$ for $p < 2$. The calibration
+field `exposure_share` holds the shares of $w$. `str(report)` names the
+target for severity and pure premium; the frequency table keeps its v0.1
+title (D-035, D-076). Validation of predictions is that of §8 (length, real
+dtype, finite, $> 0$); `power` must be a real number in $(1, 2)$. The observed
+deviances use the task's own claims of the policies of `on`; `on.claims` is
+not looked at (like `on.X`).
+
+### 10.8 Baselines (v0.2)
+
+Decision: D-072.
+
+- **`GammaGLM`**: $\log \mathbb E[\text{amount}] = \text{design}\cdot\theta$
+  by IRLS (statsmodels, gamma family, log link) on the training claims; the
+  design is that of `PoissonGLM` (39 columns of $X_\text{lin}$, then every
+  other numeric column of `X`). It predicts $\hat\mu$ for every policy.
+  Fitting on one row per policy with response $S_i/N_i$ and weight $N_i$
+  gives the same estimates as one row per claim; the robust covariance is the
+  sandwich with one score per policy (clustered by policy, since the claims
+  of a policy share $\Theta$). Training data without claims, or with no more
+  claiming policies than estimable columns, is refused with `ValueError`;
+  degenerate columns follow §8.6. When IRLS raises, does not converge in 100
+  iterations or gives non-finite estimates (Fisher scoring has no step
+  control; it fails at extreme valid knobs such as `tail_alpha` near 1), the
+  same estimate is computed by Newton's method with step halving on the
+  gamma log-likelihood, which is strictly concave in the linear predictor;
+  `converged` and `n_iter` then describe the Newton run (D-079).
+- **`LightGBMTweedie`**: objective `tweedie`, `tweedie_variance_power` 1.5,
+  weight $e_i$, the features and fixed hyperparameters of `LightGBMPoisson`.
+  Amounts are measured in the unit $c = \bar\mu / \bar\lambda = \sum S
+  \sum e / (\sum N)^2$ of the training data: the label is $S_i / (e_i c)$,
+  `init_score` is $2 \log(\sum N / \sum e)$ (the logarithm of the overall
+  pure premium in this unit, $(\sum N / \sum e)^2$), and predictions are multiplied by $c$. The model is then
+  exactly invariant to the unit of money, and the expected starting hessian
+  of a policy is its expected number of claims, the scale on which the
+  shared hyperparameters were set (LightGBM's Poisson hessian carries a
+  further factor $e^{0.7} \approx 2$, its `poisson_max_delta_step`, so the
+  two scales agree up to that factor; D-080). It predicts $\widehat{pp}$ (per
+  year).
+- **`Null(target=...)`** and **`Oracle(task, target=...)`** take a keyword
+  `target` (`"frequency"`, the default, `"severity"` or `"pure_premium"`):
+  `Null` predicts $\sum N/\sum e$, $\sum S/\sum N$ or $\sum S/\sum e$ of the
+  training data; `Oracle` returns `lambda_true`, `mu_true` or `pp_true`.
+- **`coefficient_recovery(task, model=None, *, target="frequency")`**: with
+  `target="severity"` it compares a `GammaGLM` (by default fitted on the
+  training part of `task.split()`) with
+  `task.card().severity_linear_coefficients` by the robust joint
+  Wald test of §8.4. It needs a log-linear severity truth ($w_\text{lin} =
+  1$) and amounts of finite variance (`tail_prob` 0 or `tail_alpha` > 2;
+  otherwise the scores have infinite variance and the Wald statistic has no
+  chi-squared limit), and refuses other tasks with `ValueError` (D-079).
+- **`Model`**: a runtime-checkable protocol with `fit(data)` and
+  `predict(data)`, for every target; `FrequencyModel` is a `Model`.
+
+The product of a frequency and a severity model is a pure-premium model:
+$\widehat{pp} = \hat\lambda\hat\mu$.
+
+### 10.9 Command line
+
+`insbench generate --out DIR [--level L] [--n-policies N] [--dgp-seed D]
+[--seed S] [--set KEY=VALUE ...] [--format csv|parquet] [--overwrite]`
+(defaults: level 0, 100 000 policies, seeds 0, CSV) calls `make_task` and
+writes `DIR/policies.<ext>` (`Dataset.to_frame()` of all policies),
+`DIR/claims.<ext>`, `DIR/truth.<ext>` (all policies) and `DIR/card.json`
+(`Card.to_json()`). `--set` gives a knob override; its value is parsed as
+JSON when possible (`weights=[0.3,0.3,0.4]`, `tail_prob=0.05`) and taken as a
+string otherwise (`severity_family=lognormal`); one `--set` may take several
+items. CSV is written by pandas without the index, with LF line endings and
+floats as their shortest repr, which reads back exactly with a correctly
+rounding reader (Python `float`, `pandas.read_csv` from pandas 3.1 on, or
+with `float_precision="round_trip"` before; the default parser of pandas
+before 3.1 can be about 1e-12 relative off). Parquet needs the optional extra `insbench[parquet]`
+(pyarrow); without it the command fails with a message naming the extra.
+Existing files are not overwritten without `--overwrite`; nothing is
+written until every input is checked, and a failed run leaves DIR as it was.
+After a run, a warning on stderr names tables of the other format left in
+DIR, which the new `card.json` does not describe. `insbench levels` prints
+every column of `list_levels()`, one block per level; `insbench --version`
+prints the version. Exit status: 0 on success (one summary line on
+stdout), 2 for errors in the arguments or knobs, 1 when the output cannot be
+written (existing files, a missing drive, a write error, missing pyarrow,
+`MemoryError`), 130 on Ctrl-C; errors are one line on stderr. `python -m
+insbench` is the same program (D-070, D-081).
+
+### 10.10 Acceptance protocol for v0.2
+
+- **Mean severity.** On 1 000 000 policies (`dgp_seed` 1000, `seed` 1000),
+  at levels 0, 1 and 2, in each of three settings: the defaults (gamma, no
+  tail, $\rho = 0$); lognormal with `tail_prob` 0.05, `tail_alpha` 2.5,
+  $\rho = 0.5$; gamma with `tail_prob` 0.05, `tail_alpha` 2.2, $\rho = -0.5$:
+  $\sum \texttt{amount} / \sum N$ is within ±5 % of `target_sev`. About 56 000
+  claims; the coefficient of variation of one amount is at most about 2.3
+  (body and tail at most 2.07, §10.4, with the spread of `mu_true` and of
+  $g$), so the relative sd of the mean is at most about 1 % and ±5 % is a
+  band of about 5 sd (D-047 style argument in D-071).
+- **Severity coefficients.** Level 0, in each of the 20 acceptance worlds
+  (`dgp_seed` 1000–1019, `seed` = `dgp_seed`, 200 000 policies, training part
+  of `split("random", 0.2)`): `coefficient_recovery(task,
+  target="severity")` gives a robust joint Wald p ≥ 0.001.
+- **Frequency unchanged.** The golden snapshots of v0.1 (`world_l*_d*.json`:
+  features, exposure, claim counts, λ and the split) are byte-identical, and
+  for each of the six new knobs a non-default value leaves the policies
+  table, λ and the split unchanged.
+
+Scores of the baselines for severity and pure premium are reported results
+(`benchmarks/score_table.py --targets`), not criteria.
+
+The criteria are implemented in `tests/test_acceptance.py` with those of §9
+(marked slow); besides `PoissonGLM` it fits `GammaGLM` at level 0 and scores
+`Null` and `Oracle` for all three targets at every level; about 75 s and
+1.2 GB peak memory. Result: every criterion holds except "Severity
+coefficients", which holds in 19 of 20 worlds; `dgp_seed` 1015 has p =
+1.06e-4 (open owner decision, §11, D-071).
 
 ## 11. Open items
 
@@ -1423,7 +1913,7 @@ severity is "switched off" for the v0.2 equality criterion.
 - Whether a positive subnormal `frailty_var` should be rejected by validation
   instead of being raised to the smallest normal float (§5.5).
 - `n_noise_features` = 200 at 1 000 000 policies needs about 1.9 GB for
-  sampling alone, over the 2 GB budget of `make_task`: lower the limit, store
+  sampling alone, so that `make_task` as a whole exceeds its 2 GB budget: lower the limit, store
   noise as float32 (changes data), or state that the budget applies to the
   level presets only.
 - `PoissonGAM` on a few thousand policies warns that the estimate may not
@@ -1431,3 +1921,34 @@ severity is "switched off" for the v0.2 equality criterion.
   there are few claims, and whether such a fit should report a NaN covariance
   so that coefficient recovery refuses it.
 - Whether to add Python 3.15 to CI.
+- v0.2: the acceptance criterion "Severity coefficients" (§10.10) is
+  anti-conservative at 200 000 policies (about 9 000 training claims):
+  measured size 0.33 % per world at the 0.001 level on tuning worlds, about
+  6.5 % that at least one of 20 correct worlds fails. It fails in
+  acceptance world 1015 (p = 1.06e-4). Owner decision: keep it, or run it on
+  1 000 000 policies, where the measured size is nominal (D-071).
+- v0.2: the default `target_sev` (2 000) and the severity anchors have no
+  source (calibration.md lists candidate sources). The body shapes are fixed
+  at coefficient of variation 1 (gamma κ = 1, lognormal σ = √log 2, D-066);
+  whether κ and σ become knobs.
+- v0.2: frequency and severity relativities are strongly aligned, since the
+  two truths share five of six directions and the shape anchors (D-065):
+  corr(log λ, log `mu_true`) over policies has medians 0.71, 0.73 and 0.54
+  at levels 0, 1 and 2 (calibration.md). Whether this is realistic has no
+  source; a freMTPL2 aggregate of frequency against severity relativities by
+  feature is the candidate check.
+- v0.2: class ceilings exist for the frequency only. Linear and additive
+  ceilings of the severity and the pure premium (a projection under the gamma
+  or Tweedie deviance with weights eλ or e) are not computed.
+- v0.2: with `tail_alpha` ≤ 2 the continuous amount distribution has
+  infinite variance. The mean severity of a portfolio then converges slowly
+  (one claim carried up to 48 % of the total amount of 200 000 policies at
+  α = 1.5), severity Scores can be large negative numbers, and severity
+  recovery is refused. Whether users need a warning, or whether α should be
+  bounded above 2.
+- v0.2: `LightGBMTweedie` with the fixed hyperparameters of
+  `LightGBMPoisson` fits noise below about 100 000 policies (median Score
+  −5.25, −3.12 and −10.05 at 10 000 policies at levels 0, 1 and 2 on
+  `dgp_seed` 0–4). Whether the
+  Tweedie model gets fixed hyperparameters of its own (a D-044-level
+  decision).

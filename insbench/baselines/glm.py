@@ -16,34 +16,38 @@ __all__ = ["PoissonGLM"]
 
 
 class _LinearDesign(Design):
-    """The linear design of spec §5.1 followed by the extra numeric columns."""
+    """The linear design of spec §5.1 followed by the extra numeric columns.
 
-    def __init__(self, extra: tuple[str, ...]) -> None:
+    Shared by `PoissonGLM` and `GammaGLM`; `model` names the model in messages.
+    """
+
+    def __init__(self, extra: tuple[str, ...], model: str = "PoissonGLM") -> None:
         clash = [name for name in extra if name in DESIGN_COLUMNS]
         if clash:
             raise ValueError(
                 f"X has the columns {clash}, whose names are taken by the linear design"
             )
         self.extra = extra
+        self.model = model
         self.columns = (*DESIGN_COLUMNS, *extra)
 
     def matrix(self, X: pd.DataFrame) -> FloatArray:  # noqa: N803
         base, _ = linear_design(X)
         if not self.extra:
             return base
-        require_columns(X, self.extra, "PoissonGLM")
+        require_columns(X, self.extra, self.model)
         matrix = np.empty((len(X), len(self.columns)), dtype=np.float64)
         matrix[:, : base.shape[1]] = base
         for offset, name in enumerate(self.extra, start=base.shape[1]):
-            matrix[:, offset] = numeric_values(X, name, "PoissonGLM")
+            matrix[:, offset] = numeric_values(X, name, self.model)
         return matrix
 
     def linear_predictor(self, X: pd.DataFrame, params: FloatArray) -> FloatArray:  # noqa: N803
-        require_columns(X, self.extra, "PoissonGLM")
+        require_columns(X, self.extra, self.model)
         width = len(DESIGN_COLUMNS)
         out = linear_predictor(X, params[:width])
         for coefficient, name in zip(params[width:], self.extra, strict=True):
-            out += coefficient * numeric_values(X, name, "PoissonGLM")
+            out += coefficient * numeric_values(X, name, self.model)
         return out
 
 

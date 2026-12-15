@@ -1,0 +1,644 @@
+r"""The ``insbench`` command line (spec §10.9).
+
+Two commands::
+
+    insbench generate --out DIR [--level L] [--n-policies N] [--dgp-seed D]
+                      [--seed S] [--set KEY=VALUE ...] [--format csv|parquet]
+                      [--overwrite]
+    insbench levels
+
+``generate`` calls `make_task` and writes four files to ``DIR``:
+``policies.<ext>`` (``Dataset.to_frame()`` of all policies), ``claims.<ext>``
+(``Dataset.claims``), ``truth.<ext>`` (``Task.truth`` of all policies) and
+``card.json`` (``Card.to_json()``). ``levels`` prints `list_levels`, one
+block per level: its number and name, then one line per column, long text
+wrapped. ``insbench --version`` prints the version. ``python -m insbench`` is
+the same program. The parser is the standard library's `argparse` (D-070).
+
+Files
+-----
+CSV is written by pandas without the index, with ``\n`` line endings and
+UTF-8. Every float is written as the shortest text that reads back exactly
+with a correctly rounding reader, such as Python's ``float``,
+``pandas.read_csv`` from pandas 3.1 on, or ``pandas.read_csv(...,
+float_precision="round_trip")`` before. The default CSV float parser of pandas
+before 3.1 is faster but does not round correctly: for numbers of magnitude
+below 0.1 written without an exponent it can be off by about 1e-12 relative,
+thousands of units in the last place, still far inside the ``rtol`` 1e-10 of
+invariant 1. Categorical columns are written as their labels. Parquet (the
+``parquet`` extra, pyarrow) keeps the dtypes, categories included.
+
+Existing files are not replaced without ``--overwrite``; all four targets are
+checked before anything is generated. ``card.json`` is shared by the two
+formats: tables of the other format in ``DIR`` are left in place, and after
+every successful run a warning on standard error names them, since the new
+``card.json`` does not describe them. The files are first written under
+hidden temporary names in ``DIR`` (``.<name>.<random>.tmp``) and renamed into
+place only when all four are complete; with ``--overwrite`` the old files are
+moved aside first and moved back if a rename fails. So a run that fails
+(invalid knobs, an error while generating or writing, Ctrl-C) leaves ``DIR``
+as it was, without a partial set; directories the run created are removed
+again. Only a hard kill between the four renames can leave a mixed set, or a
+stray temporary file.
+
+Exit status
+-----------
+0 on success; 1 if the output cannot be written (existing files without
+``--overwrite``, ``DIR`` is a file or cannot be created, a write error),
+memory runs out or ``--format parquet`` lacks pyarrow; 2 for invalid
+arguments or knobs, with a one-line message on standard error (the
+``TypeError``, ``ValueError`` or ``NotImplementedError`` of `make_task`,
+without a traceback); 130 if interrupted.
+"""
+
+import argparse
+import contextlib
+import errno
+import importlib
+import json
+import math
+import os
+import sys
+import textwrap
+import uuid
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any, Final, NoReturn
+
+import pandas as pd
+
+from insbench import __version__
+from insbench.config import check_n_policies, list_levels, resolve_knobs
+from insbench.rng import check_seed
+from insbench.task import make_task
+
+__all__ = ["main"]
+
+PROG: Final = "insbench"
+"""Program name in messages, also under ``python -m insbench``."""
+
+FORMATS: Final = ("csv", "parquet")
+"""Table formats of ``generate``; the extension of the table files is the format name."""
+
+TABLES: Final = ("policies", "claims", "truth")
+"""Table files of ``generate``, in the order they are written."""
+
+CARD_FILE: Final = "card.json"
+"""Name of the card file of ``generate``."""
+
+PARQUET_EXTRA: Final = "insbench[parquet]"
+"""The optional extra that provides pyarrow."""
+
+LEVELS_WIDTH: Final = 88
+"""Line width to which ``insbench levels`` wraps long values."""
+
+EXIT_OK: Final = 0
+"""Exit status of a successful run, also of ``--help`` and ``--version``."""
+
+EXIT_OUTPUT: Final = 1
+"""Exit status when the output cannot be written or ``--format parquet`` lacks pyarrow."""
+
+EXIT_USAGE: Final = 2
+"""Exit status for invalid arguments or knobs."""
+
+EXIT_INTERRUPTED: Final = 130
+"""Exit status after Ctrl-C (128 + SIGINT, the shell convention)."""
+
+
+class _UsageError(Exception):
+    """Invalid arguments or knobs: exit status 2."""
+
+
+class _OutputError(Exception):
+    """The output cannot be written: exit status 1."""
+
+
+class _Parser(argparse.ArgumentParser):
+    """An `argparse.ArgumentParser` whose errors are one line and do not exit."""
+
+    def error(self, message: str) -> NoReturn:
+        raise _UsageError(f"{self.prog}: error: {message} (see {self.prog} --help)")
+
+
+def _one_line(error: BaseException) -> str:
+    return " ".join(str(error).split()) or type(error).__name__
+
+
+def _count(n: int, singular: str, plural: str) -> str:
+    """Return `n` with its noun, such as ``1 policy`` or ``1,000 policies``."""
+    return f"{n:,} {singular if n == 1 else plural}"
+
+
+# --- arguments -------------------------------------------------------------------
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = _Parser(
+        prog=PROG,
+        description=(
+            "Synthetic insurance datasets with known ground truth and tunable difficulty."
+        ),
+        allow_abbrev=False,
+    )
+    parser.add_argument("--version", action="version", version=f"{PROG} {__version__}")
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
+
+    generate = commands.add_parser(
+        "generate",
+        help="generate a task and write it to files",
+        description=(
+            "Generate a task with make_task and write DIR/policies.<ext>, DIR/claims.<ext>, "
+            "DIR/truth.<ext> and DIR/card.json. Tables of the other format in DIR are left "
+            "in place, with a warning, since the new card.json does not describe them."
+        ),
+        epilog=(
+            "Example: insbench generate --out data --level 2 --dgp-seed 7 --seed 42 "
+            "--set severity_family=lognormal --set tail_prob=0.05. "
+            "pandas.read_csv reads CSV floats exactly from pandas 3.1 on; before 3.1, pass "
+            "float_precision='round_trip'."
+        ),
+        allow_abbrev=False,
+    )
+    generate.add_argument(
+        "--out", required=True, metavar="DIR", help="output directory, created if missing"
+    )
+    generate.add_argument(
+        "--level", type=int, default=0, metavar="L", help="difficulty level (default: 0)"
+    )
+    generate.add_argument(
+        "--n-policies",
+        type=int,
+        default=100_000,
+        metavar="N",
+        help="number of policies (default: 100000)",
+    )
+    generate.add_argument(
+        "--dgp-seed", type=int, default=0, metavar="D", help="seed of the world (default: 0)"
+    )
+    generate.add_argument(
+        "--seed", type=int, default=0, metavar="S", help="seed of the sample (default: 0)"
+    )
+    generate.add_argument(
+        "--set",
+        action="extend",
+        nargs="+",
+        default=[],
+        metavar="KEY=VALUE",
+        dest="overrides",
+        help=(
+            "override a knob; VALUE is parsed as JSON when possible (tail_prob=0.05, "
+            "weights=[0.3,0.3,0.4]) and taken as a string otherwise "
+            "(severity_family=lognormal); repeatable"
+        ),
+    )
+    generate.add_argument(
+        "--format",
+        choices=FORMATS,
+        default="csv",
+        dest="file_format",
+        help="format of the three tables (default: csv; parquet needs insbench[parquet])",
+    )
+    generate.add_argument(
+        "--overwrite", action="store_true", help="replace the existing files in DIR"
+    )
+    generate.set_defaults(handler=_generate)
+
+    levels = commands.add_parser(
+        "levels",
+        help="print the difficulty levels: every column of list_levels()",
+        description=(
+            "Print every column of list_levels(), one block per level: its number and "
+            "name, then one line per other column (since, available, structure, "
+            "description and the preset knobs; - where a level has no value yet)."
+        ),
+        allow_abbrev=False,
+    )
+    levels.set_defaults(handler=_levels)
+    return parser
+
+
+def _parse_value(text: str) -> object:
+    try:
+        return json.loads(text)
+    except ValueError:  # json.JSONDecodeError
+        return text
+
+
+def _parse_overrides(items: Sequence[str], prog: str) -> dict[str, object]:
+    """Turn ``--set KEY=VALUE`` items into knob overrides."""
+    overrides: dict[str, object] = {}
+    for item in items:
+        key, separator, text = item.partition("=")
+        if not separator or not key:
+            raise _UsageError(f"{prog}: error: --set expects KEY=VALUE, got {item!r}")
+        if key in overrides:
+            raise _UsageError(f"{prog}: error: --set gives the knob {key!r} more than once")
+        overrides[key] = _parse_value(text)
+    return overrides
+
+
+# --- output ----------------------------------------------------------------------
+
+
+def _require_pyarrow(prog: str) -> None:
+    try:
+        importlib.import_module("pyarrow.parquet")
+    except ImportError as error:
+        raise _OutputError(
+            f"{prog}: error: --format parquet needs pyarrow, which is not installed "
+            f"({_one_line(error)}); install the extra: pip install '{PARQUET_EXTRA}'"
+        ) from error
+
+
+def _missing_directories(out: Path) -> list[Path]:
+    """Return `out` and those of its parents that do not exist, innermost first.
+
+    Raises
+    ------
+    FileNotFoundError
+        If not even the anchor of `out` exists, such as an unmapped drive or
+        an unreachable network share on Windows.
+    """
+    path = out.absolute()
+    missing: list[Path] = []
+    for directory in (path, *path.parents):  # a finite walk that ends at the anchor
+        if os.path.lexists(directory):
+            return missing
+        missing.append(directory)
+    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(missing[-1]))
+
+
+def _after_creation(out: Path) -> Path:
+    """Return the directory that `out` names once its missing directories are created.
+
+    With ``new`` missing, ``new/..`` does not exist yet on POSIX, so files
+    under such an `out` cannot be looked up as given. Once ``new`` is created
+    as a directory, ``new/..`` is the directory it was created in; such pairs
+    are cancelled here. Every other ``..`` is left to the operating system,
+    which follows symbolic links.
+    """
+    absolute = out.absolute()
+    path = Path(absolute.anchor)
+    for part in absolute.parts[1:]:
+        if part == ".." and not os.path.lexists(path):
+            path = path.parent
+        else:
+            path /= part
+    return path
+
+
+def _check_output(out: Path, targets: Sequence[Path], *, overwrite: bool, prog: str) -> None:
+    """Refuse an output that cannot be written, before anything is generated."""
+    try:
+        absolute = out.absolute()
+    except OSError as error:  # os.getcwd() fails, for example in a deleted directory
+        if isinstance(error, FileNotFoundError):
+            reason = "the current directory does not exist"
+        else:
+            reason = f"the current directory cannot be read: {error.strerror or _one_line(error)}"
+        raise _OutputError(f"{prog}: error: cannot create --out {out}: {reason}") from error
+    where = _after_creation(absolute)
+    try:
+        missing = _missing_directories(where)
+    except FileNotFoundError as error:
+        raise _OutputError(
+            f"{prog}: error: cannot create --out {out}: {error.filename} does not exist"
+        ) from error
+    if missing:
+        ancestor = missing[-1].parent
+        if not ancestor.is_dir():
+            raise _OutputError(
+                f"{prog}: error: cannot create --out {out}: {ancestor} is not a directory"
+            )
+        return
+    if not where.is_dir():
+        raise _OutputError(f"{prog}: error: --out {out} exists and is not a directory")
+    existing = [target for target in targets if os.path.lexists(where / target.name)]
+    directories = [target for target in existing if (where / target.name).is_dir()]
+    if directories:
+        raise _OutputError(
+            f"{prog}: error: {directories[0]} is a directory; remove it or choose another --out"
+        )
+    if existing and not overwrite:
+        names = ", ".join(target.name for target in existing)
+        raise _OutputError(
+            f"{prog}: error: {out} already holds {names}; pass --overwrite to replace "
+            f"{'it' if len(existing) == 1 else 'them'}"
+        )
+
+
+def _make_directories(out: Path) -> list[Path]:
+    """Create `out` and missing parents; return the created ones, outermost first."""
+    created: list[Path] = []
+    try:
+        for directory in reversed(_missing_directories(out)):
+            try:
+                directory.mkdir()
+            except FileExistsError:
+                # "new/.." exists once "new" is created, and another program may create
+                # a directory meanwhile; neither is this run's to remove.
+                if not directory.is_dir():
+                    raise
+                continue
+            created.append(directory)
+    except BaseException:
+        _remove_directories(created)
+        raise
+    return created
+
+
+def _remove_directories(created: Sequence[Path]) -> None:
+    for directory in reversed(created):
+        with contextlib.suppress(OSError):
+            directory.rmdir()
+
+
+def _reserve(directory: Path, name: str) -> Path:
+    """Create an empty hidden file next to `name` that no other run uses."""
+    while True:
+        path = directory / f".{name}.{uuid.uuid4().hex[:12]}.tmp"
+        try:
+            with open(path, "x"):
+                pass
+        except FileExistsError:  # pragma: no cover - a 48-bit collision
+            continue
+        return path
+
+
+def _remove(path: Path) -> None:
+    with contextlib.suppress(OSError):
+        path.unlink(missing_ok=True)
+
+
+def _reported_at(path: Path, error: OSError) -> OSError:
+    """Return `error` reported for `path`, a target, instead of a temporary name."""
+    return OSError(error.errno, error.strerror or _one_line(error), str(path))
+
+
+def _install(staged: Sequence[tuple[Path, Path]], *, overwrite: bool) -> None:
+    """Rename each temporary file to its target, all or none."""
+    moved: list[tuple[Path, Path]] = []
+    placed: list[Path] = []
+    try:
+        for _, target in staged:
+            if not os.path.lexists(target):
+                continue
+            if not overwrite:
+                message = "the file appeared during the run; pass --overwrite to replace it"
+                raise FileExistsError(errno.EEXIST, message, str(target))
+            try:
+                backup = _reserve(target.parent, target.name)
+                try:
+                    os.replace(target, backup)
+                except BaseException:
+                    _remove(backup)
+                    raise
+            except OSError as error:
+                raise _reported_at(target, error) from error
+            moved.append((target, backup))
+        for temporary, target in staged:
+            try:
+                os.replace(temporary, target)
+            except OSError as error:
+                raise _reported_at(target, error) from error
+            placed.append(target)
+    except BaseException:
+        for target in placed:
+            _remove(target)
+        for target, backup in reversed(moved):
+            with contextlib.suppress(OSError):
+                os.replace(backup, target)
+        raise
+    for _, backup in moved:
+        _remove(backup)
+
+
+def _write_files(
+    out: Path, writers: Sequence[tuple[Path, Callable[[Path], None]]], *, overwrite: bool
+) -> None:
+    """Write every target through a temporary file, then rename them all."""
+    created = _make_directories(out)
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for target, write in writers:
+            try:
+                temporary = _reserve(out, target.name)
+                staged.append((temporary, target))
+                write(temporary)
+            except OSError as error:
+                raise _reported_at(target, error) from error
+        _install(staged, overwrite=overwrite)
+    except BaseException:
+        for temporary, _ in staged:
+            _remove(temporary)
+        _remove_directories(created)
+        raise
+
+
+def _table_writer(frame: Any, file_format: str, prog: str) -> Callable[[Path], None]:
+    def write(path: Path) -> None:
+        if file_format == "csv":
+            frame.to_csv(path, index=False, lineterminator="\n", encoding="utf-8")
+            return
+        try:
+            frame.to_parquet(path, engine="pyarrow", index=False)
+        except ImportError as error:  # for example a pyarrow that pandas finds too old
+            raise _OutputError(
+                f"{prog}: error: --format parquet: {_one_line(error)}; "
+                f"install the extra: pip install '{PARQUET_EXTRA}'"
+            ) from error
+
+    return write
+
+
+def _text_writer(text: str) -> Callable[[Path], None]:
+    def write(path: Path) -> None:
+        with open(path, "w", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+
+    return write
+
+
+# --- commands --------------------------------------------------------------------
+
+
+def _generate(args: argparse.Namespace) -> int:
+    prog = f"{PROG} generate"
+    if not args.out:
+        raise _UsageError(f"{prog}: error: --out must not be empty")
+    overrides = _parse_overrides(args.overrides, prog)
+    # The validation of make_task, before the output is checked and anything is generated.
+    try:
+        resolve_knobs(args.level, overrides)
+        check_n_policies(args.n_policies)
+        check_seed(args.dgp_seed, "dgp_seed")
+        check_seed(args.seed, "seed")
+    except (TypeError, ValueError, NotImplementedError) as error:
+        raise _UsageError(f"{prog}: error: {_one_line(error)}") from error
+    if args.file_format == "parquet":
+        _require_pyarrow(prog)
+
+    out = Path(args.out)
+    table_targets = [out / f"{name}.{args.file_format}" for name in TABLES]
+    targets = [*table_targets, out / CARD_FILE]
+    _check_output(out, targets, overwrite=args.overwrite, prog=prog)
+
+    try:
+        n_policies, n_claims = _write_task(args, overrides, out, table_targets, prog)
+    except MemoryError as error:  # also pyarrow's ArrowMemoryError, a subclass
+        policies = _count(args.n_policies, "policy", "policies")
+        raise _OutputError(f"{prog}: error: not enough memory for {policies}") from error
+    names = ", ".join(target.name for target in targets)
+    counts = f"{_count(n_policies, 'policy', 'policies')}, {_count(n_claims, 'claim', 'claims')}"
+    print(f"wrote {names} to {out} ({counts})")
+    others = _other_tables(out, args.file_format)
+    if others:
+        print(
+            f"{prog}: warning: {out} also holds {', '.join(path.name for path in others)}, "
+            f"which the new {CARD_FILE} does not describe",
+            file=sys.stderr,
+        )
+    return EXIT_OK
+
+
+def _write_task(
+    args: argparse.Namespace,
+    overrides: dict[str, object],
+    out: Path,
+    table_targets: Sequence[Path],
+    prog: str,
+) -> tuple[int, int]:
+    """Generate the task, write its files and return the numbers of policies and claims.
+
+    A failure leaves ``DIR`` as it was (`_write_files`); a `MemoryError`
+    from any step propagates to the caller.
+    """
+    try:
+        task = make_task(
+            args.level,
+            n_policies=args.n_policies,
+            dgp_seed=args.dgp_seed,
+            seed=args.seed,
+            overrides=overrides,
+        )
+    except (TypeError, ValueError, NotImplementedError) as error:
+        raise _UsageError(f"{prog}: error: {_one_line(error)}") from error
+    data = task.data
+    tables = (data.to_frame(), data.claims, task.truth(data))
+    writers = [
+        (target, _table_writer(frame, args.file_format, prog))
+        for target, frame in zip(table_targets, tables, strict=True)
+    ]
+    writers.append((out / CARD_FILE, _text_writer(task.card().to_json() + "\n")))
+
+    try:
+        _write_files(out, writers, overwrite=args.overwrite)
+    except OSError as error:
+        where = error.filename if error.filename is not None else out
+        raise _OutputError(
+            f"{prog}: error: cannot write {where}: {error.strerror or _one_line(error)}"
+        ) from error
+    return len(data), int(data.claim_count.sum())
+
+
+def _other_tables(out: Path, file_format: str) -> list[Path]:
+    """Return the tables of the other formats that `out` holds."""
+    others = [out / f"{name}.{ext}" for ext in FORMATS if ext != file_format for name in TABLES]
+    return [path for path in others if os.path.lexists(path)]
+
+
+def _text(value: object) -> str:
+    """Return the text of one value of `list_levels`; ``-`` for a missing one."""
+    if value is None or value is pd.NA or (isinstance(value, float) and math.isnan(value)):
+        return "-"
+    return str(value)
+
+
+def _format_levels(levels: Any) -> str:
+    """Return `list_levels` as text: per level a header, then one line per column."""
+    blocks = []
+    for row in levels.to_dict("records"):
+        lines = [f"level {row.pop('level')}: {row.pop('name')}"]
+        lines.extend(
+            textwrap.fill(
+                f"{column}: {_text(value)}",
+                width=LEVELS_WIDTH,
+                initial_indent="    ",
+                subsequent_indent="        ",
+                break_long_words=False,
+                break_on_hyphens=False,
+            )
+            for column, value in row.items()
+        )
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def _levels(args: argparse.Namespace) -> int:
+    print(_format_levels(list_levels()))
+    return EXIT_OK
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the ``insbench`` command line and return its exit status.
+
+    The console script ``insbench`` and ``python -m insbench`` call this
+    function; the module docstring describes the commands, the files and the
+    exit statuses (spec §10.9).
+
+    Parameters
+    ----------
+    argv : sequence of str, optional
+        The arguments after the program name; by default ``sys.argv[1:]``.
+
+    Returns
+    -------
+    int
+        The exit status: 0 on success (also for ``--help`` and
+        ``--version``); 1 if the output cannot be written, for example
+        because ``DIR`` already holds one of the files and ``--overwrite`` is
+        not given, if memory runs out or ``--format parquet`` lacks pyarrow;
+        2 for invalid arguments or knobs; 130 if interrupted. Errors are
+        reported as one line on standard error, without a traceback.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> from pathlib import Path
+    >>> from insbench.cli import main
+    >>> with tempfile.TemporaryDirectory() as out:  # doctest: +ELLIPSIS
+    ...     status = main(["generate", "--out", out, "--n-policies", "1000",
+    ...                    "--set", "severity_family=lognormal", "tail_prob=0.05"])
+    ...     names = sorted(path.name for path in Path(out).iterdir())
+    wrote policies.csv, claims.csv, truth.csv, card.json to ... (1,000 policies, ... claims)
+    >>> status, names
+    (0, ['card.json', 'claims.csv', 'policies.csv', 'truth.csv'])
+
+    A knob out of range is reported on standard error, here redirected,
+    before anything is written:
+
+    >>> import contextlib, sys
+    >>> with contextlib.redirect_stderr(sys.stdout):
+    ...     main(["generate", "--out", "never-created", "--set", "tail_prob=0.7"])
+    insbench generate: error: tail_prob must be in [0, 0.5], got 0.7
+    2
+    >>> Path("never-created").exists()
+    False
+    """
+    parser = _build_parser()
+    try:
+        try:
+            args = parser.parse_args(argv)
+        except SystemExit as stop:  # --help and --version
+            return stop.code if isinstance(stop.code, int) else EXIT_OK
+        status: int = args.handler(args)
+        return status
+    except _UsageError as error:
+        print(str(error), file=sys.stderr)
+        return EXIT_USAGE
+    except _OutputError as error:
+        print(str(error), file=sys.stderr)
+        return EXIT_OUTPUT
+    except KeyboardInterrupt:
+        print(f"{PROG}: interrupted", file=sys.stderr)
+        return EXIT_INTERRUPTED

@@ -43,6 +43,11 @@ baselines = [
     "patsy>=1.0.1",
     "lightgbm>=4.5.0",
 ]
+# Parquet output of the command line (`insbench generate --format parquet`). 22.0.0 is
+# the first pyarrow with wheels for Python 3.14 on Linux, macOS and Windows.
+parquet = [
+    "pyarrow>=22.0.0",
+]
 dev = [
     "pytest>=8.3",
     "pytest-cov>=6.0",
@@ -50,6 +55,9 @@ dev = [
     "ruff==0.16.10",
     "mypy==2.4.0",
 ]
+
+[project.scripts]
+insbench = "insbench.cli:main"
 
 [project.urls]
 Source = "https://github.com/sobsobsobsobsob/insbench"

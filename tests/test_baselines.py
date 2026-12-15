@@ -1160,7 +1160,7 @@ assert not {"statsmodels", "patsy", "lightgbm"} & {m.partition(".")[0] for m in 
 import pandas as pd
 data = Dataset(np.arange(1, 3), pd.DataFrame({"x": [1, 2]}), np.ones(2), np.array([0, 1]))
 print(baselines.Null().fit(data).rate)
-for name in ("PoissonGLM", "PoissonGAM", "LightGBMPoisson"):
+for name in ("PoissonGLM", "PoissonGAM", "LightGBMPoisson", "GammaGLM", "LightGBMTweedie"):
     try:
         getattr(baselines, name)()
     except ImportError as error:
@@ -1180,10 +1180,18 @@ def test_baselines_import_without_the_optional_packages() -> None:
     lines = result.stdout.splitlines()
     assert lines[0] == "0.5"
     messages = dict(line.split(" | ", 1) for line in lines[1:])
-    assert list(messages) == ["PoissonGLM", "PoissonGAM", "LightGBMPoisson"]
+    assert list(messages) == [
+        "PoissonGLM",
+        "PoissonGAM",
+        "LightGBMPoisson",
+        "GammaGLM",
+        "LightGBMTweedie",
+    ]
     assert "optional dependency 'statsmodels'" in messages["PoissonGLM"]
     assert "optional dependency 'statsmodels'" in messages["PoissonGAM"]
     assert "optional dependency 'lightgbm'" in messages["LightGBMPoisson"]
+    assert "optional dependency 'statsmodels'" in messages["GammaGLM"]
+    assert "optional dependency 'lightgbm'" in messages["LightGBMTweedie"]
     for message in messages.values():
         assert message.startswith(message.split()[0] + " needs the optional dependency")
         assert message.endswith(f"Install the baseline models with: {INSTALL_HINT}")

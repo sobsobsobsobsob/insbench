@@ -18,11 +18,12 @@ mathematics in [docs/spec.md](docs/spec.md); decisions and their reasons in
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Python 3.11+
-pip install -e ".[dev,baselines]"
+pip install -e ".[dev,baselines,parquet]"
 ```
 
 The `baselines` extra (statsmodels, patsy, lightgbm) is needed for the full
-test suite. On macOS, LightGBM needs the OpenMP runtime: `brew install libomp`.
+test suite, and the `parquet` extra (pyarrow) for the Parquet tests of the
+command line. On macOS, LightGBM needs the OpenMP runtime: `brew install libomp`.
 
 ## Checks (all run in CI)
 
@@ -33,11 +34,15 @@ pytest --cov               # fast suite, coverage of the package must stay >= 90
 pytest --runslow           # also statistical tests and the acceptance protocol (nightly CI, before releases)
 ```
 
-`pytest --runslow` includes `tests/test_acceptance.py`, the v0.1 acceptance
-protocol of [docs/spec.md](docs/spec.md) §9 (class ceilings in 20 worlds per
-level, 200,000 policies each, `seed = dgp_seed`). It runs in a single process
-and takes about 40 seconds on a laptop, with a peak memory of about 1.2 GB. To
-skip it, add `--ignore=tests/test_acceptance.py`.
+`pytest --runslow` includes `tests/test_acceptance.py`, the acceptance
+protocols of v0.1 ([docs/spec.md](docs/spec.md) §9: class ceilings in 20
+worlds per level, 200,000 policies each, `seed = dgp_seed`) and v0.2 (§10.10:
+mean severity on 1,000,000 policies in three settings, severity coefficient
+recovery at level 0, frequency unchanged by the severity knobs). It runs in a
+single process and takes about 75 seconds on a laptop, with a peak memory of
+about 1.2 GB. The severity-recovery criterion currently fails in `dgp_seed`
+1015 (D-071, an open owner decision). To skip the module, add
+`--ignore=tests/test_acceptance.py`.
 
 Set `HYPOTHESIS_PROFILE=ci` to run property tests derandomized, as CI does.
 
@@ -55,14 +60,20 @@ baselines by level and world (run it for stage reports; with `--ceilings-only`
 it fits no model and takes well under a second per world, which is what tuning
 the level presets against the ceiling criteria needs); `learning_curves.py`
 computes the Scores of the baselines against the number of policies (for stage
-reports). Both use `seed = dgp_seed` unless `--seed` is given; the tuning
-record of the presets (D-053) uses `--seed 0`.
+reports); `score_table.py --targets frequency severity pure_premium` and
+`learning_curves.py --target severity|pure_premium` score the severity and
+pure-premium baselines; `realism.py` describes generated portfolios against
+the targets of `docs/calibration.md` and refuses the acceptance worlds. All
+three use `seed = dgp_seed` unless `--seed` is given; the tuning record of the
+presets (D-053) uses `--seed 0`.
 
 ```bash
 python benchmarks/generation.py
 python benchmarks/score_table.py run tuning.jsonl --levels 0 1 2 --first 0 --last 99 --seed 0 --ceilings-only
-python benchmarks/score_table.py run scores.jsonl --levels 0 1 2 --first 0 --last 19
+python benchmarks/score_table.py run scores.jsonl --levels 0 1 2 --first 0 --last 19 \
+    --targets frequency severity pure_premium
 python benchmarks/score_table.py summary scores.jsonl
+python benchmarks/realism.py run realism.jsonl
 python benchmarks/learning_curves.py run curves.jsonl --levels 1 2 --first 0 --last 9
 python benchmarks/learning_curves.py summary curves.jsonl
 ```
@@ -90,13 +101,17 @@ choose knobs, and a failure there is not fixed by tuning on them.
 
 `tests/golden` pins generated data: integer and categorical columns bit for bit
 (SHA-256 of a canonical form), float columns with `rtol=1e-10`, on every OS and
-numpy version in CI. Two kinds of snapshot are stored in `tests/golden/data`:
-the raw random streams (`rng_*.json`), and world snapshots
-`world_l<level>_d<dgp_seed>.json` for levels 0-2 and `dgp_seed` 0-2, each
-holding a task of 5,000 policies with `seed` 0: both parts of the default split
-(policy ids, features, exposure, claim counts) and the true frequency of each
-part. A change to the world, the portfolio, the claims or the split therefore
-fails a world snapshot.
+numpy version in CI. Three kinds of snapshot are stored in
+`tests/golden/data`: the raw random streams and distribution primitives
+(`rng_*.json`); world snapshots `world_l<level>_d<dgp_seed>.json` for levels
+0-2 and `dgp_seed` 0-2, each holding a task of 5,000 policies with `seed` 0:
+both parts of the default split (policy ids, features, exposure, claim counts)
+and the true frequency of each part; and severity snapshots
+`severity_l<level>_d<dgp_seed>.json` plus three knob cases
+(`severity_lognormal_tail`, `severity_gamma_tail`, `severity_targets`) holding
+`mu_true`, `pp_true` and the claims table. A change to the world, the
+portfolio, the claim counts or the split fails a world snapshot; a change to
+the true severity or the claim amounts fails a severity snapshot.
 
 When a change is meant to alter data (and only then):
 

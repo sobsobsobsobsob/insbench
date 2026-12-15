@@ -85,11 +85,26 @@ first segment if :math:`x \le a`, in the second if :math:`a < x \le b`, in the
 third otherwise. `step_thresholds` takes them at two random quantile levels
 and corrects for atoms so that every segment contains reference policies.
 
+Severity
+--------
+The same code builds the ``nonlin`` component of the true severity (spec
+§10.3) with the severity shapes (`TARGET_SHAPES`): those of the frequency
+except ``density``, which is ``"decreasing"`` with the anchor
+:math:`+e^{-t/3}`, the frequency anchor negated. Knots, noise, weights, step
+features, saturation and combination are as for the frequency; the main effect
+of ``density`` on the log severity is non-increasing, which agrees with its
+linear sign in the severity's ``lin`` component
+(`insbench.components.lin.LINEAR_SIGNS`). A component, shape and step function
+knows its target and checks on construction that its coefficients and levels
+have the shapes of that target.
+
 Streams (world): ``nonlin/<feature>`` gives, in this order, six uniforms (the
 knots), ten standard normals (the coefficient noise) and one uniform (the
 weight); ``nonlin/steps_<feature>`` gives two uniforms (the quantile levels of
 the thresholds), three standard normals (the levels) and one uniform (the
-weight). The step streams are used only if ``step_share`` is positive.
+weight). The step streams are used only if ``step_share`` is positive. The
+severity uses ``sev_nonlin/<feature>`` and ``sev_nonlin/steps_<feature>``
+with the same draws.
 """
 
 import math
@@ -112,11 +127,13 @@ from insbench.components._numerics import (
     IndexArray,
     IntArray,
     WorldError,
+    check_target,
     frozen,
     moments,
     saturate,
     solve_centred,
     spread,
+    stream_root,
 )
 from insbench.portfolio import TRANSFORM_RANGE
 from insbench.rng import world_stream
@@ -127,11 +144,13 @@ __all__ = [
     "MIN_KNOT_GAP",
     "NOISE_SCALE",
     "N_KNOTS",
+    "SEVERITY_SHAPES",
     "SHAPES",
     "SMOOTH_FEATURES",
     "SMOOTH_WEIGHT_RANGE",
     "STEP_FEATURES",
     "STEP_QUANTILES",
+    "TARGET_SHAPES",
     "WEIGHT_RANGE",
     "NonlinComponent",
     "SmoothShape",
@@ -164,8 +183,21 @@ SHAPES: Final[Mapping[str, str]] = MappingProxyType(
 
 The valley is non-increasing up to its minimum and convex after it. The
 directions agree with the signs of the linear effects
-(`insbench.portfolio.LINEAR_SIGN`).
+(`insbench.portfolio.LINEAR_SIGN`). These are the shapes of the frequency; see
+`TARGET_SHAPES`.
 """
+
+SEVERITY_SHAPES: Final[Mapping[str, str]] = MappingProxyType({**SHAPES, "density": "decreasing"})
+"""Shape of each feature of the severity's ``nonlin`` (spec §10.3).
+
+Those of `SHAPES` except ``density``, which lowers the severity; they agree
+with `insbench.components.lin.SEVERITY_LINEAR_SIGN`.
+"""
+
+TARGET_SHAPES: Final[Mapping[str, Mapping[str, str]]] = MappingProxyType(
+    {"frequency": SHAPES, "severity": SEVERITY_SHAPES}
+)
+"""Shapes of the features of ``nonlin`` for each target of the truth."""
 
 N_KNOTS: Final[int] = 6
 """Interior knots of a smooth shape; the cubic spline has ``N_KNOTS + 4`` coefficients."""
@@ -220,7 +252,11 @@ def _anchor_density(t: FloatArray) -> FloatArray:
     return np.asarray(-np.exp(-t / 3.0), dtype=np.float64)
 
 
-_ANCHORS: Final[Mapping[str, Callable[[FloatArray], FloatArray]]] = MappingProxyType(
+def _anchor_density_severity(t: FloatArray) -> FloatArray:
+    return np.asarray(np.exp(-t / 3.0), dtype=np.float64)
+
+
+_FREQUENCY_ANCHORS: Final[Mapping[str, Callable[[FloatArray], FloatArray]]] = MappingProxyType(
     {
         "driver_age": _anchor_driver_age,
         "vehicle_age": _anchor_vehicle_age,
@@ -229,9 +265,16 @@ _ANCHORS: Final[Mapping[str, Callable[[FloatArray], FloatArray]]] = MappingProxy
     }
 )
 
+_ANCHORS: Final[Mapping[str, Mapping[str, Callable[[FloatArray], FloatArray]]]] = MappingProxyType(
+    {
+        "frequency": _FREQUENCY_ANCHORS,
+        "severity": MappingProxyType({**_FREQUENCY_ANCHORS, "density": _anchor_density_severity}),
+    }
+)
 
-def anchor(feature: str, t: FloatArray) -> FloatArray:
-    r"""Evaluate the anchor shape of a smooth feature (spec §5.3).
+
+def anchor(feature: str, t: FloatArray, *, target: str = "frequency") -> FloatArray:
+    r"""Evaluate the anchor shape of a smooth feature (spec §5.3, §10.3).
 
     Parameters
     ----------
@@ -239,6 +282,8 @@ def anchor(feature: str, t: FloatArray) -> FloatArray:
         One of `SMOOTH_FEATURES`.
     t : numpy.ndarray
         Values of the transform :math:`t_j`.
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``.
 
     Returns
     -------
@@ -249,7 +294,9 @@ def anchor(feature: str, t: FloatArray) -> FloatArray:
         ``vehicle_age`` (:math:`t = V`): :math:`-(1 - e^{-V/2.5})`;
         ``bonus_malus`` (:math:`t = \log(\text{BM}/100)`):
         :math:`\log(\text{BM}/50)^2 = (t + \log 2)^2`;
-        ``density`` (:math:`t = \log D`): :math:`-e^{-t/3}`.
+        ``density`` (:math:`t = \log D`): :math:`-e^{-t/3}` for the frequency
+        and :math:`+e^{-t/3}` for the severity. The other anchors are the same
+        for both targets.
 
     Examples
     --------
@@ -257,10 +304,13 @@ def anchor(feature: str, t: FloatArray) -> FloatArray:
     >>> from insbench.components.nonlin import anchor
     >>> anchor("driver_age", np.array([18.0, 42.0, 90.0])).round(4)
     array([1.    , 0.0898, 1.0001])
+    >>> anchor("density", np.array([0.0, 3.0]), target="severity").round(4)
+    array([1.    , 0.3679])
     """
-    if feature not in _ANCHORS:
+    anchors = _ANCHORS[check_target(target)]
+    if feature not in anchors:
         raise ValueError(f"{feature!r} has no smooth shape; expected one of {SMOOTH_FEATURES}")
-    return _ANCHORS[feature](np.asarray(t, dtype=np.float64))
+    return anchors[feature](np.asarray(t, dtype=np.float64))
 
 
 def draw_knots(feature: str, uniforms: FloatArray) -> FloatArray:
@@ -301,7 +351,9 @@ def draw_knots(feature: str, uniforms: FloatArray) -> FloatArray:
     return np.concatenate(([low] * (_DEGREE + 1), interior, [high] * (_DEGREE + 1)))
 
 
-def fit_anchor(feature: str, knots: FloatArray) -> tuple[FloatArray, float]:
+def fit_anchor(
+    feature: str, knots: FloatArray, *, target: str = "frequency"
+) -> tuple[FloatArray, float]:
     """Fit the anchor shape of a feature by least squares on a fine grid.
 
     Parameters
@@ -310,6 +362,8 @@ def fit_anchor(feature: str, knots: FloatArray) -> tuple[FloatArray, float]:
         One of `SMOOTH_FEATURES`.
     knots : numpy.ndarray
         Full knot vector from `draw_knots`.
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``: which `anchor` is fitted.
 
     Returns
     -------
@@ -344,7 +398,7 @@ def fit_anchor(feature: str, knots: FloatArray) -> tuple[FloatArray, float]:
     size = basis.shape[1]
     work = np.empty((GRID_SIZE, size), dtype=np.float64, order="F")
     work[:, : size - 1] = basis[:, : size - 1]
-    work[:, size - 1] = anchor(feature, grid)
+    work[:, size - 1] = anchor(feature, grid, target=target)
     labels = [f"B-spline {index}" for index in range(size - 1)]
     coef, intercept, condition = solve_centred(work, labels, what=f"anchor fit of {feature!r}")
     return np.append(coef[:, 0], 0.0) + float(intercept[0]), condition
@@ -411,13 +465,15 @@ def _convex_rise(start: float, values: FloatArray, abscissae: FloatArray) -> Flo
     return np.asarray(start + np.cumsum(rebuilt), dtype=np.float64)
 
 
-def constrain(feature: str, coef: FloatArray, knots: FloatArray, minimum: int) -> FloatArray:
+def constrain(
+    feature: str, coef: FloatArray, knots: FloatArray, minimum: int, *, target: str = "frequency"
+) -> FloatArray:
     """Put B-spline coefficients into the shape of a feature (spec §5.3).
 
     Parameters
     ----------
     feature : str
-        One of `SMOOTH_FEATURES`; its shape is ``SHAPES[feature]``.
+        One of `SMOOTH_FEATURES`; its shape is ``TARGET_SHAPES[target][feature]``.
     coef : numpy.ndarray
         The coefficients (anchor fit plus noise).
     knots : numpy.ndarray
@@ -425,6 +481,8 @@ def constrain(feature: str, coef: FloatArray, knots: FloatArray, minimum: int) -
     minimum : int
         For the valley, the position of its minimum (`valley_minimum` of the
         anchor coefficients); ignored otherwise.
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``.
 
     Returns
     -------
@@ -455,8 +513,10 @@ def constrain(feature: str, coef: FloatArray, knots: FloatArray, minimum: int) -
     >>> valley = constrain("driver_age", np.array([2.0, 3.0, 0.5, 0.0, 2.0, 2.5, 4.5]), knots, 3)
     >>> valley.round(3).tolist()  # convex after the minimum, ends at coef[-1] = 4.5
     [3.0, 2.0, 0.5, 0.0, 0.827, 2.296, 4.5]
+    >>> constrain("density", np.array([1.0, 3.0, 2.0]), knots, 0, target="severity").tolist()
+    [3.0, 2.0, 1.0]
     """
-    shape = SHAPES[feature]
+    shape = TARGET_SHAPES[check_target(target)][feature]
     values = np.asarray(coef, dtype=np.float64)
     if shape == "increasing":
         return np.sort(values)
@@ -472,6 +532,23 @@ def constrain(feature: str, coef: FloatArray, knots: FloatArray, minimum: int) -
             float(out[minimum]), values[minimum:], abscissae[minimum:]
         )
     return out
+
+
+def _has_shape(values: FloatArray, shape: str) -> bool:
+    """Whether a sequence is non-decreasing, non-increasing or a valley (``shape``).
+
+    A valley is non-increasing up to some position and non-decreasing after it.
+    The comparisons are exact: `constrain` produces sorted coefficients and a
+    cumulative sum of non-negative increments, and saturation and clipping keep
+    the order.
+    """
+    steps = np.diff(values)
+    if shape == "increasing":
+        return bool((steps >= 0.0).all())
+    if shape == "decreasing":
+        return bool((steps <= 0.0).all())
+    rising = np.flatnonzero(steps > 0.0)
+    return bool(rising.size == 0 or (steps[int(rising[0]) :] >= 0.0).all())
 
 
 def step_thresholds(
@@ -563,6 +640,9 @@ class SmoothShape:
         :math:`\omega_j`, the weight of the standardised `saturated` shape.
     condition : float
         Condition number of the anchor fit (diagnostic).
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``. The coefficients of `spline` and of
+        `saturated` must have the shape ``TARGET_SHAPES[target][feature]``.
     """
 
     spline: Spline
@@ -573,8 +653,10 @@ class SmoothShape:
     scale: float
     weight: float
     condition: float
+    target: str = "frequency"
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "target", check_target(self.target))
         if self.spline.feature not in SMOOTH_FEATURES:
             raise ValueError(f"{self.spline.feature!r} has no smooth shape")
         same_basis = (
@@ -586,6 +668,12 @@ class SmoothShape:
             raise ValueError("a smooth shape and its saturated version need the same knots")
         if not float(np.abs(self.saturated.coef).max()) <= SATURATION:
             raise ValueError(f"saturated coefficients must lie within +-{SATURATION:g}")
+        shape = TARGET_SHAPES[self.target][self.feature]
+        if not (_has_shape(self.spline.coef, shape) and _has_shape(self.saturated.coef, shape)):
+            raise ValueError(
+                f"the coefficients of the smooth shape of {self.feature!r} must be {shape} "
+                f"for the {self.target}"
+            )
         values = (self.mean, self.sd, self.centre, self.scale, self.weight)
         if not (all(math.isfinite(value) for value in values) and self.sd > 0 < self.scale):
             raise ValueError("the moments of a smooth shape must be finite with a positive sd")
@@ -617,8 +705,8 @@ class SmoothShape:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "SmoothShape":
-        """Rebuild the shape from `to_dict` output."""
+    def from_dict(cls, data: Mapping[str, Any], *, target: str = "frequency") -> "SmoothShape":
+        """Rebuild the shape from `to_dict` output; `target` is that of its component."""
         return cls(
             spline=Spline.from_dict(data["spline"]),
             mean=float(data["mean"]),
@@ -628,6 +716,7 @@ class SmoothShape:
             scale=float(data["scale"]),
             weight=float(data["weight"]),
             condition=float(data["condition"]),
+            target=target,
         )
 
 
@@ -645,7 +734,7 @@ class StepShape:
         a``, ``a < x <= b`` and ``x > b``.
     levels : array-like
         Value of :math:`s_j` on each of the three segments, sorted in the
-        direction of the feature (`SHAPES`).
+        direction of the feature (``TARGET_SHAPES[target]``).
     mean, sd : float
         Mean and standard deviation of :math:`s_j` on the reference sample.
     centre, scale : float
@@ -653,6 +742,9 @@ class StepShape:
         standardised function.
     weight : float
         :math:`\omega'_j`, the weight of the saturated, standardised function.
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``; the step features have the same
+        direction for both.
     """
 
     feature: str
@@ -663,8 +755,10 @@ class StepShape:
     centre: float
     scale: float
     weight: float
+    target: str = "frequency"
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "target", check_target(self.target))
         if self.feature not in STEP_FEATURES:
             raise ValueError(f"{self.feature!r} has no step function")
         low, high = (float(value) for value in self.thresholds)
@@ -673,11 +767,10 @@ class StepShape:
             raise ValueError(
                 "a step function needs two increasing thresholds and three finite levels"
             )
-        steps = np.diff(levels) * (1.0 if SHAPES[self.feature] == "increasing" else -1.0)
-        if (steps < 0.0).any():
+        shape = TARGET_SHAPES[self.target][self.feature]
+        if not _has_shape(levels, shape):
             raise ValueError(
-                f"the levels of the step function of {self.feature!r} must be sorted "
-                f"({SHAPES[self.feature]})"
+                f"the levels of the step function of {self.feature!r} must be sorted ({shape})"
             )
         object.__setattr__(self, "thresholds", (low, high))
         object.__setattr__(self, "levels", levels)
@@ -718,8 +811,8 @@ class StepShape:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "StepShape":
-        """Rebuild the function from `to_dict` output."""
+    def from_dict(cls, data: Mapping[str, Any], *, target: str = "frequency") -> "StepShape":
+        """Rebuild the function from `to_dict` output; `target` is that of its component."""
         low, high = data["thresholds"]
         return cls(
             feature=data["feature"],
@@ -730,6 +823,7 @@ class StepShape:
             centre=float(data["centre"]),
             scale=float(data["scale"]),
             weight=float(data["weight"]),
+            target=target,
         )
 
 
@@ -756,6 +850,9 @@ class NonlinComponent:
     mean, sd : float
         Moments of :math:`\sqrt{1-q}\, g_\text{smooth} + \sqrt{q}\,
         g_\text{step}` on the reference sample.
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``; every shape and step function must
+        have the same target.
 
     Examples
     --------
@@ -783,13 +880,18 @@ class NonlinComponent:
     step_sd: float
     mean: float
     sd: float
+    target: str = "frequency"
 
     def __post_init__(self) -> None:
         put = object.__setattr__
+        put(self, "target", check_target(self.target))
         put(self, "smooth", tuple(self.smooth))
         put(self, "steps", tuple(self.steps))
         if tuple(shape.feature for shape in self.smooth) != SMOOTH_FEATURES:
             raise ValueError(f"nonlin: smooth shapes must be those of {SMOOTH_FEATURES}")
+        targets = {shape.target for shape in self.smooth} | {step.target for step in self.steps}
+        if targets != {self.target}:
+            raise ValueError(f"nonlin: every shape and step function must be for the {self.target}")
         if not 0.0 <= self.step_share <= 1.0:
             raise ValueError("nonlin: step_share must be in [0, 1]")
         step_features = tuple(step.feature for step in self.steps)
@@ -866,10 +968,12 @@ class NonlinComponent:
         Returns
         -------
         dict
-            ``step_share``; ``smooth`` with the ``shapes`` (knots, spline
-            coefficients before and after saturation, moments, weights) and
-            the ``mean`` and ``sd`` of their weighted sum; ``steps`` likewise,
-            or ``None`` without step functions; ``mean`` and ``sd``.
+            ``target`` (only for the severity; a description without it is a
+            frequency component); ``step_share``; ``smooth`` with the
+            ``shapes`` (knots, spline coefficients before and after
+            saturation, moments, weights) and the ``mean`` and ``sd`` of their
+            weighted sum; ``steps`` likewise, or ``None`` without step
+            functions; ``mean`` and ``sd``.
         """
         steps = None
         if self.steps:
@@ -878,7 +982,8 @@ class NonlinComponent:
                 "mean": self.step_mean,
                 "sd": self.step_sd,
             }
-        return {
+        head = {} if self.target == "frequency" else {"target": self.target}
+        return head | {
             "step_share": self.step_share,
             "smooth": {
                 "shapes": [shape.to_dict() for shape in self.smooth],
@@ -893,30 +998,36 @@ class NonlinComponent:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "NonlinComponent":
         """Rebuild the component from `to_dict` output."""
+        target = check_target(data.get("target", "frequency"))
         smooth = data["smooth"]
         steps = data["steps"]
         return cls(
             step_share=float(data["step_share"]),
-            smooth=tuple(SmoothShape.from_dict(shape) for shape in smooth["shapes"]),
+            smooth=tuple(SmoothShape.from_dict(shape, target=target) for shape in smooth["shapes"]),
             smooth_mean=float(smooth["mean"]),
             smooth_sd=float(smooth["sd"]),
-            steps=() if steps is None else tuple(StepShape.from_dict(s) for s in steps["shapes"]),
+            steps=()
+            if steps is None
+            else tuple(StepShape.from_dict(step, target=target) for step in steps["shapes"]),
             step_mean=0.0 if steps is None else float(steps["mean"]),
             step_sd=1.0 if steps is None else float(steps["sd"]),
             mean=float(data["mean"]),
             sd=float(data["sd"]),
+            target=target,
         )
 
 
-def _draw_smooth(dgp_seed: int, reference: Reference, feature: str) -> SmoothShape:
-    stream = world_stream(dgp_seed, "nonlin", feature)
+def _draw_smooth(dgp_seed: int, reference: Reference, feature: str, target: str) -> SmoothShape:
+    stream = world_stream(dgp_seed, stream_root("nonlin", target), feature)
     knots = draw_knots(feature, stream.random(N_KNOTS))
-    anchor_coef, condition = fit_anchor(feature, knots)
+    anchor_coef, condition = fit_anchor(feature, knots, target=target)
     noise = stream.standard_normal(len(anchor_coef))
     weight = float(stream.uniform(*SMOOTH_WEIGHT_RANGE[feature]))
     minimum = valley_minimum(anchor_coef)
     coef = anchor_coef + NOISE_SCALE * moments(anchor_coef)[1] * noise
-    spline = Spline(feature, _DEGREE, knots, constrain(feature, coef, knots, minimum))
+    spline = Spline(
+        feature, _DEGREE, knots, constrain(feature, coef, knots, minimum, target=target)
+    )
     t = reference.view.t(feature)
     mean, sd = spread(
         spline(t),
@@ -925,7 +1036,9 @@ def _draw_smooth(dgp_seed: int, reference: Reference, feature: str) -> SmoothSha
     )
     # sat is increasing, so sorted coefficients stay sorted; it is concave above zero, so
     # the right part of a valley is rebuilt convex once more (a no-op for monotone shapes).
-    saturated_coef = constrain(feature, saturate((spline.coef - mean) / sd), knots, minimum)
+    saturated_coef = constrain(
+        feature, saturate((spline.coef - mean) / sd), knots, minimum, target=target
+    )
     saturated = Spline(feature, _DEGREE, knots, np.clip(saturated_coef, -SATURATION, SATURATION))
     centre, scale = spread(
         saturated(t), scale=1.0, what=f"the saturated smooth shape of {feature!r}"
@@ -939,15 +1052,16 @@ def _draw_smooth(dgp_seed: int, reference: Reference, feature: str) -> SmoothSha
         scale=scale,
         weight=weight,
         condition=condition,
+        target=target,
     )
 
 
-def _draw_step(dgp_seed: int, reference: Reference, feature: str) -> StepShape:
-    stream = world_stream(dgp_seed, "nonlin", f"steps_{feature}")
+def _draw_step(dgp_seed: int, reference: Reference, feature: str, target: str) -> StepShape:
+    stream = world_stream(dgp_seed, stream_root("nonlin", target), f"steps_{feature}")
     low, high = STEP_QUANTILES
     first, second = np.sort(low + (high - low) * stream.random(2)).tolist()
     levels = np.sort(stream.standard_normal(3))
-    if SHAPES[feature] == "decreasing":
+    if TARGET_SHAPES[target][feature] == "decreasing":
         levels = levels[::-1]
     weight = float(stream.uniform(*WEIGHT_RANGE))
     values, counts = reference.distinct(feature)
@@ -960,6 +1074,7 @@ def _draw_step(dgp_seed: int, reference: Reference, feature: str) -> StepShape:
         centre=0.0,
         scale=1.0,
         weight=weight,
+        target=target,
     )
     segment = draft.segment(reference.view)
     mean, sd = spread(
@@ -976,25 +1091,31 @@ def _draw_step(dgp_seed: int, reference: Reference, feature: str) -> StepShape:
     return replace(draft, centre=centre, scale=scale)
 
 
-def build_nonlin(dgp_seed: int, reference: Reference, step_share: float) -> NonlinComponent:
+def build_nonlin(
+    dgp_seed: int, reference: Reference, step_share: float, *, target: str = "frequency"
+) -> NonlinComponent:
     """Draw the ``nonlin`` component of a world and standardise it on the reference sample.
 
     Parameters
     ----------
     dgp_seed : int
         World seed; the streams ``nonlin/<feature>`` are used, and
-        ``nonlin/steps_<feature>`` only if `step_share` is positive.
+        ``nonlin/steps_<feature>`` only if `step_share` is positive
+        (``sev_nonlin/...`` for the severity).
     reference : Reference
         The reference sample.
     step_share : float
         The knob ``step_share`` in ``[0, 1]``.
+    target : str, default "frequency"
+        ``"frequency"`` or ``"severity"``: the stream root, the anchors and
+        the shapes (`TARGET_SHAPES`).
 
     Returns
     -------
     NonlinComponent
         ``z_nonlin`` is additive in the features, has mean 0 and standard
         deviation 1 on the reference sample, and every feature has the shape
-        of `SHAPES` in it.
+        of ``TARGET_SHAPES[target]`` in it.
 
     Raises
     ------
@@ -1002,11 +1123,12 @@ def build_nonlin(dgp_seed: int, reference: Reference, step_share: float) -> Nonl
         If a shape, a step function or a sum of them is (almost) constant on
         the reference sample.
     """
+    target = check_target(target)
     view = reference.view
-    smooth = tuple(_draw_smooth(dgp_seed, reference, name) for name in SMOOTH_FEATURES)
+    smooth = tuple(_draw_smooth(dgp_seed, reference, name, target) for name in SMOOTH_FEATURES)
     steps: tuple[StepShape, ...] = ()
     if step_share > 0.0:
-        steps = tuple(_draw_step(dgp_seed, reference, name) for name in STEP_FEATURES)
+        steps = tuple(_draw_step(dgp_seed, reference, name, target) for name in STEP_FEATURES)
     component = NonlinComponent(
         step_share=float(step_share),
         smooth=smooth,
@@ -1017,6 +1139,7 @@ def build_nonlin(dgp_seed: int, reference: Reference, step_share: float) -> Nonl
         step_sd=1.0,
         mean=0.0,
         sd=1.0,
+        target=target,
     )
     # Every constant is measured on the values the evaluation code itself produces.
     largest = sum(shape.weight for shape in smooth)

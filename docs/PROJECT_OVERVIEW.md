@@ -4,7 +4,7 @@ Oct 8, 2026 · @InsaneDeveloper
 
 > **Revisions of 2026-10-08** (agreed with the owner after the analysis of stage v0.0): the key of a random stream includes the domain (world/sample), seeds are limited to 2¹²⁸, invariant 1 accounts for the numpy version, Python ≥ 3.11, the components of η are orthogonalised, λ is not rounded, exposure is in days, new knobs `full_year_share` and `step_share`, Score is computed relative to the best constant, coefficient recovery is checked with a joint Wald test. Reasons are in `docs/decisions.md` (D-0xx), the mathematics in `docs/spec.md`.
 
-> **Revisions of 2026-12-12** (approved by the owner after the design review of v0.1): the overview is in English; `lin` and `nonlin` are no longer orthogonalised, so the weights are nominal and the shares of the components are measured (D-016 now applies to `inter` only); main effects are monotone or U-shaped with guaranteed directions; interaction terms have random signs; the reference sample and the marginals of the features do not depend on `dependence_strength`; levels are defined by class ceilings instead of an expected winner, and baseline rankings are reported as results with learning curves. After the review of the revision, `inter` is residualised only on the additive functions of the features of its own terms (D-063); this change awaits the owner's approval with the stage. Reasons are in `docs/decisions.md`, the mathematics in `docs/spec.md`.
+> **Revisions of 2026-12-12** (approved by the owner after the design review of v0.1): the overview is in English; `lin` and `nonlin` are no longer orthogonalised, so the weights are nominal and the shares of the components are measured (D-016 now applies to `inter` only); main effects are monotone or U-shaped with guaranteed directions; interaction terms have random signs; the reference sample and the marginals of the features do not depend on `dependence_strength`; levels are defined by class ceilings instead of an expected winner, and baseline rankings are reported as results with learning curves. After the review of the revision, `inter` is residualised only on the additive functions of the features of its own terms (D-063), approved by the owner on 2026-12-12. Reasons are in `docs/decisions.md`, the mathematics in `docs/spec.md`.
 
 ## How to use this document
 
@@ -126,7 +126,7 @@ Difficulty is set by knobs. A level is a named preset of knobs with a defining s
 | `frailty_var` | heterogeneity | 0.3 | 0.1 |
 | `n_noise_features` | redundant features | 0 | 0.1 |
 | `dependence_strength` | for each coupled feature separately, the probability that a policy's value follows its actual parent in the DAG (otherwise the parent is an independent draw of its marginal); range [0, 1]; the marginals of the DAG features do not depend on it | 1.0 | 0.1 |
-| `severity_family`, `tail_prob`, `tail_alpha`, `freq_sev_dependence` | severity | gamma, 0, 2.5, 0 | 0.2 |
+| `target_sev`, `sev_signal_strength`, `severity_family`, `tail_prob`, `tail_alpha`, `freq_sev_dependence` | severity | 2,000 (provisional, D-064), 0.3, gamma, 0, 2.5, 0 | 0.2 |
 | `n_vehicle_models`, `n_postcodes`, `spatial_range` | cardinality, geography | off | 0.3 |
 | `covariate_drift`, `concept_drift`, `inflation` | time | 0 | 0.3 |
 | `missing_rate`, `missing_mechanism`, `error_rate`, `duplicate_rate` | data quality | 0, MCAR, 0, 0 | 0.4 |
@@ -196,13 +196,16 @@ Coefficient recovery is not part of `Report`: `evaluate` receives only the predi
 
 ### Baseline models (`insbench[baselines]`)
 
-All baseline models implement `fit(Dataset) -> self` and `predict(Dataset) -> np.ndarray` returning λ̂, like user models.
+All baseline models implement `fit(Dataset) -> self` and `predict(Dataset) -> np.ndarray` returning the prediction of their target (λ̂, μ̂ or the pure premium), like user models.
 
 - `Null`: a constant.
 - `PoissonGLM`: statsmodels, offset log e, numeric features linear, categorical ones one-hot.
 - `PoissonGAM`: the same GLM with B-splines of the numeric features (patsy `bs`), without a dependency on pygam.
 - `LightGBMPoisson`: objective `poisson`, `init_score` = log e + log(ΣN/Σe) of the training data, fixed hyperparameters.
 - `Oracle`: returns `lambda_true`. Serves as a check of the metrics: Excess = 0, Score = 1.
+- `GammaGLM` (v0.2): gamma GLM with log link on the design of `PoissonGLM`, one row per claiming policy, robust covariance clustered by policy.
+- `LightGBMTweedie` (v0.2): objective `tweedie`, variance power 1.5, the fixed hyperparameters of `LightGBMPoisson`.
+- From v0.2 `Null` and `Oracle` take `target=` (`"frequency"`, `"severity"`, `"pure_premium"`).
 
 ## Public API
 
@@ -217,6 +220,9 @@ def list_levels() -> pd.DataFrame: ...   # levels, their knobs and defining stru
 class Task:
     def split(self, kind: str = "random", test_size: float = 0.2) -> tuple[Dataset, Dataset]: ...
     def evaluate(self, pred_rate: np.ndarray, *, on: Dataset) -> Report: ...
+    def evaluate_severity(self, pred_severity: np.ndarray, *, on: Dataset) -> Report: ...  # from v0.2
+    def evaluate_pure_premium(self, pred_premium: np.ndarray, *, on: Dataset,
+                              power: float = 1.5) -> Report: ...  # from v0.2
     def ceilings(self, *, on: Dataset) -> Ceilings: ...  # class ceilings on the dataset
     def truth(self, on: Dataset) -> pd.DataFrame: ...   # policy_id, lambda_true (+ mu_true, pp_true)
     def card(self) -> Card: ...                         # description of the world, serialised to JSON
@@ -279,7 +285,8 @@ insbench/
   world.py          # sampling the world from dgp_seed, calibration of β₀
   portfolio.py      # features and exposure along the DAG
   components/       # lin.py, nonlin.py, inter.py, highcard.py (v0.3)
-  claims.py         # counts, heterogeneity, severity (v0.2)
+  severity.py       # true severity μ (v0.2)
+  claims.py         # counts, heterogeneity, claim amounts (v0.2)
   timeline.py       # dates, renewals, drift (v0.3)
   corruption.py     # data defects (v0.4)
   task.py           # Task, Dataset, split
@@ -287,14 +294,14 @@ insbench/
   ceilings.py       # class ceilings (Task.ceilings)
   card.py           # Card and JSON serialisation
   cli.py            # insbench generate (v0.2)
-  baselines/        # null, glm, gam, lgbm, oracle
+  baselines/        # null, glm, gam, gamma, lgbm, oracle, recovery
 tests/  benchmarks/  docs/  notebooks/
 ```
 
 ### Stack
 
 - Python ≥ 3.11 (D-005). Core: numpy ≥ 2.1, < 3; scipy; pandas (D-006).
-- Build: hatchling, `pyproject.toml`. Extras: `baselines` (statsmodels, patsy, lightgbm), `polars`, `dev`.
+- Build: hatchling, `pyproject.toml`. Extras: `baselines` (statsmodels, patsy, lightgbm), `parquet` (pyarrow, Parquet output of the CLI, v0.2), `dev`; `polars` when code uses it.
 - Tests: pytest + hypothesis. Linter and formatter: ruff. Types: mypy, strict for the public API.
 - Documentation: mkdocs-material.
 - CI: GitHub Actions, Python 3.11–3.14 × Linux, macOS, Windows. The golden tests also run on the minimum and the latest supported numpy version.
@@ -348,12 +355,12 @@ Stages are carried out strictly in order. The next one starts only after the hum
 
 ### v0.2 -- Severity and pure premium (4–6 weeks)
 
-- [ ] The `claims` table, severity families, Pareto tail, dependence between frequency and severity.
-- [ ] Analytical `mu_true` and `pp_true`.
-- [ ] Excess and Score metrics for severity and the pure premium.
-- [ ] Baseline models: gamma GLM and Tweedie LightGBM.
-- [ ] CLI `insbench generate`.
-- [ ] Realism report: aggregates against the targets from `docs/calibration.md`.
+- [x] The `claims` table, severity families, Pareto tail, dependence between frequency and severity.
+- [x] Analytical `mu_true` and `pp_true`.
+- [x] Excess and Score metrics for severity and the pure premium.
+- [x] Baseline models: gamma GLM and Tweedie LightGBM.
+- [x] CLI `insbench generate`.
+- [x] Realism report: aggregates against the targets from `docs/calibration.md`.
 
 **Acceptance:** the mean severity is within ±5% of the target at `tail_alpha` > 2; the gamma GLM at level 0 recovers the severity coefficients; with severity switched off, the frequency data equal those of v0.1.
 
@@ -397,7 +404,7 @@ Tests check three things: that the code is correct, that the data are reproducib
 | Property tests (hypothesis) | for any valid `overrides`: exposure ∈ (0, 1\], counts ≥ 0, λ > 0, no NaN with corruption switched off | every PR |
 | Golden tests | hashes of integer and categorical columns, floating-point columns with `rtol=1e-10`; 3 worlds × 3 levels × 5,000 policies | every PR, the whole OS and numpy matrix |
 | Monte Carlo check of the metric | the mean difference between the observed deviances of a model and of the oracle over 1,000 simulations of N converges to the analytical Excess | every PR, small sample |
-| Statistical (`@pytest.mark.slow`) | mean frequency, coefficient recovery at level 0, class ceilings per level | nightly CI and before a release |
+| Statistical (`@pytest.mark.slow`) | mean frequency, coefficient recovery at level 0, class ceilings per level; from v0.2 mean severity and severity coefficient recovery at level 0 | nightly CI and before a release |
 | Performance | time and memory for 1 M policies | before a release, `benchmarks/` |
 
 Statistical tests use fixed seeds, so they are deterministic and do not flake. Thresholds come from the acceptance criteria and are not relaxed after the fact: if a test fails, the generator or the level preset is fixed.
@@ -465,6 +472,8 @@ What was done; what deviates from the specification and why; a table of the Scor
 - [ ] Calibration targets (mean frequency, share of policies with claims, feature distributions) and their sources.
 - [ ] Whether to contact the author of insurance-datasets before the start.
 - [ ] Where to keep the hidden seeds and host the leaderboard.
+- [ ] v0.2: keep the acceptance criterion "Severity coefficients" at 200,000 policies, where it fails in acceptance world 1015 and has a measured size of 0.33 % per world, or run it on 1,000,000 policies, where the measured size is nominal (D-071, spec §11).
+- [ ] v0.2: sources for the mean severity (`target_sev` 2,000 is provisional) and the claim-size distribution (calibration.md).
 
 ### Glossary
 

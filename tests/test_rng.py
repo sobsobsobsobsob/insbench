@@ -165,6 +165,36 @@ def test_registry_is_read_only_and_well_formed():
     assert all(isinstance(domain, Domain) for domain in STREAMS.values())
 
 
+def test_registry_contents_order_and_domains():
+    # Spec §2 (v0.1 roots) and §10.2 (v0.2 roots), written out independently of the
+    # registry. Append-only: the v0.1 roots keep their order and the v0.2 roots follow.
+    world, sample = Domain.WORLD, Domain.SAMPLE
+    assert list(STREAMS.items()) == [
+        ("lin", world),
+        ("nonlin", world),
+        ("inter", world),
+        ("ref", world),
+        ("features", sample),
+        ("exposure", sample),
+        ("frailty", sample),
+        ("claims", sample),
+        ("corruption", sample),
+        ("split", sample),
+        ("sev_lin", world),
+        ("sev_nonlin", world),
+        ("sev_inter", world),
+        ("amounts", sample),
+    ]
+
+
+def test_severity_streams_differ_from_their_frequency_counterparts():
+    # sev_lin/<feature> must not repeat lin/<feature> (and likewise for nonlin, inter).
+    for root in ("lin", "nonlin", "inter"):
+        for path in ((), ("driver_age",), ("pairs",), ("term_01",)):
+            assert raw(Domain.WORLD, 0, f"sev_{root}", *path) != raw(Domain.WORLD, 0, root, *path)
+    assert raw(Domain.SAMPLE, 0, "amounts") != raw(Domain.SAMPLE, 0, "claims")
+
+
 def test_unknown_stream_suggests_the_closest_name():
     with pytest.raises(ValueError, match=r"unknown stream 'featurs'\. Did you mean 'features'\?"):
         sample_stream(0, "featurs")
@@ -181,6 +211,10 @@ def test_unknown_stream_without_close_match():
     [
         (world_stream, "features", "'features' is a sample stream; create it with sample_stream"),
         (sample_stream, "ref", "'ref' is a world stream; create it with world_stream"),
+        (sample_stream, "sev_lin", "'sev_lin' is a world stream; create it with world_stream"),
+        (sample_stream, "sev_nonlin", "'sev_nonlin' is a world stream"),
+        (sample_stream, "sev_inter", "'sev_inter' is a world stream"),
+        (world_stream, "amounts", "'amounts' is a sample stream; create it with sample_stream"),
     ],
 )
 def test_wrong_domain_is_rejected(factory, name, message):

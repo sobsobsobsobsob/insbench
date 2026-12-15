@@ -28,11 +28,14 @@ from insbench.components._features import design_dot, spline_basis
 from insbench.components._numerics import (
     MAX_CONDITION,
     SATURATION,
+    TARGETS,
+    check_target,
     moments,
     residual_scale,
     saturate,
     solve_centred,
     spread,
+    stream_root,
 )
 from insbench.components.inter import (
     N_BASIS_KNOTS,
@@ -45,14 +48,22 @@ from insbench.components.inter import (
     additive_basis,
     select_terms,
 )
+from insbench.components.lin import (
+    COEFFICIENT_RANGE,
+    LEVEL_SD,
+    LINEAR_SIGNS,
+    SEVERITY_LINEAR_SIGN,
+)
 from insbench.components.nonlin import (
     KNOT_MARGIN,
     MIN_KNOT_GAP,
     N_KNOTS,
+    SEVERITY_SHAPES,
     SHAPES,
     SMOOTH_FEATURES,
     SMOOTH_WEIGHT_RANGE,
     STEP_FEATURES,
+    TARGET_SHAPES,
     WEIGHT_RANGE,
     SmoothShape,
     StepShape,
@@ -76,6 +87,7 @@ from insbench.portfolio import (
     TRANSFORM_RANGE,
     linear_design,
 )
+from insbench.rng import world_stream
 from insbench.world import reference_sample
 
 TOLERANCE = 1e-9
@@ -864,3 +876,182 @@ def test_inter_term_validates_sign_and_youth(reference: Reference) -> None:
     assert InterTerm.from_dict(json.loads(json.dumps(prior.to_dict()))).to_dict() == (
         prior.to_dict()
     )
+
+
+# --- the severity components (spec §10.3) -------------------------------------------------
+
+
+def test_targets_and_stream_roots() -> None:
+    assert TARGETS == ("frequency", "severity")
+    assert [stream_root(name, "severity") for name in ("lin", "nonlin", "inter")] == [
+        "sev_lin",
+        "sev_nonlin",
+        "sev_inter",
+    ]
+    assert stream_root("inter", "frequency") == "inter"
+    with pytest.raises(TypeError, match="target must be a str"):
+        check_target(None)
+    with pytest.raises(ValueError, match="'frequency' or 'severity'"):
+        check_target("pure_premium")
+    with pytest.raises(ValueError, match="'frequency' or 'severity'"):
+        build_lin(5, _reference(2_000), target="claims")
+
+
+def test_severity_directions_differ_from_the_frequency_only_for_density() -> None:
+    assert LINEAR_SIGNS == {"frequency": LINEAR_SIGN, "severity": SEVERITY_LINEAR_SIGN}
+    assert TARGET_SHAPES == {"frequency": SHAPES, "severity": SEVERITY_SHAPES}
+    assert {name for name in LINEAR_SIGN if LINEAR_SIGN[name] != SEVERITY_LINEAR_SIGN[name]} == {
+        "density"
+    }
+    assert {name for name in SHAPES if SHAPES[name] != SEVERITY_SHAPES[name]} == {"density"}
+    assert SEVERITY_SHAPES["density"] == "decreasing"
+    for name, shape in SEVERITY_SHAPES.items():
+        if shape != "valley":
+            assert SEVERITY_LINEAR_SIGN[name] == (1 if shape == "increasing" else -1), name
+    t = np.linspace(*TRANSFORM_RANGE["density"], 1_001)
+    np.testing.assert_array_equal(anchor("density", t, target="severity"), np.exp(-t / 3.0))
+    np.testing.assert_array_equal(
+        anchor("density", t, target="severity"), -anchor("density", t, target="frequency")
+    )
+    for feature in SMOOTH_FEATURES:
+        if feature != "density":
+            grid = np.linspace(*TRANSFORM_RANGE[feature], 1_001)
+            np.testing.assert_array_equal(
+                anchor(feature, grid, target="severity"), anchor(feature, grid)
+            )
+    knots = draw_knots("density", np.linspace(0.1, 0.9, N_KNOTS))
+    frequency, condition = fit_anchor("density", knots)
+    severity, condition_severity = fit_anchor("density", knots, target="severity")
+    # The fit is linear in the anchor: negating the anchor negates the fit up to rounding.
+    np.testing.assert_allclose(severity, -frequency, rtol=0, atol=1e-12)
+    assert condition_severity == condition
+    values = np.array([1.0, 3.0, 2.0, 0.0, 5.0, 4.0, 6.0, 0.5, 2.5, 1.5])
+    assert (np.diff(constrain("density", values, knots, 0, target="severity")) <= 0).all()
+    assert (np.diff(constrain("density", values, knots, 0)) >= 0).all()
+
+
+def test_severity_lin_has_the_severity_signs_and_its_own_streams(reference: Reference) -> None:
+    frequency = build_lin(5, reference)
+    lin = build_lin(5, reference, target="severity")
+    assert lin.target == "severity"
+    z = lin(reference.view)
+    assert abs(float(np.mean(z))) < TOLERANCE
+    assert abs(_sd(z) - 1.0) < TOLERANCE
+    low, high = COEFFICIENT_RANGE
+    for index, name in enumerate(NUMERIC_FEATURES):
+        magnitude = float(world_stream(5, "sev_lin", name).uniform(low, high))
+        assert lin.coefficients[index] == SEVERITY_LINEAR_SIGN[name] * magnitude
+        assert abs(lin.coefficients[index]) != abs(frequency.coefficients[index])
+    for name in CATEGORICAL_FEATURES:
+        drawn = world_stream(5, "sev_lin", name).standard_normal(len(CATEGORIES[name]))
+        np.testing.assert_array_equal(lin.level_effects[name], LEVEL_SD[name] * drawn)
+    # The frequency description keeps its v0.1 layout; the severity one names its target.
+    assert "target" not in frequency.to_dict()
+    description = json.loads(json.dumps(lin.to_dict()))
+    assert description["target"] == "severity"
+    again = LinComponent.from_dict(description)
+    assert again.target == "severity"
+    np.testing.assert_array_equal(again(reference.view), z)
+    del description["target"]
+    with pytest.raises(ValueError, match=r"\['density'\] lack the frequency signs"):
+        LinComponent.from_dict(description)
+    with pytest.raises(ValueError, match="lack the severity signs"):
+        dataclasses.replace(frequency, target="severity")
+
+
+@pytest.mark.parametrize("step_share", [0.0, 0.5, 1.0])
+def test_severity_nonlin_has_the_severity_shapes(reference: Reference, step_share: float) -> None:
+    nonlin = build_nonlin(4, reference, step_share, target="severity")
+    frequency = build_nonlin(4, reference, step_share)
+    assert nonlin.target == "severity"
+    z = nonlin(reference.view)
+    assert abs(float(np.mean(z))) < TOLERANCE
+    assert abs(_sd(z) - 1.0) < TOLERANCE
+    for shape, other in zip(nonlin.smooth, frequency.smooth, strict=True):
+        assert shape.target == "severity"
+        expected = world_stream(4, "sev_nonlin", shape.feature).random(N_KNOTS)
+        np.testing.assert_array_equal(shape.spline.knots, draw_knots(shape.feature, expected))
+        assert not np.array_equal(shape.spline.knots, other.spline.knots)
+        for coef in (shape.spline.coef, shape.saturated.coef):
+            step = np.diff(coef)
+            if SEVERITY_SHAPES[shape.feature] == "increasing":
+                assert (step >= 0).all(), shape.feature
+            elif SEVERITY_SHAPES[shape.feature] == "decreasing":
+                assert (step <= 0).all(), shape.feature
+                assert (step < 0).any(), shape.feature
+            else:
+                slopes = step / np.diff(greville(shape.spline.knots))
+                turn = int(np.argmax(slopes > 0))
+                assert (slopes[:turn] <= 0).all()
+                assert (np.diff(slopes[turn:]) >= -1e-12).all()
+    density = nonlin.smooth[SMOOTH_FEATURES.index("density")]
+    t = np.linspace(*TRANSFORM_RANGE["density"], 501)
+    assert (np.diff(density.value(t)) <= 1e-12).all()  # density lowers the severity
+    for step_shape in nonlin.steps:
+        assert step_shape.target == "severity"
+        direction = 1.0 if SEVERITY_SHAPES[step_shape.feature] == "increasing" else -1.0
+        assert (direction * np.diff(step_shape.levels) >= 0).all()
+    assert set(frequency.to_dict()) == {"step_share", "smooth", "steps", "mean", "sd"}
+    description = json.loads(json.dumps(nonlin.to_dict()))
+    assert description["target"] == "severity"
+    again = NonlinComponent.from_dict(description)
+    np.testing.assert_array_equal(again(reference.view), z)
+    assert all(part.target == "severity" for part in (*again.smooth, *again.steps))
+    del description["target"]
+    with pytest.raises(ValueError, match="'density' must be increasing for the frequency"):
+        NonlinComponent.from_dict(description)
+
+
+def test_smooth_and_step_shapes_check_the_shapes_of_their_target(reference: Reference) -> None:
+    nonlin = build_nonlin(4, reference, 0.5, target="severity")
+    density = nonlin.smooth[SMOOTH_FEATURES.index("density")]
+    with pytest.raises(ValueError, match="must be increasing for the frequency"):
+        dataclasses.replace(density, target="frequency")
+    age = nonlin.smooth[0]
+    broken = Spline(age.feature, 3, age.spline.knots, -age.spline.coef)  # a hill
+    with pytest.raises(ValueError, match="must be valley"):
+        dataclasses.replace(age, spline=broken)
+    # The step features have the same direction for both targets.
+    step = nonlin.steps[0]
+    assert dataclasses.replace(step, target="frequency").target == "frequency"
+    mixed = (dataclasses.replace(step, target="frequency"), *nonlin.steps[1:])
+    with pytest.raises(ValueError, match="shape and step function must be for the severity"):
+        dataclasses.replace(nonlin, steps=mixed)
+
+
+@pytest.mark.parametrize(("order", "n_terms"), [(2, 3), (2, MAX_INTERACTIONS[2]), (3, 4)])
+def test_severity_inter_is_built_alike_from_its_own_streams(
+    reference: Reference, order: int, n_terms: int
+) -> None:
+    inter = build_inter(4, reference, order=order, n_terms=n_terms, target="severity")
+    assert inter.target == "severity"
+    expected = select_terms(4, order, n_terms, target="severity")
+    assert tuple(term.index - 1 for term in inter.terms) == expected
+    ranks = world_stream(4, "sev_inter", "pairs" if order == 2 else "triples").random(
+        len(WHITELISTS[order])
+    )
+    assert expected == tuple(int(i) for i in np.argsort(ranks, kind="stable")[:n_terms])
+    weights = [
+        float(world_stream(4, "sev_inter", f"term_{number:02d}").uniform(*WEIGHT_RANGE))
+        for number in range(1, n_terms + 1)
+    ]
+    assert [term.weight for term in inter.terms] == weights
+    z = inter(reference.view)
+    assert abs(float(np.mean(z))) < TOLERANCE
+    assert abs(_sd(z) - 1.0) < TOLERANCE
+    block = _own_additive_basis(inter, reference.view)
+    scale = np.sqrt(np.mean(block * block, axis=0))
+    # Orthogonal to the additive functions of its features, as the frequency's inter.
+    assert float(np.abs(block.T.dot(z) / len(z) / scale).max()) < TOLERANCE
+    for term in inter.terms:
+        assert term.youth == (set(term.features) >= PRIOR_FEATURES)
+        if term.youth:
+            assert term.sign == 1
+    description = json.loads(json.dumps(inter.to_dict()))
+    assert description["target"] == "severity"
+    again = InterComponent.from_dict(description)
+    assert again.target == "severity"
+    np.testing.assert_array_equal(again(reference.view), z)
+    frequency = build_inter(4, reference, order=order, n_terms=n_terms)
+    assert "target" not in frequency.to_dict()
+    assert frequency.target == "frequency"

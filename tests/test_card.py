@@ -44,11 +44,11 @@ def test_card_describes_the_task(task, card):
 
 
 def test_card_carries_its_schema_version_first(card):
-    assert card.schema_version == SCHEMA_VERSION == 1
+    assert card.schema_version == SCHEMA_VERSION == 2
     assert next(iter(card.to_dict())) == "schema_version"
-    assert card.to_json().startswith('{\n  "schema_version": 1,\n')
-    assert json.loads(card.to_json(indent=None))["schema_version"] == 1
-    assert "card schema version 1" in str(card)
+    assert card.to_json().startswith('{\n  "schema_version": 2,\n')
+    assert json.loads(card.to_json(indent=None))["schema_version"] == 2
+    assert "card schema version 2" in str(card)
     data = card.to_dict()
     del data["schema_version"]
     with pytest.raises(ValueError, match="missing keys: schema_version"):
@@ -83,15 +83,42 @@ def test_world_section_holds_the_parameters(card):
     assert list(world["linear_coefficients"]) == list(DESIGN_COLUMNS)
 
 
+def test_world_section_holds_the_severity(task, card):
+    # Spec §10.6: world["severity"] = SeverityWorld.to_dict().
+    severity = card.world["severity"]
+    assert severity == json.loads(json.dumps(task._world.severity.to_dict()))
+    for key in (
+        "components",
+        "sd_eta",
+        "gamma_0",
+        "log_clip",
+        "gamma_shape",
+        "lognormal_sigma",
+        "tail_threshold",
+        "tail_normaliser",
+        "theta_moment",
+        "dependence_factor",
+        "linear_coefficients",
+        "reference",
+    ):
+        assert key in severity, key
+    assert all(severity["components"][name]["target"] == "severity" for name in ("lin", "nonlin"))
+    assert severity["tail_threshold"] is None  # no tail at level 2's defaults
+    assert list(severity["linear_coefficients"]) == list(DESIGN_COLUMNS)
+    assert severity["reference"]["mean_mu_weighted"] == pytest.approx(2000.0, rel=1e-12)
+
+
 def test_calibration_targets_and_achieved(task, card):
     targets = card.calibration["targets"]
-    assert targets == {
-        "frequency": task.knobs["target_freq"],
-        "sd_log_lambda": task.knobs["signal_strength"],
-        "full_year_share": task.knobs["full_year_share"],
-    }
+    assert list(targets.items()) == [
+        ("frequency", task.knobs["target_freq"]),
+        ("sd_log_lambda", task.knobs["signal_strength"]),
+        ("full_year_share", task.knobs["full_year_share"]),
+        ("severity", task.knobs["target_sev"]),
+        ("sd_log_mu", task.knobs["sev_signal_strength"]),
+    ]
     achieved = card.calibration["achieved"]
-    assert set(achieved) == {
+    assert list(achieved) == [
         "n_claims",
         "total_exposure",
         "observed_frequency",
@@ -101,11 +128,24 @@ def test_calibration_targets_and_achieved(task, card):
         "oracle_gini",
         "mean_exposure",
         "full_year_share",
-    }
+        "total_amount",
+        "observed_severity",
+        "expected_severity",
+        "observed_pure_premium",
+        "expected_pure_premium",
+        "sd_log_mu",
+        "largest_claim_share",
+    ]
     assert type(achieved["n_claims"]) is int
     assert all(type(value) is float for key, value in achieved.items() if key != "n_claims")
     assert 0.0 < achieved["oracle_gini"] < 1.0
+    # Sanity bounds only: the exact values are checked against direct computation in
+    # test_task.py. expected_severity and sd_log_mu are truth statistics of the 2,000
+    # policies (they do not depend on the claims); over sample seeds 100-139 of this world
+    # their relative deviations from the targets have sd 2.0 % and 1.8 %, so 0.08 is 4 SE.
     assert achieved["expected_frequency"] == pytest.approx(targets["frequency"], rel=0.1)
+    assert achieved["expected_severity"] == pytest.approx(targets["severity"], rel=0.08)
+    assert achieved["sd_log_mu"] == pytest.approx(targets["sd_log_mu"], rel=0.08)
 
 
 def test_linear_coefficients(task, card):
@@ -114,14 +154,41 @@ def test_linear_coefficients(task, card):
     assert np.array_equal(np.array(list(coefficients.values())), task._world.linear_coefficients())
     coefficients["intercept"] = 99.0
     assert card.linear_coefficients["intercept"] != 99.0
+    severity = card.severity_linear_coefficients
+    assert list(severity) == list(DESIGN_COLUMNS)
+    assert np.array_equal(
+        np.array(list(severity.values())), task._world.severity.linear_coefficients()
+    )
+    assert all(type(value) is float for value in severity.values())
+    severity["intercept"] = 99.0
+    assert card.severity_linear_coefficients["intercept"] != 99.0
+
+
+def test_linear_coefficients_refuse_a_world_without_them(card):
+    data = card.to_dict()
+    del data["world"]["severity"]["linear_coefficients"]
+    with pytest.raises(ValueError, match="has no linear_coefficients for the severity"):
+        _ = Card(**data).severity_linear_coefficients
+    del data["world"]["severity"]
+    with pytest.raises(ValueError, match="has no linear_coefficients for the severity"):
+        _ = Card(**data).severity_linear_coefficients
+    del data["world"]["linear_coefficients"]
+    with pytest.raises(ValueError, match="has no linear_coefficients for the frequency"):
+        _ = Card(**data).linear_coefficients
 
 
 def test_level_0_truth_is_log_linear_in_the_card_coefficients():
-    task = make_task(0, n_policies=N, dgp_seed=8, seed=9)
-    coefficients = np.array(list(task.card().linear_coefficients.values()))
+    task = make_task(0, n_policies=N, dgp_seed=8, seed=9, overrides={"freq_sev_dependence": 0.5})
+    card = task.card()
     design, _ = linear_design(task.data.X)
-    log_lam = np.log(task.truth(task.data)["lambda_true"].to_numpy())
+    truth = task.truth(task.data)
+    coefficients = np.array(list(card.linear_coefficients.values()))
+    log_lam = np.log(truth["lambda_true"].to_numpy())
     assert np.allclose(design.dot(coefficients), log_lam, rtol=0.0, atol=1e-10)
+    # The severity too, with the dependence factor 1 + rho * phi in the intercept.
+    severity = np.array(list(card.severity_linear_coefficients.values()))
+    log_mu = np.log(truth["mu_true"].to_numpy())
+    assert np.allclose(design.dot(severity), log_mu, rtol=0.0, atol=1e-10)
 
 
 def test_json_is_strict_ascii_and_round_trips_exactly(card):
@@ -148,8 +215,10 @@ def test_json_is_deterministic(task, card):
 def test_world_is_rebuilt_from_the_card_alone(task, card):
     loaded = Card.from_json(card.to_json())
     world = World.from_dict(loaded.world)
-    lam = world.lambda_true(task.data.X)
-    assert np.array_equal(lam, task.truth(task.data)["lambda_true"].to_numpy())
+    truth = task.truth(task.data)
+    assert np.array_equal(world.lambda_true(task.data.X), truth["lambda_true"].to_numpy())
+    assert np.array_equal(world.mu_true(task.data.X), truth["mu_true"].to_numpy())
+    assert np.array_equal(world.pp_true(task.data.X), truth["pp_true"].to_numpy())
 
 
 def test_task_is_rebuilt_from_the_card(task, card):
@@ -216,7 +285,13 @@ def test_large_seeds_survive_json(card):
         ({"feature_dag": {"x": np.zeros(2)}}, TypeError, "ndarray"),
         ({"knobs": {"target_freq": 0.2}}, ValueError, "world\\['knobs'\\] differs from knobs"),
         ({"dgp_seed": 0}, ValueError, "world\\['dgp_seed'\\] differs from dgp_seed"),
-        ({"schema_version": 2}, ValueError, "schema_version 2; this version of insbench reads"),
+        (
+            {"schema_version": 1},
+            ValueError,
+            "schema_version 1; this version of insbench reads schema_version 2. Version 1 is "
+            "the frequency-only layout of insbench 0.1",
+        ),
+        ({"schema_version": 3}, ValueError, "written by a newer insbench"),
         ({"schema_version": 0}, ValueError, "schema_version must be at least 1"),
         ({"schema_version": "1"}, TypeError, "schema_version must be an int"),
         ({"schema_version": True}, TypeError, "schema_version must be an int"),
@@ -255,3 +330,40 @@ def test_repr_and_str(card):
     assert "data licence: CC0-1.0" in text
     assert text.endswith(DISCLAIMER)
     assert "n_noise_features = 2" in text
+    assert "severity_family = 'gamma'" in text
+    assert "\n  severity = 2000\n" in text  # a target
+    severity = card.calibration["achieved"]["observed_severity"]
+    assert f"\n  observed_severity = {severity:.6g}\n" in text
+
+
+def test_a_schema_1_card_is_rejected_with_a_clear_message(card):
+    # A version-1 card (insbench 0.1) has neither the severity knobs nor world["severity"]; it
+    # is refused on its version before any other key is looked at.
+    old = card.to_dict()
+    old["schema_version"] = 1
+    for name in ("target_sev", "sev_signal_strength", "severity_family", "tail_prob"):
+        del old["knobs"][name]
+        del old["world"]["knobs"][name]
+    del old["world"]["severity"]
+    message = r"schema_version 1; .* regenerate the card with this version of insbench"
+    with pytest.raises(ValueError, match=message):
+        Card.from_dict(old)
+    with pytest.raises(ValueError, match=message):
+        Card.from_json(json.dumps(old))
+
+
+def test_a_card_without_claims_round_trips_with_nulls():
+    task = make_task(0, n_policies=5, dgp_seed=5, seed=0)
+    assert int(task.data.claim_count.sum()) == 0
+    card = task.card()
+    achieved = card.calibration["achieved"]
+    assert achieved["observed_severity"] is None
+    assert achieved["largest_claim_share"] is None
+    text = card.to_json()
+    json.loads(text, parse_constant=_strict)
+    assert '"observed_severity": null' in text
+    assert '"largest_claim_share": null' in text
+    assert Card.from_json(text) == card
+    assert Card.from_json(text).to_json() == text
+    assert "\n  observed_severity = n/a\n" in str(card)
+    assert "\n  largest_claim_share = n/a\n" in str(card)
