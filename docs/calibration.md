@@ -419,8 +419,8 @@ decision, as for the rest of this file. They are of three kinds:
 - **structural constants** of the generator: fixed in the code and the same
   in every world (D-020); no tuning rule changes them;
 - **tuned values**: the level-3 preset (D-098) and the drift settings
-  (D-107), set by the fixed tuning rules of spec §12.7 and §12.12 on the
-  tuning worlds `dgp_seed` 0–99 with `seed` 0 (D-090, D-023). The rules size
+  (D-107; κ from the continuation of its candidate list, D-125), set by the
+  tuning rules of spec §12.7 and §12.12 on the tuning worlds `dgp_seed` 0–99 with `seed` 0 (D-090, D-023). The rules size
   them so that the v0.3 criteria hold with a margin. Like the weights of
   levels 0–2 (above), they are properties of the benchmark, not statements
   about real portfolios. No acceptance world (`dgp_seed` 1000–1019 or
@@ -548,63 +548,92 @@ start times τ = 0 and τ = 5 years.
 | Density shift | +0.04 per year in log density | `DENSITY_DRIFT` in `insbench/timeline.py` | the density median: 261.7 and 319.7 | provisional | population density by year (statistical offices) |
 | Diesel logit | −0.30 per year, relative to petrol | `DIESEL_DRIFT` in `insbench/timeline.py` | the diesel share: 49.88 % and 17.88 % | provisional | fleet and new registrations by fuel type and year (ACEA, Eurostat, registration authorities) |
 | Hybrid logit | +0.50 per year for a new vehicle, decaying as $e^{-V/5}$ in vehicle age $V$ | `HYBRID_DRIFT` = 0.50 and `HYBRID_DRIFT_SCALE` = 5.0 in `insbench/timeline.py` | the hybrid share: 4.67 % and 17.71 %; among vehicles aged 2 or less, 11.3 % and 57.9 % | provisional | as for diesel |
-| Level trend κ | −0.06 per year at ζ = 1 | `LEVEL_TREND` in `insbench/timeline.py` (read by `insbench/world.py`; stored in the card as `world["timeline"]["concept_drift"]["kappa"]`) | the trend of the frequency level under concept drift: the exposure-weighted mean of λ on $R$ is `target_freq` at τ = 0 and `target_freq`·$e^{\kappa\zeta T}$ at $T$ = 6 | provisional; screen passed, step 3 pending (D-107; step 3 below) | motor claim frequency by year from insurers' associations or regulators |
-| Inflation $r_S$ of setting S | 0.10 per year | `R_S` in `benchmarks/drift_table.py` (the drift test reads `drift_table.SETTINGS`) | `inflation` of the setting of the severity models (ξ 1, ζ 0) | provisional; screen passed, step 3 pending (D-107; step 3 below) | claims-inflation indices: consumer-price sub-indices of vehicle repair and spare parts; average claim cost by year |
-| Inflation $r_P$ of setting P | 0.15 per year, with `concept_drift` 0 | `R_P` and `P_CONCEPT_DRIFT` = 0.0 in `benchmarks/drift_table.py` | `inflation` of the setting of the pure-premium models (ξ 1, ζ 0, because κ < 0: a falling frequency and inflation would cancel) | provisional; screen passed, step 3 pending (D-107; step 3 below) | as for $r_S$, with claim frequency by year |
+| Level trend κ | −0.12 per year at ζ = 1 | `LEVEL_TREND` in `insbench/timeline.py` (read by `insbench/world.py`; stored in the card as `world["timeline"]["concept_drift"]["kappa"]`) | the trend of the frequency level under concept drift: the exposure-weighted mean of λ on $R$ is `target_freq` at τ = 0 and `target_freq`·$e^{\kappa\zeta T}$ at $T$ = 6 (at ζ = 1, $e^{-0.72} \approx 0.49$ times `target_freq`) | provisional; tuned and confirmed (D-107, with the candidate list continued by D-125; record below) | motor claim frequency by year from insurers' associations or regulators |
+| Inflation $r_S$ of setting S | 0.10 per year | `R_S` in `benchmarks/drift_table.py` (the drift test reads `drift_table.SETTINGS`) | `inflation` of the setting of the severity models (ξ 1, ζ 0) | provisional; tuned and confirmed (D-107; record below) | claims-inflation indices: consumer-price sub-indices of vehicle repair and spare parts; average claim cost by year |
+| Inflation $r_P$ of setting P | 0.15 per year, with `concept_drift` 0 | `R_P` and `P_CONCEPT_DRIFT` = 0.0 in `benchmarks/drift_table.py` | `inflation` of the setting of the pure-premium models (ξ 1, ζ 0, because κ < 0: a falling frequency and inflation would cancel) | provisional; tuned and confirmed (D-107; record below) | as for $r_S$, with claim frequency by year |
 
-The tuned κ equals the provisional placeholder of spec §12.8: the first
-candidate, −0.04, failed the screen. κ, $r_S$ and $r_P$ are the first
-candidates of the tuning rule that pass its screen, sized to give the drift
-criterion a margin; they are not estimates of a real frequency trend or of
-real claims inflation.
+The tuned κ is not −0.06, the provisional placeholder from design toys that
+the code and spec §12.8 held before the tuning: none of the eight listed
+candidates of the tuning rule was confirmed, and −0.12
+is the first candidate of the continuation of the negative candidates in
+steps of 0.02 (D-125). $r_S$ and $r_P$ are the first candidates of their
+lists that pass the screen, and both are confirmed. All three are sized to
+give the drift criterion a margin; they are not estimates of a real
+frequency trend or of real claims inflation. κ = −0.12 is a strong stress
+trend, and the owner is asked to confirm it (D-125).
 
 ### Drift settings: tuning record
 
-The tuning rule of spec §12.12 (D-107). **Step 2, screen**: the smallest
-margin $\Delta S$ = Score(random) − Score(out_of_time) over `dgp_seed` 0–99
-(`seed` 0, 200,000 policies, `test_size` 0.2) of the target's `Null` and of
-the frozen-time oracle, as "Null / frozen". A candidate passes if both are at
-least 0.02 *(prov.)* in every world and at every level. The candidates are
-tried in the order of spec §12.12, and the first that passes goes on to the
-confirmation of step 3.
+The tuning rule of spec §12.12 (D-107, D-125). **Step 2, screen**: the
+smallest margin $\Delta S$ = Score(random) − Score(out_of_time) over
+`dgp_seed` 0–99 (`seed` 0, 200,000 policies, `test_size` 0.2) of the
+target's `Null` and of the frozen-time oracle, as "Null / frozen". A
+candidate passes if both are at least 0.02 *(prov.)* in every world and at
+every level. The candidates are tried in the order of spec §12.12; one that
+passes goes on to the confirmation of step 3, and if it is not confirmed the
+next one is screened. After the eight listed κ candidates the negative ones
+were continued in steps of 0.02 (D-125), starting with −0.12.
 
 | Candidate | Result | Level 0 | Level 1 | Level 2 | Level 3 |
 | --- | --- | --- | --- | --- | --- |
 | F, κ = −0.04 | fail | 0.0267 / 0.0205 | 0.0407 / 0.0186 | 0.0314 / 0.0202 | 0.0368 / 0.0211 |
 | F, κ = −0.06 | pass | 0.0718 / 0.0376 | 0.0775 / 0.0351 | 0.0596 / 0.0355 | 0.0708 / 0.0388 |
+| F, κ = −0.08 | pass | 0.1368 / 0.0659 | 0.1153 / 0.0595 | 0.1246 / 0.0593 | 0.1369 / 0.0661 |
+| F, κ = −0.10 | pass | 0.1893 / 0.1064 | 0.1906 / 0.0935 | 0.1925 / 0.0924 | 0.2130 / 0.1039 |
+| F, κ = +0.04 | fail | −0.0005 / 0.0173 | 0.0001 / 0.0167 | −0.0000 / 0.0282 | 0.0007 / 0.0267 |
+| F, κ = +0.06 | fail | 0.0041 / 0.0354 | 0.0058 / 0.0320 | 0.0068 / 0.0473 | 0.0112 / 0.0450 |
+| F, κ = +0.08 | pass | 0.0204 / 0.0598 | 0.0230 / 0.0534 | 0.0276 / 0.0715 | 0.0346 / 0.0704 |
+| F, κ = +0.10 | pass | 0.0492 / 0.0890 | 0.0530 / 0.0808 | 0.0523 / 0.0992 | 0.0663 / 0.1027 |
+| F, κ = −0.12 (D-125) | pass | 0.3075 / 0.1601 | 0.2712 / 0.1377 | 0.2787 / 0.1355 | 0.2997 / 0.1532 |
 | S, $r_S$ = 0.05 | fail | 0.0228 / 0.0878 | 0.0049 / 0.0543 | 0.0118 / 0.0654 | 0.0272 / 0.0741 |
 | S, $r_S$ = 0.10 | pass | 0.2503 / 0.3645 | 0.1209 / 0.2208 | 0.1652 / 0.2717 | 0.2373 / 0.3099 |
 | P, $r_P$ = 0.10 | fail | 0.0078 / 0.0409 | 0.0046 / 0.0307 | 0.0106 / 0.0347 | 0.0101 / 0.0413 |
 | P, $r_P$ = 0.15 | pass | 0.0446 / 0.0887 | 0.0297 / 0.0661 | 0.0515 / 0.0752 | 0.0517 / 0.0895 |
 
 **Step 3, confirmation**: every model of each target fitted on worlds 0–19
-(`seed` 0, 200,000 policies, `test_size` 0.2, both splits). The smallest
-margin over the 20 worlds, with its world in brackets:
+(`seed` 0, 200,000 policies, `test_size` 0.2, both splits); the sd of the
+paired difference of each model and level estimated on `dgp_seed` 0 with
+`seed` 1–20 (neither acceptance worlds nor acceptance seeds; the owner is to
+confirm this reading of D-090, spec §11); confirmed if $\Delta S \ge
+4\,\operatorname{sd}$ *(prov.)* for every model in every world. Per
+candidate and level, the smallest ratio $\Delta S/\operatorname{sd}$ over the
+models and worlds:
+
+| Candidate | Level 0 | Level 1 | Level 2 | Level 3 | Result |
+| --- | --- | --- | --- | --- | --- |
+| F, κ = −0.06 | 1.6 | 2.4 | 3.3 | 1.6 | not confirmed |
+| F, κ = −0.08 | 3.0 | 5.6 | 3.8 | 3.4 | not confirmed |
+| F, κ = −0.10 | 3.2 | 4.9 | 6.4 | 4.1 | not confirmed |
+| F, κ = +0.08 | 3.4 | 3.5 | 4.3 | 1.0 | not confirmed |
+| F, κ = +0.10 | 6.0 | 3.8 | 6.5 | 1.9 | not confirmed |
+| F, κ = −0.12 | 4.7 | 5.7 | 5.2 | 4.7 | confirmed |
+| S, $r_S$ = 0.10 | 7.8 | 5.0 | 6.0 | 6.9 | confirmed |
+| P, $r_P$ = 0.15 | 7.1 | 4.2 | 6.3 | 5.5 | confirmed |
+
+The chosen settings, per model and level: the smallest margin over the 20
+worlds (world in brackets), the sd and their ratio.
 
 | Setting | Model | Level 0 | Level 1 | Level 2 | Level 3 |
 | --- | --- | --- | --- | --- | --- |
-| F | `Null` | 0.0957 (5) | 0.0927 (16) | 0.1001 (9) | 0.0889 (16) |
-| F | `PoissonGLM` | 0.0293 (18) | 0.0372 (17) | 0.0661 (5) | 0.0628 (5) |
-| F | `PoissonGAM` | 0.0324 (18) | 0.0265 (15) | 0.0559 (15) | 0.0523 (5) |
-| F | `LightGBMPoisson` | 0.0336 (9) | 0.0274 (9) | 0.0581 (7) | 0.0581 (5) |
-| F | `PoissonGLMM` | — | — | — | 0.0449 (5) |
-| S | `Null` | 0.2503 (0) | 0.1486 (3) | 0.2191 (7) | 0.2817 (7) |
-| S | `GammaGLM` | 0.3518 (0) | 0.2675 (10) | 0.3263 (16) | 0.3553 (7) |
-| P | `Null` | 0.0506 (9) | 0.0297 (3) | 0.0578 (8) | 0.0698 (5) |
-| P | `LightGBMTweedie` | 0.2358 (0) | 0.2068 (3) | 0.3030 (12) | 0.3307 (5) |
+| F | `Null` | 0.3484 (5); 0.0346; 10.1 | 0.2819 (3); 0.0301; 9.4 | 0.3494 (19); 0.0438; 8.0 | 0.3672 (4); 0.0210; 17.5 |
+| F | `PoissonGLM` | 0.1659 (5); 0.0351; 4.7 | 0.1791 (5); 0.0261; 6.9 | 0.2134 (5); 0.0310; 6.9 | 0.3385 (2); 0.0719; 4.7 |
+| F | `PoissonGAM` | 0.1681 (5); 0.0352; 4.8 | 0.1312 (14); 0.0231; 5.7 | 0.2014 (18); 0.0318; 6.3 | 0.3337 (2); 0.0712; 4.7 |
+| F | `LightGBMPoisson` | 0.1756 (18); 0.0349; 5.0 | 0.1433 (14); 0.0218; 6.6 | 0.1862 (5); 0.0359; 5.2 | 0.2182 (5); 0.0257; 8.5 |
+| F | `PoissonGLMM` | — | — | — | 0.2119 (15); 0.0230; 9.2 |
+| S | `Null` | 0.2503 (0); 0.0320; 7.8 | 0.1486 (3); 0.0298; 5.0 | 0.2191 (7); 0.0293; 7.5 | 0.2817 (7); 0.0407; 6.9 |
+| S | `GammaGLM` | 0.3518 (0); 0.0449; 7.8 | 0.2675 (10); 0.0429; 6.2 | 0.3263 (16); 0.0542; 6.0 | 0.3553 (7); 0.0432; 8.2 |
+| P | `Null` | 0.0506 (9); 0.0071; 7.1 | 0.0297 (3); 0.0071; 4.2 | 0.0578 (8); 0.0091; 6.3 | 0.0698 (5); 0.0128; 5.5 |
+| P | `LightGBMTweedie` | 0.2358 (0); 0.0211; 11.2 | 0.2068 (3); 0.0220; 9.4 | 0.3030 (12); 0.0345; 8.8 | 0.3307 (5); 0.0381; 8.7 |
 
-Every model scores lower out of time in every world and at every level, and
-`Oracle` scores 1 on both splits in all 240 rows. The rows were computed with
-at most 50 penalty updates of `PoissonGLMM`; one fit (world 11, level 3,
-out-of-time split) stopped there, and with the current limit of 200
-(`MAX_UPDATES` in `insbench/baselines/glmm.py`) it converges at update 57,
-with Score 0.63073 against 0.63060. The sd of the paired difference of each
-model and level, estimated on `dgp_seed` 0 with `seed` 1–20 (neither
-acceptance worlds nor acceptance seeds; the owner is to confirm this reading
-of D-090, spec §11), and the check $\Delta S \ge 4\,\operatorname{sd}$
-*(prov.)* of step 3:
-
-NOISE-ESTIMATE-PENDING
+Every model of the chosen settings scores lower out of time in every world
+and at every level, and `Oracle` scores 1 on both splits in every row. The
+first confirmation run (κ = −0.06) was computed with at most 50 penalty
+updates of `PoissonGLMM`; one fit (world 11, level 3, out-of-time split)
+stopped there, and with the current limit of 200 (`MAX_UPDATES` in
+`insbench/baselines/glmm.py`) it converges at update 57, with Score 0.63073
+against 0.63060. At κ = −0.12 no `PoissonGLMM` fit warns. D-107 holds the
+full record (the worlds below 4 sd of every candidate that was not
+confirmed).
 
 ### Expected frequency and severity by start year
 
@@ -619,31 +648,34 @@ year, the expected frequency is Σeλ / Σe, the expected severity
 Σeλ·`mu_true` / Σeλ and the expected pure premium their product,
 Σe·`pp_true` / Σe; under concept drift or inflation these are the period
 averages of D-086. "ξ = 1" is `covariate_drift` 1 alone; F, S and P are the
-drift settings above.
+drift settings above, with the library's κ = −0.12 (`LEVEL_TREND`, read
+when each world is built). Only setting F depends on κ: the rows of ξ = 1,
+S and P are identical to those of a run at κ = −0.06.
 
 | Setting | Statistic | Level 0 | Level 1 | Level 2 | Level 3 |
 | --- | --- | --- | --- | --- | --- |
 | ξ = 1 | Expected frequency | 0.881 [0.846, 0.912] | 0.887 [0.845, 0.908] | 0.891 [0.869, 0.952] | 0.903 [0.879, 0.956] |
 | ξ = 1 | Expected severity | 0.916 [0.897, 0.950] | 0.886 [0.864, 0.901] | 0.912 [0.884, 0.938] | 0.921 [0.901, 0.944] |
 | ξ = 1 | Expected pure premium | 0.811 [0.762, 0.851] | 0.786 [0.730, 0.812] | 0.818 [0.776, 0.880] | 0.836 [0.806, 0.890] |
-| F | Expected frequency | 0.696 [0.665, 0.719] | 0.696 [0.676, 0.714] | 0.693 [0.680, 0.722] | 0.704 [0.687, 0.731] |
+| F | Expected frequency | 0.547 [0.523, 0.565] | 0.547 [0.531, 0.561] | 0.545 [0.535, 0.567] | 0.553 [0.540, 0.575] |
 | S | Expected severity | 1.342 [1.314, 1.392] | 1.298 [1.265, 1.319] | 1.335 [1.294, 1.374] | 1.349 [1.319, 1.382] |
 | P | Expected pure premium | 1.419 [1.333, 1.490] | 1.374 [1.276, 1.421] | 1.433 [1.358, 1.540] | 1.463 [1.410, 1.558] |
 
 In log terms per year (the log of the ratio over 4; medians by level),
 covariate drift alone lowers the expected frequency by 0.025–0.032 and the
 expected severity by 0.020–0.030. Setting F lowers the frequency by
-0.088–0.092: κ = −0.06 plus the covariate part. Setting S raises the
+0.148–0.152: κ = −0.12 plus the covariate part. Setting S raises the
 severity by 0.065–0.075, about $\iota = \operatorname{log1p}(0.10) \approx
 0.095$ less the fall under covariate drift alone, and setting P raises the
 pure premium by 0.080–0.095. The expected frequency of S and P equals that of
 ξ = 1 alone, because their `concept_drift` is 0 and inflation does not change
 λ. Under ξ = 1 the expected frequency falls from each start year to the next
 in 20 of the 20 worlds at levels 0 and 1 and in 19 of the 20 at levels 2
-and 3; under S and P the expected severity rises from each start year to the
-next in every world and at every level. **These trends are properties of the
-generator's provisional rates, not facts about real portfolios**; no number
-here has been compared with a sourced trend.
+and 3, and under F in every world and at every level; under S and P the
+expected severity rises from each start year to the next in every world and
+at every level. **These trends are properties of the generator's provisional
+rates, not facts about real portfolios**; no number here has been compared
+with a sourced trend.
 
 ### Thresholds of the tuning rules
 

@@ -1,8 +1,9 @@
-"""Golden snapshots of the dates at the default knobs (spec §12.9): levels 0, 2 and 3.
+"""Golden snapshots of the dates and of the drift tasks (spec §12.9): levels 0, 2 and 3.
 
 Every task draws its start days (stream ``timeline/start``) and the day of
-every claim (stream ``claim_times``), whatever the knobs. Each snapshot holds,
-for ``dgp_seed`` 0, ``seed`` 0 and 5,000 policies at the level's preset:
+every claim (stream ``claim_times``), whatever the knobs. Each default snapshot
+``timeline_l{0,2,3}_default.json`` holds, for ``dgp_seed`` 0, ``seed`` 0 and
+5,000 policies at the level's preset:
 
 * ``data/start_day``: the start days, as int64 day offsets from
   ``timeline.ORIGIN`` (2021-01-01);
@@ -10,8 +11,8 @@ for ``dgp_seed`` 0, ``seed`` 0 and 5,000 policies at the level's preset:
   claim dates as int64 day offsets from ``ORIGIN``;
 * both parts of ``split("out_of_time", 0.2)`` as policy ids.
 
-All columns are integers and must match bit for bit. The level-3 file depends
-on the level-3 preset (D-098).
+All its columns are integers and must match bit for bit. The level-3 files
+depend on the level-3 preset (D-098).
 
 The drift snapshots ``timeline_l{0,2,3}_drift.json`` hold the same task at the
 preset with ``covariate_drift`` 1, ``concept_drift`` 1 and ``inflation`` 0.1:
@@ -19,7 +20,9 @@ the start days, every column of ``X``, exposure, claim counts, ``lambda_true``,
 ``mu_true`` and ``pp_true``, the claims table (``amount`` as a float,
 ``claim_date`` as a day offset) and both parts of the out-of-time split. They
 pin the transports, the drift world, the period truth, the claim-time sampler
-and the price index, and depend on the level trend kappa of D-107.
+and the price index, and depend on the level trend kappa: they were written at
+the tuned kappa = -0.12 (D-107, D-125). Integer and categorical columns match bit
+for bit, float columns with rtol 1e-10.
 """
 
 from typing import Any

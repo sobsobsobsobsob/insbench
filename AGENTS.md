@@ -20,8 +20,8 @@ ruff check . && ruff format --check . && mypy
 pytest --cov                # fast suite
 pytest --runslow            # with statistical tests and the acceptance protocols of v0.1 and v0.2 (not yet
                             # measured for v0.3; acceptance about 75 s in v0.2); skips every v0.3 acceptance test
-pytest --runslow --runv03   # also the v0.3 acceptance on worlds 2000-2019 except drift (not yet measured)
-pytest --runslow --runv03 --rundrift -m drift   # the v0.3 drift criterion alone (not yet measured)
+pytest --runslow --runv03   # also the v0.3 acceptance on worlds 2000-2019 except drift (acceptance module 4.5 min)
+pytest --runslow --runv03 --rundrift -m drift   # the v0.3 drift criterion alone (about 30 min, 5 GB)
 pytest 'tests/golden/test_golden_<module>.py::<test>[<case>]' --update-golden   # only for intended data
 # changes and only on the affected cases (node id or -k): it rewrites every file it covers, meta line with the
 # insbench version included, even within one module (CONTRIBUTING.md); record the change in CHANGELOG

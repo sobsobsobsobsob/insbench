@@ -23,8 +23,10 @@ training part of each split and scored on its test part:
   ``Task.evaluate_pure_premium`` at power 1.5.
 
 `R_S`, `R_P` and `P_CONCEPT_DRIFT` here and κ in ``insbench.timeline`` are the
-single source of the settings, for this script and for the acceptance test;
-until the tuning rule of §12.12 has run they are provisional (D-107). Per model
+single source of the settings, for this script and for the acceptance test.
+Their values were chosen by the tuning rule of §12.12 and are recorded in D-107
+(κ = -0.12 from the candidate list continued by D-125, r_S = 0.10, r_P = 0.15);
+they stay provisional in the sense of D-091 (no source). Per model
 a row holds, on both splits, the Score, the Gini ratio and the overall
 calibration ratio of the test part, and the margin ΔS = Score(random) -
 Score(out_of_time). The criterion of §12.12 is ΔS > 0 for every model, level
@@ -164,23 +166,23 @@ NOISE_DGP_SEED = 0
 NOISE_SEEDS = range(1, 21)
 """Sample seeds of the noise estimate: neither acceptance worlds nor acceptance seeds (D-107)."""
 
-# --- drift settings (spec §12.12, D-107; provisional until the tuning rule has run) ----
+# --- drift settings (spec §12.12, D-107: tuned and confirmed; provisional per D-091) ----
 
 R_S = 0.10
-"""Inflation rate r_S of setting S (D-107). Provisional: the first candidate of spec
-§12.12 (0.05, 0.10, 0.15, 0.20) that passes the screen on ``dgp_seed`` 0-99, ``seed`` 0
-(0.05 failed at levels 1 and 2, smallest Null margin 0.0049); step 3 confirms it, or the
-next candidate replaces it. Record the confirmed value in D-107 before any acceptance run."""
+"""Inflation rate r_S of setting S (D-107): the first candidate of spec §12.12 (0.05,
+0.10, 0.15, 0.20) that passes the screen on ``dgp_seed`` 0-99, ``seed`` 0 (0.05 failed at
+levels 1 and 2, smallest Null margin 0.0049), confirmed by step 3 (smallest margin 5.0
+noise sds, `Null` at level 1). Provisional in the sense of D-091 (no source)."""
 R_P = 0.15
-"""Inflation rate r_P of setting P (D-107). Provisional: the first candidate of spec
-§12.12 (0.10, 0.15, 0.20, 0.30) that passes the screen on ``dgp_seed`` 0-99, ``seed`` 0
-(0.10 failed at every level, smallest Null margin 0.0046-0.0106; 0.15 passed with
-0.0297 and a frozen-time margin of 0.0661 at least); step 3 confirms it, or 0.20 is
-tried next. Record the confirmed value in D-107 before any acceptance run."""
+"""Inflation rate r_P of setting P (D-107): the first candidate of spec §12.12 (0.10,
+0.15, 0.20, 0.30) that passes the screen on ``dgp_seed`` 0-99, ``seed`` 0 (0.10 failed at
+every level, smallest Null margin 0.0046-0.0106; 0.15 passed with 0.0297 and a
+frozen-time margin of 0.0661 at least), confirmed by step 3 (smallest margin 4.2 noise
+sds, `Null` at level 1). Provisional in the sense of D-091 (no source)."""
 P_CONCEPT_DRIFT = 0.0
 """``concept_drift`` of setting P: 0, or 1 only if the tuned κ (``timeline.LEVEL_TREND``)
 is positive, so that the frequency trend and the inflation cannot cancel (spec §12.12).
-Provisional (D-107): 0 while the screened κ is negative (-0.06; -0.04 failed at level 1)."""
+0, since the tuned κ is negative (-0.12; D-107, D-125)."""
 SETTINGS: dict[str, dict[str, float]] = {
     "F": {"covariate_drift": 1.0, "concept_drift": 1.0, "inflation": 0.0},
     "S": {"covariate_drift": 1.0, "concept_drift": 0.0, "inflation": R_S},

@@ -14,11 +14,12 @@ its test part.
 The settings (F for the frequency models, S for the severity, P for the pure
 premium) and the models of each target come from ``benchmarks/drift_table.py``
 (`SETTINGS`, `TARGET_SETTING`, `MODELS_BY_TARGET`, with its `models_for`,
-`build_model` and `evaluator`), the single source that the tuning rule of
-§12.12 fills in (κ is ``insbench.timeline.LEVEL_TREND``, read by the world when
-it is built). The script is loaded by its file path when the first test runs,
-not at collection; its import sets the thread variables of OpenMP and BLAS to 1
-for its own workers, and the loader restores the environment afterwards.
+`build_model` and `evaluator`), the single source of the values that the
+tuning rule of §12.12 chose (D-107, D-125: r_S = 0.10, r_P = 0.15; κ = -0.12 is
+``insbench.timeline.LEVEL_TREND``, read by the world when it is built). The
+script is loaded by its file path when the first test runs, not at collection;
+its import sets the thread variables of OpenMP and BLAS to 1 for its own
+workers, and the loader restores the environment afterwards.
 
 Every warning of a fit is recorded, not raised (``filterwarnings = error`` is
 in force). The D-045 warnings (training levels without claims, an estimate that
@@ -49,7 +50,7 @@ The worlds 2000-2019 are pre-registered (D-090): nothing in this module may be
 adjusted to the results it shows.
 
 Cost, measured on a laptop (10 cores, default BLAS threads) on the tuning
-worlds ``dgp_seed`` 0 and 1 (``seed = dgp_seed``) with the provisional settings,
+worlds ``dgp_seed`` 0 and 1 (``seed = dgp_seed``) with the settings before the tuning,
 per world: about 14 s at level 0, 14 s at level 1, 24 s at level 2 and 28 s at
 level 3 on an idle machine (the frequency setting F takes two thirds, with
 `PoissonGAM` its largest part), and 24-67 s per level under heavy load: 27 min

@@ -417,9 +417,12 @@ truth at the training mean start time). The settings (`SETTINGS`, `R_S`,
 `insbench.timeline.LEVEL_TREND`; `tests/test_acceptance_drift.py` imports them
 from here, so they have one source. They were chosen by the tuning rule of
 spec §12.12 on `dgp_seed` 0-99 (`seed` 0) and are recorded in D-107: κ =
--0.06, r_S = 0.10, r_P = 0.15, with `concept_drift` 0 in P because κ < 0, the
-first candidates that pass the screen (κ = -0.04, r_S = 0.05 and r_P = 0.10
-fail it). Like the other constants of v0.3 they have no source (D-091).
+-0.12, r_S = 0.10, r_P = 0.15, with `concept_drift` 0 in P because κ < 0.
+r_S and r_P are the first candidates that pass the screen (r_S = 0.05 and
+r_P = 0.10 fail it), and both are confirmed. None of the eight listed κ was
+confirmed, so the negative candidates were continued in steps of 0.02
+(D-125), and -0.12 passed the screen and the confirmation. Like the other
+constants of v0.3 they have no source (D-091).
 
 - `--proxies-only` fits only `Null`: the screen of the tuning rule (both
   proxies ≥ 0.02 in every world and level), about 1 s per (level, world,
@@ -449,30 +452,52 @@ levels and worlds, the screen and the Oracle check; a seed-range group gives
 the sd of the paired ΔS per level and model, and a world group with a matching
 noise estimate in the same file adds the confirmation (ΔS ≥ 4 sd).
 
-Tuning record of the drift settings (D-107; tuning worlds only). The screen
-(step 2), smallest proxy over the 100 worlds per level, `Null` / frozen-time
-oracle:
+Tuning record of the drift settings (D-107, D-125; tuning worlds only). The
+screen (step 2), smallest proxy over the 100 worlds per level, `Null` /
+frozen-time oracle, in the order tried:
 
 | candidate | level 0 | level 1 | level 2 | level 3 | screen |
 | --- | --- | --- | --- | --- | --- |
 | F, κ = -0.04 | 0.0267 / 0.0205 | 0.0407 / 0.0186 | 0.0314 / 0.0202 | 0.0368 / 0.0211 | fails |
 | F, κ = -0.06 | 0.0718 / 0.0376 | 0.0775 / 0.0351 | 0.0596 / 0.0355 | 0.0708 / 0.0388 | passes |
+| F, κ = -0.08 | 0.1368 / 0.0659 | 0.1153 / 0.0595 | 0.1246 / 0.0593 | 0.1369 / 0.0661 | passes |
+| F, κ = -0.10 | 0.1893 / 0.1064 | 0.1906 / 0.0935 | 0.1925 / 0.0924 | 0.2130 / 0.1039 | passes |
+| F, κ = +0.04 | -0.0005 / 0.0173 | 0.0001 / 0.0167 | -0.0000 / 0.0282 | 0.0007 / 0.0267 | fails |
+| F, κ = +0.06 | 0.0041 / 0.0354 | 0.0058 / 0.0320 | 0.0068 / 0.0473 | 0.0112 / 0.0450 | fails |
+| F, κ = +0.08 | 0.0204 / 0.0598 | 0.0230 / 0.0534 | 0.0276 / 0.0715 | 0.0346 / 0.0704 | passes |
+| F, κ = +0.10 | 0.0492 / 0.0890 | 0.0530 / 0.0808 | 0.0523 / 0.0992 | 0.0663 / 0.1027 | passes |
+| F, κ = -0.12 (D-125) | 0.3075 / 0.1601 | 0.2712 / 0.1377 | 0.2787 / 0.1355 | 0.2997 / 0.1532 | passes |
 | S, r_S = 0.05 | 0.0228 / 0.0878 | 0.0049 / 0.0543 | 0.0118 / 0.0654 | 0.0272 / 0.0741 | fails |
 | S, r_S = 0.10 | 0.2503 / 0.3645 | 0.1209 / 0.2208 | 0.1652 / 0.2717 | 0.2373 / 0.3099 | passes |
 | P, r_P = 0.10 | 0.0078 / 0.0409 | 0.0046 / 0.0307 | 0.0106 / 0.0347 | 0.0101 / 0.0413 | fails |
 | P, r_P = 0.15 | 0.0446 / 0.0887 | 0.0297 / 0.0661 | 0.0515 / 0.0752 | 0.0517 / 0.0895 | passes |
 
-The confirmation fits (step 3) on `dgp_seed` 0-19 with `seed` 0, both splits
-and the models of this script: every fitted model and `Null` scores lower out
-of time in every world and at every level, the smallest margin being 0.0265
-(`PoissonGAM`, level 1, world 15); the `Oracle` scores 1 on both splits in all
-240 rows. One `PoissonGLMM` fit (world 11, level 3, out of time) stopped at
-the former limit of 50 penalty updates; it converges at update 57, which is
-why the limit is now 200. The noise estimate of step 3 (`dgp_seed` 0, `seed`
-1-20, `--seeds 1-20`), the per-model sd of the paired margin and the check
-ΔS ≥ 4 sd:
+The confirmation (step 3): fits on `dgp_seed` 0-19 with `seed` 0, both splits
+and the models of this script, and the sd of the paired margin per model and
+level from the noise estimate (`dgp_seed` 0, `seed` 1-20, `--seeds 1-20`); a
+candidate is confirmed if ΔS ≥ 4 sd for every model in every world. Per
+candidate that passes the screen, the smallest ratio ΔS / sd over the models
+and worlds of each level:
 
-NOISE-ESTIMATE-PENDING
+| candidate | level 0 | level 1 | level 2 | level 3 | result |
+| --- | --- | --- | --- | --- | --- |
+| F, κ = -0.06 | 1.6 | 2.4 | 3.3 | 1.6 | not confirmed |
+| F, κ = -0.08 | 3.0 | 5.6 | 3.8 | 3.4 | not confirmed |
+| F, κ = -0.10 | 3.2 | 4.9 | 6.4 | 4.1 | not confirmed |
+| F, κ = +0.08 | 3.4 | 3.5 | 4.3 | 1.0 | not confirmed |
+| F, κ = +0.10 | 6.0 | 3.8 | 6.5 | 1.9 | not confirmed |
+| F, κ = -0.12 | 4.7 | 5.7 | 5.2 | 4.7 | confirmed |
+| S, r_S = 0.10 | 7.8 | 5.0 | 6.0 | 6.9 | confirmed |
+| P, r_P = 0.15 | 7.1 | 4.2 | 6.3 | 5.5 | confirmed |
+
+With the chosen settings every model scores lower out of time in every world
+and at every level; the smallest margins are 0.1312 for F (`PoissonGAM`,
+level 1, world 14), 0.1486 for S (`Null`, level 1, world 3) and 0.0297 for P
+(`Null`, level 1, world 3), and the `Oracle` scores 1 on both splits in every
+row. In the first confirmation run (κ = -0.06) one `PoissonGLMM` fit (world
+11, level 3, out of time) stopped at the former limit of 50 penalty updates;
+it converges at update 57, which is why the limit is now 200. The per-model
+sds and smallest margins of the chosen settings are in D-107.
 
 ```bash
 python benchmarks/drift_table.py run screen-F.jsonl --levels 0 1 2 3 --first 0 --last 99 --seed 0 \

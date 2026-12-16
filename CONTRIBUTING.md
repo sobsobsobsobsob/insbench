@@ -61,15 +61,18 @@ the drift settings (D-107) are fixed before any acceptance run.
   idle laptop and up to 30 s under load (`dgp_seed` 0-2), with a peak memory
   of about 2 GB per world (peak memory footprint 1.9-2.0 GB on `dgp_seed` 0
   and 1); 1.7 s and 0.8 GB for the frequency check and 3-9 s per level for
-  the unchanged-data checks (`dgp_seed` 5). The run on the worlds 2000-2019
-  is not yet measured.
+  the unchanged-data checks (`dgp_seed` 5). On the worlds 2000-2019 the whole
+  module (v0.1, v0.2 and v0.3 parts) took 4.5 min with a peak memory
+  footprint of 2.2 GB, on a 10-core laptop running other jobs.
 - `tests/test_acceptance_drift.py`, marked `drift` as well, also needs
   `--rundrift`: with drift switched on, every baseline scores lower out of
   time than at random, at levels 0-3 in every world. Measured on tuning worlds
   (`dgp_seed` 0 and 1): about 14, 14, 24 and 28 s per world at levels 0-3 on
   an idle laptop, 27 min to about 1 h for 20 worlds and 4 levels, with a peak
-  memory of 4.9 GB at level 2 (`PoissonGAM`). The run on the worlds 2000-2019
-  is not yet measured. The nightly CI runs it in its own job, `drift`.
+  memory of 4.9 GB at level 2 (`PoissonGAM`). On the worlds 2000-2019 it took
+  30 min with a peak resident set of 4.8 GB (memory footprint 5.9 GB), on a
+  10-core laptop running other jobs. The nightly CI runs it in its own job,
+  `drift`.
 
 Set `HYPOTHESIS_PROFILE=ci` to run property tests derandomized, as CI does.
 
@@ -161,6 +164,12 @@ numpy version in CI. These kinds of snapshot are stored in
 - timeline snapshots `timeline_l<level>_default.json` (levels 0, 2 and 3):
   the start days, the claim day offsets and both parts of
   `split("out_of_time", 0.2)`;
+- drift snapshots `timeline_l<level>_drift.json` (levels 0, 2 and 3): the
+  preset with `covariate_drift` 1, `concept_drift` 1 and `inflation` 0.1
+  (start days, every column of `X`, exposure, claim counts, `lambda_true`,
+  `mu_true`, `pp_true`, the claims table and both parts of
+  `split("out_of_time", 0.2)`); they depend on the level trend κ
+  (`insbench.timeline.LEVEL_TREND`, D-107, D-125);
 - the postcode geometry (`geography_n<n>.json`, the `postcode_table`), the
   vehicle-model catalogue (`vehicle_models_n<n>.json`) and the spatial field
   of `dgp_seed` 0 (`spatial_field_n<n>_d0.json`).
@@ -168,7 +177,8 @@ numpy version in CI. These kinds of snapshot are stored in
 A change to the world, the portfolio, the claim counts or the split fails a
 world snapshot; a change to the true severity or the claim amounts fails a
 severity snapshot; a change to the start or claim dates or the out-of-time
-split fails a timeline snapshot.
+split fails a timeline snapshot; a change to the drift (the transports, the
+drift world, the period truth, the price index or κ) fails a drift snapshot.
 
 When a change is meant to alter data (and only then):
 

@@ -37,8 +37,9 @@ period under concept drift or inflation, which amends hard invariant 4
 `postcode_table` (D-088); the flat `PoissonGLM`, a new `PoissonGLMM` and an
 unchanged `GammaGLM` (D-089); fresh acceptance worlds `dgp_seed` 2000–2019
 for the v0.3 criteria (D-090); provisional v0.3 constants (D-091). The
-level-3 preset and the drift settings are provisional until tuned on
-`dgp_seed` 0–99 (D-098, D-107).
+level-3 preset and the drift settings are tuned on `dgp_seed` 0–99 (D-098;
+D-107, whose candidate list of $\kappa$ D-125 continued) and stay provisional
+in the sense of D-091.
 
 Data defects (v0.4) are out of scope here.
 
@@ -2052,7 +2053,13 @@ coefficients", which holds in 19 of 20 worlds; `dgp_seed` 1015 has p =
   defaults (an amendment of D-060) is possible.
 - v0.3: the drift tuning rule (§12.12) screens with a threshold of 0.02 and
   confirms at 4 sd of the paired difference. Both numbers are provisional
-  until the tuning run.
+  (D-091); the tuning run kept them, and when the listed $\kappa$ candidates
+  were exhausted the list was continued instead (D-125).
+- v0.3: $\kappa = -0.12$ (D-107, D-125) is a strong stress trend: at
+  `concept_drift` 1 the frequency level falls to $e^{-0.12 \cdot 6} \approx
+  0.49$ of its start over the horizon. It comes from a continuation of the
+  pre-registered candidate list after the list was exhausted, and it is not
+  a calibrated trend. The owner is asked to confirm it in the stage report.
 - v0.3: the drift tuning rule measures the sd of the paired Score difference
   on `dgp_seed` 0 with `seed` 1–20, a departure from "seed 0 only" (D-090):
   worlds that share `seed` 0 share their portfolio (D-058) and cannot
@@ -3488,18 +3495,23 @@ $$
 - *Severity* has no concept drift in v0.3 (owner); it drifts through the
   covariate mix and inflation only.
 
-**The level trend κ** (D-104, D-107). $\kappa$ is a module constant
+**The level trend κ** (D-104, D-107, D-125). $\kappa$ is a module constant
 (`timeline.LEVEL_TREND`, not a knob, identical in every world, D-020),
 stored in the card. It is the only tuned constant of this section; the
-covariate-drift rates stay fixed *(prov.)*. Value: $-0.06$ per year
-(D-107), the value chosen by the tuning rule of the drift protocol; it stays
-*(prov.)* in the sense of D-091 (no source). The rule, whose first candidate
-is $-0.04$, chooses sign and size (§12.12: candidates in a fixed order,
-negative first so that the level trend adds to the frequency trend that the
-drifting portfolio already has; deterministic screening on `dgp_seed` 0–99
-with `seed` 0, fitted confirmation on 0–19). $-0.04$ failed the screen and
-$-0.06$ passed it; the record is in §12.12 and D-107. $|\kappa| \le 1$ is
-asserted (the candidates are at most 0.10).
+covariate-drift rates stay fixed *(prov.)*. Value: $-0.12$ per year
+(D-107, D-125), the value chosen by the tuning rule of the drift protocol; it
+stays *(prov.)* in the sense of D-091 (no source): a stress setting for the
+drift criterion, not a calibrated trend (at $\zeta = 1$ the frequency level
+falls to $e^{-0.12 \cdot 6} \approx 0.49$ of its start over the horizon). The
+rule chooses sign and size (§12.12: candidates in a fixed order, negative
+first so that the level trend adds to the frequency trend that the drifting
+portfolio already has; deterministic screening on `dgp_seed` 0–99 with
+`seed` 0, fitted confirmation on 0–19). None of its eight listed candidates
+was confirmed: $-0.04$, $+0.04$ and $+0.06$ failed the screen, and $-0.06$,
+$-0.08$, $-0.10$, $+0.08$ and $+0.10$ passed it but not the confirmation.
+The negative candidates were then continued in steps of 0.02 (D-125), and
+$-0.12$ passed both; the record is in §12.12 and D-107. $|\kappa| \le 1$ is
+asserted (the candidates are at most 0.20 in absolute value).
 
 Candidate sources (calibration.md, no numbers used yet): national
 insurance-association statistics of motor claim frequency by year (frequency
@@ -3854,9 +3866,9 @@ $10^{-10}$ (§2). The drift files pin the transports, the drift world, the
 period truth, the claim-time sampler and the price index; the default files
 pin the start-day and claim-day draws that every task now makes. The
 `timeline_l*_drift.json` files depend on $\kappa$ and the level-3 files on
-the level-3 preset, so they are written after the tunings of D-107 and
-D-098. The level-3 files exist; the drift files are not written yet, since
-D-107 is complete only once its noise estimate is in.
+the level-3 preset, so they were written after the tunings of D-107 and
+D-098. Both exist: the drift files were written at the tuned
+$\kappa = -0.12$ (D-107, D-125).
 
 ### 12.10 Baselines (v0.3)
 
@@ -4263,10 +4275,9 @@ Size at the level-3 preset:
 byte-identical (`world_l{0,1,2}_d{0,1,2}`, the severity files,
 `rng_primitives.json`) except `rng_raw_streams.json`, which gains entries
 for the new roots while its existing entries stay byte-identical. The
-level-3 files and `timeline_l*_drift.json` are written after the tunings of
-D-098 and D-107, since they depend on the level-3 preset and on $\kappa$.
-The level-3 files exist; the drift files are not written yet (D-107 is
-complete only once its noise estimate is in).
+level-3 files and `timeline_l*_drift.json` were written after the tunings
+of D-098 and D-107, since they depend on the level-3 preset and on $\kappa$.
+Both exist; the drift files hold the tuned $\kappa = -0.12$ (D-107, D-125).
 
 New or extended files:
 
@@ -4291,7 +4302,7 @@ New or extended files:
 
 ### 12.12 Acceptance protocol for v0.3
 
-Decisions: D-085 (owner), D-090 (owner), D-107. The level-3 criteria come
+Decisions: D-085 (owner), D-090 (owner), D-107, D-125. The level-3 criteria come
 from the owner's wording. The drift criterion is the roadmap's, with one drift
 setting per target fixed by a tuning rule.
 
@@ -4376,7 +4387,7 @@ baseline scores lower out of time.
 - **Check:** `Oracle` scores 1 on both splits.
 - **Settings** (one per target, applied as overrides to the level preset;
   values fixed by the tuning rule below and recorded in D-107; the tuned
-  values are $\kappa = -0.06$, $r_S = 0.10$ and $r_P = 0.15$, in
+  values are $\kappa = -0.12$ (D-125), $r_S = 0.10$ and $r_P = 0.15$, in
   `insbench.timeline.LEVEL_TREND` and `benchmarks/drift_table.py`):
   - **F** (frequency models): `covariate_drift` 1, `concept_drift` 1,
     `inflation` 0, with the level trend $\kappa$ of §12.8.
@@ -4399,6 +4410,16 @@ baseline scores lower out of time.
      - S: $r_S \in (0.05, 0.10, 0.15, 0.20)$.
      - P: $r_P \in (0.10, 0.15, 0.20, 0.30)$; with $\kappa > 0$, the
        variants with `concept_drift` 1 first.
+     - *Continuation of F (D-125, 2026-12-16): a revision made after the
+       list above was exhausted*, not part of the pre-registered rule. No
+       F candidate of the list was confirmed, so, by step 4 (the drift
+       design is revisited, not the criterion), the negative candidates
+       continue in steps of 0.02: $\kappa \in (-0.12, -0.14, -0.16, -0.18,
+       -0.20)$, each screened and confirmed as below. The continuation and
+       its stopping point were fixed before the confirmation of $-0.12$ was
+       seen; if none of them is confirmed, the owner is asked. The
+       criterion, the screen threshold, the 4-sd rule and the noise
+       protocol are unchanged.
   2. *Screen* each candidate on all 100 worlds and 4 levels with two
      deterministic proxies, no model fit beyond `Null`. Each proxy is a
      margin $\Delta S = \text{Score}(\text{random}) - \text{Score}(\text{out\_of\_time})$:
@@ -4431,10 +4452,14 @@ baseline scores lower out of time.
      §12.8 and this section take $\kappa$ from there. If no candidate
      passes, the drift design is revisited, not the criterion (invariant 9).
 
-**Tuning result** (D-107; tuning worlds only). Chosen: $\kappa = -0.06$,
-$r_S = 0.10$, $r_P = 0.15$, with `concept_drift` 0 in P because
-$\kappa < 0$: the first candidates that pass the screen. Step 3 is complete
-once the noise estimate below is in.
+**Tuning result** (D-107, D-125; tuning worlds only). Chosen:
+$\kappa = -0.12$, $r_S = 0.10$, $r_P = 0.15$, with `concept_drift` 0 in P
+because $\kappa < 0$. $r_S$ and $r_P$ are the first candidates of their
+lists that pass the screen, and both are confirmed. None of the eight listed
+$\kappa$ candidates was confirmed: $-0.04$, $+0.04$ and $+0.06$ fail the
+screen, and $-0.06$, $-0.08$, $-0.10$, $+0.08$ and $+0.10$ pass it but not
+the confirmation. $-0.12$, the first candidate of the continuation of
+D-125, passes both, with a smallest margin of 4.7 noise sds.
 
 - *Screen* (step 2), in the order tried: the smallest proxy over the 100
   worlds per level, (i) `Null` / (ii) frozen-time oracle.
@@ -4443,22 +4468,60 @@ once the noise estimate below is in.
   | --- | --- | --- | --- | --- | --- |
   | F, $\kappa = -0.04$ | 0.0267 / 0.0205 | 0.0407 / 0.0186 | 0.0314 / 0.0202 | 0.0368 / 0.0211 | fails |
   | F, $\kappa = -0.06$ | 0.0718 / 0.0376 | 0.0775 / 0.0351 | 0.0596 / 0.0355 | 0.0708 / 0.0388 | passes |
+  | F, $\kappa = -0.08$ | 0.1368 / 0.0659 | 0.1153 / 0.0595 | 0.1246 / 0.0593 | 0.1369 / 0.0661 | passes |
+  | F, $\kappa = -0.10$ | 0.1893 / 0.1064 | 0.1906 / 0.0935 | 0.1925 / 0.0924 | 0.2130 / 0.1039 | passes |
+  | F, $\kappa = +0.04$ | −0.0005 / 0.0173 | 0.0001 / 0.0167 | −0.0000 / 0.0282 | 0.0007 / 0.0267 | fails |
+  | F, $\kappa = +0.06$ | 0.0041 / 0.0354 | 0.0058 / 0.0320 | 0.0068 / 0.0473 | 0.0112 / 0.0450 | fails |
+  | F, $\kappa = +0.08$ | 0.0204 / 0.0598 | 0.0230 / 0.0534 | 0.0276 / 0.0715 | 0.0346 / 0.0704 | passes |
+  | F, $\kappa = +0.10$ | 0.0492 / 0.0890 | 0.0530 / 0.0808 | 0.0523 / 0.0992 | 0.0663 / 0.1027 | passes |
+  | F, $\kappa = -0.12$ (D-125) | 0.3075 / 0.1601 | 0.2712 / 0.1377 | 0.2787 / 0.1355 | 0.2997 / 0.1532 | passes |
   | S, $r_S = 0.05$ | 0.0228 / 0.0878 | 0.0049 / 0.0543 | 0.0118 / 0.0654 | 0.0272 / 0.0741 | fails |
   | S, $r_S = 0.10$ | 0.2503 / 0.3645 | 0.1209 / 0.2208 | 0.1652 / 0.2717 | 0.2373 / 0.3099 | passes |
   | P, $r_P = 0.10$ | 0.0078 / 0.0409 | 0.0046 / 0.0307 | 0.0106 / 0.0347 | 0.0101 / 0.0413 | fails |
   | P, $r_P = 0.15$ | 0.0446 / 0.0887 | 0.0297 / 0.0661 | 0.0515 / 0.0752 | 0.0517 / 0.0895 | passes |
 
-- *Confirmation fits* (step 3), worlds 0–19 with `seed` 0, both splits,
-  the models of `benchmarks/drift_table.py`: every fitted model and `Null`
-  scores lower out of time in every world and at every level; the smallest
-  margin is +0.0265 (`PoissonGAM`, level 1, world 15), and `Oracle` scores 1
-  on both splits in all 240 rows. One `PoissonGLMM` fit (world 11, level 3,
-  out of time) stopped at the former limit of 50 updates and converges at
-  update 57, hence the limit of 200 (§12.10).
-- *Noise estimate* (`dgp_seed` 0, `seed` 1–20), the per-model sds and the
-  check $\Delta S \ge 4\operatorname{sd}_{m,L}$:
+- *Confirmation* (step 3) of every candidate that passes the screen, in the
+  order tried: fits on worlds 0–19 with `seed` 0, both splits, the models of
+  `benchmarks/drift_table.py`; $\operatorname{sd}_{m,L}$ from `dgp_seed` 0
+  with `seed` 1–20. Per level: the smallest ratio
+  $\Delta S / \operatorname{sd}_{m,L}$ over the models and worlds (model,
+  world), then the number of (model, world) pairs below 4 sd.
 
-NOISE-ESTIMATE-PENDING
+  | Candidate | Level 0 | Level 1 | Level 2 | Level 3 | Result |
+  | --- | --- | --- | --- | --- | --- |
+  | F, $\kappa = -0.06$ | 1.6 (`PoissonGLM`, 18); 40 | 2.4 (`LightGBMPoisson`, 9); 11 | 3.3 (`LightGBMPoisson`, 7); 4 | 1.6 (`PoissonGAM`, 5); 8 | not confirmed |
+  | F, $\kappa = -0.08$ | 3.0 (`PoissonGAM`, 5); 15 | 5.6 (`PoissonGAM`, 1); 0 | 3.8 (`LightGBMPoisson`, 5); 2 | 3.4 (`PoissonGLMM`, 5); 3 | not confirmed |
+  | F, $\kappa = -0.10$ | 3.2 (`PoissonGLM`, 9); 4 | 4.9 (`LightGBMPoisson`, 16); 0 | 6.4 (`LightGBMPoisson`, 16); 0 | 4.1 (`PoissonGLM`, 5); 0 | not confirmed |
+  | F, $\kappa = +0.08$ | 3.4 (`Null`, 14); 1 | 3.5 (`PoissonGLM`, 8); 2 | 4.3 (`PoissonGLM`, 5); 0 | 1.0 (`PoissonGLM`, 2); 22 | not confirmed |
+  | F, $\kappa = +0.10$ | 6.0 (`PoissonGLM`, 14); 0 | 3.8 (`PoissonGLM`, 8); 1 | 6.5 (`PoissonGAM`, 5); 0 | 1.9 (`PoissonGAM`, 5); 7 | not confirmed |
+  | F, $\kappa = -0.12$ (D-125) | 4.7 (`PoissonGLM`, 5); 0 | 5.7 (`PoissonGAM`, 14); 0 | 5.2 (`LightGBMPoisson`, 5); 0 | 4.7 (`PoissonGAM`, 2); 0 | confirmed |
+  | S, $r_S = 0.10$ | 7.8 (`Null`, 0); 0 | 5.0 (`Null`, 3); 0 | 6.0 (`GammaGLM`, 16); 0 | 6.9 (`Null`, 7); 0 | confirmed |
+  | P, $r_P = 0.15$ | 7.1 (`Null`, 9); 0 | 4.2 (`Null`, 3); 0 | 6.3 (`Null`, 8); 0 | 5.5 (`Null`, 5); 0 | confirmed |
+
+- *Noise estimate and smallest margins of the chosen settings* (the record
+  of step 4): per model and level, the smallest $\Delta S$ over the worlds
+  0–19 (world), $\operatorname{sd}_{m,L}$ and their ratio.
+
+  | Setting | Model | Level 0 | Level 1 | Level 2 | Level 3 |
+  | --- | --- | --- | --- | --- | --- |
+  | F | `Null` | 0.3484 (5); 0.0346; 10.1 | 0.2819 (3); 0.0301; 9.4 | 0.3494 (19); 0.0438; 8.0 | 0.3672 (4); 0.0210; 17.5 |
+  | F | `PoissonGLM` | 0.1659 (5); 0.0351; 4.7 | 0.1791 (5); 0.0261; 6.9 | 0.2134 (5); 0.0310; 6.9 | 0.3385 (2); 0.0719; 4.7 |
+  | F | `PoissonGAM` | 0.1681 (5); 0.0352; 4.8 | 0.1312 (14); 0.0231; 5.7 | 0.2014 (18); 0.0318; 6.3 | 0.3337 (2); 0.0712; 4.7 |
+  | F | `LightGBMPoisson` | 0.1756 (18); 0.0349; 5.0 | 0.1433 (14); 0.0218; 6.6 | 0.1862 (5); 0.0359; 5.2 | 0.2182 (5); 0.0257; 8.5 |
+  | F | `PoissonGLMM` | — | — | — | 0.2119 (15); 0.0230; 9.2 |
+  | S | `Null` | 0.2503 (0); 0.0320; 7.8 | 0.1486 (3); 0.0298; 5.0 | 0.2191 (7); 0.0293; 7.5 | 0.2817 (7); 0.0407; 6.9 |
+  | S | `GammaGLM` | 0.3518 (0); 0.0449; 7.8 | 0.2675 (10); 0.0429; 6.2 | 0.3263 (16); 0.0542; 6.0 | 0.3553 (7); 0.0432; 8.2 |
+  | P | `Null` | 0.0506 (9); 0.0071; 7.1 | 0.0297 (3); 0.0071; 4.2 | 0.0578 (8); 0.0091; 6.3 | 0.0698 (5); 0.0128; 5.5 |
+  | P | `LightGBMTweedie` | 0.2358 (0); 0.0211; 11.2 | 0.2068 (3); 0.0220; 9.4 | 0.3030 (12); 0.0345; 8.8 | 0.3307 (5); 0.0381; 8.7 |
+
+  Every model of each chosen setting scores lower out of time in every
+  world and at every level, and `Oracle` scores 1 on both splits in every
+  row. The only warnings in the runs of the chosen settings are the D-045
+  warnings of the flat `PoissonGLM` and `PoissonGAM` at level 3 (expected);
+  no `PoissonGLMM` fit warns at $\kappa = -0.12$. In the first confirmation
+  run ($\kappa = -0.06$) one `PoissonGLMM` fit (world 11, level 3, out of
+  time) stopped at the former limit of 50 updates and converges at update
+  57, hence the limit of 200 (§12.10, D-118).
 
 **Reported results (not criteria).**
 
@@ -4517,10 +4580,9 @@ NOISE-ESTIMATE-PENDING
   criterion.
 - **Nightly CI** (`.github/workflows/nightly.yml`): the job `slow` runs
   `pytest --runslow` (timeout 60 min); the new job `drift` runs
-  `pytest --runslow --rundrift -m drift` (timeout 240 min). Both add
-  `--runv03` once the level-3 preset (D-098) and the drift settings (D-107)
-  are recorded in `docs/decisions.md`; until then they skip every v0.3
-  acceptance test.
+  `pytest --runslow --rundrift -m drift` (timeout 240 min). Both pass
+  `--runv03`, since the level-3 preset (D-098) and the drift settings
+  (D-107, D-125) are recorded in `docs/decisions.md`.
 - **`benchmarks/drift_table.py`** (new): `run` and `summary`, with
   `--levels`, `--first`/`--last`, `--seed`, `--workers` and `--setting F|S|P`
   (or explicit overrides). It writes JSON-lines rows that can be resumed,
@@ -4560,8 +4622,8 @@ from acceptance worlds; the tuning rules measure the real values.
   than known, found the postcode smoothing gain about 25 % below the
   design's known-offset value, so 0.035–0.05 is expected. The fixed parts
   of the two models are identical, so the gap varies only through the hc
-  fits; its sd is not yet measured on level-3 worlds. The tuning rule
-  (§12.7) measures it on worlds 0–19 before acceptance.
+  fits. The tuning rule (§12.7) measured its sd on worlds 0–19 before
+  acceptance: 0.0131, with a smallest gap of 0.0520 (D-098).
 - **L3.3:** the expected sum is about $0.30/1.65 \approx 0.18$ (§12.7), more
   than twice 0.08. The tuning rule requires a smallest value of 0.12.
 - **Frequency:** the relative sd of ΣN/Σe at 1 000 000 policies is about
@@ -4574,8 +4636,11 @@ from acceptance worlds; the tuning rules measure the real values.
   - A log trend $\beta$ per year then costs about $(\beta\Delta)^2/s^2$ of
     the Score out of time, against about $\beta^2 \operatorname{Var}(\tau)/s^2
     \approx 2.1\,\beta^2/s^2$ on the random split.
-  - Frequency at $\kappa = -0.06$ (plus the trend from the covariate drift):
-    $(0.15/0.6)^2 \approx 0.06$ out of time against about 0.02 at random.
+  - Frequency at $\kappa = -0.06$, the provisional value when this estimate
+    was made (plus the trend from the covariate drift): $(0.15/0.6)^2
+    \approx 0.06$ out of time against about 0.02 at random. The tuned
+    $\kappa = -0.12$ (D-125) doubles the level trend; the measured margins
+    are in the tuning result above.
   - Severity at $r_S = 0.10$ ($\iota = 0.095$, $s_\text{sev} = 0.3$): about
     0.6 against 0.2.
   - The pure premium needs a net trend of about 0.1 per year in absolute

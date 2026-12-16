@@ -214,8 +214,10 @@ change within a major version.
     and kept outside `X`. `covariate_drift` moves driver age, vehicle age,
     density and fuel with the start date; `concept_drift` moves the true
     frequency towards a drift world, with the level trend
-    `insbench.timeline.LEVEL_TREND` (−0.06 per year at `concept_drift` 1,
-    D-107); `inflation` multiplies the amounts by the price index
+    `insbench.timeline.LEVEL_TREND` (−0.12 per year at `concept_drift` 1,
+    a stress setting tuned on `dgp_seed` 0–99 by D-107, whose candidate
+    list D-125 continued after none of its eight candidates was
+    confirmed); `inflation` multiplies the amounts by the price index
     (1 + r)^t at the claim time. Under concept drift or inflation
     `lambda_true` and `mu_true` are averages over the policy's period (hard
     invariant 4 amended). Renewals and cancellations are deferred.
@@ -259,11 +261,11 @@ change within a major version.
     1,000,000 policies and the unchanged-data checks at levels 0–2; in
     `tests/test_acceptance_drift.py` the drift criterion, every baseline
     scoring lower out of time than at random, with one drift setting per
-    target chosen by the tuning rule on `dgp_seed` 0–99 (κ = −0.06,
-    r_S = 0.10, r_P = 0.15; D-107). They are marked `v03_acceptance` and run
-    only with `pytest --runslow --runv03` (the drift criterion, marked
-    `drift`, also needs `--rundrift`), so a routine `pytest --runslow` does
-    not score those worlds.
+    target chosen by the tuning rule on `dgp_seed` 0–99 (κ = −0.12,
+    r_S = 0.10, r_P = 0.15; D-107, D-125). They are marked
+    `v03_acceptance` and run only with `pytest --runslow --runv03` (the
+    drift criterion, marked `drift`, also needs `--rundrift`), so a routine
+    `pytest --runslow` does not score those worlds.
   - Benchmarks: level 3 in `score_table.py` (with `PoissonGLMM`, the
     diagnostic rows `PoissonGLM-nohc` and `PoissonGLMM-iid`, the five shares
     and the criteria lines L3.1–L3.3), in `learning_curves.py` and in
@@ -351,7 +353,9 @@ change within a major version.
   message and count the warnings of each fit; `score_table.py` lines store
   the resolved knobs. pytest has the options `--runv03` and `--rundrift` and
   the markers `v03_acceptance` and `drift`; the nightly workflow has a job
-  `drift` (timeout 240 min) for the drift criterion.
+  `drift` (timeout 240 min) for the drift criterion. Both nightly jobs pass
+  `--runv03`, since the settings are fixed and recorded (D-098, D-107,
+  D-125).
 
 ### Fixed
 
@@ -426,8 +430,11 @@ change within a major version.
   - `vehicle_models_n{24,400,2000}.json`: the catalogue's labels and models
     per brand;
   - `spatial_field_n{200,2000,5000}_d0.json`: the spatial field of
-    `dgp_seed` 0 at three (`n_postcodes`, `spatial_range`) settings.
-
-  The drift snapshots `timeline_l{0,2,3}_drift.json` of spec §12.9 are not
-  written yet: they depend on the level trend κ, and its tuning (D-107) is
-  complete only once its noise estimate is in.
+    `dgp_seed` 0 at three (`n_postcodes`, `spatial_range`) settings;
+  - `timeline_l{0,2,3}_drift.json` (spec §12.9), written after the tuning
+    of the level trend κ (D-107, D-125) at κ = −0.12: the preset with
+    `covariate_drift` 1, `concept_drift` 1 and `inflation` 0.1, `dgp_seed`
+    0, 5,000 policies, `seed` 0 (start days, every column of `X`,
+    exposure, claim counts, `lambda_true`, `mu_true` and `pp_true`, the
+    claims table with `amount` and `claim_date`, and both parts of
+    `split("out_of_time", 0.2)`).

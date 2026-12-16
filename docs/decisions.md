@@ -3212,8 +3212,8 @@ Amends D-045 (on the sparse engine).
   - κ is the level trend per year at ζ = 1: a module constant
     (`timeline.LEVEL_TREND`), not a knob, the same in every world, and
     stored in the card; `World.from_dict` evaluates with the stored value,
-    so a card reproduces its world after κ is retuned. Its tuned value is in
-    D-107.
+    so a card reproduces its world after κ is retuned. Its tuned value,
+    −0.12, is in D-107 (with the candidate list continued by D-125).
   - `coefficient_recovery(target="frequency")` refuses `concept_drift` > 0
     (`ValueError`): the period-average truth is not log-linear in X_lin.
 - **Alternatives:** a level trend only (relativities never drift, and a date
@@ -3307,6 +3307,8 @@ Amends D-045 (on the sparse engine).
 
 ## D-107 · 2026-12-16 · Drift acceptance: one setting per target, tuning and result
 
+The candidate list of κ was continued by D-125 after it was exhausted.
+
 - **Decision:**
   - Criterion (the roadmap's): with drift switched on, every baseline scores
     lower out of time, Score(`out_of_time`) < Score(`random`), for every
@@ -3334,11 +3336,19 @@ Amends D-045 (on the sparse engine).
     and at every level; then confirmation of the first candidate that passes
     by fits on worlds 0–19, which needs ΔS ≥ 4·sd_{m,L} (prov.) for every
     model in every world, with sd_{m,L} the sd of the paired difference of
-    model m at level L measured on `dgp_seed` 0 with `seed` 1–20 (D-090).
-  - Chosen: κ = −0.06 (`insbench.timeline.LEVEL_TREND`), r_S = 0.10 and
-    r_P = 0.15 (`benchmarks/drift_table.py`); P uses `concept_drift` 0
-    because κ < 0. These are the first candidates that pass the screen. They
-    stay provisional in the sense of D-091 (no source).
+    model m at level L measured on `dgp_seed` 0 with `seed` 1–20 (D-090);
+    if it is not confirmed, the next candidate is screened. No κ of the list
+    was confirmed; D-125 continued the negative candidates in steps of 0.02
+    (−0.12, −0.14, …, −0.20).
+  - Chosen: κ = −0.12 (`insbench.timeline.LEVEL_TREND`, commit 69250f5),
+    r_S = 0.10 and r_P = 0.15 (`benchmarks/drift_table.py`); P uses
+    `concept_drift` 0 because κ < 0. r_S and r_P are the first candidates of
+    their lists that pass the screen, and both are confirmed. Of the eight
+    listed κ, −0.04, +0.04 and +0.06 fail the screen and −0.06, −0.08,
+    −0.10, +0.08 and +0.10 pass it but are not confirmed; −0.12, the first
+    candidate of the continuation (D-125), passes the screen and is
+    confirmed, with a smallest margin of 4.7 noise sds. All three stay
+    provisional in the sense of D-091 (no source).
   - Implementation (lead decision, 2026-12-16): the drift criterion lives in
     `tests/test_acceptance_drift.py`, marked `slow`, `drift` and
     `v03_acceptance`, and runs only with `--runslow --runv03 --rundrift`.
@@ -3346,8 +3356,8 @@ Amends D-045 (on the sparse engine).
     is marked `v03_acceptance` and needs `--runv03` as well as `--runslow`,
     so a routine `pytest --runslow` never scores the worlds 2000–2019.
     `nightly.yml` has a job `drift` (`pytest --runslow --rundrift -m drift`)
-    with a timeout of 240 min; the nightly jobs add `--runv03` only once the
-    settings are fixed. The test reads the settings and the model lists from
+    with a timeout of 240 min; both nightly jobs pass `--runv03` since the
+    settings are fixed and recorded (D-098, D-107, D-125). The test reads the settings and the model lists from
     `benchmarks/drift_table.py` (loaded by path, its thread settings
     undone), so the tuned values have one source; a fast test checks their
     structure against §12.12. Warnings are recorded: the D-045 warnings of
@@ -3361,20 +3371,30 @@ Amends D-045 (on the sparse engine).
     frozen-time oracle uses τ̄, the unweighted mean of k_i/365 over the
     training part of each split.
 - **Screen** (step 2): the smallest proxy over the 100 worlds per level,
-  (i) `Null` / (ii) frozen-time oracle, in the order tried.
+  (i) `Null` / (ii) frozen-time oracle, in the order tried (κ = −0.12 from
+  the continuation of D-125).
 
   | Candidate | Level 0 | Level 1 | Level 2 | Level 3 | Screen |
   | --- | --- | --- | --- | --- | --- |
   | F, κ = −0.04 | 0.0267 / 0.0205 | 0.0407 / 0.0186 | 0.0314 / 0.0202 | 0.0368 / 0.0211 | fails |
   | F, κ = −0.06 | 0.0718 / 0.0376 | 0.0775 / 0.0351 | 0.0596 / 0.0355 | 0.0708 / 0.0388 | passes |
+  | F, κ = −0.08 | 0.1368 / 0.0659 | 0.1153 / 0.0595 | 0.1246 / 0.0593 | 0.1369 / 0.0661 | passes |
+  | F, κ = −0.10 | 0.1893 / 0.1064 | 0.1906 / 0.0935 | 0.1925 / 0.0924 | 0.2130 / 0.1039 | passes |
+  | F, κ = +0.04 | −0.0005 / 0.0173 | 0.0001 / 0.0167 | −0.0000 / 0.0282 | 0.0007 / 0.0267 | fails |
+  | F, κ = +0.06 | 0.0041 / 0.0354 | 0.0058 / 0.0320 | 0.0068 / 0.0473 | 0.0112 / 0.0450 | fails |
+  | F, κ = +0.08 | 0.0204 / 0.0598 | 0.0230 / 0.0534 | 0.0276 / 0.0715 | 0.0346 / 0.0704 | passes |
+  | F, κ = +0.10 | 0.0492 / 0.0890 | 0.0530 / 0.0808 | 0.0523 / 0.0992 | 0.0663 / 0.1027 | passes |
+  | F, κ = −0.12 (D-125) | 0.3075 / 0.1601 | 0.2712 / 0.1377 | 0.2787 / 0.1355 | 0.2997 / 0.1532 | passes |
   | S, r_S = 0.05 | 0.0228 / 0.0878 | 0.0049 / 0.0543 | 0.0118 / 0.0654 | 0.0272 / 0.0741 | fails |
   | S, r_S = 0.10 | 0.2503 / 0.3645 | 0.1209 / 0.2208 | 0.1652 / 0.2717 | 0.2373 / 0.3099 | passes |
   | P, r_P = 0.10 | 0.0078 / 0.0409 | 0.0046 / 0.0307 | 0.0106 / 0.0347 | 0.0101 / 0.0413 | fails |
   | P, r_P = 0.15 | 0.0446 / 0.0887 | 0.0297 / 0.0661 | 0.0515 / 0.0752 | 0.0517 / 0.0895 | passes |
 
-- **Confirmation fits** (step 3; worlds 0–19, `seed` 0, 200 000 policies,
-  `test_size` 0.2, both splits, the models of `benchmarks/drift_table.py`):
-  the margin ΔS, smallest (world) and median over the 20 worlds.
+- **First confirmation fits** (step 3 at κ = −0.06, r_S = 0.10 and
+  r_P = 0.15; worlds 0–19, `seed` 0, 200 000 policies, `test_size` 0.2,
+  both splits, the models of `benchmarks/drift_table.py`): the margin ΔS,
+  smallest (world) and median over the 20 worlds. κ does not enter S and P
+  (`concept_drift` 0), so their rows are those of the chosen settings.
 
   | Setting | Model | Level 0 | Level 1 | Level 2 | Level 3 |
   | --- | --- | --- | --- | --- | --- |
@@ -3394,12 +3414,68 @@ Amends D-045 (on the sparse engine).
   D-045 warnings of the flat `PoissonGLM` and `PoissonGAM` at level 3 only
   (expected), and one `PoissonGLMM` non-convergence (world 11, level 3, out
   of time) at the former limit of 50 updates, which led to `MAX_UPDATES`
-  200 (D-100).
-- **Noise estimate** (step 3; `dgp_seed` 0, `seed` 1–20): the per-model sds
-  sd_{m,L} and the check ΔS ≥ 4·sd_{m,L} in every world. Step 3, and so
-  the choice of the settings, is complete only once this is in.
+  200 (D-100, D-118).
+- **Confirmation** (step 3) of every candidate that passes the screen, in
+  the order tried, with sd_{m,L} from `dgp_seed` 0 and `seed` 1–20: per
+  level the smallest ratio ΔS/sd_{m,L} over the models and worlds (model,
+  world), then the number of (model, world) pairs below 4 sd.
 
-NOISE-ESTIMATE-PENDING
+  | Candidate | Level 0 | Level 1 | Level 2 | Level 3 | Result |
+  | --- | --- | --- | --- | --- | --- |
+  | F, κ = −0.06 | 1.6 (`PoissonGLM`, 18); 40 | 2.4 (`LightGBMPoisson`, 9); 11 | 3.3 (`LightGBMPoisson`, 7); 4 | 1.6 (`PoissonGAM`, 5); 8 | not confirmed |
+  | F, κ = −0.08 | 3.0 (`PoissonGAM`, 5); 15 | 5.6 (`PoissonGAM`, 1); 0 | 3.8 (`LightGBMPoisson`, 5); 2 | 3.4 (`PoissonGLMM`, 5); 3 | not confirmed |
+  | F, κ = −0.10 | 3.2 (`PoissonGLM`, 9); 4 | 4.9 (`LightGBMPoisson`, 16); 0 | 6.4 (`LightGBMPoisson`, 16); 0 | 4.1 (`PoissonGLM`, 5); 0 | not confirmed |
+  | F, κ = +0.08 | 3.4 (`Null`, 14); 1 | 3.5 (`PoissonGLM`, 8); 2 | 4.3 (`PoissonGLM`, 5); 0 | 1.0 (`PoissonGLM`, 2); 22 | not confirmed |
+  | F, κ = +0.10 | 6.0 (`PoissonGLM`, 14); 0 | 3.8 (`PoissonGLM`, 8); 1 | 6.5 (`PoissonGAM`, 5); 0 | 1.9 (`PoissonGAM`, 5); 7 | not confirmed |
+  | F, κ = −0.12 (D-125) | 4.7 (`PoissonGLM`, 5); 0 | 5.7 (`PoissonGAM`, 14); 0 | 5.2 (`LightGBMPoisson`, 5); 0 | 4.7 (`PoissonGAM`, 2); 0 | confirmed |
+  | S, r_S = 0.10 | 7.8 (`Null`, 0); 0 | 5.0 (`Null`, 3); 0 | 6.0 (`GammaGLM`, 16); 0 | 6.9 (`Null`, 7); 0 | confirmed |
+  | P, r_P = 0.15 | 7.1 (`Null`, 9); 0 | 4.2 (`Null`, 3); 0 | 6.3 (`Null`, 8); 0 | 5.5 (`Null`, 5); 0 | confirmed |
+
+  The smallest ratios with their margin and sd, and the worlds below 4 sd:
+  - κ = −0.06: level 0 0.0293 / 0.0178 (below 4 sd: `LightGBMPoisson` 1,
+    2, 3, 5, 6, 7, 8, 9, 11, 15, 16, 17, 18; `PoissonGAM` 1, 2, 3, 5, 6, 7,
+    8, 9, 10, 11, 15, 16, 17, 18; `PoissonGLM` 1, 2, 3, 5, 6, 7, 8, 9, 11,
+    15, 16, 17, 18); level 1 0.0274 / 0.0114 (`LightGBMPoisson` 9, 10, 15,
+    18; `PoissonGAM` 1, 9, 10, 15; `PoissonGLM` 8, 11, 17); level 2
+    0.0581 / 0.0174 (`LightGBMPoisson` 7, 15, 17; `PoissonGAM` 15); level 3
+    0.0523 / 0.0330 (`LightGBMPoisson` 5; `PoissonGAM` 2, 4, 5;
+    `PoissonGLM` 2, 4, 5; `PoissonGLMM` 5).
+  - κ = −0.08: level 0 0.0549 / 0.0184 (`LightGBMPoisson` 5, 9, 11, 15,
+    18; `PoissonGAM` 5, 9, 11, 15, 18; `PoissonGLM` 5, 9, 15, 16, 18);
+    level 1 0.0609 / 0.0109; level 2 0.0856 / 0.0224 (`LightGBMPoisson` 5;
+    `PoissonGAM` 5); level 3 0.0621 / 0.0183 (`LightGBMPoisson` 5;
+    `PoissonGAM` 5; `PoissonGLMM` 5).
+  - κ = −0.10: level 0 0.0819 / 0.0255 (`LightGBMPoisson` 9; `PoissonGAM`
+    9; `PoissonGLM` 5, 9); level 1 0.0932 / 0.0192; level 2 0.1355 /
+    0.0213; level 3 0.2399 / 0.0580.
+  - κ = +0.08: level 0 0.0204 / 0.0060 (`Null` 14); level 1 0.0417 /
+    0.0120 (`PoissonGLM` 6, 8); level 2 0.0427 / 0.0099; level 3 0.0286 /
+    0.0287 (`PoissonGAM` 1, 2, 3, 4, 5, 6, 8, 12, 13, 17, 18; `PoissonGLM`
+    1, 2, 3, 4, 5, 6, 8, 12, 13, 17; `PoissonGLMM` 5).
+  - κ = +0.10: level 0 0.0906 / 0.0151; level 1 0.0595 / 0.0157
+    (`PoissonGLM` 8); level 2 0.0980 / 0.0150; level 3 0.0595 / 0.0311
+    (`PoissonGAM` 2, 5, 6, 17; `PoissonGLM` 2, 5, 6).
+- **Noise estimate and smallest margins of the chosen settings** (step 3;
+  `dgp_seed` 0, `seed` 1–20 for the sds): per model and level, the smallest
+  ΔS over worlds 0–19 (world), sd_{m,L} and their ratio.
+
+  | Setting | Model | Level 0 | Level 1 | Level 2 | Level 3 |
+  | --- | --- | --- | --- | --- | --- |
+  | F | `Null` | 0.3484 (5); 0.0346; 10.1 | 0.2819 (3); 0.0301; 9.4 | 0.3494 (19); 0.0438; 8.0 | 0.3672 (4); 0.0210; 17.5 |
+  | F | `PoissonGLM` | 0.1659 (5); 0.0351; 4.7 | 0.1791 (5); 0.0261; 6.9 | 0.2134 (5); 0.0310; 6.9 | 0.3385 (2); 0.0719; 4.7 |
+  | F | `PoissonGAM` | 0.1681 (5); 0.0352; 4.8 | 0.1312 (14); 0.0231; 5.7 | 0.2014 (18); 0.0318; 6.3 | 0.3337 (2); 0.0712; 4.7 |
+  | F | `LightGBMPoisson` | 0.1756 (18); 0.0349; 5.0 | 0.1433 (14); 0.0218; 6.6 | 0.1862 (5); 0.0359; 5.2 | 0.2182 (5); 0.0257; 8.5 |
+  | F | `PoissonGLMM` | — | — | — | 0.2119 (15); 0.0230; 9.2 |
+  | S | `Null` | 0.2503 (0); 0.0320; 7.8 | 0.1486 (3); 0.0298; 5.0 | 0.2191 (7); 0.0293; 7.5 | 0.2817 (7); 0.0407; 6.9 |
+  | S | `GammaGLM` | 0.3518 (0); 0.0449; 7.8 | 0.2675 (10); 0.0429; 6.2 | 0.3263 (16); 0.0542; 6.0 | 0.3553 (7); 0.0432; 8.2 |
+  | P | `Null` | 0.0506 (9); 0.0071; 7.1 | 0.0297 (3); 0.0071; 4.2 | 0.0578 (8); 0.0091; 6.3 | 0.0698 (5); 0.0128; 5.5 |
+  | P | `LightGBMTweedie` | 0.2358 (0); 0.0211; 11.2 | 0.2068 (3); 0.0220; 9.4 | 0.3030 (12); 0.0345; 8.8 | 0.3307 (5); 0.0381; 8.7 |
+
+  Every model of each chosen setting scores lower out of time in every
+  world and at every level, and `Oracle` scores 1 on both splits in every
+  row. Warnings in the runs of the chosen settings: only the D-045 warnings
+  of the flat `PoissonGLM` and `PoissonGAM` at level 3 (expected); no
+  `PoissonGLMM` warning at κ = −0.12 (`MAX_UPDATES` 200).
 
 - **Alternatives:** one drift setting for every target (a critic's blocker:
   with κ < 0 the falling frequency and the inflation cancel for the `Null`
@@ -4105,13 +4181,15 @@ NOISE-ESTIMATE-PENDING
     `split("out_of_time", 0.2)`; the claim dates are int64 day offsets from
     `ORIGIN` (from the public columns, `days_from_dates`), not the
     within-period offsets $o_m$. `timeline_l{0,2,3}_default.json` exist; the
-    drift files `timeline_l{0,2,3}_drift.json` of §12.9 are not written yet
-    (they depend on κ, D-107).
+    drift files `timeline_l{0,2,3}_drift.json` of §12.9 depend on κ and were
+    written after its tuning, at κ = −0.12 (D-107, D-125; commit 69250f5).
   - A smoke test on tuning world 0 (`seed` 0, level 0, 200 000 policies)
     asserts only the sign Score(out_of_time) < Score(random) of `Null` for
     frequency, severity and pure premium under candidate settings (the
-    margins measured at κ = −0.06 were 0.169, 0.250 and 0.121), so it does
-    not break when the drift settings are tuned.
+    margins measured at κ = −0.06 and r_P = 0.20 were 0.169, 0.250 and
+    0.121), so it does not break when the drift settings are tuned. It now
+    uses the settings of D-107 (κ = −0.12, r_S = 0.10, r_P = 0.15), with
+    margins 0.551, 0.250 and 0.056 (commit 69250f5).
 - **Deviation from the spec:** §12.8 derives $D_i$ from an integer
   `_exposure_days` split out of `sample_exposure`. The split exists
   (`sample_exposure` returns `_exposure_days(...) / 365`, bit-identical to
@@ -4417,9 +4495,8 @@ NOISE-ESTIMATE-PENDING
   - `nightly.yml`: the `slow` job keeps its content (timeout 60 min) and
     skips the drift module; a new job `drift` (ubuntu-latest, the same setup
     steps) runs `python -m pytest --runslow --rundrift -m drift` with a
-    timeout of 240 min. Neither job passes `--runv03` yet; a comment says to
-    add it to both once D-098 and D-107 are recorded in `docs/decisions.md`,
-    so until then the drift job skips every test.
+    timeout of 240 min. Both pass `--runv03` once D-098 and D-107 are
+    recorded in `docs/decisions.md`; they were added together with D-125.
   - This settles the §11 item on the runtime of the drift criterion (own
     marker and job).
 - **Measured** (tuning worlds, during implementation): the drift criterion
@@ -4458,3 +4535,64 @@ NOISE-ESTIMATE-PENDING
   worlds from routine runs. The 240 min timeout leaves room for runners
   with far fewer cores than the laptop; the first real run is to be
   watched, and the job split by level if needed.
+
+## D-125 · 2026-12-16 · Drift tuning: candidate list continued after it was exhausted
+
+Revises step 1 of the tuning rule of D-107 (spec §12.12) after its list of
+κ was exhausted.
+
+- **Decision:** all eight listed κ candidates of D-107 were tried in order
+  without a confirmation: −0.04, +0.04 and +0.06 fail the screen; −0.06,
+  −0.08, −0.10, +0.08 and +0.10 pass it but not the confirmation (ΔS ≥
+  4·sd_{m,L} for every model in every world). Following step 4 of the rule
+  ("the drift design is revisited, not the criterion"), the negative
+  candidates are continued in steps of 0.02, κ ∈ −0.12, −0.14, −0.16,
+  −0.18, −0.20, each screened and confirmed as in D-107; if none is
+  confirmed, the owner is asked. The continuation and its stopping point
+  were fixed before the confirmation of −0.12 was seen. −0.12 passes the
+  screen (smallest proxies 0.2712 for `Null` and 0.1355 for the frozen-time
+  oracle) and is confirmed (smallest ratio 4.7, at level 0 for
+  `PoissonGLM` in world 5 and at level 3 for `PoissonGAM` in world 2), so
+  κ = −0.12 (`insbench.timeline.LEVEL_TREND`, commit 69250f5); the full
+  record is in D-107. The criterion, the screen threshold 0.02, the 4-sd
+  rule and the noise protocol (`dgp_seed` 0, `seed` 1–20) are unchanged.
+  r_S = 0.10 and r_P = 0.15 were confirmed with the lists of D-107 and are
+  unchanged; P keeps `concept_drift` 0 because κ < 0. The drift golden
+  snapshots `timeline_l{0,2,3}_drift.json` (spec §12.9, §12.11) were
+  written at κ = −0.12 in the same commit (additions only, D-077).
+- **Alternatives:**
+  - Relaxing the 4-sd rule or the noise protocol (fewer seeds, a smaller
+    multiple): refused; invariant 9 and AGENTS.md forbid relaxing a
+    threshold to make a criterion pass.
+  - Positive κ beyond +0.10: at +0.08 and +0.10 the confirmation failed at
+    level 3 (smallest ratios 1.0 and 1.9, both for a flat model), where the
+    flat `PoissonGLM` and `PoissonGAM` are noisy (at κ = −0.12 their level-3
+    sds are 0.0719 and 0.0712, against 0.0230 for `PoissonGLMM` and 0.0257
+    for `LightGBMPoisson`); and the screen margins on the positive side are
+    far smaller (`Null` at level 0: 0.0204 at +0.08 against 0.1368 at
+    −0.08), because a rising level works against the falling frequency of
+    the drifting portfolio.
+  - Asking the owner before continuing: step 4 of the rule already says
+    what to do when no candidate passes (revisit the design, keep the
+    criterion), and the continuation stays in the pre-registered direction
+    and spacing with a fixed stopping point at which the owner is asked;
+    the owner confirms the result in the stage report instead.
+  - Changing the F setting (`covariate_drift` or `concept_drift` below 1):
+    a larger revision of the design than continuing the one constant that
+    §12.8 tunes, with no measurement suggesting it would help.
+- **Rationale:** on the negative side the margin/sd ratio rose with |κ|:
+  the worst level-0 ratios were 1.6, 3.0 and 3.2 at −0.06, −0.08 and −0.10,
+  while the positive candidates failed at level 3, where the flat models
+  are noisy. Continuing the negative candidates is the smallest change that
+  follows this evidence. The continuation and its stopping point were fixed
+  before the −0.12 confirmation was seen, so the result did not choose the
+  rule.
+- **Consequences:** κ = −0.12 is a strong stress trend: at `concept_drift`
+  1 the frequency level falls to exp(−0.12·6) ≈ 0.49 of its start over the
+  horizon; on the tuning worlds under setting F the expected frequency of
+  the policies that start in 2025 is about 0.55 of that of 2021
+  (calibration.md). It stays provisional in the sense of D-091, a setting
+  for the drift criterion and not a calibrated trend. The owner is asked to
+  confirm it in the stage report. With D-098 and D-107 recorded, the
+  condition of D-124 for `--runv03` in the nightly jobs is met, and both
+  jobs `slow` and `drift` now pass it.

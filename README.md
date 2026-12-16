@@ -421,8 +421,9 @@ move in calendar time:
   cars); the truth stays the same function of the features.
 - `concept_drift`: the true frequency moves, over the six years from
   2021-01-01, from the world of `dgp_seed` towards a second world drawn with it,
-  with a level trend of -0.06 per year in log(lambda) at `concept_drift` 1
-  (`insbench.timeline.LEVEL_TREND`).
+  with a level trend of -0.12 per year in log(lambda) at `concept_drift` 1
+  (`insbench.timeline.LEVEL_TREND`, a stress setting tuned for the drift
+  criterion of v0.3, not a calibrated trend).
 - `inflation`: annual claims inflation r; amounts grow with the price index
   (1 + r)^t, which is 1 on 2021-01-01.
 
@@ -601,12 +602,14 @@ claim counts or the split.
 
 Three knobs of time are 0 at every level; they switch on drift and inflation
 (see [Dates, drift and the out-of-time split](#dates-drift-and-the-out-of-time-split)).
-Their rates and the level trend are provisional constants without a source.
+Their rates and the level trend are provisional constants without a source;
+the level trend is tuned for the drift criterion on the tuning worlds (D-107
+and D-125 in [docs/decisions.md](docs/decisions.md)).
 
 | Knob | Meaning | Default |
 | --- | --- | --- |
 | `covariate_drift` | in [0, 1]: the portfolio's mix drifts with the start date (driver age, vehicle age, density and fuel); a portfolio knob, the truth stays the same function of the features | 0 |
-| `concept_drift` | in [0, 1]: the true frequency moves in calendar time towards a second world, with a level trend of -0.06 per year in log(lambda) at 1; the true severity does not drift | 0 |
+| `concept_drift` | in [0, 1]: the true frequency moves in calendar time towards a second world, with a level trend of -0.12 per year in log(lambda) at 1; the true severity does not drift | 0 |
 | `inflation` | r in [0, 1]: annual claims inflation; amounts are multiplied by (1 + r)^t at the claim time t in years since 2021-01-01 | 0 |
 
 Any knob can be overridden; the level supplies the rest. Values are validated
