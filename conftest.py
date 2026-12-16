@@ -9,6 +9,7 @@ that it covers ``insbench/`` without being shipped in the wheel.
 """
 
 import importlib.util
+import re
 from typing import Final
 
 import pytest
@@ -29,7 +30,7 @@ def missing_packages(source: str) -> list[str]:
     needed = {
         package
         for model, packages in REQUIREMENTS.items()
-        if model in source
+        if re.search(rf"\b{re.escape(model)}\b", source)
         for package in packages
     }
     return sorted(package for package in needed if importlib.util.find_spec(package) is None)

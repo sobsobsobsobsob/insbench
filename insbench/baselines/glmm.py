@@ -1,0 +1,731 @@
+"""Poisson GLMM: random effects for the high-cardinality columns (spec §12.10, D-100).
+
+`PoissonGLMM` is the Poisson GLM of `insbench.baselines.PoissonGLM` with the
+high-cardinality ("hc") columns ``vehicle_model`` and ``postcode`` as random
+effects instead of free one-hot coefficients:
+
+* the *fixed part* is the v0.2 design of `PoissonGLM` (`_LinearDesign`: the
+  39 columns of the linear design, brand and region one-hot included, then
+  the extra numeric columns), unpenalised;
+* a vehicle model gets an effect ``b_m ~ N(0, 1 / lambda_m)``, independent
+  across models: shrinkage towards the fixed effect of its brand
+  (credibility; Ohlsson and Johansson 2010, ch. 4);
+* the postcode effects have the precision ``lambda_s L_G + lambda_n I``, with
+  ``L_G`` the Laplacian of the rook graph of the postcode grid
+  (`insbench.geography.postcode_table`): a proper conditional
+  autoregressive prior of Leroux type (Leroux, Lei and Breslow 2000), which
+  shrinks a postcode towards its neighbours and the fixed effect of its
+  region. With ``spatial=False`` the precision is ``lambda_n I``.
+
+The fit at fixed penalties ("inner fit") is the sparse Newton engine
+(`insbench.baselines._sparse`) with the random-effect blocks as penalised
+one-hot blocks. The penalties maximise the Laplace-approximate marginal
+likelihood (empirical Bayes) through the generalised Fellner-Schall update
+of Wood and Fasiolo (2017, Biometrics 73, 1071-1081),
+
+``lambda_j <- lambda_j (tr(S^-1 S_j) - tr(H^-1 S_j)) / (b' S_j b)``,
+
+with ``S`` the precision of the random effects, ``S_j`` its derivative in
+``lambda_j``, ``H`` the penalised Hessian of the converged inner fit and
+``b`` its random effects. The traces come from the blocks of ``H^-1`` and,
+for the spatial block, the eigenvalues of ``L_G`` (computed once per number
+of postcodes and cached). The update is deterministic: no cross-validation
+and no random numbers.
+"""
+
+import functools
+import math
+import warnings
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, Final, Self
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+from scipy import linalg, sparse
+
+from insbench.baselines._base import (
+    FloatArray,
+    check_column_names,
+    check_dataset,
+    extra_numeric_columns,
+    not_fitted,
+    rate_from_log,
+    training_arrays,
+)
+from insbench.baselines._highcard import HighCardinalityColumn, learn_columns
+from insbench.baselines._sparse import (
+    OneHotBlock,
+    SparseFit,
+    SparseProblem,
+    fit_problem,
+    hessian_inverse,
+    prepare_problem,
+)
+from insbench.baselines.glm import _LinearDesign
+from insbench.geography import postcode_table
+from insbench.task import Dataset
+
+__all__ = [
+    "MAX_UPDATES",
+    "NUGGET_BOUNDS",
+    "PENALTY_BOUNDS",
+    "START_PENALTY",
+    "UPDATE_TOLERANCE",
+    "PoissonGLMM",
+]
+
+IntArray = npt.NDArray[np.intp]
+
+MAX_UPDATES: Final = 50
+"""Penalty updates allowed before `PoissonGLMM.fit` stops without converging."""
+
+UPDATE_TOLERANCE: Final = 0.01
+"""The updates converge when no penalty changes its logarithm by this much or more."""
+
+START_PENALTY: Final = 1.0 / 0.3**2
+"""Start of every penalty: the precision of an effect with standard deviation 0.3."""
+
+PENALTY_BOUNDS: Final[tuple[float, float]] = (1e-2, 1e8)
+"""Bounds of ``lambda_m``, ``lambda_s``, and of ``lambda_n`` when ``spatial=False``."""
+
+NUGGET_BOUNDS: Final[tuple[float, float]] = (1.0, 1e8)
+"""Bounds of ``lambda_n``, the properness weight of the spatial prior, when ``spatial=True``.
+
+Without the lower bound, empirical Bayes drives ``lambda_n`` towards 0 on
+smooth fields and does not converge; the bound caps the prior variance of
+the smoothest modes at 1, harmless for effects with a standard deviation of
+about 0.2 (spec §12.10).
+"""
+
+
+# --- the postcode grid -----------------------------------------------------------------
+
+
+@dataclass(frozen=True, eq=False)
+class _Grid:
+    """The rook graph of the postcodes of ``postcode_table(n)``.
+
+    Two postcodes are neighbours iff ``|col - col'| + |row - row'| == 1``.
+    The arrays are read-only and indexed by postcode code.
+    """
+
+    first: IntArray
+    """The smaller code of every edge; the edges are sorted by (first, second)."""
+
+    second: IntArray
+    """The larger code of every edge."""
+
+    degree: FloatArray
+    """Number of neighbours of every postcode."""
+
+    laplacian: Any
+    """``L_G = D_G - A_G``, a CSR array of shape ``(n, n)``."""
+
+
+@functools.lru_cache(maxsize=8)
+def _grid(n_postcodes: int) -> _Grid:
+    """Return the rook graph of the grid of `n_postcodes` postcodes (cached)."""
+    table = postcode_table(n_postcodes)
+    col = table["col"].to_numpy(dtype=np.int64)
+    row = table["row"].to_numpy(dtype=np.int64)
+    a, b = col - int(col.min()), row - int(row.min())
+    # One empty row and column of padding, so that a step east or north never wraps.
+    cell = np.full((int(a.max()) + 2, int(b.max()) + 2), -1, dtype=np.intp)
+    codes = np.arange(n_postcodes, dtype=np.intp)
+    cell[a, b] = codes
+    east, north = cell[a + 1, b], cell[a, b + 1]
+    u = np.concatenate((codes[east >= 0], codes[north >= 0]))
+    v = np.concatenate((east[east >= 0], north[north >= 0]))
+    first, second = np.minimum(u, v), np.maximum(u, v)
+    order = np.lexsort((second, first))
+    first, second = first[order], second[order]
+    degree = np.asarray(
+        np.bincount(first, minlength=n_postcodes) + np.bincount(second, minlength=n_postcodes),
+        dtype=np.float64,
+    )
+    ones = np.ones(first.size, dtype=np.float64)
+    upper = sparse.csr_array((ones, (first, second)), shape=(n_postcodes, n_postcodes))
+    laplacian = sparse.csr_array(
+        sparse.diags_array(degree, format="csr") - upper - upper.T, dtype=np.float64
+    )
+    laplacian.sort_indices()
+    for array in (first, second, degree):
+        array.setflags(write=False)
+    return _Grid(first=first, second=second, degree=degree, laplacian=laplacian)
+
+
+@functools.lru_cache(maxsize=8)
+def _laplacian_eigenvalues(n_postcodes: int) -> FloatArray:
+    """Return the eigenvalues ``omega_r`` of ``L_G``, ascending (cached).
+
+    ``eigvalsh`` of the dense Laplacian: the country is a digital disc, so
+    there is no closed-form spectrum. Negative rounding errors (the zero
+    eigenvalue of the connected graph) are set to 0.
+    """
+    dense = _grid(n_postcodes).laplacian.toarray()
+    values = np.maximum(linalg.eigvalsh(dense, overwrite_a=True, check_finite=False), 0.0)
+    values = np.asarray(values, dtype=np.float64)
+    values.setflags(write=False)
+    return values
+
+
+# --- the random effects and their penalties --------------------------------------------
+
+
+@dataclass(frozen=True, eq=False)
+class _RandomEffect:
+    """A random-effect block: an hc column and its prior (iid, or the CAR of the grid)."""
+
+    column: HighCardinalityColumn
+    grid: _Grid | None
+    """The postcode grid for the spatial prior; None for independent effects."""
+
+    @property
+    def n_penalties(self) -> int:
+        """Number of penalties: ``(lambda_s, lambda_n)`` when spatial, else one."""
+        return 1 if self.grid is None else 2
+
+    @property
+    def bounds(self) -> tuple[tuple[float, float], ...]:
+        """Bounds of the block's penalties, in their order."""
+        if self.grid is None:
+            return (PENALTY_BOUNDS,)
+        return (PENALTY_BOUNDS, NUGGET_BOUNDS)
+
+    def precision(self, penalties: Sequence[float]) -> Any:
+        """Return ``lambda I``, or ``lambda_s L_G + lambda_n I`` when spatial, as a CSR array."""
+        identity = sparse.eye_array(self.column.n_levels, format="csr", dtype=np.float64)
+        if self.grid is None:
+            return identity * penalties[0]
+        return sparse.csr_array(self.grid.laplacian * penalties[0] + identity * penalties[1])
+
+
+def _updated(
+    value: float, numerator: float, denominator: float, bounds: tuple[float, float]
+) -> float:
+    """Return the generalised Fellner-Schall update of one penalty, within its bounds.
+
+    ``value * numerator / denominator``, clipped to `bounds`; the upper bound
+    when the numerator is not positive or the denominator is 0 (the data
+    carry no information on the block, or its effects are all 0).
+    """
+    low, high = bounds
+    if not (numerator > 0.0 and denominator > 0.0):
+        return high
+    return min(max(value * numerator / denominator, low), high)
+
+
+def _update(
+    problem: SparseProblem,
+    fit: SparseFit,
+    effects: Sequence[_RandomEffect],
+    penalties: Sequence[float],
+    matrices: Sequence[Any],
+) -> tuple[float, ...]:
+    """Return the penalties after one generalised Fellner-Schall update from `fit`.
+
+    All penalties are updated together from the same fit. ``H^-1`` comes from
+    the Cholesky factor of the penalised Hessian at the estimate
+    (`insbench.baselines._sparse.hessian_inverse`).
+    """
+    inverse = hessian_inverse(problem, fit, matrices)
+    diagonal = np.diag(inverse)
+    new: list[float] = []
+    slot = 0
+    for index, effect in enumerate(effects):
+        rows = problem.fitted_block(index)
+        b = fit.params[problem.block_columns(index)]
+        trace = float(np.sum(diagonal[rows]))  # tr(H^-1 S_j) for S_j = I
+        squares = float(b @ b)
+        if effect.grid is None:
+            penalty, levels = penalties[slot], effect.column.n_levels
+            new.append(_updated(penalty, levels / penalty - trace, squares, effect.bounds[0]))
+        else:
+            grid = effect.grid
+            smooth, nugget = penalties[slot : slot + 2]
+            omega = _laplacian_eigenvalues(effect.column.n_levels)
+            prior = 1.0 / (smooth * omega + nugget)  # eigenvalues of S^-1
+            first, second = grid.first + rows.start, grid.second + rows.start
+            graph_trace = float(np.sum(grid.degree * diagonal[rows])) - 2.0 * float(
+                np.sum(inverse[first, second])
+            )  # tr(H^-1 L_G)
+            jumps = float(np.sum((b[grid.first] - b[grid.second]) ** 2))  # b' L_G b
+            new.append(
+                _updated(
+                    smooth, float(np.sum(omega * prior)) - graph_trace, jumps, effect.bounds[0]
+                )
+            )
+            new.append(_updated(nugget, float(np.sum(prior)) - trace, squares, effect.bounds[1]))
+        slot += effect.n_penalties
+    return tuple(new)
+
+
+def _matrices(effects: Sequence[_RandomEffect], penalties: Sequence[float]) -> list[Any]:
+    """Return the precision matrix of every block at the given penalties, in block order."""
+    out = []
+    slot = 0
+    for effect in effects:
+        out.append(effect.precision(penalties[slot : slot + effect.n_penalties]))
+        slot += effect.n_penalties
+    return out
+
+
+# --- the fit ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, eq=False)
+class _GlmmFit:
+    """The fitted state of a `PoissonGLMM`."""
+
+    design: _LinearDesign
+    effects: tuple[_RandomEffect, ...]
+    params: FloatArray
+    """Coefficients of the fixed part, in the order of ``design.columns``."""
+
+    random_effects: tuple[FloatArray, ...]
+    """The effect of every level of each block, in category order."""
+
+    penalties: tuple[float, ...]
+    """The final penalties: per block ``lambda_m``, ``(lambda_s, lambda_n)`` or ``lambda_n``."""
+
+    converged: bool
+    n_outer: int
+    n_iter: int
+
+
+@dataclass(frozen=True)
+class _Estimate:
+    """The outcome of the loop of penalty updates and the final inner fit."""
+
+    fit: SparseFit
+    penalties: tuple[float, ...]
+    converged: bool
+    n_outer: int
+    n_iter: int
+
+
+def _estimate(
+    problem: SparseProblem, effects: Sequence[_RandomEffect], model: str, stacklevel: int
+) -> _Estimate:
+    """Run the loop of inner fits and penalty updates, then the final inner fit.
+
+    `stacklevel` counts from this function, as for `warnings.warn`.
+    """
+    if not effects:  # the fixed part alone: one fit, no update loop
+        fit = fit_problem(problem, warn=True, stacklevel=stacklevel + 1)
+        return _Estimate(fit, (), fit.converged, n_outer=0, n_iter=fit.n_iter)
+    penalties = tuple(START_PENALTY for effect in effects for _ in range(effect.n_penalties))
+    matrices = _matrices(effects, penalties)
+    fit = fit_problem(problem, matrices, warn=False)  # the cold start of step 6
+    n_iter, n_outer = fit.n_iter, 0
+    while True:
+        new = _update(problem, fit, effects, penalties, matrices)
+        n_outer += 1
+        change = max(
+            abs(math.log(after) - math.log(before))
+            for before, after in zip(penalties, new, strict=True)
+        )
+        penalties, matrices = new, _matrices(effects, new)
+        settled = change < UPDATE_TOLERANCE
+        if settled or n_outer >= MAX_UPDATES:
+            break
+        # Inner fits are quiet; one that stops without converging is used as it stands.
+        fit = fit_problem(problem, matrices, start=fit.params, warn=False)
+        n_iter += fit.n_iter
+    if not settled:
+        warnings.warn(
+            f"{model} did not converge: the penalties still changed by a factor of "
+            f"{math.exp(change):.4g} at update {n_outer} (the tolerance is a factor of "
+            f"{math.exp(UPDATE_TOLERANCE):.4g}); the estimates are those at the last penalties",
+            RuntimeWarning,
+            stacklevel=stacklevel,
+        )
+    final = fit_problem(problem, matrices, start=fit.params, warn=True, stacklevel=stacklevel + 1)
+    return _Estimate(
+        final,
+        penalties,
+        converged=settled and final.converged,
+        n_outer=n_outer,
+        n_iter=n_iter + final.n_iter,
+    )
+
+
+class PoissonGLMM:
+    """Poisson GLMM: `PoissonGLM` with random effects for vehicle models and postcodes.
+
+    The model is ``claim_count ~ Poisson(exposure * exp(eta))`` with
+
+    ``eta = design @ params + b_vehicle_model[model] + b_postcode[postcode]``.
+
+    *Fixed part.* ``design`` is the design of `PoissonGLM` without
+    high-cardinality columns: the linear design of the truth (spec §5.1;
+    intercept, the six numeric features after their fixed transforms, and
+    one-hot columns of ``vehicle_brand``, ``fuel`` and ``region``), then every
+    other numeric column of ``X`` (the noise features ``aux_*``). It is
+    unpenalised and handled as in `PoissonGLM`: a column whose training
+    policies have no claims is set to 0, its policies are left out of the fit
+    (one `RuntimeWarning`), and a column that is zero on every kept policy or
+    linearly dependent on the others is set to 0.
+
+    *Random effects*, one block per column ``vehicle_model`` and ``postcode``
+    of ``X``, with an effect for every level of the category list (no
+    reference level):
+
+    * ``vehicle_model``: ``b_m ~ N(0, 1 / lambda_m)``, independent: a model
+      is shrunk towards the fixed effect of its brand, the more the fewer
+      claims it has (credibility);
+    * ``postcode``, ``spatial=True``: the precision ``lambda_s L_G + lambda_n
+      I``, with ``L_G`` the Laplacian of the grid of
+      `insbench.geography.postcode_table` (two postcodes are neighbours when
+      they share an edge): a proper conditional autoregressive prior of
+      Leroux type, which shrinks a postcode towards its neighbours and the
+      fixed effect of its region. With ``spatial=False``: ``b_p ~ N(0, 1 /
+      lambda_n)``, independent, like the vehicle models.
+
+    Levels without training claims are not dropped: their effects are shrunk,
+    and a level without training policies gets its penalised estimate, 0 (its
+    parent's fixed effect) for independent effects and ``lambda_s sum_{q ~ p}
+    b_q / (lambda_s deg_p + lambda_n)``, the average of its neighbours shrunk
+    towards 0, in the spatial block.
+
+    *Penalties.* The penalties maximise the Laplace-approximate marginal
+    likelihood (empirical Bayes) by the generalised Fellner-Schall update
+    (Wood and Fasiolo 2017). They start at ``1 / 0.3**2``; ``lambda_m`` and
+    ``lambda_s`` stay within ``[1e-2, 1e8]``, ``lambda_n`` within ``[1,
+    1e8]`` when spatial and ``[1e-2, 1e8]`` otherwise. Each update follows a
+    penalised Newton fit at the current penalties, warm-started from the
+    previous one; the updates stop when no penalty changes by 1 % or more on
+    the log scale, after at most 50 updates. A final fit at the last
+    penalties gives the estimates. No cross-validation and no random numbers
+    are involved, so the fit is deterministic.
+
+    Without a column ``vehicle_model`` or ``postcode`` it fits the fixed part
+    alone, by maximum likelihood, and agrees with `PoissonGLM` to rounding.
+
+    The exposure is the offset ``log(exposure)`` when fitting; `predict`
+    returns annual frequencies and does not use the exposure. The model needs
+    only the core dependencies (numpy, scipy, pandas). It predicts the claim
+    frequency only.
+
+    Parameters
+    ----------
+    spatial : bool, default True
+        Whether the postcode effects have the spatial (CAR) prior; False gives
+        independent postcode effects. Without a ``postcode`` column it has no
+        effect.
+
+    Raises
+    ------
+    TypeError
+        If `spatial` is not a bool.
+
+    See Also
+    --------
+    PoissonGLM : The fixed part alone, or with one free coefficient per level
+        of ``vehicle_model`` and ``postcode`` (the flat GLM).
+
+    Notes
+    -----
+    The columns ``vehicle_model`` and ``postcode`` must be pandas
+    ``Categorical`` columns whose categories are exactly, in order, the labels
+    of `insbench.portfolio.vehicle_model_catalogue` or
+    `insbench.geography.postcode_table` for their number (task data always
+    qualify); the brand of a model, the region and the neighbours of a
+    postcode come from these tables. A missing value raises ``ValueError`` at
+    fit and at predict, and at predict a column must have exactly the
+    categories seen at fit.
+
+    Each penalty update solves for the inverse of the penalised Hessian, about
+    ``p**3`` operations for ``p`` coefficients, and the spatial prior needs
+    the eigenvalues of ``L_G`` once per number of postcodes and process (well
+    below a second at 2000 postcodes, about 8 s at 5000). The model has no
+    covariance attribute.
+
+    The updates converge slowly when a block has (almost) no variance, as for
+    a column that does not affect the claims: its penalty then grows by
+    small steps towards its upper bound, and the fit may stop after 50
+    updates with a `RuntimeWarning`. The estimates are then shrunk almost to
+    0 and the predictions barely differ from those at the bound.
+
+    References
+    ----------
+    Leroux, B. G., Lei, X. and Breslow, N. (2000). Estimation of disease rates
+    in small areas: a new mixed model for spatial dependence. In *Statistical
+    Models in Epidemiology, the Environment, and Clinical Trials*, 179-191.
+
+    Ohlsson, E. and Johansson, B. (2010). *Non-Life Insurance Pricing with
+    Generalized Linear Models*, chapter 4. Springer.
+
+    Wood, S. N. and Fasiolo, M. (2017). A generalized Fellner-Schall method
+    for smoothing parameter optimization with application to Tweedie location,
+    scale and shape models. *Biometrics* 73, 1071-1081.
+
+    Examples
+    --------
+    Vehicle models with independent effects of standard deviation 0.3 and a
+    smooth postcode effect, a wave from west to east:
+
+    >>> import numpy as np
+    >>> from insbench.baselines import PoissonGLMM
+    >>> from insbench.geography import draw_postcodes, postcode_categorical, postcode_table
+    >>> from insbench.portfolio import category_codes, sample_features, sample_vehicle_models
+    >>> from insbench.rng import sample_stream
+    >>> from insbench.task import Dataset
+    >>> n = 20_000
+    >>> stream = lambda name: sample_stream(0, "features", name)
+    >>> X = sample_features(stream, n, dependence_strength=1.0)
+    >>> X["vehicle_model"] = sample_vehicle_models(stream, X["vehicle_brand"], 48)
+    >>> region = category_codes("region", X["region"])
+    >>> latent = sample_stream(0, "features", "latent").standard_normal(n)
+    >>> codes = draw_postcodes(0, region, latent, 200, dependence_strength=1.0)
+    >>> X["postcode"] = postcode_categorical(codes, 200)
+    >>> model_effect = 0.3 * sample_stream(0, "claims", "effects").standard_normal(48)
+    >>> wave = 0.3 * np.sin(2 * np.pi * postcode_table(200)["x"].to_numpy())
+    >>> log_rate = np.log(0.2) + model_effect[X["vehicle_model"].cat.codes] + wave[codes]
+    >>> counts = sample_stream(0, "claims").poisson(np.exp(log_rate))
+    >>> data = Dataset(np.arange(1, n + 1), X, np.ones(n), counts)
+    >>> model = PoissonGLMM().fit(data)
+    >>> model
+    PoissonGLMM(spatial=True)
+    >>> model.converged, len(model.params), list(model.random_effects)
+    (True, 39, ['vehicle_model', 'postcode'])
+    >>> list(model.variance_components)
+    ['sigma_vehicle_model', 'tau_postcode', 'rho_postcode']
+    >>> bool(0.2 < model.variance_components["sigma_vehicle_model"] < 0.4)  # the truth: 0.3
+    True
+    >>> model.random_effects["postcode"].index[:2].tolist()
+    ['P00001', 'P00002']
+    >>> prediction = model.predict(data)
+    >>> prediction.shape, bool((prediction > 0).all())
+    ((20000,), True)
+    """
+
+    def __init__(self, *, spatial: bool = True) -> None:
+        if not isinstance(spatial, bool):
+            raise TypeError(f"spatial must be a bool, got {type(spatial).__name__}")
+        self._spatial = spatial
+        self._result: _GlmmFit | None = None
+
+    def __repr__(self) -> str:
+        return f"PoissonGLMM(spatial={self._spatial})"
+
+    @property
+    def spatial(self) -> bool:
+        """Whether the postcode effects have the spatial (CAR) prior."""
+        return self._spatial
+
+    def fit(self, data: Dataset) -> Self:
+        """Fit the model: the fixed part, the random effects and their penalties.
+
+        Parameters
+        ----------
+        data : Dataset
+            Training data. The exposure enters as the offset ``log(exposure)``.
+
+        Returns
+        -------
+        Self
+            The fitted model.
+
+        Raises
+        ------
+        TypeError
+            If `data` is not a `Dataset`, a column name of ``X`` is not a
+            string, or a column ``vehicle_model`` or ``postcode`` is not a
+            pandas ``Categorical``.
+        ValueError
+            If the dataset is empty or has no claims, if it has no more
+            policies than estimable coefficients of the fixed part (the
+            maximum-likelihood estimate does not exist then), if a feature
+            the model uses is missing or has missing, infinite or
+            out-of-domain values, or if the categories of a column
+            ``vehicle_model`` or ``postcode`` are not the labels of its
+            table.
+        RuntimeError
+            If the fit fails numerically.
+
+        Warns
+        -----
+        RuntimeWarning
+            At most once per kind: if columns of the fixed part are set to 0
+            because their training policies have no claims (the first 10 are
+            named); if the final fit did not converge or has fitted rates
+            below ``1e-4`` times the overall rate (the estimate may not
+            exist); if the penalties did not converge in 50 updates. See
+            `converged`.
+        """
+        name = type(self).__name__
+        dataset = check_dataset(data, f"{name}.fit")
+        counts, exposure = training_arrays(dataset, name)
+        X = dataset.X  # noqa: N806
+        check_column_names(X, name)
+        design = _LinearDesign(extra_numeric_columns(X), model=name)
+        columns = learn_columns(X, name)
+        codes = [column.codes(X, name) for column in columns]
+        effects = tuple(
+            _RandomEffect(
+                column,
+                _grid(column.n_levels) if self._spatial and column.name == "postcode" else None,
+            )
+            for column in columns
+        )
+        blocks = [OneHotBlock(column.name, column.labels, penalised=True) for column in columns]
+        problem = prepare_problem(
+            design.matrix(X),
+            codes,
+            counts,
+            exposure,
+            dense_names=design.columns,
+            blocks=blocks,
+            model=name,
+            stacklevel=3,
+        )
+        estimate = _estimate(problem, effects, name, stacklevel=3)
+        params = estimate.fit.params
+        width = len(design.columns)
+        self._result = _GlmmFit(
+            design=design,
+            effects=effects,
+            params=params[:width].copy(),
+            random_effects=tuple(
+                params[problem.block_columns(index)].copy() for index in range(len(effects))
+            ),
+            penalties=estimate.penalties,
+            converged=estimate.converged,
+            n_outer=estimate.n_outer,
+            n_iter=estimate.n_iter,
+        )
+        return self
+
+    def predict(self, data: Dataset) -> FloatArray:
+        """Predict the annual claim frequency of every policy.
+
+        ``exp(design @ params + b_vehicle_model + b_postcode)``, with the log
+        rate clipped to ``[-700, 700]`` so that it stays finite.
+
+        Parameters
+        ----------
+        data : Dataset
+            Policies to predict for. Only ``data.X`` is read: the prediction is
+            a rate per unit of exposure and does not depend on the exposure or
+            the claim counts of `data`.
+
+        Returns
+        -------
+        numpy.ndarray
+            float64 array of shape ``(len(data),)``, finite and strictly
+            positive.
+
+        Raises
+        ------
+        RuntimeError
+            If the model is not fitted.
+        TypeError
+            If `data` is not a `Dataset`, or a column ``vehicle_model`` or
+            ``postcode`` that the model uses is not a pandas ``Categorical``.
+        ValueError
+            If a feature the model uses is missing or has missing, infinite or
+            out-of-domain values, or if a column ``vehicle_model`` or
+            ``postcode`` does not have exactly the categories seen at fit.
+        """
+        name = type(self).__name__
+        result = self._fitted()
+        dataset = check_dataset(data, f"{name}.predict")
+        X = dataset.X  # noqa: N806
+        codes = [effect.column.codes(X, name) for effect in result.effects]
+        eta = result.design.linear_predictor(X, result.params)
+        for effect, level in zip(result.random_effects, codes, strict=True):
+            eta += effect[level]
+        return rate_from_log(eta)
+
+    def _fitted(self) -> _GlmmFit:
+        if self._result is None:
+            raise not_fitted(type(self).__name__)
+        return self._result
+
+    @property
+    def columns(self) -> tuple[str, ...]:
+        """Names of the columns of the fixed part, in the order of `params`."""
+        return self._fitted().design.columns
+
+    @property
+    def params(self) -> pd.Series:
+        """Fitted coefficients of the fixed part on the log scale, indexed by design column.
+
+        As for `PoissonGLM` without high-cardinality columns: the coefficient
+        of a column that the training data cannot estimate (zero on every
+        training policy, a non-negative column whose training policies have
+        no claims, or a column that depends linearly on the others) is 0.
+        """
+        result = self._fitted()
+        return pd.Series(result.params.copy(), index=pd.Index(result.design.columns, dtype=object))
+
+    @property
+    def random_effects(self) -> dict[str, pd.Series]:
+        """The random effects on the log scale, by column.
+
+        A dict with the keys ``"vehicle_model"`` and ``"postcode"`` of the
+        columns present at fit, in that order (empty without them). Each value
+        is a ``pandas.Series`` named after the column, with one effect per
+        label of its category list, in category order. The effect of a level
+        adds to the fixed effect of its brand or region.
+        """
+        result = self._fitted()
+        return {
+            effect.column.name: pd.Series(
+                values.copy(),
+                index=pd.Index(effect.column.labels, dtype=object),
+                name=effect.column.name,
+            )
+            for effect, values in zip(result.effects, result.random_effects, strict=True)
+        }
+
+    @property
+    def variance_components(self) -> dict[str, float]:
+        """The estimated variance parameters of the random effects.
+
+        The keys of the columns present at fit, in block order (empty without
+        them):
+
+        * ``"sigma_vehicle_model"``: the standard deviation ``lambda_m**-0.5``
+          of a vehicle-model effect;
+        * spatial: ``"tau_postcode"``, the precision scale ``lambda_s +
+          lambda_n``, and ``"rho_postcode"``, the spatial weight ``lambda_s /
+          (lambda_s + lambda_n)`` of the Leroux prior ``tau [rho L_G + (1 -
+          rho) I]``;
+        * otherwise ``"sigma_postcode"``: the standard deviation
+          ``lambda_n**-0.5`` of a postcode effect.
+        """
+        result = self._fitted()
+        out: dict[str, float] = {}
+        slot = 0
+        for effect in result.effects:
+            name = effect.column.name
+            if effect.grid is None:
+                out[f"sigma_{name}"] = float(result.penalties[slot] ** -0.5)
+            else:
+                smooth, nugget = result.penalties[slot : slot + 2]
+                out[f"tau_{name}"] = float(smooth + nugget)
+                out[f"rho_{name}"] = float(smooth / (smooth + nugget))
+            slot += effect.n_penalties
+        return out
+
+    @property
+    def converged(self) -> bool:
+        """Whether the penalty updates and the final Newton fit both converged.
+
+        Without high-cardinality columns: whether the Newton fit converged.
+        """
+        return self._fitted().converged
+
+    @property
+    def n_outer(self) -> int:
+        """Number of penalty updates (0 without high-cardinality columns)."""
+        return self._fitted().n_outer
+
+    @property
+    def n_iter(self) -> int:
+        """Number of Newton iterations over all fits at fixed penalties, the final one included."""
+        return self._fitted().n_iter
