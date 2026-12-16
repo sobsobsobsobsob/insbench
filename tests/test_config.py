@@ -2,7 +2,6 @@ import dataclasses
 import json
 import math
 from types import MappingProxyType
-from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -182,22 +181,6 @@ def base(**changes):
     return {**resolve_knobs(2).to_dict(), **changes}
 
 
-def wired():
-    """Context in which resolve_knobs accepts the v0.3 knobs away from their defaults.
-
-    Until the generator reads them, resolve_knobs validates the v0.3 knobs and then
-    refuses any value other than the default (config._PENDING_KNOBS). The validation
-    tests below check the values as the integration will see them, with the gate lifted.
-    """
-    return mock.patch.object(config, "_PENDING_KNOBS", frozenset())
-
-
-@pytest.fixture
-def v03_wired():
-    with wired():
-        yield
-
-
 # --- presets ---------------------------------------------------------------------
 
 
@@ -250,7 +233,7 @@ def test_level_table():
     assert list(LEVELS) == [0, 1, 2, 3, 4]
     assert [LEVELS[i].level for i in LEVELS] == [0, 1, 2, 3, 4]
     assert [LEVELS[i].since for i in LEVELS] == ["0.1", "0.1", "0.1", "0.3", "0.4"]
-    assert [LEVELS[i].available for i in LEVELS] == [True, True, True, False, False]
+    assert [LEVELS[i].available for i in LEVELS] == [True, True, True, True, False]
     assert {i: LEVELS[i].structure for i in LEVELS} == SPEC_STRUCTURE
     # Levels name the structure they add, not a model expected to win.
     assert not hasattr(LEVELS[0], "expected_winner")
@@ -258,7 +241,7 @@ def test_level_table():
     assert len(set(names)) == 5
     assert all(name.isidentifier() and name == name.lower() for name in names)
     assert all(LEVELS[i].description.endswith(".") for i in LEVELS)
-    assert LEVELS[3].knobs is None
+    assert LEVELS[3].knobs is config._LEVEL_3_KNOBS
     assert LEVELS[4].knobs is None
 
 
@@ -289,7 +272,7 @@ def test_whitelist_sizes():
 # --- level ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("level", [0, 1, 2, np.int64(1), np.uint8(2)])
+@pytest.mark.parametrize("level", [0, 1, 2, 3, np.int64(1), np.uint8(2), np.int16(3)])
 def test_valid_levels(level):
     assert check_level(level) == int(level)
     assert type(check_level(level)) is int
@@ -310,17 +293,20 @@ def test_level_out_of_range(level):
         resolve_knobs(level)
 
 
-@pytest.mark.parametrize(("level", "version"), [(3, "0.3"), (4, "0.4"), (np.int64(3), "0.3")])
+@pytest.mark.parametrize(("level", "version"), [(4, "0.4"), (np.int64(4), "0.4")])
 def test_future_levels_name_their_version(level, version):
     with pytest.raises(NotImplementedError, match=f"level {int(level)} .* insbench {version}"):
         resolve_knobs(level)
-    with pytest.raises(NotImplementedError, match="available now: 0, 1, 2"):
+    with pytest.raises(NotImplementedError) as info:
         check_level(level)
+    assert str(info.value) == (
+        "level 4 ('real_life') arrives in insbench 0.4; available now: 0, 1, 2, 3"
+    )
 
 
 def test_level_is_checked_before_overrides():
-    with pytest.raises(NotImplementedError, match="level 3"):
-        resolve_knobs(3, {"no_such_knob": 1})
+    with pytest.raises(NotImplementedError, match="level 4"):
+        resolve_knobs(4, {"no_such_knob": 1})
     with pytest.raises(TypeError, match="level"):
         resolve_knobs("0", {"no_such_knob": 1})
 
@@ -482,7 +468,6 @@ def test_former_future_knobs_can_be_set(name):
 
 
 @pytest.mark.parametrize("name", sorted(ALL_INTERVALS))
-@pytest.mark.usefixtures("v03_wired")
 def test_interval_boundaries(name):
     low, high, low_open = ALL_INTERVALS[name]
     inside = [high, (low + high) / 2, math.nextafter(low, high), math.nextafter(high, low)]
@@ -520,7 +505,6 @@ def test_interval_table_matches_the_spec():
         (np.uint16, True),
     ],
 )
-@pytest.mark.usefixtures("v03_wired")
 def test_real_knobs_accept_python_and_numpy_numbers(name, kind, integral):
     sample = REAL_SAMPLES[name][0 if integral else 1]
     if sample is None:
@@ -930,7 +914,6 @@ def test_v03_knobs_are_off_at_levels_0_to_2(level):
         ("n_postcodes", [0, 200, 201, 2000, 4999, 5000], [-1, 1, 199, 5001, 10**30]),
     ],
 )
-@pytest.mark.usefixtures("v03_wired")
 def test_count_boundaries(name, valid, invalid):
     low, high = SPEC_COUNTS[name]
     for value in valid:
@@ -954,7 +937,6 @@ def test_count_message_of_the_spec():
     "value",
     [1e3, np.float32(1000.0), np.float64(1000.0), np.int64(1000), np.int16(1000), np.uint32(1000)],
 )
-@pytest.mark.usefixtures("v03_wired")
 def test_counts_accept_integral_numbers(name, value):
     result = getattr(resolve_knobs(2, {name: value}), name)
     assert type(result) is int
@@ -991,7 +973,6 @@ def test_counts_reject_fractions_nan_and_infinity(name, value):
     ("weight", "count", "low"),
     [("vehicle_model_weight", "n_vehicle_models", 24), ("postcode_weight", "n_postcodes", 200)],
 )
-@pytest.mark.usefixtures("v03_wired")
 def test_positive_weight_needs_a_positive_count(weight, count, low):
     with pytest.raises(ValueError, match="requires") as info:
         resolve_knobs(2, {weight: 0.15})
@@ -1013,7 +994,6 @@ def test_positive_weight_needs_a_positive_count(weight, count, low):
         Knobs.from_dict({**knobs.to_dict(), count: 0})
 
 
-@pytest.mark.usefixtures("v03_wired")
 def test_spatial_range_is_validated_without_a_postcode_component():
     # Used only when postcode_weight > 0 but always validated (spec §12.1), like tail_alpha.
     with pytest.raises(ValueError, match=r"spatial_range must be in \[0.02, 0.5\], got 0.01"):
@@ -1070,7 +1050,6 @@ def test_order_of_the_v03_checks(overrides, error, message):
     assert str(info.value).startswith(message), str(info.value)
 
 
-@pytest.mark.usefixtures("v03_wired")
 def test_v03_knobs_round_trip_through_json():
     overrides = {
         "n_vehicle_models": np.int64(400),
@@ -1133,17 +1112,24 @@ def test_level_3_preset_data():
     assert LEVELS[3].structure == SPEC_STRUCTURE[3]
 
 
-def test_level_3_is_not_available_yet():
-    # The preset is defined, but level 3 stays unavailable until the world can build it;
-    # adding 3 to _AVAILABLE_LEVELS is the switch.
-    assert sorted(config._AVAILABLE_LEVELS) == [0, 1, 2]
-    assert {level for level, preset in LEVELS.items() if preset.available} == {0, 1, 2}
-    assert LEVELS[3].knobs is None
-    with pytest.raises(NotImplementedError, match=r"level 3 .* insbench 0\.3"):
-        check_level(3)
+def test_level_3_is_available():
+    # Spec §12.1: check_level(3) returns 3, resolve_knobs(3) is the preset of §12.7 and
+    # row 3 of list_levels holds it; level 4 stays unavailable.
+    assert sorted(config._AVAILABLE_LEVELS) == [0, 1, 2, 3]
+    assert {level for level, preset in LEVELS.items() if preset.available} == {0, 1, 2, 3}
+    assert check_level(3) == 3
+    knobs = resolve_knobs(3)
+    assert knobs is LEVELS[3].knobs is config._LEVEL_3_KNOBS
+    assert knobs.to_dict() == {
+        name: list(value) if name == "weights" else value for name, value in SPEC_LEVEL_3.items()
+    }
+    assert resolve_knobs(3, {"n_postcodes": 1000}).n_postcodes == 1000
     levels = list_levels()
-    assert not levels.loc[3, "available"]
-    assert levels.loc[3, list(KNOB_NAMES)].isna().all()
+    assert levels.loc[3, "available"]
+    assert not levels.loc[3, list(KNOB_NAMES)].isna().any()
+    assert levels.loc[3, "n_vehicle_models"] == 400
+    assert levels.loc[3, "postcode_weight"] == 0.15
+    assert levels.loc[4, list(KNOB_NAMES)].isna().all()
 
 
 @pytest.mark.parametrize(
@@ -1159,38 +1145,15 @@ def test_level_3_is_not_available_yet():
         ("inflation", 0.5),
     ],
 )
-def test_v03_knobs_are_accepted_only_at_their_defaults_until_wired(name, value):
-    # Until the world and the portfolio read them, a valid non-default value of a v0.3
-    # knob would give v0.2 data whose card records the knob as applied; it raises instead.
-    assert frozenset(V03_KNOBS) == config._PENDING_KNOBS
+def test_v03_knobs_are_accepted_at_any_valid_value(name, value):
+    # The generator reads every knob of v0.3 (spec §12.3-§12.8), so resolve_knobs accepts any
+    # valid value of them at every level, and the Knobs constructor agrees.
     overrides = with_companion(name, value)
-    for level in (0, 1, 2):
-        with pytest.raises(NotImplementedError, match=r"insbench 0\.3") as info:
-            resolve_knobs(level, overrides)
-        assert repr(name) in str(info.value)
-        # At the default the knob is accepted, like the four former future knobs of v0.2.
-        default = getattr(resolve_knobs(level), name)
-        assert resolve_knobs(level, {name: default}) == resolve_knobs(level)
-        with wired():
-            assert getattr(resolve_knobs(level, overrides), name) == value
-
-
-def test_pending_v03_knobs_are_checked_after_every_value_check():
-    # Invalid values still raise their ValueError or TypeError first.
-    with pytest.raises(ValueError, match="inflation must be in"):
-        resolve_knobs(0, {"inflation": 2.0, "n_postcodes": 500})
-    with pytest.raises(ValueError, match="postcode_weight > 0 requires n_postcodes > 0"):
-        resolve_knobs(0, {"postcode_weight": 0.2, "concept_drift": 1.0})
-    with pytest.raises(NotImplementedError) as info:
-        resolve_knobs(0, {"inflation": 0.5, "n_postcodes": 500, "postcode_weight": 0.2})
-    assert str(info.value) == (
-        "knobs 'n_postcodes', 'postcode_weight', 'inflation' take effect in insbench 0.3 and "
-        "can only be set to the default for now "
-        "(n_postcodes = 0, postcode_weight = 0.0, inflation = 0.0)"
-    )
-    # The Knobs constructor and from_dict are not gated: they only validate.
-    knobs = Knobs.from_dict(base(inflation=0.5))
-    assert knobs.inflation == 0.5
+    for level in (0, 1, 2, 3):
+        knobs = resolve_knobs(level, overrides)
+        assert getattr(knobs, name) == value
+        assert Knobs.from_dict(knobs.to_dict()) == knobs
+    assert not hasattr(config, "_PENDING_KNOBS")
 
 
 # --- n_policies ----------------------------------------------------------------------
@@ -1257,7 +1220,7 @@ def test_list_levels_layout():
     assert levels["level"].dtype == np.int64
     assert levels["level"].tolist() == [0, 1, 2, 3, 4]
     assert levels["available"].dtype == np.bool_
-    assert levels["available"].tolist() == [True, True, True, False, False]
+    assert levels["available"].tolist() == [True, True, True, True, False]
     assert levels["since"].tolist() == ["0.1", "0.1", "0.1", "0.3", "0.4"]
     for name in KNOB_NAMES:
         if name in ("weights", "severity_family"):
@@ -1282,15 +1245,15 @@ def test_list_levels_content_matches_the_presets():
                 assert pd.isna(row[name]), (level, name)
             else:
                 assert row[name] == getattr(preset.knobs, name), (level, name)
-    assert not levels.loc[[0, 1, 2], list(KNOB_NAMES)].isna().any().any()
-    assert levels.loc[[3, 4], list(KNOB_NAMES)].isna().all().all()
+    assert not levels.loc[[0, 1, 2, 3], list(KNOB_NAMES)].isna().any().any()
+    assert levels.loc[[4], list(KNOB_NAMES)].isna().all().all()
 
 
-@pytest.mark.parametrize("level", [0, 1, 2])
+@pytest.mark.parametrize("level", [0, 1, 2, 3])
 def test_list_levels_rows_can_be_used_as_overrides(level):
     levels = list_levels()
     overrides = {name: levels.loc[level, name] for name in KNOB_NAMES}
-    for other in (0, 1, 2):
+    for other in (0, 1, 2, 3):
         assert resolve_knobs(other, overrides) == LEVELS[level].knobs
 
 
@@ -1381,18 +1344,17 @@ def valid_overrides(draw):
 
 @given(level=st.sampled_from([0, 1, 2]), overrides=valid_overrides())
 def test_any_valid_overrides_resolve_to_exactly_those_values(level, overrides):
-    with wired():
-        knobs = resolve_knobs(level, overrides)
-        preset = LEVELS[level].knobs
-        for name in KNOB_NAMES:
-            expected = overrides[name] if name in overrides else getattr(preset, name)
-            assert getattr(knobs, name) == expected
-        data = json.loads(json.dumps(knobs.to_dict()))
-        assert Knobs.from_dict(data) == knobs
-        assert resolve_knobs(level, data) == knobs
-        assert math.isclose(sum(knobs.weights), 1.0, abs_tol=1e-9)
-        assert knobs.n_interactions <= MAX_INTERACTIONS[knobs.interaction_order]
-        assert knobs.w_inter == 0 or knobs.n_interactions >= 1
+    knobs = resolve_knobs(level, overrides)
+    preset = LEVELS[level].knobs
+    for name in KNOB_NAMES:
+        expected = overrides[name] if name in overrides else getattr(preset, name)
+        assert getattr(knobs, name) == expected
+    data = json.loads(json.dumps(knobs.to_dict()))
+    assert Knobs.from_dict(data) == knobs
+    assert resolve_knobs(level, data) == knobs
+    assert math.isclose(sum(knobs.weights), 1.0, abs_tol=1e-9)
+    assert knobs.n_interactions <= MAX_INTERACTIONS[knobs.interaction_order]
+    assert knobs.w_inter == 0 or knobs.n_interactions >= 1
 
 
 @given(
@@ -1401,14 +1363,13 @@ def test_any_valid_overrides_resolve_to_exactly_those_values(level, overrides):
     value=st.floats(allow_nan=False, allow_infinity=False),
 )
 def test_real_knob_is_accepted_exactly_inside_its_interval(level, name, value):
-    with wired():
-        low, high, low_open = ALL_INTERVALS[name]
-        inside = (low < value if low_open else low <= value) and value <= high
-        if inside:
-            assert getattr(resolve_knobs(level, with_companion(name, value)), name) == value
-        else:
-            with pytest.raises(ValueError, match=f"{name} must be in"):
-                resolve_knobs(level, with_companion(name, value))
+    low, high, low_open = ALL_INTERVALS[name]
+    inside = (low < value if low_open else low <= value) and value <= high
+    if inside:
+        assert getattr(resolve_knobs(level, with_companion(name, value)), name) == value
+    else:
+        with pytest.raises(ValueError, match=f"{name} must be in"):
+            resolve_knobs(level, with_companion(name, value))
 
 
 @given(
@@ -1417,13 +1378,12 @@ def test_real_knob_is_accepted_exactly_inside_its_interval(level, name, value):
     value=st.integers(-(10**6), 10**6),
 )
 def test_count_is_accepted_exactly_at_0_or_inside_its_range(level, name, value):
-    with wired():
-        low, high = SPEC_COUNTS[name]
-        if value == 0 or low <= value <= high:
-            assert getattr(resolve_knobs(level, {name: value}), name) == value
-        else:
-            with pytest.raises(ValueError, match=f"{name} must be 0 or an integer from {low}"):
-                resolve_knobs(level, {name: value})
+    low, high = SPEC_COUNTS[name]
+    if value == 0 or low <= value <= high:
+        assert getattr(resolve_knobs(level, {name: value}), name) == value
+    else:
+        with pytest.raises(ValueError, match=f"{name} must be 0 or an integer from {low}"):
+            resolve_knobs(level, {name: value})
 
 
 @given(key=st.text(max_size=30))

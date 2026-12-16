@@ -159,6 +159,192 @@ def test_a_truth_that_is_not_log_linear_is_refused(level, overrides):
         coefficient_recovery(task)
 
 
+# --- vehicle models and postcodes (spec §12.6) ---------------------------------------
+
+HC_WEIGHTS = [
+    ({"n_vehicle_models": 24, "vehicle_model_weight": 0.15}, "vehicle_model_weight = 0.15"),
+    ({"n_postcodes": 200, "postcode_weight": 0.2}, "postcode_weight = 0.2"),
+    (
+        {
+            "n_vehicle_models": 24,
+            "vehicle_model_weight": 0.1,
+            "n_postcodes": 200,
+            "postcode_weight": 0.3,
+        },
+        "vehicle_model_weight = 0.1 and postcode_weight = 0.3",
+    ),
+]
+
+
+@pytest.mark.parametrize("target", ["frequency", "severity"])
+@pytest.mark.parametrize(("overrides", "named"), HC_WEIGHTS)
+def test_positive_high_cardinality_weights_are_refused(overrides, named, target):
+    # Spec §12.6: both truths then carry terms outside the 39 columns of the card's
+    # coefficients. Refused before a model is fitted, so no statsmodels is needed.
+    task = make_task(0, n_policies=200, overrides=overrides)
+    message = (
+        r"needs a log-linear truth without vehicle-model and postcode effects "
+        rf"\(vehicle_model_weight = postcode_weight = 0\), but this task has {named}: the "
+        rf"truth of the {target} then has terms outside the linear design"
+    )
+    with pytest.raises(ValueError, match=message):
+        coefficient_recovery(task, target=target)
+    with pytest.raises(ValueError, match=message):
+        coefficient_recovery(task, Null(), target=target)  # before the model is checked
+
+
+@pytest.mark.parametrize("target", ["frequency", "severity"])
+def test_level_3_is_refused(target):
+    # Its linear weight is 0.3, and its hc weights are positive as well.
+    task = make_task(3, n_policies=200, dgp_seed=3, seed=3)
+    with pytest.raises(ValueError, match="needs a log-linear truth"):
+        coefficient_recovery(task, target=target)
+
+
+def test_vehicle_model_indicators_at_weight_0_have_a_true_coefficient_of_zero():
+    needs_statsmodels()
+    # Spec §12.6: with n_vehicle_models > 0 at weight 0 the default PoissonGLM is the flat GLM;
+    # its 12 indicators (24 models minus one reference per brand) have the true coefficient 0
+    # and take part in the Wald test. The truth is the level-0 truth, so the test keeps its
+    # gate; measured p = 0.14 on this world.
+    task = make_task(0, n_policies=N, dgp_seed=4, seed=6, overrides={"n_vehicle_models": 24})
+    recovery = coefficient_recovery(task)
+    table = recovery.table
+    indicators = [name for name in table.index if name.startswith("vehicle_model[")]
+    assert table.index.tolist() == [*DESIGN_COLUMNS, *indicators]
+    assert len(indicators) == 24 - 12
+    assert table.loc[indicators, "true"].tolist() == [0.0] * 12
+    assert recovery.df == len(DESIGN_COLUMNS) + 12
+    assert recovery.p_value >= GATE, str(recovery)
+
+
+def test_postcode_indicators_without_training_claims_are_left_out():
+    needs_statsmodels()
+    # 200 postcodes on 16,000 training policies: the flat GLM drops the postcodes without
+    # training claims (with its D-045 warning); they are unidentified and leave the test,
+    # whose df counts the identified coefficients only. Measured p = 0.24.
+    task = make_task(0, n_policies=N, dgp_seed=4, seed=6, overrides={"n_postcodes": 200})
+    with pytest.warns(RuntimeWarning, match="have no claims"):
+        recovery = coefficient_recovery(task)
+    table = recovery.table
+    indicators = [name for name in table.index if name.startswith("postcode[")]
+    assert table.index.tolist() == [*DESIGN_COLUMNS, *indicators]
+    assert len(indicators) == 200 - 20  # one reference postcode per region
+    assert (table.loc[indicators, "true"] == 0.0).all()
+    dropped = table.index[table["std_error"].isna()]
+    assert len(dropped) > 0
+    assert all(name.startswith("postcode[") for name in dropped)
+    assert (table.loc[dropped, "estimate"] == 0.0).all()
+    assert not table.loc[dropped, "within_2se"].any()
+    assert recovery.df == len(table) - len(dropped)
+    assert recovery.p_value >= GATE, str(recovery)
+
+
+def test_the_severity_test_ignores_high_cardinality_columns_at_weight_0():
+    needs_statsmodels()
+    # GammaGLM ignores the hc columns, and at weight 0 the task has the same claims and
+    # truth as without them (spec §12.12), so the severity recovery is the same.
+    overrides = {"n_vehicle_models": 24, "n_postcodes": 200}
+    plain = make_task(0, n_policies=N, dgp_seed=4, seed=6)
+    wide = make_task(0, n_policies=N, dgp_seed=4, seed=6, overrides=overrides)
+    assert list(wide.data.X.columns[-2:]) == ["vehicle_model", "postcode"]
+    expected = coefficient_recovery(plain, target="severity")
+    recovery = coefficient_recovery(wide, target="severity")
+    assert recovery.table.index.tolist() == list(DESIGN_COLUMNS)
+    assert recovery.table.equals(expected.table)
+    assert (recovery.wald, recovery.df) == (expected.wald, expected.df)
+
+
+# --- drift (spec §12.8) -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("target", "overrides", "message"),
+    [
+        (
+            "frequency",
+            {"concept_drift": 0.5},
+            r"recovery of the frequency needs a truth that is log-linear in the design "
+            r"\(concept_drift = 0\), but this task has concept_drift = 0\.5: the "
+            r"period-average frequency then depends on the start date",
+        ),
+        (
+            "frequency",
+            {"concept_drift": 1.0, "inflation": 0.1, "covariate_drift": 1.0},
+            r"concept_drift = 1\.0: the period-average frequency",
+        ),
+        (
+            "severity",
+            {"inflation": 0.1},
+            r"recovery of the severity needs a mean claim amount that does not depend on the "
+            r"date \(inflation = 0\), but this task has inflation = 0\.1: mu_true then carries "
+            r"the price index",
+        ),
+        (
+            "severity",
+            {"inflation": 0.05, "concept_drift": 1.0},
+            r"inflation = 0\.05: mu_true then carries the price index",
+        ),
+    ],
+)
+def test_a_truth_that_depends_on_the_date_is_refused(target, overrides, message):
+    # Spec §12.8: refused before a model is fitted (and before the model is checked), so no
+    # statsmodels is needed.
+    task = make_task(0, n_policies=200, dgp_seed=3, seed=3, overrides=overrides)
+    with pytest.raises(ValueError, match=message):
+        coefficient_recovery(task, target=target)
+    with pytest.raises(ValueError, match=message):
+        coefficient_recovery(task, Null(), target=target)
+
+
+@pytest.mark.parametrize(
+    ("target", "overrides"),
+    [
+        ("frequency", {"covariate_drift": 1.0}),
+        ("frequency", {"covariate_drift": 1.0, "inflation": 0.2}),  # inflation: severity only
+        ("severity", {"covariate_drift": 1.0}),
+        ("severity", {"concept_drift": 1.0}),
+    ],
+)
+def test_the_accepted_drifts_pass_the_refusals(target, overrides):
+    # Spec §12.8: covariate drift is accepted for both targets, inflation for the frequency,
+    # and concept drift for the severity at inflation 0. Null is not a GLM, so the call gets
+    # past every refusal of the task and stops at the check of the model.
+    task = make_task(0, n_policies=200, dgp_seed=3, seed=3, overrides=overrides)
+    expected = "PoissonGLM" if target == "frequency" else "GammaGLM"
+    with pytest.raises(TypeError, match=f"model must be a fitted {expected}"):
+        coefficient_recovery(task, Null(), target=target)
+
+
+def test_a_glm_recovers_the_frequency_coefficients_under_covariate_drift():
+    needs_statsmodels()
+    # Spec §12.8: covariate drift moves only the distribution of the design; the truth is the
+    # level-0 truth, log-linear in it, so the Wald test keeps its gate. Measured p = 0.35.
+    task = make_task(0, n_policies=N, dgp_seed=4, seed=6, overrides={"covariate_drift": 1.0})
+    recovery = coefficient_recovery(task)
+    assert recovery.df == len(DESIGN_COLUMNS)
+    assert recovery.p_value >= GATE, str(recovery)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"covariate_drift": 1.0}, {"concept_drift": 1.0}],
+    ids=["covariate_drift", "concept_drift"],
+)
+def test_a_gamma_glm_recovers_the_severity_coefficients_under_drift(overrides):
+    needs_statsmodels()
+    # Spec §12.8: under covariate drift the severity truth and the GammaGLM specification are
+    # unchanged. Under concept drift at inflation 0 mu_true is unchanged and an amount given its
+    # policy follows spec §10.4, so the estimating equations stay unbiased; only the claim
+    # weights move. The size of the test is that of level 0 at about 9,000 claims (see
+    # test_a_gamma_glm_recovers_the_severity_coefficients_at_level_0). Measured p: 0.85
+    # (covariate drift) and 0.44 (concept drift).
+    task = make_task(0, n_policies=N_SEVERITY, dgp_seed=4, seed=4, overrides=overrides)
+    recovery = coefficient_recovery(task, target="severity")
+    assert recovery.df == len(DESIGN_COLUMNS)
+    assert recovery.p_value >= GATE, str(recovery)
+
+
 def test_bad_arguments(task):
     with pytest.raises(TypeError, match="task must be an insbench Task"):
         coefficient_recovery(task.data)  # type: ignore[arg-type]

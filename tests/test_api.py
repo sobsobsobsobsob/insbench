@@ -18,6 +18,7 @@ PUBLIC = {
     "Report",
     "Ceilings",
     "Card",
+    "postcode_table",
     "__version__",
 }
 OPTIONAL = ("statsmodels", "patsy", "lightgbm", "sklearn")
@@ -46,6 +47,7 @@ def test_public_objects_are_what_they_claim():
     from insbench.card import Card
     from insbench.ceilings import Ceilings
     from insbench.config import list_levels
+    from insbench.geography import postcode_table
     from insbench.metrics import Report
     from insbench.task import Dataset, Task, make_task
 
@@ -56,6 +58,7 @@ def test_public_objects_are_what_they_claim():
     assert insbench.Report is Report
     assert insbench.Card is Card
     assert insbench.Ceilings is Ceilings
+    assert insbench.postcode_table is postcode_table
     levels = insbench.list_levels()
     assert isinstance(levels, pd.DataFrame)
     assert levels["level"].tolist() == [0, 1, 2, 3, 4]
@@ -91,14 +94,14 @@ def test_card_linear_coefficients_stay_properties():
     # v0.1 API: Card.linear_coefficients is a property (frequency); v0.2 adds the severity one.
     assert isinstance(insbench.Card.linear_coefficients, property)
     assert isinstance(insbench.Card.severity_linear_coefficients, property)
-    assert insbench.card.SCHEMA_VERSION == 2
+    assert insbench.card.SCHEMA_VERSION == 3
 
 
 def test_severity_workflow_of_the_public_api():
     # Spec §10.5-10.7 through the public names only: claims, truth, the three targets.
     task = insbench.make_task(1, n_policies=4_000, dgp_seed=7, seed=42)
     train, test = task.split()
-    assert list(train.claims.columns) == ["policy_id", "claim_id", "amount"]
+    assert list(train.claims.columns) == ["policy_id", "claim_id", "amount", "claim_date"]
     truth = task.truth(test)
     assert list(truth.columns) == ["policy_id", "lambda_true", "mu_true", "pp_true"]
     rate = train.claim_count.sum() / train.exposure.sum()
@@ -114,6 +117,19 @@ def test_severity_workflow_of_the_public_api():
     card = task.card()
     assert card.calibration["targets"]["severity"] == task.knobs["target_sev"]
     assert len(card.severity_linear_coefficients) == 39
+
+
+def test_level_3_workflow_of_the_public_api():
+    # Spec §12.3, §12.11 through the public names only: the hc columns and their geometry.
+    task = insbench.make_task(3, n_policies=2_000, dgp_seed=7, seed=42)
+    features = task.data.X
+    assert list(features.columns[10:12]) == ["vehicle_model", "postcode"]
+    table = insbench.postcode_table(len(features["postcode"].cat.categories))
+    assert list(table["postcode"]) == list(features["postcode"].cat.categories)
+    card = task.card()
+    assert card.knobs["n_postcodes"] == len(table) == 2_000
+    shares = card.world["reference"]["shares"]
+    assert list(shares) == ["linear", "nonlinear", "vehicle_model", "postcode", "interaction"]
 
 
 def test_baselines_exports():

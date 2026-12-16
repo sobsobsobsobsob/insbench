@@ -18,6 +18,7 @@ def test_public_namespace_is_minimal():
             "__version__",
             "list_levels",
             "make_task",
+            "postcode_table",
         ]
     )
     public = {name for name in vars(insbench) if not name.startswith("_")}

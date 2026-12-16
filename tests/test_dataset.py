@@ -173,3 +173,174 @@ def test_an_empty_dataset_is_allowed():
     )
     assert len(data) == 0
     assert data.to_frame().shape == (0, 3)
+
+
+# --- start_date (spec §12.9) -----------------------------------------------------------
+
+DAYS = np.array(["2021-01-01", "2023-06-30", "2025-12-31"], dtype="datetime64[D]")
+
+
+@pytest.mark.parametrize(
+    "start_date",
+    [
+        DAYS,
+        DAYS.astype("datetime64[s]"),
+        DAYS.astype("datetime64[ns]"),
+        DAYS.astype("datetime64[m]"),
+        DAYS.astype("datetime64[h]"),
+        pd.Series(DAYS.astype("datetime64[ns]")),
+        pd.Series(DAYS.astype("datetime64[s]"), index=[7, 8, 9]),  # the index is not used
+        pd.DatetimeIndex(DAYS.astype("datetime64[ns]")),
+        list(DAYS),
+        tuple(DAYS.astype("datetime64[s]")),
+        np.array(DAYS.astype("datetime64[2h]")),  # a unit with a multiplier
+    ],
+)
+def test_start_date_of_any_unit_is_stored_as_days(start_date):
+    data = _data(start_date=start_date)
+    assert data.start_date is not None
+    assert data.start_date.dtype == np.dtype("datetime64[D]")
+    assert np.array_equal(data.start_date, DAYS)
+
+
+def test_coarse_units_stand_for_their_first_day():
+    weeks = _data(start_date=np.array([0, 1, 2], dtype="datetime64[W]"))
+    months = _data(start_date=np.array(["2024-02", "2024-03", "2025-12"], dtype="datetime64[M]"))
+    years = _data(start_date=np.array(["2021", "2022", "2023"], dtype="datetime64[Y]"))
+    assert weeks.start_date is not None
+    assert months.start_date is not None
+    assert years.start_date is not None
+    assert [str(day) for day in weeks.start_date] == ["1970-01-01", "1970-01-08", "1970-01-15"]
+    assert [str(day) for day in months.start_date] == ["2024-02-01", "2024-03-01", "2025-12-01"]
+    assert [str(day) for day in years.start_date] == ["2021-01-01", "2022-01-01", "2023-01-01"]
+
+
+def test_start_date_is_a_read_only_view_and_the_input_keeps_its_flags():
+    days = DAYS.copy()
+    data = _data(start_date=days)
+    assert data.start_date is not None
+    assert not data.start_date.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        data.start_date[0] = np.datetime64("2022-01-01")
+    assert days.flags.writeable
+    assert np.shares_memory(data.start_date, days)  # no copy when it is already datetime64[D]
+    converted = DAYS.astype("datetime64[s]")
+    other = _data(start_date=converted)
+    assert other.start_date is not None
+    assert not np.shares_memory(other.start_date, converted)
+
+
+def test_start_date_none_is_the_default():
+    assert _data().start_date is None
+    assert _data(start_date=None) == _data()
+
+
+@pytest.mark.parametrize(
+    ("start_date", "error", "message"),
+    [
+        (
+            ["2021-01-01", "2021-01-02", "2021-01-03"],
+            TypeError,
+            "start_date must be of a datetime64",
+        ),
+        (np.array([0, 1, 2]), TypeError, "start_date must be of a datetime64 dtype, got dtype int"),
+        (
+            np.array(DAYS, dtype=object),
+            TypeError,
+            "start_date must be of a datetime64 dtype, got dtype object",
+        ),
+        (
+            pd.Series(DAYS.astype("datetime64[ns]")).dt.tz_localize("UTC"),
+            TypeError,
+            "start_date must be time-zone naive",
+        ),
+        (
+            pd.DatetimeIndex(DAYS.astype("datetime64[ns]")).tz_localize("Europe/Paris"),
+            TypeError,
+            "start_date must be time-zone naive",
+        ),
+        (DAYS.reshape(1, 3), ValueError, "start_date must be one-dimensional"),
+        (DAYS[:2], ValueError, "start_date has length 2 but policy_id has 3 entries"),
+        (
+            np.array(["2021-01-01", "NaT", "2021-01-03"], dtype="datetime64[D]"),
+            ValueError,
+            "start_date must not contain NaT, found at index 1",
+        ),
+        (
+            np.array(["2021-01-01T00", "2021-01-02T12", "2021-01-03T00"], dtype="datetime64[h]"),
+            ValueError,
+            r"start_date must be whole days \(midnight\), got 2021-01-02T12 at index 1",
+        ),
+        (
+            DAYS.astype("datetime64[ns]") + np.timedelta64(1, "ns"),
+            ValueError,
+            "start_date must be whole days",
+        ),
+        (
+            np.array([0, 1, 2 * 10**14], dtype="datetime64[D]"),
+            ValueError,
+            "start_date has dates that datetime64.s. cannot represent",
+        ),
+    ],
+)
+def test_invalid_start_dates_are_rejected(start_date, error, message):
+    with pytest.raises(error, match=message):
+        _data(start_date=start_date)
+
+
+def test_start_date_is_a_reserved_column_of_x():
+    x = pd.DataFrame({"driver_age": [23, 41, 67], "start_date": DAYS})
+    with pytest.raises(ValueError, match="features only, but it has the columns start_date"):
+        _data(X=x)
+
+
+def test_to_frame_appends_start_date_as_seconds():
+    data = _data(start_date=DAYS)
+    frame = data.to_frame()
+    assert list(frame.columns) == [
+        "policy_id",
+        "driver_age",
+        "fuel",
+        "exposure",
+        "claim_count",
+        "start_date",
+    ]
+    assert frame["start_date"].dtype == np.dtype("datetime64[s]")
+    assert np.array_equal(frame["start_date"].to_numpy(), DAYS.astype("datetime64[s]"))
+    frame.loc[0, "start_date"] = pd.Timestamp("2030-01-01")  # an independent copy
+    assert data.start_date is not None
+    assert data.start_date[0] == DAYS[0]
+    # Without dates the table is that of v0.2.
+    assert list(_data().to_frame().columns)[-1] == "claim_count"
+
+
+def test_equality_compares_the_start_dates():
+    assert _data(start_date=DAYS) == _data(start_date=DAYS.astype("datetime64[ns]"))
+    assert _data(start_date=DAYS) != _data()  # a dataset with dates differs from one without
+    assert _data() != _data(start_date=DAYS)
+    later = DAYS + np.timedelta64(1, "D")
+    assert _data(start_date=DAYS) != _data(start_date=later)
+
+
+@pytest.mark.parametrize(
+    "clone", [copy.copy, copy.deepcopy, lambda d: pickle.loads(pickle.dumps(d))]
+)
+def test_copies_carry_the_start_dates(clone):
+    data = _data(start_date=DAYS)
+    other = clone(data)
+    assert other == data
+    assert other.start_date is not None
+    assert not other.start_date.flags.writeable
+
+
+def test_an_empty_dataset_may_have_empty_dates():
+    data = Dataset(
+        policy_id=np.array([], dtype=np.int64),
+        X=pd.DataFrame(index=pd.RangeIndex(0)),
+        exposure=np.array([]),
+        claim_count=np.array([], dtype=np.int64),
+        start_date=np.array([], dtype="datetime64[ns]"),
+    )
+    assert data.start_date is not None
+    assert data.start_date.dtype == np.dtype("datetime64[D]")
+    assert data.to_frame().shape == (0, 4)

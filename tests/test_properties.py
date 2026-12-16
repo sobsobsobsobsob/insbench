@@ -14,7 +14,7 @@ from hypothesis import strategies as st
 
 from insbench import make_task
 from insbench.config import MAX_INTERACTIONS, MAX_NOISE_FEATURES
-from insbench.portfolio import CATEGORIES, FEATURES, noise_columns
+from insbench.portfolio import CATEGORIES, FEATURES, HIGH_CARDINALITY_FEATURES, noise_columns
 
 TRUTH_NAMES = ("lambda_true", "mu_true", "pp_true")
 SEVERITY_KNOBS = (
@@ -25,6 +25,8 @@ SEVERITY_KNOBS = (
     "tail_alpha",
     "freq_sev_dependence",
 )
+# A positive weight needs a positive count (spec §12.1): each pair is overridden together.
+WEIGHT_COUNTS = (("vehicle_model_weight", "n_vehicle_models"), ("postcode_weight", "n_postcodes"))
 
 
 def _dependence(draw: st.DrawFn, frailty_var: float) -> float:
@@ -38,6 +40,29 @@ def _dependence(draw: st.DrawFn, frailty_var: float) -> float:
         if bound >= -1.0:
             return draw(st.floats(bound, 1.0, exclude_min=True))
     return draw(st.floats(-1.0, 1.0))
+
+
+def _count_and_weight(draw: st.DrawFn, low: int, high: int) -> tuple[int, float]:
+    """A valid (count, weight) pair of v0.3 (spec §12.1): a positive weight needs a count."""
+    count = draw(st.sampled_from([0, low, high]) | st.integers(low, high))
+    weight = draw(st.floats(0.0, 4.0)) if count > 0 else 0.0
+    return count, weight
+
+
+def _v03_values(draw: st.DrawFn) -> dict[str, Any]:
+    """A value of each of the eight knobs of v0.3 over its whole range (spec §12.1)."""
+    n_vehicle_models, vehicle_model_weight = _count_and_weight(draw, 24, 2000)
+    n_postcodes, postcode_weight = _count_and_weight(draw, 200, 5000)
+    return {
+        "n_vehicle_models": n_vehicle_models,
+        "vehicle_model_weight": vehicle_model_weight,
+        "n_postcodes": n_postcodes,
+        "spatial_range": draw(st.floats(0.02, 0.5)),
+        "postcode_weight": postcode_weight,
+        "covariate_drift": draw(st.floats(0.0, 1.0)),
+        "concept_drift": draw(st.floats(0.0, 1.0)),
+        "inflation": draw(st.floats(0.0, 1.0)),
+    }
 
 
 def _severity_values(draw: st.DrawFn, frailty_var: float) -> dict[str, Any]:
@@ -72,10 +97,15 @@ def overrides(draw: st.DrawFn) -> dict[str, Any]:
         "dependence_strength": draw(st.floats(0.0, 1.0)),
         "full_year_share": draw(st.floats(0.0, 1.0)),
         **_severity_values(draw, frailty_var),
+        **_v03_values(draw),
     }
     names = draw(st.sets(st.sampled_from(sorted(knobs))))
     if {"n_interactions", "interaction_order", "weights"} & names:
         names |= {"n_interactions", "interaction_order", "weights"}
+    # The level-3 preset has positive weights: a count of 0 needs its weight with it.
+    for pair in WEIGHT_COUNTS:
+        if set(pair) & names:
+            names |= set(pair)
     # freq_sev_dependence was drawn for this frailty_var: they go together.
     if "freq_sev_dependence" in names:
         names |= {"frailty_var"}
@@ -92,7 +122,7 @@ def severity_changes(draw: st.DrawFn, frailty_var: float) -> dict[str, Any]:
 
 @settings(max_examples=25)
 @given(
-    level=st.sampled_from([0, 1, 2]),
+    level=st.sampled_from([0, 1, 2, 3]),
     knobs=overrides(),
     n_policies=st.integers(1, 300),
     dgp_seed=st.integers(0, 2**128 - 1),
@@ -123,20 +153,29 @@ def test_any_valid_overrides_give_well_formed_data(level, knobs, n_policies, dgp
     assert np.isfinite(pp).all()
     assert (pp >= 0.0).all()
     # Shares of the variance of log(lambda) on R, from least-squares fits: each in [0, 1] up
-    # to rounding (they sum to 1 by definition, so that is not checked).
+    # to rounding (they sum to 1 by definition, so that is not checked). A component that
+    # the world does not build has a share of exactly 0 (spec §12.6).
     shares = task.card().world["reference"]["shares"]
-    assert list(shares) == ["linear", "nonlinear", "interaction"]
+    assert list(shares) == ["linear", "nonlinear", "vehicle_model", "postcode", "interaction"]
     for value in shares.values():
         assert -1e-9 <= value <= 1.0 + 1e-9, shares
-    if task.knobs["weights"][2] == 0.0:
+    # The shortcut of spec §5.6 (interaction exactly 0) applies only when inter and both hc
+    # components are absent (spec §12.6); otherwise interaction is 1 - R^2 of a fit.
+    no_vehicle_model = task.knobs["vehicle_model_weight"] == 0.0
+    no_postcode = task.knobs["postcode_weight"] == 0.0
+    if task.knobs["weights"][2] == 0.0 and no_vehicle_model and no_postcode:
         assert shares["interaction"] == 0.0
+    if no_vehicle_model:
+        assert shares["vehicle_model"] == 0.0
+    if no_postcode:
+        assert shares["postcode"] == 0.0
 
     # The claims table of spec §10.5: one row per claim, in policy order.
     claims = data.claims
     assert claims is not None
     n_claims = int(data.claim_count.sum())
-    assert list(claims.columns) == ["policy_id", "claim_id", "amount"]
-    assert list(claims.dtypes) == [np.int64, np.int64, np.float64]
+    assert list(claims.columns) == ["policy_id", "claim_id", "amount", "claim_date"]
+    assert list(claims.dtypes) == [np.int64, np.int64, np.float64, np.dtype("datetime64[s]")]
     assert claims.index.equals(pd.RangeIndex(n_claims))
     owner = np.repeat(data.policy_id, data.claim_count)
     assert np.array_equal(claims["policy_id"].to_numpy(), owner)
@@ -145,15 +184,31 @@ def test_any_valid_overrides_give_well_formed_data(level, knobs, n_policies, dgp
     assert np.isfinite(amount).all()
     assert (amount > 0.0).all()
 
+    # Dates (spec §12.9): one start date per policy; each claim falls in its policy's period
+    # of D_i = round(365 e_i) days.
+    start = data.start_date
+    assert start is not None
+    assert start.dtype == np.dtype("datetime64[D]")
+    assert len(start) == n_policies
+    offset = (claims["claim_date"].to_numpy() - np.repeat(start, data.claim_count)).astype(
+        "timedelta64[D]"
+    )
+    days = np.floor(365.0 * data.exposure + 0.5).astype(np.int64)
+    assert (offset >= np.timedelta64(0, "D")).all()
+    assert (offset.astype(np.int64) < np.repeat(days, data.claim_count)).all()
+
     features = data.X
-    assert list(features.columns) == [*FEATURES, *noise_columns(k)]
+    hc = [name for name in HIGH_CARDINALITY_FEATURES if task.knobs[f"n_{name}s"] > 0]
+    assert list(features.columns) == [*FEATURES, *hc, *noise_columns(k)]
     assert not features.isna().any().any()
     for name in TRUTH_NAMES:
         assert name not in features.columns
     for name, categories in CATEGORIES.items():
         assert isinstance(features[name].dtype, pd.CategoricalDtype)
         assert tuple(features[name].cat.categories) == categories
-    numeric = features.drop(columns=list(CATEGORIES))
+    for name in hc:
+        assert isinstance(features[name].dtype, pd.CategoricalDtype)
+    numeric = features.drop(columns=[*CATEGORIES, *hc])
     assert all(dtype.kind in "if" for dtype in numeric.dtypes)
     assert np.isfinite(numeric.to_numpy(dtype=np.float64)).all()
 
@@ -171,7 +226,7 @@ def test_any_valid_overrides_give_well_formed_data(level, knobs, n_policies, dgp
 
 @settings(max_examples=10)
 @given(
-    level=st.sampled_from([0, 1, 2]),
+    level=st.sampled_from([0, 1, 2, 3]),
     knobs=overrides(),
     n_policies=st.integers(1, 300),
     dgp_seed=st.integers(0, 2**128 - 1),
@@ -198,7 +253,8 @@ def test_severity_knobs_leave_the_frequency_data_unchanged(
     claims, other_claims = task.data.claims, other.data.claims
     assert claims is not None
     assert other_claims is not None
-    columns = ["policy_id", "claim_id"]
+    # The claim days depend on the frequency only (spec §12.8), as the policies do.
+    columns = ["policy_id", "claim_id", "claim_date"]
     assert claims[columns].equals(other_claims[columns])
     if n_policies >= 2:  # test_size 0.5 leaves both parts non-empty from 2 policies on
         parts = zip(task.split(test_size=0.5), other.split(test_size=0.5), strict=True)

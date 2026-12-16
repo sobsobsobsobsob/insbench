@@ -15,6 +15,43 @@ from insbench.world import World
 
 N = 2_000
 
+HC_ACHIEVED = (
+    "vehicle_models_with_policies",
+    "vehicle_models_with_claims",
+    "postcodes_with_policies",
+    "postcodes_with_claims",
+)
+V03_ACHIEVED = (
+    "n_claims",
+    "total_exposure",
+    "observed_frequency",
+    "expected_frequency",
+    "claim_share",
+    "sd_log_lambda",
+    "oracle_gini",
+    "mean_exposure",
+    "full_year_share",
+    "total_amount",
+    "observed_severity",
+    "expected_severity",
+    "observed_pure_premium",
+    "expected_pure_premium",
+    "sd_log_mu",
+    "largest_claim_share",
+    *HC_ACHIEVED,
+)
+DATE_ACHIEVED = ("first_start_date", "last_start_date", "by_start_year")
+YEAR_KEYS = [
+    "year",
+    "n_policies",
+    "total_exposure",
+    "n_claims",
+    "observed_frequency",
+    "expected_frequency",
+    "observed_severity",
+    "expected_severity",
+]
+
 
 @pytest.fixture(scope="module")
 def task() -> Task:
@@ -35,7 +72,8 @@ def test_card_describes_the_task(task, card):
     assert card.numpy_version == np.__version__
     assert (card.level, card.n_policies, card.dgp_seed, card.seed) == (2, N, 8, 9)
     assert card.knobs == task.knobs
-    assert card.feature_dag == json.loads(json.dumps(feature_dag()))
+    assert card.feature_dag == json.loads(json.dumps(feature_dag(task._world.knobs)))
+    assert card.feature_dag == json.loads(json.dumps(feature_dag()))  # no hc column here
     assert card.world == json.loads(json.dumps(task._world.to_dict()))
     assert card.data_license == DATA_LICENSE == "CC0-1.0"
     assert card.disclaimer == DISCLAIMER
@@ -44,11 +82,12 @@ def test_card_describes_the_task(task, card):
 
 
 def test_card_carries_its_schema_version_first(card):
-    assert card.schema_version == SCHEMA_VERSION == 2
+    assert card.schema_version == SCHEMA_VERSION == 3
     assert next(iter(card.to_dict())) == "schema_version"
-    assert card.to_json().startswith('{\n  "schema_version": 2,\n')
-    assert json.loads(card.to_json(indent=None))["schema_version"] == 2
-    assert "card schema version 2" in str(card)
+    assert card.to_json().startswith('{\n  "schema_version": 3,\n')
+    assert json.loads(card.to_json(indent=None))["schema_version"] == 3
+    assert "card schema version 3" in str(card)
+    assert len(card.knobs) == 24
     data = card.to_dict()
     del data["schema_version"]
     with pytest.raises(ValueError, match="missing keys: schema_version"):
@@ -61,11 +100,17 @@ def test_world_section_holds_the_parameters(card):
     world = card.world
     for key in ("dgp_seed", "n_ref", "knobs", "sd_eta", "beta_0", "components", "reference"):
         assert key in world, key
-    assert set(world["components"]) == {"lin", "nonlin", "inter"}
+    # Spec §12.11: the five components in combine order; the hc ones are None at level 2.
+    assert list(world["components"]) == ["lin", "nonlin", "inter", "vehicle_model", "postcode"]
+    assert world["components"]["vehicle_model"] is None
+    assert world["components"]["postcode"] is None
     shares = world["reference"]["shares"]
-    assert list(shares) == ["linear", "nonlinear", "interaction"]
-    # A level-2 world: every share is a proper fraction (they sum to 1 by definition).
-    assert all(0.0 < value < 1.0 for value in shares.values()), shares
+    assert list(shares) == ["linear", "nonlinear", "vehicle_model", "postcode", "interaction"]
+    # A level-2 world: the three base shares are proper fractions and the two shares of the
+    # absent hc components exactly 0.0 (spec §12.6; they sum to 1 by definition).
+    assert shares["vehicle_model"] == shares["postcode"] == 0.0
+    base = [shares[name] for name in ("linear", "nonlinear", "interaction")]
+    assert all(0.0 < value < 1.0 for value in base), shares
     inter = world["components"]["inter"]
     assert list(inter) == ["order", "terms", "numeric", "fit", "mean", "sd", "condition"]
     assert list(inter["fit"]) == ["linear", "splines"]
@@ -103,6 +148,15 @@ def test_world_section_holds_the_severity(task, card):
     ):
         assert key in severity, key
     assert all(severity["components"][name]["target"] == "severity" for name in ("lin", "nonlin"))
+    assert list(severity["components"]) == [
+        "lin",
+        "nonlin",
+        "inter",
+        "vehicle_model",
+        "postcode",
+    ]
+    assert severity["components"]["vehicle_model"] is severity["components"]["postcode"] is None
+    assert list(severity["reference"]["shares"]) == list(card.world["reference"]["shares"])
     assert severity["tail_threshold"] is None  # no tail at level 2's defaults
     assert list(severity["linear_coefficients"]) == list(DESIGN_COLUMNS)
     assert severity["reference"]["mean_mu_weighted"] == pytest.approx(2000.0, rel=1e-12)
@@ -118,7 +172,10 @@ def test_calibration_targets_and_achieved(task, card):
         ("sd_log_mu", task.knobs["sev_signal_strength"]),
     ]
     achieved = card.calibration["achieved"]
-    assert list(achieved) == [
+    # The v0.2 keys, then the four statistics of the hc columns (spec §12.11), then the date
+    # statistics of spec §12.9.
+    assert list(achieved) == [*V03_ACHIEVED, *DATE_ACHIEVED]
+    assert list(achieved)[: len(V03_ACHIEVED)] == [
         "n_claims",
         "total_exposure",
         "observed_frequency",
@@ -135,9 +192,12 @@ def test_calibration_targets_and_achieved(task, card):
         "expected_pure_premium",
         "sd_log_mu",
         "largest_claim_share",
+        *HC_ACHIEVED,
     ]
     assert type(achieved["n_claims"]) is int
-    assert all(type(value) is float for key, value in achieved.items() if key != "n_claims")
+    assert all(type(achieved[key]) is float for key in V03_ACHIEVED[1:16])
+    # No vehicle_model or postcode column at level 2's preset.
+    assert all(achieved[key] is None for key in HC_ACHIEVED)
     assert 0.0 < achieved["oracle_gini"] < 1.0
     # Sanity bounds only: the exact values are checked against direct computation in
     # test_task.py. expected_severity and sd_log_mu are truth statistics of the 2,000
@@ -146,6 +206,40 @@ def test_calibration_targets_and_achieved(task, card):
     assert achieved["expected_frequency"] == pytest.approx(targets["frequency"], rel=0.1)
     assert achieved["expected_severity"] == pytest.approx(targets["severity"], rel=0.08)
     assert achieved["sd_log_mu"] == pytest.approx(targets["sd_log_mu"], rel=0.08)
+
+
+def test_calibration_date_statistics(task, card):
+    # Spec §12.9: the first and last start date (ISO strings) and five entries by start year
+    # whose sums add up to the portfolio-wide statistics. test_drift_task.py checks every
+    # value against an independent computation.
+    achieved = card.calibration["achieved"]
+    start = task.data.start_date
+    assert achieved["first_start_date"] == str(start.min())
+    assert achieved["last_start_date"] == str(start.max())
+    rows = achieved["by_start_year"]
+    assert [row["year"] for row in rows] == [2021, 2022, 2023, 2024, 2025]
+    assert all(list(row) == YEAR_KEYS for row in rows)
+    assert sum(row["n_policies"] for row in rows) == task.n_policies
+    assert sum(row["n_claims"] for row in rows) == achieved["n_claims"]
+    total = sum(row["total_exposure"] for row in rows)
+    assert total == pytest.approx(achieved["total_exposure"], rel=1e-12)
+    expected = sum(row["expected_frequency"] * row["total_exposure"] for row in rows)
+    assert expected / total == pytest.approx(achieved["expected_frequency"], rel=1e-12)
+    assert all(type(row[key]) is float for row in rows for key in YEAR_KEYS[4:])
+
+
+def test_world_section_holds_the_timeline(task, card):
+    # Spec §12.8: the calendar, no drift world at concept_drift 0, and the inflation.
+    timeline = card.world["timeline"]
+    assert timeline == {
+        "origin": "2021-01-01",
+        "start_days": 1826,
+        "year_days": 365,
+        "horizon_years": 6.0,
+        "concept_drift": None,
+        "inflation": {"rate": 0.0, "log_rate": 0.0},
+    }
+    assert timeline == json.loads(json.dumps(task._world.timeline.to_dict()))
 
 
 def test_linear_coefficients(task, card):
@@ -288,10 +382,16 @@ def test_large_seeds_survive_json(card):
         (
             {"schema_version": 1},
             ValueError,
-            "schema_version 1; this version of insbench reads schema_version 2. Version 1 is "
+            "schema_version 1; this version of insbench reads schema_version 3. Version 1 is "
             "the frequency-only layout of insbench 0.1",
         ),
-        ({"schema_version": 3}, ValueError, "written by a newer insbench"),
+        (
+            {"schema_version": 2},
+            ValueError,
+            "schema_version 2; this version of insbench reads schema_version 3. Version 2 is "
+            "the layout of insbench 0.2",
+        ),
+        ({"schema_version": 4}, ValueError, "written by a newer insbench"),
         ({"schema_version": 0}, ValueError, "schema_version must be at least 1"),
         ({"schema_version": "1"}, TypeError, "schema_version must be an int"),
         ({"schema_version": True}, TypeError, "schema_version must be an int"),
@@ -334,6 +434,15 @@ def test_repr_and_str(card):
     assert "\n  severity = 2000\n" in text  # a target
     severity = card.calibration["achieved"]["observed_severity"]
     assert f"\n  observed_severity = {severity:.6g}\n" in text
+    # The statistics by start year: one line per year, after a heading.
+    first = card.calibration["achieved"]["first_start_date"]
+    assert f"\n  first_start_date = '{first}'\n" in text
+    lines = text.split("\n  by_start_year:\n", 1)[1].splitlines()
+    rows = card.calibration["achieved"]["by_start_year"]
+    for line, row in zip(lines, rows, strict=False):
+        assert line.startswith(f"    year = {row['year']}, n_policies = {row['n_policies']}, ")
+        assert f"expected_frequency = {row['expected_frequency']:.6g}" in line
+    assert lines[len(rows)] == "data licence: CC0-1.0"
 
 
 def test_a_schema_1_card_is_rejected_with_a_clear_message(card):
@@ -349,6 +458,38 @@ def test_a_schema_1_card_is_rejected_with_a_clear_message(card):
     with pytest.raises(ValueError, match=message):
         Card.from_dict(old)
     with pytest.raises(ValueError, match=message):
+        Card.from_json(json.dumps(old))
+
+
+def test_a_schema_2_card_is_rejected_with_a_clear_message(card):
+    # A version-2 card (insbench 0.2) has 16 knobs, three components and three shares; it is
+    # refused on its version before any other key is looked at (spec §12.11).
+    old = card.to_dict()
+    old["schema_version"] = 2
+    for name in list(old["knobs"])[16:]:
+        del old["knobs"][name]
+        del old["world"]["knobs"][name]
+    for part in (old["world"], old["world"]["severity"]):
+        del part["components"]["vehicle_model"]
+        del part["components"]["postcode"]
+        del part["reference"]["shares"]["vehicle_model"]
+        del part["reference"]["shares"]["postcode"]
+    for name in (*HC_ACHIEVED, *DATE_ACHIEVED):
+        del old["calibration"]["achieved"][name]
+    del old["world"]["timeline"]
+    message = (
+        r"schema_version 2; this version of insbench reads schema_version 3\. Version 2 is the "
+        r"layout of insbench 0\.2 .* regenerate the card with this version of insbench: "
+        r"make_task with the card's level, n_policies, dgp_seed, seed and knobs, then "
+        r"Task\.card\(\)"
+    )
+    with pytest.raises(ValueError, match=message):
+        Card.from_dict(old)
+    with pytest.raises(ValueError, match=message):
+        Card.from_json(json.dumps(old))
+    # A card without the version is refused too (D-060).
+    del old["schema_version"]
+    with pytest.raises(ValueError, match="missing keys: schema_version"):
         Card.from_json(json.dumps(old))
 
 

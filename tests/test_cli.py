@@ -17,12 +17,23 @@ import pytest
 import insbench
 from insbench import Card, Dataset, Task, list_levels, make_task
 from insbench.cli import main
+from insbench.geography import postcode_table
 
 PANDAS_BEFORE_3_1 = tuple(int(part) for part in pd.__version__.split(".")[:2]) < (3, 1)
 
 cli = sys.modules["insbench.cli"]
 
 FILES = ["card.json", "claims.csv", "policies.csv", "truth.csv"]
+V03_KNOBS = [
+    "n_vehicle_models",
+    "vehicle_model_weight",
+    "n_postcodes",
+    "spatial_range",
+    "postcode_weight",
+    "covariate_drift",
+    "concept_drift",
+    "inflation",
+]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")  # argparse colours its help on Python 3.14
 
 
@@ -50,21 +61,26 @@ def snapshot(directory):
     return {path.name: path.read_bytes() for path in sorted(Path(directory).iterdir())}
 
 
-def read_csv(path):
+def read_csv(path, **options):
     # pandas 3.1 made the correctly rounding parser the default and deprecated the option.
     if PANDAS_BEFORE_3_1:
-        return pd.read_csv(path, float_precision="round_trip")
-    return pd.read_csv(path)
+        return pd.read_csv(path, float_precision="round_trip", **options)
+    return pd.read_csv(path, **options)
 
 
 def assert_same_table(read, expected):
-    """CSV round trip: same columns and rows, floats bit for bit, categories as labels."""
+    """CSV round trip: same columns and rows, floats bit for bit, categories as labels.
+
+    Dates are ISO text ``YYYY-MM-DD`` in CSV (spec §12.9), read back as strings.
+    """
     assert list(read.columns) == list(expected.columns)
     assert len(read) == len(expected)
     for name in expected.columns:
         want, got = expected[name], read[name]
         if isinstance(want.dtype, pd.CategoricalDtype):
             assert got.astype(str).tolist() == want.astype(str).tolist(), name
+        elif want.dtype.kind == "M":
+            assert got.tolist() == [str(day) for day in want.to_numpy().astype("datetime64[D]")]
         elif want.dtype.kind == "f":
             assert got.dtype == np.float64, name
             bits = got.to_numpy().view(np.int64)
@@ -180,17 +196,81 @@ def test_parquet_round_trip(tmp_path, capsys, all_options_task):
     assert (status, err) == (0, "")
     assert "policies.parquet, claims.parquet, truth.parquet, card.json" in stdout
     assert listing(tmp_path) == ["card.json", "claims.parquet", "policies.parquet", "truth.parquet"]
-    exact = {"check_exact": True}
-    pd.testing.assert_frame_equal(
-        pd.read_parquet(tmp_path / "policies.parquet"), task.data.to_frame(), **exact
-    )
-    pd.testing.assert_frame_equal(
-        pd.read_parquet(tmp_path / "claims.parquet"), task.data.claims, **exact
-    )
-    pd.testing.assert_frame_equal(
-        pd.read_parquet(tmp_path / "truth.parquet"), task.truth(task.data), **exact
-    )
+    assert_same_parquet(pd.read_parquet(tmp_path / "policies.parquet"), task.data.to_frame())
+    assert_same_parquet(pd.read_parquet(tmp_path / "claims.parquet"), task.data.claims)
+    assert_same_parquet(pd.read_parquet(tmp_path / "truth.parquet"), task.truth(task.data))
     assert Card.from_json((tmp_path / "card.json").read_bytes()) == task.card()
+
+
+def assert_same_parquet(read, expected):
+    """Parquet keeps every dtype; a date column may come back in another datetime64 unit."""
+    dates = [name for name in expected.columns if expected[name].dtype.kind == "M"]
+    for name in dates:
+        assert read[name].dtype.kind == "M", name
+        np.testing.assert_array_equal(
+            read[name].to_numpy().astype("datetime64[s]"), expected[name].to_numpy(), err_msg=name
+        )
+    pd.testing.assert_frame_equal(
+        read.drop(columns=dates), expected.drop(columns=dates), check_exact=True
+    )
+
+
+def rebuild(policies, claims, features):
+    """The Dataset a user rebuilds from the files (spec §12.9)."""
+    return Dataset(
+        policy_id=policies["policy_id"].to_numpy(),
+        X=policies[features],
+        exposure=policies["exposure"].to_numpy(),
+        claim_count=policies["claim_count"].to_numpy(),
+        claims=claims,
+        start_date=policies["start_date"],
+    )
+
+
+def test_csv_dates_are_iso_text_at_the_end_of_both_tables(tmp_path, capsys, all_options_task):
+    task = all_options_task
+    run(capsys, *all_options_argv(tmp_path))
+    iso = re.compile(r"\d{4}-\d{2}-\d{2}")
+    for name, column, values in (
+        ("policies.csv", "start_date", task.data.start_date),
+        ("claims.csv", "claim_date", task.data.claims["claim_date"].to_numpy()),
+    ):
+        with open(tmp_path / name, newline="", encoding="utf-8") as file:
+            rows = list(csv.reader(file))
+        assert rows[0][-1] == column
+        text = [row[-1] for row in rows[1:]]
+        assert all(iso.fullmatch(value) for value in text), name
+        assert text == [str(day) for day in values.astype("datetime64[D]")]
+        assert min(text) >= "2021-01-01"
+        assert max(text) <= ("2025-12-31" if column == "start_date" else "2026-12-30")
+
+
+def test_dataset_rebuilt_from_csv_has_the_task_dates(tmp_path, capsys, all_options_task):
+    task = all_options_task
+    run(capsys, *all_options_argv(tmp_path))
+    policies = read_csv(tmp_path / "policies.csv", parse_dates=["start_date"])
+    claims = read_csv(tmp_path / "claims.csv", parse_dates=["claim_date"])
+    assert policies["start_date"].dtype.kind == "M"
+    rebuilt = rebuild(policies, claims, list(task.data.X.columns))
+    data = task.data
+    assert data.claims is not None
+    assert rebuilt.start_date is not None
+    assert np.array_equal(rebuilt.start_date, data.start_date)
+    assert rebuilt.claims is not None
+    assert rebuilt.claims["claim_date"].equals(data.claims["claim_date"])
+    # The identity check of the task compares the dates too (D-037).
+    report = task.evaluate(task.truth(data)["lambda_true"], on=rebuilt)
+    assert report.score == 1.0
+
+
+def test_dataset_rebuilt_from_parquet_has_the_task_dates(tmp_path, capsys, all_options_task):
+    pytest.importorskip("pyarrow")
+    task = all_options_task
+    run(capsys, *all_options_argv(tmp_path, "parquet"))
+    policies = pd.read_parquet(tmp_path / "policies.parquet")
+    claims = pd.read_parquet(tmp_path / "claims.parquet")
+    rebuilt = rebuild(policies, claims, list(task.data.X.columns))
+    assert rebuilt == task.data
 
 
 def test_defaults(tmp_path, capsys, monkeypatch):
@@ -229,7 +309,9 @@ def test_empty_claims_table(tmp_path, capsys):
     status, stdout, _ = run(capsys, *argv)
     assert status == 0
     assert stdout.endswith(" (1 policy, 0 claims)\n")
-    assert (tmp_path / "claims.csv").read_text(encoding="utf-8") == "policy_id,claim_id,amount\n"
+    assert (tmp_path / "claims.csv").read_text(encoding="utf-8") == (
+        "policy_id,claim_id,amount,claim_date\n"
+    )
 
 
 def test_one_claim_is_singular(tmp_path, capsys):
@@ -432,6 +514,44 @@ def test_set_list_value_reaches_the_knobs(tmp_path, capsys):
     assert card.knobs["n_interactions"] == 0
 
 
+def test_drift_knobs_reach_the_task(tmp_path, capsys):
+    # Spec §12.11: --set takes the drift knobs of v0.3. The files are those of the task with
+    # these overrides: amounts with the price index, the period truth, and the timeline block
+    # of the card.
+    overrides = {"covariate_drift": 1.0, "concept_drift": 0.5, "inflation": 0.1}
+    status, _, err = run(
+        capsys,
+        "generate",
+        "--out",
+        tmp_path,
+        "--level",
+        1,
+        "--n-policies",
+        800,
+        "--dgp-seed",
+        3,
+        "--seed",
+        4,
+        "--set",
+        "covariate_drift=1",
+        "concept_drift=0.5",
+        "inflation=0.1",
+    )
+    assert (status, err) == (0, "")
+    task = make_task(1, n_policies=800, dgp_seed=3, seed=4, overrides=overrides)
+    card = Card.from_json((tmp_path / "card.json").read_text(encoding="utf-8"))
+    assert card == task.card()
+    assert {name: card.knobs[name] for name in overrides} == overrides
+    assert card.world["timeline"]["concept_drift"] is not None
+    assert card.world["timeline"]["inflation"]["rate"] == 0.1
+    assert_same_table(read_csv(tmp_path / "policies.csv"), task.data.to_frame())
+    assert_same_table(read_csv(tmp_path / "claims.csv"), task.data.claims)
+    assert_same_table(read_csv(tmp_path / "truth.csv"), task.truth(task.data))
+    # The drift changed the data: the truth differs from that of the preset.
+    plain = make_task(1, n_policies=800, dgp_seed=3, seed=4)
+    assert not task.truth(task.data).equals(plain.truth(plain.data))
+
+
 @pytest.mark.parametrize(
     ("items", "fragments"),
     [
@@ -466,7 +586,7 @@ def test_invalid_set_is_a_usage_error(tmp_path, capsys, items, fragments):
         (["generate", "--out", ""], ["--out must not be empty"]),
         (["generate", "--out", "x", "--level", "two"], ["--level", "invalid int value"]),
         (["generate", "--out", "x", "--level", "7"], ["level must be an int from 0 to 4"]),
-        (["generate", "--out", "x", "--level", "3"], ["level 3", "arrives in insbench 0.3"]),
+        (["generate", "--out", "x", "--level", "4"], ["level 4", "arrives in insbench 0.4"]),
         (["generate", "--out", "x", "--n-policies", "0"], ["n_policies must be"]),
         (["generate", "--out", "x", "--n-policies", "1e3"], ["invalid int value"]),
         (["generate", "--out", "x", "--dgp-seed", "-1"], ["dgp_seed must be in"]),
@@ -692,6 +812,99 @@ def test_overwrite_warns_about_csv_tables_in_a_parquet_run(tmp_path, capsys, mon
     assert len(listing(tmp_path)) == 7
 
 
+# --- generate: postcodes ------------------------------------------------------------
+
+# The smallest geometry (spec §12.5): the postcode table of a weight-0 count is cheap.
+POSTCODE_ARGV = ["--n-policies", 300, "--set", "n_postcodes=200"]
+
+
+def test_postcodes_file_is_written_when_n_postcodes_is_positive(tmp_path, capsys):
+    # Spec §12.11: postcodes.<ext> = postcode_table(n_postcodes), whatever postcode_weight is.
+    status, stdout, err = run(capsys, "generate", "--out", tmp_path, *POSTCODE_ARGV)
+    assert (status, err) == (0, "")
+    assert stdout.startswith(
+        f"wrote policies.csv, claims.csv, truth.csv, card.json, postcodes.csv to {tmp_path} "
+    )
+    assert listing(tmp_path) == sorted([*FILES, "postcodes.csv"])
+    expected = postcode_table(200)
+    read = read_csv(tmp_path / "postcodes.csv")
+    assert_same_table(read, expected)
+    assert list(read.columns) == ["postcode", "region", "x", "y", "col", "row"]
+    policies = read_csv(tmp_path / "policies.csv")
+    assert set(policies["postcode"]) <= set(read["postcode"])
+    card = Card.from_json((tmp_path / "card.json").read_text(encoding="utf-8"))
+    assert (card.knobs["n_postcodes"], card.knobs["postcode_weight"]) == (200, 0.0)
+
+
+def test_postcodes_file_blocks_and_is_replaced_like_the_others(tmp_path, capsys):
+    (tmp_path / "postcodes.csv").write_text("mine", encoding="utf-8")
+    status, _, err = run(capsys, "generate", "--out", tmp_path, *POSTCODE_ARGV)
+    assert status == 1
+    assert_one_line_error(err, "already holds postcodes.csv; pass --overwrite to replace it")
+    assert snapshot(tmp_path) == {"postcodes.csv": b"mine"}
+    status, _, err = run(capsys, "generate", "--out", tmp_path, *POSTCODE_ARGV, "--overwrite")
+    assert (status, err) == (0, "")
+    assert_same_table(read_csv(tmp_path / "postcodes.csv"), postcode_table(200))
+
+
+def test_a_failed_run_with_postcodes_leaves_nothing(tmp_path, capsys, monkeypatch):
+    def fail(self, path, *args, **kwargs):
+        if Path(path).name.startswith(".postcodes."):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return original(self, path, *args, **kwargs)
+
+    original = pd.DataFrame.to_csv
+    monkeypatch.setattr(pd.DataFrame, "to_csv", fail)
+    out = tmp_path / "out"
+    status, _, err = run(capsys, "generate", "--out", out, *POSTCODE_ARGV)
+    assert status == 1
+    assert_one_line_error(err, "cannot write", "postcodes.csv", "No space left on device")
+    assert not out.exists()
+
+
+def test_a_stale_postcodes_file_is_kept_with_a_warning(tmp_path, capsys):
+    # Spec §12.11: after a run with n_postcodes 0 the warning names a postcodes.<ext> left in
+    # DIR, which the new card does not describe; it is never deleted.
+    assert run(capsys, "generate", "--out", tmp_path, *POSTCODE_ARGV)[0] == 0
+    before = (tmp_path / "postcodes.csv").read_bytes()
+    status, stdout, err = run(
+        capsys, "generate", "--out", tmp_path, "--n-policies", 120, "--overwrite"
+    )
+    assert status == 0
+    assert stdout.startswith("wrote policies.csv, claims.csv, truth.csv, card.json to ")
+    assert_one_line_error(
+        err,
+        "insbench generate: warning:",
+        f"{tmp_path} also holds postcodes.csv, which the new card.json does not describe",
+    )
+    assert (tmp_path / "postcodes.csv").read_bytes() == before
+    assert listing(tmp_path) == sorted([*FILES, "postcodes.csv"])
+
+
+def test_postcodes_of_the_other_format_are_named_in_the_warning(tmp_path, capsys):
+    (tmp_path / "postcodes.parquet").write_text("keep", encoding="utf-8")
+    status, _, err = run(capsys, "generate", "--out", tmp_path, *POSTCODE_ARGV)
+    assert status == 0
+    assert_one_line_error(
+        err,
+        "insbench generate: warning:",
+        f"{tmp_path} also holds postcodes.parquet, which the new card.json does not describe",
+    )
+    assert (tmp_path / "postcodes.parquet").read_text(encoding="utf-8") == "keep"
+
+
+def test_parquet_postcodes_keep_their_dtypes(tmp_path, capsys):
+    pytest.importorskip("pyarrow")
+    argv = ["generate", "--out", tmp_path, *POSTCODE_ARGV, "--format", "parquet"]
+    status, stdout, err = run(capsys, *argv)
+    assert (status, err) == (0, "")
+    assert "card.json, postcodes.parquet to " in stdout
+    read = pd.read_parquet(tmp_path / "postcodes.parquet")
+    pd.testing.assert_frame_equal(read, postcode_table(200), check_exact=True)
+    policies = pd.read_parquet(tmp_path / "policies.parquet")
+    assert list(policies["postcode"].cat.categories) == list(read["postcode"].cat.categories)
+
+
 def test_overwrite_replaces_the_files(tmp_path, capsys):
     run(capsys, "generate", "--out", tmp_path, "--n-policies", 100)
     (tmp_path / "card.json").write_text("old", encoding="utf-8")
@@ -877,8 +1090,15 @@ def test_levels_prints_every_value_of_list_levels(capsys):
             expected = "-" if missing else " ".join(str(value).split())
             assert fields[column] == expected, (row["level"], column)
     unavailable = [fields for fields in blocks if fields["available"] == "False"]
-    assert unavailable  # levels 3 and 4 have no knobs yet
+    assert [fields["since"] for fields in unavailable] == ["0.4"]  # level 4 has no knobs yet
     assert all(fields["target_freq"] == "-" for fields in unavailable)
+    # Spec §12.11: level 3 is available and every level prints the eight v0.3 knob lines.
+    assert blocks[3]["available"] == "True"
+    assert (blocks[3]["n_vehicle_models"], blocks[3]["vehicle_model_weight"]) == ("400", "0.15")
+    assert (blocks[3]["n_postcodes"], blocks[3]["spatial_range"]) == ("2000", "0.15")
+    assert (blocks[3]["postcode_weight"], blocks[3]["inflation"]) == ("0.15", "0.0")
+    assert all(list(fields)[-8:] == V03_KNOBS for fields in blocks)
+    assert "level 3: geography\n" in stdout
 
 
 def test_version(capsys):
@@ -909,9 +1129,13 @@ def test_generate_help_names_every_option(capsys):
         assert option in stdout
     assert "insbench[parquet]" in stdout
     assert (
-        "Tables of the other format in DIR are left in place, with a warning, since the new "
-        "card.json does not describe them."
+        "Tables of the other format in DIR, and a postcodes.<ext> of an earlier run when the "
+        "task has no postcodes, are left in place, with a warning, since the new card.json "
+        "does not describe them."
     ) in " ".join(stdout.split())
+    assert "DIR/postcodes.<ext> (postcode_table) when the knob n_postcodes is positive" in (
+        " ".join(stdout.split())
+    )
 
 
 def test_levels_help_names_every_column(capsys):

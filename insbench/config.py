@@ -570,7 +570,9 @@ class LevelPreset:
     >>> LEVELS[1].structure.split(":")[0]
     'smooth non-linear main effects'
     >>> LEVELS[3].since, LEVELS[3].available
-    ('0.3', False)
+    ('0.3', True)
+    >>> LEVELS[4].since, LEVELS[4].available
+    ('0.4', False)
     """
 
     level: int
@@ -600,12 +602,6 @@ _V03_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType(
         "inflation": 0.0,
     }
 )
-
-# Knobs of v0.3 that resolve_knobs accepts only at their defaults (`_V03_DEFAULTS`) until
-# the world and the portfolio read them. Until then a non-default value would produce v0.2
-# data whose card claims the knob was applied, so it raises NotImplementedError instead.
-# Temporary: the integration of v0.3 empties this set when it wires the knobs in.
-_PENDING_KNOBS: Final[frozenset[str]] = frozenset(_V03_DEFAULTS)
 
 # Preset values of spec §7, tuned on dgp_seed 0-99 against the ceiling criteria of
 # spec §9 (D-023); this table is the only place where they live. Every level uses
@@ -643,10 +639,9 @@ _LEVEL_3_KNOBS: Final[Knobs] = Knobs(
     inflation=0.0,
 )
 
-# Levels whose preset this version exposes. Level 3 is defined above but stays
-# unavailable until the world can build it: adding 3 here is the only change that makes
-# check_level, resolve_knobs and list_levels offer it.
-_AVAILABLE_LEVELS: Final[frozenset[int]] = frozenset({0, 1, 2})
+# Levels whose preset this version exposes: adding a level here is the only change that
+# makes check_level, resolve_knobs and list_levels offer it.
+_AVAILABLE_LEVELS: Final[frozenset[int]] = frozenset({0, 1, 2, 3})
 
 _PRESETS: Final[tuple[LevelPreset, ...]] = (
     LevelPreset(
@@ -810,9 +805,11 @@ def check_level(level: object) -> int:
     >>> check_level(2)
     2
     >>> check_level(3)
+    3
+    >>> check_level(4)
     Traceback (most recent call last):
         ...
-    NotImplementedError: level 3 ('geography') arrives in insbench 0.3; available now: 0, 1, 2
+    NotImplementedError: level 4 ('real_life') arrives in insbench 0.4; available now: 0, 1, 2, 3
     """
     if isinstance(level, bool | np.bool_) or not isinstance(level, int | np.integer):
         raise TypeError(f"level must be an int from 0 to {max(LEVELS)}, got {_describe(level)}")
@@ -890,7 +887,7 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     Parameters
     ----------
     level : int
-        Level number. Levels 0 to 2 are available.
+        Level number. Levels 0 to 3 are available.
     overrides : mapping, optional
         Knob values that replace the level's preset; keys from `KNOB_NAMES`.
 
@@ -911,9 +908,7 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     NotImplementedError
         If the level, or a knob in `overrides`, belongs to a later version. A
         future knob is rejected whenever it is present, even at its default
-        value (D-024). Until the generator reads them, the knobs of v0.3 are
-        validated but accepted only at their defaults; a valid value other
-        than the default raises after every other check.
+        value (D-024).
 
     Examples
     --------
@@ -934,10 +929,10 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     Traceback (most recent call last):
         ...
     ValueError: postcode_weight > 0 requires n_postcodes > 0, got postcode_weight = 0.2 ...
-    >>> resolve_knobs(0, {"n_postcodes": 500, "postcode_weight": 0.2})  # doctest: +ELLIPSIS
-    Traceback (most recent call last):
-        ...
-    NotImplementedError: knobs 'n_postcodes', 'postcode_weight' take effect in insbench 0.3 ...
+    >>> resolve_knobs(0, {"n_postcodes": 500, "postcode_weight": 0.2}).n_postcodes
+    500
+    >>> resolve_knobs(2, {"covariate_drift": 1, "concept_drift": 1, "inflation": 0.1}).inflation
+    0.1
     >>> resolve_knobs(0, {"missing_rate": 0.0})
     Traceback (most recent call last):
         ...
@@ -966,25 +961,7 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
             )
     values: dict[str, Any] = {name: getattr(preset, name) for name in KNOB_NAMES}
     values.update(overrides)
-    knobs = Knobs(**values)
-    _check_pending(knobs)
-    return knobs
-
-
-def _check_pending(knobs: Knobs) -> None:
-    """Reject valid knobs of v0.3 away from their defaults until the generator reads them."""
-    changed = [
-        name
-        for name in KNOB_NAMES
-        if name in _PENDING_KNOBS and getattr(knobs, name) != _V03_DEFAULTS[name]
-    ]
-    if changed:
-        names = ", ".join(repr(name) for name in changed)
-        defaults = ", ".join(f"{name} = {_V03_DEFAULTS[name]!r}" for name in changed)
-        raise NotImplementedError(
-            f"knob{'s' if len(changed) > 1 else ''} {names} take{'' if len(changed) > 1 else 's'} "
-            f"effect in insbench 0.3 and can only be set to the default for now ({defaults})"
-        )
+    return Knobs(**values)
 
 
 def list_levels() -> pd.DataFrame:
@@ -1020,7 +997,7 @@ def list_levels() -> pd.DataFrame:
     0      0           glm   0.1       True
     1      1        smooth   0.1       True
     2      2  interactions   0.1       True
-    3      3     geography   0.3      False
+    3      3     geography   0.3       True
     4      4     real_life   0.4      False
     >>> levels.loc[2, "structure"].split(":")[0], levels.loc[2, "weights"]
     ('interactions', (0.3, 0.3, 0.4))

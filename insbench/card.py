@@ -26,12 +26,17 @@ from insbench.rng import check_seed
 
 __all__ = ["DATA_LICENSE", "DISCLAIMER", "SCHEMA_VERSION", "Card"]
 
-SCHEMA_VERSION: Final[int] = 2
+SCHEMA_VERSION: Final[int] = 3
 """Version of the layout of a card; raised whenever a key changes its meaning or goes away.
 
 Version 1 is the frequency-only layout of insbench 0.1; version 2 adds the
 severity: the six severity knobs, ``world["severity"]`` and the severity and
-pure-premium statistics of ``calibration`` (spec §10.6).
+pure-premium statistics of ``calibration`` (spec §10.6). Version 3 (insbench
+0.3, spec §12.11) has the 24 knobs, the vehicle-model and postcode entries of
+``feature_dag`` and its ``start_date`` entry, five components and five shares
+in the frequency and the severity parts of ``world``, the calendar in
+``world["timeline"]``, and the statistics of the high-cardinality columns and
+of the dates in ``calibration["achieved"]``.
 """
 
 DATA_LICENSE: Final[str] = "CC0-1.0"
@@ -116,14 +121,43 @@ def _coefficients(source: object, what: str) -> dict[str, float]:
     return {name: float(value) for name, value in coefficients.items()}
 
 
+# What an older layout lacks, by schema version (D-060, D-078, spec §12.11).
+_OLD_LAYOUTS: Final[dict[int, str]] = {
+    1: (
+        "the frequency-only layout of insbench 0.1 (no severity knobs, no world['severity'], "
+        "no severity statistics)"
+    ),
+    2: (
+        "the layout of insbench 0.2 (16 knobs, three components and three shares, no "
+        "vehicle models, postcodes or dates)"
+    ),
+}
+
+
+def _shown(value: object) -> str:
+    """Show one statistic of ``calibration`` in `Card.__str__`."""
+    if isinstance(value, float):
+        return f"{value:.6g}"
+    if value is None:  # a statistic undefined for this portfolio
+        return "n/a"
+    return f"{value!r}"
+
+
+def _shown_entry(entry: object) -> str:
+    """Show one entry of a list of statistics (``by_start_year``) on one line."""
+    if isinstance(entry, dict):
+        return ", ".join(f"{key} = {_shown(value)}" for key, value in entry.items())
+    return _shown(entry)
+
+
 def _check_version(version: int) -> None:
     if version == SCHEMA_VERSION:
         return
     if version < SCHEMA_VERSION:
+        layout = _OLD_LAYOUTS.get(version, "an older layout")
         raise ValueError(
             f"the card has schema_version {version}; this version of insbench reads "
-            f"schema_version {SCHEMA_VERSION}. Version 1 is the frequency-only layout of "
-            "insbench 0.1 (no severity knobs, no world['severity'], no severity statistics); "
+            f"schema_version {SCHEMA_VERSION}. Version {version} is {layout}; "
             "regenerate the card with this version of insbench: make_task with the card's "
             "level, n_policies, dgp_seed, seed and knobs, then Task.card()"
         )
@@ -143,12 +177,12 @@ class Card:
 
     Parameters
     ----------
-    schema_version : int, default 2
+    schema_version : int, default 3
         Version of the layout of the card (`SCHEMA_VERSION`), keyword only.
         The first key of `to_dict` and of the JSON form; a card with another
         version is refused, so a reader never misreads a key whose meaning
-        changed. Cards of version 1 (insbench 0.1, frequency only) are
-        refused too: regenerate them with this version.
+        changed. Cards of version 1 (insbench 0.1, frequency only) and 2
+        (insbench 0.2) are refused too: regenerate them with this version.
     insbench_version : str
         Version of insbench that generated the task.
     numpy_version : str
@@ -162,25 +196,36 @@ class Card:
     dgp_seed : int
         The seed of the world.
     seed : int
-        The seed of the sample: features, exposure, claim counts, claim
-        amounts and split.
+        The seed of the sample: start dates, features, exposure, claim
+        counts, claim dates, claim amounts and random split.
     knobs : mapping
-        All resolved knobs (the level preset with the overrides applied), by
-        name. Passing them as ``overrides`` to `insbench.make_task` reproduces
-        the knobs for any level.
+        All 24 resolved knobs (the level preset with the overrides applied),
+        by name. Passing them as ``overrides`` to `insbench.make_task`
+        reproduces the knobs for any level.
     feature_dag : mapping
-        How the features, the noise features and the exposure are drawn
-        (`insbench.portfolio.feature_dag`).
+        How the features, the high-cardinality columns ``vehicle_model`` and
+        ``postcode`` (when the task has them), the start dates, the noise
+        features and the exposure are drawn
+        (``insbench.portfolio.feature_dag(knobs)``). The coordinates of the
+        postcodes are not in the card: ``insbench.postcode_table`` rebuilds
+        them from their number.
     world : mapping
-        The world (`insbench.world.World.to_dict`): the weights, coefficients
-        and level effects of the components, knots and spline coefficients,
-        step functions, interaction terms, the intercept ``beta_0``, every
-        normalisation constant, the true coefficients on the linear design
-        (``world["linear_coefficients"]``, see `linear_coefficients`), the
-        statistics of the reference sample the world was calibrated on
-        (``world["reference"]``) and the severity part
+        The world (`insbench.world.World.to_dict`): the five components
+        ``lin``, ``nonlin``, ``inter``, ``vehicle_model`` and ``postcode``
+        (``None`` at zero weight) with their weights, coefficients and level
+        effects, knots and spline coefficients, step functions, interaction
+        terms, vehicle-model draws and postcode fields, the intercept
+        ``beta_0``, every normalisation constant, the true coefficients on
+        the linear design (``world["linear_coefficients"]``, see
+        `linear_coefficients`), the statistics of the reference sample the
+        world was calibrated on (``world["reference"]``, with the five
+        ``shares`` of spec §12.6), the calendar (``world["timeline"]``:
+        ``origin``, ``start_days``, ``year_days``, ``horizon_years``, the
+        drift world of ``concept_drift``, ``None`` at 0, and the
+        ``inflation`` with its ``rate`` and ``log_rate``, spec §12.8) and the
+        severity part
         (``world["severity"]``, `insbench.severity.SeverityWorld.to_dict`:
-        its components, ``gamma_0``, the constants of the claim-size
+        its five components, ``gamma_0``, the constants of the claim-size
         distribution, its linear coefficients, see
         `severity_linear_coefficients`, and reference statistics).
     calibration : mapping
@@ -209,7 +254,23 @@ class Card:
         * ``expected_pure_premium``: ``sum(e * pp) / sum(e)``;
         * ``sd_log_mu``: standard deviation of ``log(mu)`` over the policies;
         * ``largest_claim_share``: the largest amount over ``sum(S)``, ``None``
-          without claims.
+          without claims;
+        * ``vehicle_models_with_policies`` and ``vehicle_models_with_claims``:
+          the number of vehicle-model labels held by at least one policy, and
+          by at least one policy with a claim; ``None`` without the column
+          ``vehicle_model``;
+        * ``postcodes_with_policies`` and ``postcodes_with_claims``: the same
+          for the postcodes; ``None`` without the column ``postcode``;
+        * ``first_start_date`` and ``last_start_date``: the earliest and the
+          latest start date of the policies, ISO strings ``"YYYY-MM-DD"``;
+        * ``by_start_year``: a list of five entries, one per start year 2021
+          to 2025, each with ``year``, ``n_policies``, ``total_exposure``,
+          ``n_claims``, ``observed_frequency``, ``expected_frequency``,
+          ``observed_severity`` and ``expected_severity`` of the policies
+          that start in that year, defined as above. The ratios are ``None``
+          for a year without policies, ``observed_severity`` also for a year
+          without claims. Under drift they show the trends by cohort (spec
+          §12.8, §12.9); without drift they are flat up to noise.
 
         The targets hold exactly on the reference sample of the world; a
         portfolio deviates from them by sampling noise.
@@ -260,15 +321,23 @@ class Card:
     (0.1, 0.1)
     >>> list(card.calibration["targets"])
     ['frequency', 'sd_log_lambda', 'full_year_share', 'severity', 'sd_log_mu']
-    >>> list(card.calibration["achieved"])  # doctest: +NORMALIZE_WHITESPACE
+    >>> list(card.calibration["achieved"])[:16]  # doctest: +NORMALIZE_WHITESPACE
     ['n_claims', 'total_exposure', 'observed_frequency', 'expected_frequency', 'claim_share',
      'sd_log_lambda', 'oracle_gini', 'mean_exposure', 'full_year_share', 'total_amount',
      'observed_severity', 'expected_severity', 'observed_pure_premium',
      'expected_pure_premium', 'sd_log_mu', 'largest_claim_share']
+    >>> card.calibration["achieved"]["postcodes_with_policies"] is None  # no postcode column
+    True
+    >>> list(card.calibration["achieved"])[-3:]  # the dates (spec §12.9)
+    ['first_start_date', 'last_start_date', 'by_start_year']
+    >>> [row["year"] for row in card.calibration["achieved"]["by_start_year"]]
+    [2021, 2022, 2023, 2024, 2025]
+    >>> card.world["timeline"]["origin"], card.world["timeline"]["concept_drift"]
+    ('2021-01-01', None)
     >>> Card.from_json(card.to_json()) == card
     True
     >>> card.data_license, card.schema_version
-    ('CC0-1.0', 2)
+    ('CC0-1.0', 3)
     """
 
     schema_version: int = field(default=SCHEMA_VERSION, kw_only=True)
@@ -512,13 +581,11 @@ class Card:
             if isinstance(values, dict):
                 lines.append(f"calibration {section}:")
                 for name, value in values.items():
-                    if isinstance(value, float):
-                        shown = f"{value:.6g}"
-                    elif value is None:  # a statistic undefined for this portfolio
-                        shown = "n/a"
+                    if isinstance(value, list):  # by_start_year: one line per entry
+                        lines.append(f"  {name}:")
+                        lines.extend(f"    {_shown_entry(entry)}" for entry in value)
                     else:
-                        shown = f"{value!r}"
-                    lines.append(f"  {name} = {shown}")
+                        lines.append(f"  {name} = {_shown(value)}")
         lines.append(f"data licence: {self.data_license}")
         lines.append(self.disclaimer)
         return "\n".join(lines)
