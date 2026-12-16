@@ -1,8 +1,10 @@
 # insbench specification: data generating process and evaluation
 
-Status: **the specification of v0.1 and v0.2, in agreement with the code of
-those versions** (v0.2, severity and pure premium: §10, which extends and
-overrides the earlier sections where they disagree). Requirements come from [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md);
+Status: **the specification of v0.1, v0.2 and v0.3**. §1–§10 agree with the
+code of v0.1 and v0.2 (v0.2, severity and pure premium: §10, which extends and
+overrides the earlier sections where they disagree). v0.3, complex features
+and time, is §12, which extends and overrides the earlier sections where they
+disagree; it is written ahead of its implementation. Requirements come from [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md);
 deviations and their reasons are in [decisions.md](decisions.md) (cited as
 D-0xx). Numbers marked *(prov.)* are provisional: the feature-distribution
 parameters have no calibration source yet (see
@@ -25,8 +27,20 @@ and for v0.2 the acceptance criterion "Severity coefficients" of §10.10,
 which fails in acceptance world 1015 (D-071), and the severity priors
 (§11).
 
-High-cardinality features and time (v0.3) and data defects (v0.4) are out of
-scope here.
+Owner decisions of 2026-12-15 for v0.3 (§12): two nominal weight knobs for
+the vehicle-model and postcode effects, and the high-cardinality columns that
+the truth uses in the reference sample (D-084, amending D-056); the level-3
+acceptance criteria (D-085); start and claim dates always generated and kept
+outside `X`, with `lambda_true` and `mu_true` as averages over the policy's
+period under concept drift or inflation, which amends hard invariant 4
+(D-086); renewals and cancellations deferred (D-087); a public
+`postcode_table` (D-088); the flat `PoissonGLM`, a new `PoissonGLMM` and an
+unchanged `GammaGLM` (D-089); fresh acceptance worlds `dgp_seed` 2000–2019
+for the v0.3 criteria (D-090); provisional v0.3 constants (D-091). The
+level-3 preset and the drift settings are provisional until tuned on
+`dgp_seed` 0–99 (D-098, D-107).
+
+Data defects (v0.4) are out of scope here.
 
 ## 1. Notation
 
@@ -54,6 +68,10 @@ scope here.
 $\operatorname{sat}$ is close to the identity in the bulk
 ($\operatorname{sat}(1) = 0.96$), odd, increasing and bounded by 3.
 
+v0.3 adds symbols of its own (notation table at the start of §12). Under
+concept drift or inflation $\lambda_i$ is the expected annual frequency
+given $x_i$ and the policy's period (§12.8, D-086).
+
 ## 2. Randomness
 
 All randomness comes from named streams in `insbench.rng` (D-008):
@@ -69,12 +87,14 @@ bit generator: PCG64DXSM
   `nonlin`, `inter`, `ref` (world); `features`, `exposure`, `frailty`,
   `claims`, `split`, and `corruption`, reserved for v0.4 (sample). v0.2
   appends `sev_lin`, `sev_nonlin`, `sev_inter` (world) and `amounts`
-  (sample), §10.2.
+  (sample), §10.2. v0.3 appends seven world roots and two sample roots,
+  §12.2.
 - Every quantity that may grow later gets its own sub-stream, so growth never
   shifts existing draws: one stream per feature, per noise column, per
   interaction term.
 - Every sample generator is used for exactly one vectorised draw, of length
-  $n$ (of length $M = \sum_i N_i$ for `amounts`, §10.2), so a task with
+  $n$ (of length $M = \sum_i N_i$ for `amounts`, §10.2, and for `claim_times`,
+  §12.2), so a task with
   fewer policies is a prefix of a task with more (features, exposure, truth,
   counts and claims; not the split), at every knob setting. A stream that needs two draws spawns two child generators
   (`numpy.random.Generator.spawn`, children of its `SeedSequence`) and makes
@@ -141,7 +161,10 @@ The world depends on `dgp_seed` and the knobs of the truth only, not on
 `full_year_share` (§5.6). The truth is a deterministic function of the world
 and the features. Models see train and test data without the truth; `metrics`
 compares their predictions with λ and, since v0.2, with `mu_true` and
-`pp_true` (§10.7); the claims step also draws the amounts (§10.4).
+`pp_true` (§10.7); the claims step also draws the amounts (§10.4). v0.3
+(§12.3) adds the start dates, the high-cardinality columns and the claim
+dates; under concept drift or inflation the truth also depends on the
+policy's period (§12.8).
 
 ### 3.1 Random split
 
@@ -153,7 +176,7 @@ $n_\text{test}$ policies with the smallest draws (ties to the smaller
 `policy_id`). Both parts are sorted by `policy_id`. The split depends only on
 `seed`, $n$ and `test_size`, not on `dgp_seed` or the knobs, and the test
 part for a larger `test_size` contains the test part for a smaller one.
-`"out_of_time"` arrives in v0.3 (`NotImplementedError`).
+`"out_of_time"` arrives in v0.3: §12.9.
 
 ## 4. Features and exposure (v0.1)
 
@@ -222,6 +245,9 @@ Columns of `X` in this order; noise features last. Categorical columns use
 fixed category lists; the first category is the reference level in one-hot
 designs. `vehicle_brand`, `fuel` and `region` are drawn by inverse CDF: one
 uniform per policy compared with the (row-wise) cumulative probabilities.
+v0.3 inserts `vehicle_model` and `postcode` before the noise features
+(§12.3), and adds a sixth coupling (postcode, §12.5) and covariate drift
+(§12.8).
 
 Exact population values, the same at every $d$ (computed from the
 distributions above, recomputed by `tests/test_portfolio.py`): driver age
@@ -298,7 +324,9 @@ from `exposure/partial`, both drawn for every policy:
 $\text{days} = 365$ if $u < \texttt{full\_year\_share}$ (default 0.25,
 prov.), otherwise $1 + \min(363, \lfloor 364 B \rfloor)$; $e =
 \text{days}/365$. Exposure is independent of the features in v0.1 (D-021).
-Changing `full_year_share` never reshuffles the partial terms.
+It stays so in v0.3 (D-087), where its day count also fixes the policy's
+period (§12.8). Changing `full_year_share` never reshuffles the partial
+terms.
 
 ## 5. True frequency
 
@@ -664,8 +692,9 @@ $$
 \tilde\eta = \eta / \operatorname{sd}_R(\eta)
 $$
 
-On $R$ every component has mean 0 and sd 1, but the components are
-correlated:
+v0.3 adds the components `vehicle_model` and `postcode`, with weights of
+their own (§12.6). On $R$ every component has mean 0 and sd 1, but the
+components are correlated:
 
 $$
 \operatorname{Var}_R(\eta) = \sum_k w_k + 2 \sum_{k < l} \sqrt{w_k w_l}\,
@@ -743,7 +772,9 @@ $R$ is canonical (D-056): it is always drawn with $d = 1$ and
 `full_year_share` 0.25 (`world.REFERENCE_DEPENDENCE`,
 `world.REFERENCE_FULL_YEAR_SHARE`, the values of the level presets), whatever
 the knobs of the task, so it depends on `dgp_seed` only
-(`reference_sample(dgp_seed, *, n_ref)`). A task with another
+(`reference_sample(dgp_seed, *, n_ref)`; v0.3 adds the high-cardinality
+columns that the truth uses, and with them a dependence on the counts that
+define them, §12.3, D-084). A task with another
 `dependence_strength` or `full_year_share` has the same truth function; only
 its portfolio differs, a covariate shift, and `target_freq` and $s$ then hold
 exactly on $R$ and approximately on the portfolio. $n_R$ is part of the
@@ -776,7 +807,7 @@ order: `n`, `total_exposure`, `mean_exposure`, `mean_lambda_weighted`,
   `dpstrf`, `RANK_TOLERANCE` as for the ceilings, §8.7) and evaluates the
   residual explicitly from the design; it adds about 0.12 s to building a
   level-2 world. At level 0 `linear` is 1 up to rounding. Measured values at
-  the presets are in §7.
+  the presets are in §7. In v0.3 `shares` has five keys (§12.6).
 - `main_effects`: for each numeric feature, the `log_range` (largest minus
   smallest main effect between the 1 % and 99 % quantiles of the feature on
   $R$, `inverted_cdf`), and the values `argmin` and `argmax` where it is
@@ -829,7 +860,8 @@ strings, NaN and infinities are rejected. A value of the wrong kind raises
 `TypeError`; a value of the right kind outside its range raises `ValueError`.
 Unknown keys raise `ValueError` naming the closest valid key; a knob from a
 future version raises `NotImplementedError` whenever it is present (D-024).
-The six severity knobs of v0.2 and their ranges are in §10.1.
+The six severity knobs of v0.2 and their ranges are in §10.1, the
+eight knobs of v0.3 in §12.1.
 
 ## 6. Output tables (v0.1)
 
@@ -838,7 +870,9 @@ The six severity knobs of v0.2 and their ranges are in §10.1.
   (float64), `claim_count` (int64), with a fresh `RangeIndex`.
 - `truth` = `Task.truth(on)`: `policy_id` (int64) and `lambda_true` (float64),
   one row per policy of `on`, in its order. Never part of `X`. v0.2 adds
-  `mu_true` and `pp_true`, and the claims table `Dataset.claims` (§10.5).
+  `mu_true` and `pp_true`, and the claims table `Dataset.claims` (§10.5);
+  v0.3 adds `Dataset.start_date` and the claims column `claim_date`
+  (§12.9).
 
 `Task.data` returns a new, independent `Dataset` on every access; nothing
 done to it, to split parts or to the tables above changes the task.
@@ -854,8 +888,8 @@ done to it, to split parts or to the tables above changes the task.
 `severity` (§10.6)), `calibration`,
 `data_license` and `disclaimer`.
 
-`schema_version` (`card.SCHEMA_VERSION`, 1 in v0.1 and 2 since v0.2, §10.6;
-D-060) is the first key of the
+`schema_version` (`card.SCHEMA_VERSION`, 1 in v0.1, 2 in v0.2, §10.6, and 3
+since v0.3, §12.11; D-060) is the first key of the
 card's dict and JSON forms. It is raised whenever a key changes its meaning or
 goes away. Version 1 is the first; it marks the layout of the revision of
 2026-12-12 (`reference["shares"]` instead of the earlier `variance_shares`,
@@ -903,7 +937,8 @@ All levels: `target_freq` 0.10, `interaction_order` 2, `dependence_strength`
 1.0, `full_year_share` 0.25. Levels 3 (`geography`, v0.3: "high-cardinality
 vehicle models and spatially correlated postcodes") and 4 (`real_life`, v0.4:
 "level 3 plus a heavy severity tail, drift and data defects") are listed by
-`list_levels()` and raise `NotImplementedError`.
+`list_levels()` and raise `NotImplementedError`. Level 3 is available since
+v0.3 (§12.7).
 
 **Measured shares** (`reference["shares"]`, §5.6; $n_R$ 200 000, `dgp_seed`
 0–19, median [min, max]):
@@ -1102,7 +1137,8 @@ coefficient the estimate, the robust standard
 error, the true value, $z = (\text{estimate} - \text{true})/\text{SE}$ and
 whether $|z| \le 2$; the share within 2 SE (a diagnostic); and the joint Wald
 statistic $W = (\hat\beta - \beta)^\top \hat\Sigma^{-1} (\hat\beta - \beta)$
-with p-value $\Pr(\chi^2_\text{df} > W)$ (D-018).
+with p-value $\Pr(\chi^2_\text{df} > W)$ (D-018). The refusals of v0.3
+(high-cardinality weights, drift) are in §12.6 and §12.8.
 
 - Model columns outside $X_\text{lin}$ (the noise features) have true
   coefficient 0 and take part in the test.
@@ -1128,7 +1164,8 @@ The baselines of v0.1 predict annual frequencies (the severity and
 pure-premium baselines, and the `target` keyword of `Null` and `Oracle`, are
 in §10.8); the Poisson regressions fit
 $N \sim \text{Poisson}(e \exp(\text{design} \cdot \theta))$ by IRLS
-(statsmodels, log link, offset $\log e$).
+(statsmodels, log link, offset $\log e$). High-cardinality columns, the
+sparse engine and `PoissonGLMM` (v0.3): §12.10.
 
 - **`Null`** (`target="frequency"`): the constant $\sum N / \sum e$ of the
   training data.
@@ -1232,6 +1269,9 @@ features belong to neither):
   features, so a pairwise class would have ceiling 1 by construction; it is
   not computed.
 
+In v0.3 both classes stay on the ten base features: `vehicle_model` and
+`postcode` belong to neither (§12.6, D-097).
+
 **Meaning.** additive − linear is the share of the attainable Score (the
 oracle's 1) that needs non-linear main effects. 1 − additive is the share
 that only interactions carry: no additive model reaches it on $D$, up to the
@@ -1296,7 +1336,8 @@ baselines (D-057).
   tuning worlds (D-058).
 - **Worlds:** presets are tuned on `dgp_seed` 0–99 with `seed` 0 (§7); the
   criteria are checked on `dgp_seed` 1000–1019, which are not used while
-  tuning (D-023).
+  tuning (D-023). The v0.3 criteria use `dgp_seed` 2000–2019 (§12.12,
+  D-090).
 - **Level 0**, in each world: linear ceiling ≥ 1 − 10⁻⁶ (the truth lies in
   the linear class, so it is its own projection; the ceiling falls short only
   if level 0 is not log-linear); `PoissonGLM` Score ≥ 0.95 (expected about
@@ -1474,6 +1515,8 @@ frequency anchor negated, §5.3), and everything else in §5.2–5.4 is as for t
 frequency (same anchors, saturation, step features, interaction whitelist,
 random signs, the young-driver/power prior of D-054, the residualisation of
 D-063). The construction for the frequency must stay bit-identical.
+v0.3 adds the high-cardinality components to $\eta^\text{sev}$ (§12.6) and
+inflation to `mu_true` (§12.8).
 
 $$
 \eta^\text{sev} = \sum_{k:\, w_k > 0} \sqrt{w_k}\, z^\text{sev}_k,
@@ -1669,7 +1712,8 @@ Decisions on the details: D-078.
   the dataset's policies, in the order of the dataset's policies and, within
   a policy, of `claim_id`. `Task.data` and both parts of `Task.split` carry
   their claims; `claim_id` is the task-wide number. When `claims` is not
-  `None`, `Dataset` validates it: exactly these three columns (in any order),
+  `None`, `Dataset` validates it: exactly these three columns (in any
+  order; v0.3 allows a fourth, `claim_date`, §12.9),
   integer `policy_id` and `claim_id`, unique `policy_id` of the dataset (a
   resample with repeated policies cannot carry claims: pass `claims=None`;
   evaluation uses the task's own claims anyway), unique `claim_id`, every
@@ -1699,6 +1743,7 @@ property of v0.1 (the frequency); the new property
 `Card.severity_linear_coefficients` returns
 `world["severity"]["linear_coefficients"]` with the same keys. A card of
 schema version 1 is refused with a message that says how to regenerate it.
+Schema 3: §12.11.
 
 `calibration["targets"]` gains `severity` (`target_sev`) and `sd_log_mu`
 ($s_\text{sev}$). `calibration["achieved"]` gains `total_amount`,
@@ -1785,7 +1830,8 @@ Decision: D-072.
 - **`GammaGLM`**: $\log \mathbb E[\text{amount}] = \text{design}\cdot\theta$
   by IRLS (statsmodels, gamma family, log link) on the training claims; the
   design is that of `PoissonGLM` (39 columns of $X_\text{lin}$, then every
-  other numeric column of `X`). It predicts $\hat\mu$ for every policy.
+  other numeric column of `X`; in v0.3 without the high-cardinality columns,
+  §12.10, D-089). It predicts $\hat\mu$ for every policy.
   Fitting on one row per policy with response $S_i/N_i$ and weight $N_i$
   gives the same estimates as one row per claim; the robust covariance is the
   sandwich with one score per policy (clustered by policy, since the claims
@@ -1852,7 +1898,8 @@ prints the version. Exit status: 0 on success (one summary line on
 stdout), 2 for errors in the arguments or knobs, 1 when the output cannot be
 written (existing files, a missing drive, a write error, missing pyarrow,
 `MemoryError`), 130 on Ctrl-C; errors are one line on stderr. `python -m
-insbench` is the same program (D-070, D-081).
+insbench` is the same program (D-070, D-081). The additions of v0.3 (new
+columns, `postcodes.<ext>`) are in §12.11.
 
 ### 10.10 Acceptance protocol for v0.2
 
@@ -1952,3 +1999,2512 @@ coefficients", which holds in 19 of 20 worlds; `dgp_seed` 1015 has p =
   `dgp_seed` 0–4). Whether the
   Tweedie model gets fixed hyperparameters of its own (a D-044-level
   decision).
+- v0.3: none of the constants of D-091 has a source (calibration.md lists
+  candidate sources):
+  - Zipf exponent 1, the Webster allocation and the model count;
+  - the copula ρ 0.95, the size tilt 0.5, the Matérn 3/2 family, the nugget
+    0.1, `spatial_range` 0.15 and `n_postcodes` 2000;
+  - the two weights;
+  - the drift rates, κ and the inflation settings of §12.8 and §12.12.
+- v0.3: the policy-weighted centring within the brand makes the size of a
+  model's effect depend on its rank in distribution (§12.4; for B12 at 400
+  models the sd of $z_\text{vm}$ is about 0.69 for rank 001 and 1.11 for
+  rank 006, against 1 over the policies of $R$). Whether to centre with
+  unweighted means within the brand, which departs from the policy-weighted
+  convention, is an owner choice.
+- v0.3: the vehicle model is independent of every other feature given the
+  brand (no power band), and no interaction term involves a vehicle model
+  or a postcode. Real tariffs have such interactions. Adding them to the
+  whitelist would change level 2.
+- v0.3: the hc effects of frequency and severity are independent draws
+  (D-108). A correlated severity effect (sports cars) has no source.
+- v0.3: L3.1 is a foregone conclusion at these cardinalities (the flat GLM
+  loses about 0.7 of the Score, §12.12). It certifies learnability; L3.2
+  carries the information.
+- v0.3: the ceilings do not separate the hc structure (§12.6): level 3 is
+  certified by L3.3 on $R$. Whether to add a public diagnostic, such as a
+  ceiling with nested indicators of the hc features or an `additive_coarse`
+  field, is an API change and an owner question.
+- v0.3: `coefficient_recovery` on a task with hc columns at weight 0 includes
+  up to about 2 400 sparse indicator columns with true value 0 (§12.6). The
+  size of the Wald test there has not been measured. Whether to refuse such
+  tasks as well.
+- v0.3: `World.lambda_true` does not check nesting: a model under another
+  brand, or a postcode outside the policy's region, still gets a λ (§12.4,
+  §12.5). Whether to refuse inconsistent pairs with `ValueError`.
+- v0.3: positive definiteness of the field rests on the nugget (§12.5).
+  Spectral synthesis from the Matérn spectral density on the torus would be
+  positive by construction (a periodised Matérn), would remove the
+  `WorldError` guard, and would make the nugget a pure modelling choice.
+- v0.3: `PoissonGLMM` costs about $p^3$ per outer iteration, and `eigvalsh`
+  of the grid Laplacian takes about 10 s at the cap of 5 000 postcodes
+  (§12.10); this cost is why `n_postcodes` is capped at 5000. Larger
+  cardinalities would need block elimination or selected inversion. At the
+  cap the smallest postcode expects about 8 policies of $R$, so a few
+  postcodes can be absent from $R$, which is harmless (§12.3).
+- v0.3: the drift criterion in `tests/test_acceptance.py` takes about
+  45 min, and `PoissonGAM` peaks at about 4 GB, so `pytest --runslow` would
+  exceed the nightly CI timeout of 60 min and the 1.2 GB of the v0.2
+  acceptance run. Options: raise the timeout, give the drift module its own
+  marker and job, or run its fits in worker processes.
+- v0.3: cards of schema 2 are refused although v0.3 at the default knobs
+  reproduces v0.2 bit for bit. A lossless upgrade that fills the eight
+  defaults (an amendment of D-060) is possible.
+- v0.3: the drift tuning rule (§12.12) screens with a threshold of 0.02 and
+  confirms at 4 sd of the paired difference. Both numbers are provisional
+  until the tuning run.
+- v0.3: the drift tuning rule measures the sd of the paired Score difference
+  on `dgp_seed` 0 with `seed` 1–20, a departure from "seed 0 only" (D-090):
+  worlds that share `seed` 0 share their portfolio (D-058) and cannot
+  measure sample noise. These are neither acceptance worlds nor acceptance
+  seeds. The owner has to confirm this reading of D-090 (D-107).
+- v0.3: the overview says that features are sampled "without copulas"; the
+  postcode is drawn by a Gaussian copula construction on the latent normal
+  of `density` (D-095), which §12.5 reads as a fixed conditional
+  distribution in the DAG. The owner is asked to confirm this reading or to
+  amend the overview's sentence.
+- v0.3: `LightGBMPoisson`'s Score at level 3 depends on the encoding of the
+  hc features as integer codes in category order (§12.10). The code order
+  is arbitrary in principle, so the ranking at level 3 is a result about
+  that encoding, not about the model class.
+- v0.3: $\xi = \zeta = 1$ are stress settings, not realistic trends, and
+  `target_freq`, $s$, `target_sev` and the reference statistics describe the
+  portfolio at `ORIGIN` (the start of the window), not the drifting
+  portfolio. Whether to anchor them at mid-window instead (owner).
+- v0.3: under concept drift $s$ holds exactly on $R$ at $\tau = 0$ and
+  $\tau = T$, and `target_freq` at $\tau = 0$ (at $T$ the exposure-weighted
+  $R$-mean is $\texttt{target\_freq}\,e^{\kappa\zeta T}$); between them the
+  sd of $\log\lambda$ dips to
+  $s\sqrt{(1 + c_\text{end})/2}$ and the $R$-mean has a Jensen term (both
+  stored in the card).
+- v0.3: the unimodality of the driver-age valley under concept drift is
+  empirical, not guaranteed by construction.
+- v0.3: renewals and cancellations are deferred (D-087); the overview's
+  exposure row ("cancellations and dates from v0.3") and the sentence of
+  D-021 on exposure depending on features in v0.3 need amending. Only
+  oracle-safe forms are possible (fresh frailty per period, no claim-driven
+  feature, no holder id; a cancellation hazard depending on $x$ and $\tau$
+  only).
+- v0.3: years are 365 days and leap days are labels (a 365-day policy that
+  starts on 2024-01-01 ends on 2024-12-30); whether a calendar-exact
+  convention is wanted.
+- v0.3: no severity concept drift (owner); whether v0.4 adds it.
+- v0.3: the out-of-time split is by underwriting cohort; a split by calendar
+  exposure (cutting periods at a date) would change exposure and dataset
+  identity and is not offered.
+- v0.3: no baseline uses the date, so the drift criterion measures
+  extrapolation of the training period; whether a time-aware reported
+  baseline (for example a GLM with a date trend) is wanted.
+- v0.3: the overview sentence "the split is deterministic through the stream
+  `split`" holds for `"random"` only; `"out_of_time"` uses no stream.
+- v0.3: the sparse engine's results differ from the statsmodels path in the
+  semantics of rank deficiency (dependent columns 0 with NaN rows, not a
+  minimum-norm solution and a wholly NaN covariance) and in the truncated
+  zero-claim warning (D-099 amends D-045); whether all Poisson regressions
+  move to the sparse engine later (it would change level 0–2 results in the
+  last digits).
+- v0.3: the Leroux prior cannot represent a smooth field plus a nugget (its
+  $\lambda_n$ bound is active on smooth fields); a BYM-type model with two
+  effects per postcode is the alternative (doubles the postcode columns).
+- v0.3: the severity truth has hc components (D-108) but no severity baseline
+  models them (`GammaGLM` ignores the columns, no penalised gamma model);
+  whether v0.4 adds one.
+- v0.3: the claim date is the day of the claim time, but the amount is
+  inflated at the exact time within that day (§12.8), so an amount is not a
+  function of the published date alone; the difference is below
+  $\iota/365$ in log.
+- v0.3: the reference of a flat hc block is chosen among the levels with
+  training claims (§12.10), so it depends on the claims of the training
+  part, not on exposure alone.
+
+## 12. Complex features and time (v0.3)
+
+This section is the specification of v0.3. It extends §1–§10 and overrides
+them where they disagree; §12.12 is its acceptance protocol, and its open
+items are the entries marked v0.3 in §11. Owner decisions of 2026-12-15:
+
+- two new nominal weight knobs for the vehicle-model and postcode effects,
+  next to the unchanged three-entry `weights`. The reference sample gains the
+  high-cardinality columns that the truth uses, which amends D-056 (D-084);
+- the level-3 acceptance criteria (D-085);
+- start dates and claim dates are always generated, outside `X`. Under
+  concept drift or inflation, `lambda_true` is the expected annual frequency
+  given the features and the policy's period (its average over the period)
+  and `mu_true` the claim-weighted mean severity over the period. This
+  amends hard invariant 4 (D-086);
+- renewals and cancellations are deferred (D-087);
+- a public `postcode_table` (D-088);
+- `PoissonGLM` one-hot encodes the new columns (the flat GLM), there is a new
+  `PoissonGLMM`, and `GammaGLM` stays unchanged (D-089);
+- fresh acceptance worlds, `dgp_seed` 2000–2019 (D-090);
+- constants without a source are provisional (D-091).
+
+The other decisions of the stage are D-092 to D-108.
+
+**Deferred:**
+
+- renewals and cancellations: every row stays an independent policy period,
+  and exposure stays the draw of §4.5 (D-087);
+- concept drift of the severity: in v0.3 the severity drifts only through
+  inflation and the covariate mix (§12.8);
+- a link between vehicle model and vehicle power;
+- interaction terms that involve vehicle models or postcodes;
+- data defects and level 4 (v0.4).
+
+The defaults switch everything off: `n_vehicle_models` = `n_postcodes` = 0,
+both new weights 0, and no drift or inflation. At the defaults every output
+of v0.2 is unchanged except the additions the owner approved in D-086:
+
+- unchanged, bit for bit: `X`, exposure, λ, `mu_true`, `pp_true`, the claim
+  counts, the three v0.2 columns of the claims table, the amounts and the
+  random split. Every existing golden file stays byte-identical, except
+  `rng_raw_streams.json`, which gains entries for the new roots while its
+  existing entries stay byte-identical (D-077, §12.11).
+- added: the field `Dataset.start_date` (and the `start_date` column at the
+  end of the policies table) and the `claim_date` column at the end of the
+  claims table. They come from two new sample streams that no existing draw
+  depends on.
+
+The card changes layout (schema 3, §12.11) and `list_levels()` gains eight
+columns; no data value changes.
+
+Where §12 overrides earlier sections:
+
+| Earlier text | Overridden by |
+| --- | --- |
+| hard invariant 4; §1 ($\lambda_i$ "given $x_i$"); §3 ("the truth is a deterministic function of the world and the features") | under concept drift or inflation the truth also depends on the policy's period (§12.8; D-086) |
+| §2, stream map | §12.2 |
+| §3, pipeline; §3.1, `"out_of_time"` | §12.3, §12.9 |
+| §4, columns of `X`; the five couplings | §12.3 (vehicle model and postcode before `aux_*`); §12.5 (sixth coupling); §12.8 (covariate drift) |
+| §5.5, linear predictor | §12.6 (five components) |
+| §5.6, reference sample (D-056); `shares` | §12.3 (hc columns in $R$, D-084); §12.6 (five keys) |
+| §5.7, §10.1, knobs | §12.1 |
+| §6, §10.5, output tables; §6.1, §10.6, card; §10.9, command line | §12.9, §12.11 |
+| §7, levels | §12.7 |
+| §8.4, §10.8, coefficient recovery | §12.6, §12.8 |
+| §8.6, §10.8, baselines | §12.10 |
+| §8.7, ceilings | unchanged classes (§12.6, D-097) |
+| §9, §10.10, acceptance | §12.12 (the v0.3 criteria; those of §9 and §10.10 still hold) |
+| §10.3, true severity | §12.6 (hc components), §12.8 (inflation) |
+
+**Notation.** The symbols of §1 keep their meaning. "hc" (high-cardinality)
+refers to the columns `vehicle_model` and `postcode`. New symbols (local ones
+are defined where they are used):
+
+| Symbol | Meaning |
+| --- | --- |
+| $w_\text{vm}$, $w_\text{pc}$ | `vehicle_model_weight`, `postcode_weight`: nominal weights of the components `vehicle_model` and `postcode` (§12.6) |
+| $z_\text{vm}$, $z_\text{pc}$ | the standardised components `vehicle_model` and `postcode` (§12.4, §12.5) |
+| $\mathcal C$ | the components in combine order: `lin`, `nonlin`, `inter`, `vehicle_model`, `postcode` (§12.6) |
+| $m_b$ | number of vehicle models of brand $b$ (§12.4) |
+| $n_r$ | number of postcodes of region $r$ (§12.5) |
+| $\rho_c$ | correlation of the postcode copula, 0.95 *(prov.)* (§12.5) |
+| $\ell$, $\nu$ | `spatial_range` and the nugget of the random field (§12.5) |
+| $g_p$ | value of the random field at postcode $p$ (§12.5) |
+| $\xi$, $\zeta$, $r$ | `covariate_drift`, `concept_drift`, `inflation` (§12.8) |
+| $\iota$ | $\operatorname{log1p}(r)$, the continuous inflation rate |
+| $K$, $T$ | number of start days (1 826) and horizon in years (6) (§12.8) |
+| $k_i$, $D_i$ | start day of policy $i$ (days since `ORIGIN`) and its days at risk (§4.5), so $e_i = D_i / 365$ |
+| $\tau$, $\tau_i$ | calendar time in years of 365 days since `ORIGIN`; $\tau_i = k_i / 365$ |
+| $\bar\tau$ | mean start time $\tau_i$ over the policies of a training part (§12.12) |
+| $a_i$, $b_i$ | intercept and slope of $\log\lambda(x_i, \tau) = a_i + b_i\tau$ (§12.8) |
+| $\kappa$ | level trend per year at $\zeta = 1$ (§12.8) |
+| $\phi(z)$ | $\operatorname{expm1}(z)/z$ for $z \ne 0$, $\phi(0) = 1$ |
+| $\lambda_m$, $\lambda_s$, $\lambda_n$ | penalties of `PoissonGLMM` (§12.10), not frequencies |
+
+Letters with another meaning elsewhere: $\kappa$ is not the gamma shape of
+§10.1, and $\kappa_s$ is the size tilt of §12.5; $\phi$ is neither an
+interaction factor $\phi_{kj}$ of §5.4 nor the frailty variance $\varphi$;
+$\rho$ alone stays `freq_sev_dependence` (§10.1); $r$ alone is the
+inflation, while subscripts $r$ ($n_r$, $m_r$, $\pi_{r,j}$, $t_{r,j}$) and
+$r(i)$, $r(p)$ denote regions as in §4; in §12.4 and §12.5, $n$ is the
+number of vehicle models or of postcodes, as stated there.
+
+### 12.1 Knobs (v0.3) and validation
+
+Eight knobs are appended to `KNOB_NAMES` after `freq_sev_dependence`, in this
+order (D-092). Each has a default that switches it off. The presets of
+levels 0–2 use these defaults, so their resolved knobs gain eight keys and
+nothing else changes.
+
+| Knob | Default | Valid values | Kind | Meaning |
+| --- | --- | --- | --- | --- |
+| `n_vehicle_models` | 0 | 0 (off) or an integer in 24 … 2000 | portfolio; truth when `vehicle_model_weight` > 0 | number of vehicle models over the 12 brands; adds the column `vehicle_model` (§12.4) |
+| `vehicle_model_weight` | 0.0 | $[0, 4]$ | truth | $w_\text{vm}$: nominal weight of the vehicle-model component (§12.6) |
+| `n_postcodes` | 0 | 0 (off) or an integer in 200 … 5000 | portfolio; truth when `postcode_weight` > 0 | number of postcodes; fixes the geometry and adds the column `postcode` (§12.5) |
+| `spatial_range` | 0.15 *(prov.)* | $[0.02, 0.5]$ | truth | Matérn range $\ell$ in units of $\sqrt{\text{country area}}$ (§12.5) |
+| `postcode_weight` | 0.0 | $[0, 4]$ | truth | $w_\text{pc}$: nominal weight of the postcode component (§12.6) |
+| `covariate_drift` | 0.0 | $[0, 1]$ | portfolio | $\xi$ (§12.8) |
+| `concept_drift` | 0.0 | $[0, 1]$ | truth | $\zeta$ (§12.8) |
+| `inflation` | 0.0 | $[0, 1]$ | truth (severity) | $r$: annual claims inflation (§12.8) |
+
+- **Coercion** follows §5.7. The two counts are integer knobs: they accept
+  Python and numpy integers, and floats with an integral value (`1e3`). The
+  six real knobs accept integers and floats. `bool`, strings, NaN and
+  infinities are rejected. A value of the wrong kind raises `TypeError`; a
+  value of the right kind outside its range raises `ValueError`. The message
+  names both parts of a range with an "off" value, for example
+  `n_vehicle_models must be 0 or an integer from 24 to 2000, got 23`.
+- `spatial_range` is always validated and recorded in the card. It is used
+  only when the postcode component is built (`postcode_weight` > 0), like
+  `tail_alpha` in v0.2.
+- **Cross-constraints** (`ValueError`, checked after those of §5.7 and §10.1,
+  in this order):
+  - `vehicle_model_weight` > 0 requires `n_vehicle_models` > 0;
+  - `postcode_weight` > 0 requires `n_postcodes` > 0.
+
+  A count > 0 with weight 0 is valid: the column is then a redundant feature
+  (§12.3).
+- **`weights`** stays the three-tuple (lin, nonlin, inter), whose sum must be
+  within $10^{-9}$ of 1 (§5.7). The two new weights are nominal on the same
+  scale and not part of that sum, so the five nominal weights sum to
+  $1 + w_\text{vm} + w_\text{pc}$ (D-084). The overview's
+  "$\sum_k w_k = 1$" is amended to the three base weights, and its knob table
+  gains the two weights.
+- **Order of the checks** (`resolve_knobs`, §5.7): level; type of
+  `overrides` and of its keys; unknown keys; knobs of later versions; then the
+  values in this order:
+  1. the checks of §5.7 and §10.1;
+  2. the six new real knobs, in knob order;
+  3. the two counts;
+  4. the two cross-constraints.
+- **`FUTURE_KNOBS`** keeps only the four data-quality knobs of v0.4
+  (`missing_rate`, `missing_mechanism`, `error_rate`, `duplicate_rate`).
+  Examples that use a knob of a later version (doctests, CLI tests) switch
+  from `inflation` to `missing_rate`.
+- **`list_levels()`** gains eight columns, after `freq_sev_dependence`:
+  - the two counts use the `Int64` dtype and the other six `float64`;
+  - row 3 holds the level-3 preset (§12.7) and `available` is True;
+  - row 4 stays missing.
+
+  `check_level(3)` returns 3, and level 4 raises `NotImplementedError` naming
+  0.4. `insbench levels` prints the new lines.
+- **What the world depends on** (D-084). Among the new knobs, the truth
+  function depends on these and on nothing else:
+  - `vehicle_model_weight`, `postcode_weight`, `concept_drift` and
+    `inflation`;
+  - `spatial_range` when `postcode_weight` > 0;
+  - `n_vehicle_models` when `vehicle_model_weight` > 0;
+  - `n_postcodes` when `postcode_weight` > 0.
+
+  $R$ depends only on `dgp_seed`, `n_ref`, and on `n_vehicle_models`
+  (`n_postcodes`) when `vehicle_model_weight` (`postcode_weight`) > 0
+  (§12.3); the values of the weights, $\zeta$ and $r$ do not change it.
+  Neither the truth nor $R$ depends on `dependence_strength`,
+  `full_year_share`, `covariate_drift`, or a count whose weight is 0. Those
+  knobs change only the portfolio.
+
+### 12.2 Streams (v0.3)
+
+New roots are appended to `insbench.rng.STREAMS` in this order (D-093):
+
+- world roots: `highcard`, `sev_highcard`, `spatial`, `sev_spatial`,
+  `drift_lin`, `drift_nonlin`, `drift_inter`;
+- sample roots: `timeline`, `claim_times`.
+
+Sub-streams need no registry entry. The crc32 collision test covers the new
+roots and every new sub-name (`vehicle_model`, `postcode`, `couple_postcode`,
+`ghost_density`, `b01`…`b12`, `field`, `start`).
+
+| Stream | Domain | Draws, in order | When | Used for |
+| --- | --- | --- | --- | --- |
+| `features/vehicle_model` | sample | 1 uniform per policy (`random(n)`) | `n_vehicle_models` > 0 | model within the brand (§12.4) |
+| `features/postcode` | sample | 1 standard normal per policy | `n_postcodes` > 0 | $\varepsilon$ of the postcode copula (§12.5) |
+| `features/couple_postcode` | sample | 1 uniform per policy | `n_postcodes` > 0 and $0 < d < 1$ | coupling indicator of `postcode` (§12.5) |
+| `features/ghost_density` | sample | 1 standard normal per policy | `n_postcodes` > 0 and $d < 1$ | ghost density position $Z'$ (§12.5) |
+| `ref/vehicle_model` | world | as `features/vehicle_model`, $n_R$ policies | `vehicle_model_weight` > 0 | model column of $R$ |
+| `ref/postcode` | world | as `features/postcode`, $n_R$ policies, at $d = 1$ | `postcode_weight` > 0 | postcode column of $R$ |
+| `highcard/vehicle_model/b01` … `b12` | world | 1 standard normal per model of the brand (one `standard_normal(m_b)` each) | `vehicle_model_weight` > 0 | model draws $\chi$ (§12.4) |
+| `sev_highcard/vehicle_model/b01` … `b12` | world | as `highcard/...` | `vehicle_model_weight` > 0 | severity model effects (§12.4) |
+| `spatial/field` | world | one `standard_normal((M_a, M_b))` | `postcode_weight` > 0 | random field $g$ (§12.5) |
+| `sev_spatial/field` | world | as `spatial/field` | `postcode_weight` > 0 | severity field (§12.5) |
+| `drift_lin/<feature>` | world | as `lin/<feature>` | $\zeta > 0$ and $w_\text{lin} > 0$ | drift world (§12.8) |
+| `drift_nonlin/<feature>`, `drift_nonlin/steps_<feature>` | world | as `nonlin/...` | $\zeta > 0$ and $w_\text{nonlin} > 0$ (steps: $q > 0$) | drift world (§12.8) |
+| `drift_inter/term_<kk>` | world | as `inter/term_<kk>`, for the terms that the base world selected | $\zeta > 0$ and $w_\text{inter} > 0$ | drift world (§12.8); no `drift_inter/pairs` or `triples` |
+| `timeline/start` | sample | 1 uniform per policy | always | start day (§12.8) |
+| `claim_times` | sample | 1 uniform per claim, length $M = \sum_i N_i$, in claim order | always | claim times and dates (§12.8) |
+
+- A stream is created only when it is used (D-024). Every sample generator
+  makes exactly one vectorised draw of length $n$, or $M$ for `claim_times`
+  (§2). Each new world generator of §12.3–§12.5 makes one draw; the
+  `drift_*` generators make the draws of their `lin`, `nonlin` and `inter`
+  counterparts in the same order (§2).
+- The 2-D field draw fills row-major: the first index runs along the `col`
+  axis.
+- No existing stream gains or loses a draw. Each new sub-stream is a fresh
+  `SeedSequence` keyed by its own names. So:
+  - at the default knobs only `timeline/start` and `claim_times` are used,
+    and every v0.2 draw is unchanged (invariant 2, D-008);
+  - for every new knob except `covariate_drift`, the ten base features,
+    `aux_*`, exposure, Θ and the random split stay bit-identical;
+  - `covariate_drift` > 0 transports the draws of `driver_age`,
+    `vehicle_age`, `density` and `fuel` by the start day, so these features,
+    their followers in the DAG and the odd noise features change (§12.8);
+    exposure, `region`, the start dates, Θ and the random split stay
+    bit-identical;
+  - the truth changes when a new weight, `concept_drift` or `inflation` is
+    positive (`inflation` changes only `mu_true`, `pp_true` and the
+    amounts). §12.12 lists the checks.
+- Each brand has its own model stream, and numpy's ziggurat fills
+  sequentially. So raising `n_vehicle_models` keeps the first draws of every
+  brand stream. It still changes the catalogue, the popularity tables, the
+  centring on $R$ and therefore the data: no stability across values of
+  `n_vehicle_models` is claimed.
+- The hc components are shared by both ends of the concept drift (§12.8), so
+  there are no drift streams for them.
+
+### 12.3 Pipeline, columns and the reference sample
+
+```text
+knobs + overrides ─validate─▶ world (dgp_seed) ─▶ start dates (seed) ─▶ portfolio (seed) ─▶ truth ─▶ claims (seed) ─▶ task ─▶ report
+                               │                                          features, hc,        period   Θ, N, claim     splits   metrics vs
+                               │                                          exposure             λ, μ     times, amounts          λ, μ, pp
+                               └ R (with the hc columns of the truth), components, normalisation, β₀, severity world, drift world
+```
+
+`make_task` runs these steps. The order of draws matters only within a stream
+(§2).
+
+1. Validate (`resolve_knobs`, §12.1).
+2. Build the world (`build_world`, `dgp_seed`):
+   - $R$ (below);
+   - the components `lin`, `nonlin`, `inter`, `vehicle_model` and `postcode`
+     (each only at positive weight), η, $\operatorname{sd}_R(\eta)$, β₀ and
+     the reference statistics (§12.6);
+   - the severity world (§10.3, §12.6);
+   - the concept-drift world when $\zeta > 0$ (§12.8).
+3. Draw the start days (`timeline/start`, §12.8).
+4. Draw the features of §4, with covariate drift when $\xi > 0$ (§12.8). Then
+   draw `vehicle_model` (§12.4) and `postcode` (§12.5).
+5. Draw the noise features (§4.4).
+6. Draw the exposure (§4.5).
+7. Compute `lambda_true`: the period average (§12.8), which is λ of §5.5 at
+   $\zeta = 0$.
+8. Draw Θ (`frailty`) and the counts (`claims`) (§5.5).
+9. Compute `mu_true` and `pp_true` (§10.3, with the inflation factor of §12.8).
+10. Draw the claim times and dates (`claim_times`, §12.8).
+11. Draw the amounts (§10.4) and multiply them by the price index (§12.8).
+12. Build `Dataset` and `Task`, with the start dates and the claim dates
+    (§12.9).
+
+**Columns of `X`** (D-092):
+
+- the ten features of `portfolio.FEATURES` (§4);
+- then `vehicle_model`, iff `n_vehicle_models` > 0;
+- then `postcode`, iff `n_postcodes` > 0;
+- then `aux_01`…`aux_k`.
+
+The ten base columns keep their positions for every knob value. The noise
+features shift right by one place per hc column. `Dataset.to_frame()`
+follows the same order and appends `start_date` after `claim_count`
+(§12.9).
+
+The two new columns are unordered pandas categoricals. Their category lists
+depend on a knob: the catalogue of §12.4 and the labels of §12.5. pandas
+chooses the code dtype (int8 for fewer than 127 categories, int16 from 127
+to 32 766); no code may depend on it.
+
+They form a new tuple `portfolio.HIGH_CARDINALITY_FEATURES` =
+(`vehicle_model`, `postcode`) and enter none of `FEATURES`,
+`NUMERIC_FEATURES`, `CATEGORICAL_FEATURES`, `CATEGORIES` or
+`DESIGN_COLUMNS`. Those define `lin`, the 39-column $X_\text{lin}$, the
+classes of the ceilings and the card's linear coefficients, which all stay
+as in v0.2.
+
+**Redundant hc columns.** A column whose weight is 0 is a redundant feature,
+like `aux_*` (D-092):
+
+- it is present in `X`;
+- no component reads it, it is absent from $R$, and the world neither
+  requires nor validates it;
+- a model has to learn to ignore it. The flat `PoissonGLM` one-hot encodes
+  every hc column present in `X`, whatever its weight (§12.10).
+
+Such a column costs nothing in the truth, and a task without the knob has
+the same truth function.
+
+**Reserved column.** `start_date` joins the names that `X` may not use
+(`_RESERVED_COLUMNS`, §6). A `Dataset` whose `X` has a column of that name
+raises `ValueError`. Dates are never columns of `X` (D-086, §12.9).
+
+**Reference sample** (D-084, amending D-056; owner-approved).
+
+- Base columns: $R$ keeps its ten base features and its exposure, drawn as in
+  §5.6 from the unchanged `ref/<feature>` and `ref/exposure/...` streams at
+  $d = 1$ and `full_year_share` 0.25. They are bit-identical to v0.2 for
+  every knob value.
+- hc columns: $R$ gains `vehicle_model` (stream `ref/vehicle_model`, §12.4)
+  iff `vehicle_model_weight` > 0, and `postcode` (stream `ref/postcode`, at
+  $d = 1$ with $R$'s own density draw, §12.5) iff `postcode_weight` > 0, in
+  the order of `X`. A count whose weight is 0 adds nothing to $R$.
+- Dependence: $R$ depends on `dgp_seed`, `n_ref`, and the counts that define
+  the hc columns of the truth. It never depends on portfolio knobs.
+- Signature: `reference_sample(dgp_seed, *, n_ref, n_vehicle_models=0,
+  n_postcodes=0)`, internal. `World.reference_sample()` passes the world's
+  counts, or 0 for a count whose weight is 0.
+- A smaller $R$ is still a prefix of a larger one.
+- $R$ has no noise features and no dates: it describes the start of the
+  calendar window (§12.8).
+- hc levels absent from $R$ are allowed. Every effect is defined for every
+  level by the world's draws, not estimated on $R$. The check of §5.6 that
+  every level of a categorical feature occurs in $R$ applies to the base
+  features only.
+
+### 12.4 Vehicle models
+
+Decisions: D-094; the severity part is D-108. Notation: $n$ =
+`n_vehicle_models` in this subsection.
+
+**Catalogue.** The catalogue is fixed per value of `n_vehicle_models` = $n$
+and is the same in every world (D-020). It is built by the internal
+`portfolio.vehicle_model_catalogue(n)`, frozen and cached per $n$.
+
+- Brand shares: $\pi_b \propto$ 12, 10, 9, 8, 7, 6, 5, 4, 3, 3, 2, 1 (§4.2).
+- Models per brand, $m_b$, by Webster's method (Sainte-Laguë) with at least
+  2 per brand *(prov.)*:
+  1. start with $m_b = 2$ for every brand;
+  2. give each of the remaining $n - 24$ models, one at a time, to the brand
+     that maximises $\pi_b / (m_b + \frac12)$. Brand $b$ beats brand $c$ iff
+     $\pi_b (2 m_c + 1) > \pi_c (2 m_b + 1)$ (integer arithmetic); a tie
+     goes to the smaller $b$.
+
+  The method is house-monotone (raising $n$ by 1 adds one model to one
+  brand), but the data are not stable across $n$ (§12.2).
+- Tests: a table test of the four rows below, and house-monotonicity spot
+  checks. There is no sweep over every $n$.
+
+| $n$ | $m_b$ (B01 … B12) |
+| --- | --- |
+| 24 | 2 each |
+| 400 | 69 57 51 46 40 34 29 23 17 17 11 6 |
+| 1000 | 171 143 129 114 100 86 71 57 43 43 29 14 |
+| 2000 | 343 286 257 228 200 171 143 114 86 86 57 29 |
+
+**Labels and order.**
+
+- Label: `f"{brand}-{k:03d}"`, for example `B03-017`, where $k = 1..m_b$ is
+  the popularity rank within the brand. The label reveals the brand, as make
+  and model do in real data. It also reveals the rank, which carries no mean
+  effect (see below).
+- Category order: brand-major, then rank. Model $j$ (code $0..n-1$) has
+  brand $b(j)$ and rank $k(j)$; the brand offset is $o_b = \sum_{c < b}
+  m_c$, and code $= o_b + k - 1$.
+- The first category, `B01-001`, is the most popular model of the most
+  popular brand. Three digits suffice: $m_b \le 343$.
+
+**Popularity within a brand** (Zipf exponent 1, `MODEL_ZIPF_EXPONENT`
+*(prov.)*):
+
+$$
+p(k \mid b) = \frac{1/k}{H_{m_b}},
+\qquad
+H_m = \sum_{l=1}^{m} 1/l .
+$$
+
+- Table, in float64: $w_l = 1.0/l$, one sequential `cumsum`, and one division
+  by the last partial sum: $C_b[k] = (\sum_{l \le k} w_l) / (\sum_{l \le m_b}
+  w_l)$, $k = 1..m_b - 1$.
+- No `exp`, `log` or `pow` is used, so the tables are bit-identical on every
+  platform.
+- Marginal: $\Pr(j) = \Pr(b(j))\, p(k(j) \mid b(j))$, with the exact brand
+  marginal of §4, the same at every $d$ (%, B01 … B12): 17.28, 14.03, 12.55,
+  11.14, 9.79, 8.47, 7.06, 5.73, 4.38, 4.50, 3.21, 1.86.
+- At $n = 400$ the top 10 % of models hold 48 % of the policies (61 % at
+  $n = 2000$), and `B01-001` holds 3.6 %.
+- Expected training claims per model, at 160 000 training policies and
+  $0.10 \times 0.5570 \times 160\,000 \approx 8\,912$ expected training
+  claims:
+  - $n = 400$: median 10.4, smallest 4.6; 13 models below 5 and 193 below 10;
+  - $n = 2000$: median 1.5.
+
+**Sampler** (`sample_vehicle_models`, inside `sample_features`, after the
+ten base features, only when $n > 0$).
+
+1. Draw $u_i \sim U[0, 1)$, one per policy, with one vectorised `random`
+   draw from `features/vehicle_model`.
+2. With $b = b(i)$ the brand of policy $i$, its rank is $q_i = 1 + \#\{l <
+   m_b : C_b[l] \le u_i\}$ (`searchsorted(..., side="right")`, one call per
+   brand), and its code is $o_b + q_i - 1$.
+
+Properties:
+
+- Policy $i$'s model depends only on $(u_i, b(i))$, so the column is
+  prefix-stable.
+- The comparisons are exact, so the column is bit-identical on every
+  platform, given the brand.
+- $R$ uses the same sampler with `ref/vehicle_model` (§12.3).
+
+**Nesting and `dependence_strength`.** The model always follows the brand
+the policy actually has. Nesting is a logical constraint, like `area` from
+`density`, not a coupling:
+
+- there is no coupling or ghost stream, and the five edges of D-055 are
+  unchanged. A ghost brand would put a `B03-…` model under `B05`.
+- With $d < 1$ a brand may follow a ghost power (§4); the model follows that
+  brand.
+- The model marginal is the same at every $d$, because the brand marginal
+  is.
+- $\operatorname{Cov}(g(\text{model}), h(\text{power})) =
+  \operatorname{Cov}(\mathbb E[g \mid \text{brand}], h(\text{power}))$, which
+  is proportional to $d$.
+- Given the brand, the model is independent of every other feature. This
+  includes covariate drift (§12.8): brands drift through power, and the
+  popularity within a brand does not drift.
+
+**Component `vehicle_model`** (`insbench/components/highcard.py`; built only
+when $w_\text{vm} > 0$).
+
+1. Draws: $\chi_{b,k} \sim N(0, 1)$, $k = 1..m_b$, one `standard_normal(m_b)`
+   from `highcard/vehicle_model/b<bb>`, $bb = 01..12$. Write $\chi_j$ for the
+   draw of model $j$.
+2. Brand means on $R$ (policy-weighted, sums by `bincount` over the
+   policies of $R$):
+
+   $$
+   \bar\chi_b = \frac{\sum_{i \in R:\, b(i) = b} \chi_{m(i)}}{\#\{i \in R : b(i) = b\}} .
+   $$
+
+3. Centred effects, for every model (also those absent from $R$): $\psi_j =
+   \chi_j - \bar\chi_{b(j)}$.
+4. Standardisation on $R$: $z_\text{vm}(x) = \big(\psi_{m(x)} -
+   \operatorname{mean}_R \psi\big) / \operatorname{sd}_R \psi$, with the mean and
+   the population sd taken over the policies of $R$.
+
+So $z_\text{vm} = \operatorname{std}\operatorname{res}(\chi_\text{model} \mid
+D_\text{brand})$: the D-063 rule applied to the model's parent.
+
+- On $R$ it has mean 0 and sd 1, and its sum over the policies of each brand
+  is 0 up to rounding. So it is orthogonal on $R$ to every function of the
+  brand: the brand effects of `lin` (and of `inter`'s pair 6) keep their
+  meaning, and $z_\text{vm}$ is the deviation within the brand.
+- In the population it is uncorrelated with every function of the other
+  features, up to the sampling error of the counts of $R$, because the model
+  is independent of them given the brand.
+- It has no saturation: the table is finite. `lin`'s level effects are not
+  saturated either.
+- **Rank dependence.** The centring is policy-weighted, so in distribution
+  $\operatorname{Var}(\psi_{b,k}) \approx 1 - 2p_k + \sum_l p_l^2$ in units
+  of the draws χ, with $p$ the popularity within the brand (the shares of
+  $R$ in place of $p$, as a first approximation). Its policy-weighted mean is
+  $1 - \sum_l p_l^2$ within a brand and $\sum_b \Pr(b)(1 - \sum_l
+  p_{l|b}^2) \approx 0.905$ over all policies at 400 models, about
+  $(\operatorname{sd}_R\psi)^2$. Popular models vary less: for B12 at 400
+  models (6 models) the sd of $z_\text{vm}$ is about 0.69 for rank 001 and
+  1.11 for rank 006 (of ψ: 0.66 and 1.05), against 1 over the policies of
+  $R$. The mean effect of every rank is 0.
+- Guards (§5.1): `WorldError` if $\operatorname{sd}_R \psi \le 10^{-4}$, or if
+  $\psi$ keeps no more than $10^{-6}$ of the variance of $\chi_{m(i)}$ on $R$.
+  Either would need every brand to have a single model with policies in
+  $R$.
+- Card: `world["components"]["vehicle_model"]` = `None`, or a dict with
+  `target`, `n_vehicle_models`, `draws` ($\chi$, $n$ floats in category
+  order), `brand_means` (12 floats), `mean` and `sd`. `from_dict` recomputes
+  $z_\text{vm}$ with the same operations, bit for bit, and checks the length
+  against the knob.
+
+**Severity** (D-108, the D-065 principle). $z^\text{sev}_\text{vm}$ is built
+the same way:
+
+- from `sev_highcard/vehicle_model/b<bb>`, so it is independent of the
+  frequency draws;
+- with the same centring and standardisation over the policies of $R$;
+- it enters $\eta^\text{sev}$ with $\sqrt{w_\text{vm}}$ (§12.6). It has no
+  direction.
+- The card block is the same, with `"target": "severity"`.
+
+**Validation.** When $w_\text{vm} > 0$, the world requires the column
+`vehicle_model` in `X` and validates it against the catalogue of its
+`n_vehicle_models`, like `category_codes`: a categorical with exactly these
+categories, or labels from the list. A missing value or a label outside the
+list raises `ValueError`.
+
+Nesting is not checked: a model whose label prefix differs from the
+policy's brand still evaluates, as licence ≤ age − 18 is not checked (§4).
+Task data are always nested. At weight 0 the column is not read.
+
+**Cost** (1 000 000 policies, measured with the design's prototype):
+
+- sampling: 45–50 ms, with a 20 MB peak, at 400 and at 2000 models;
+- truth lookup: about 3 ms;
+- the $z$ table: under 1 ms; the column of $R$: about 10 ms.
+
+### 12.5 Postcodes and the spatial field
+
+Decisions: D-095 (geometry, copula, coupling), D-096 (field), D-088
+(public table), D-108 (severity). Notation: $n$ = `n_postcodes` in this
+subsection, and $h = 1.0/\sqrt{n}$ (`1.0 / math.sqrt(n)`, correctly rounded operations).
+
+**Geometry.** The geometry (`insbench/geography.py`) is a pure function of
+$n$, the same in every world (D-020), built once per $n$ and cached.
+Everything except the size thresholds is integer arithmetic plus a fixed
+search order, so it is exact on every platform. The search order is part of
+the data definition: changing it changes level-3 data.
+
+1. **Country.** Sort the integer lattice cells $(a, b) \in \mathbb Z^2$ by
+   the key $(a^2 + b^2, -b, a)$: distance first, then north first, then
+   west first. The country is the first $n$ cells, a digital disc. This key
+   is the *country order*.
+   - Each cell is a postcode with `col` $= a$, `row` $= b$ and centre $x =
+     a\,h$, $y = b\,h$ (east, north). Coordinates are in units of
+     $\sqrt{\text{country area}}$ (the area is $n h^2 = 1$).
+   - Neighbours: $|\Delta\text{col}| + |\Delta\text{row}| = 1$ (rook).
+   - Bounding box per axis: $K_a = \max a - \min a + 1$ and $K_b = \max b -
+     \min b + 1$. They differ by one for 174 values of $n$ in [200, 5000],
+     for example 17 × 18 at $n = 250$. At $n = 2000$: 51 × 51.
+2. **Region quotas** (a cartogram). $n_r$ is the largest-remainder
+   apportionment of $n p_r$, with $p_r = r^{-0.8} / \sum_s s^{-0.8}$ the
+   region probabilities of §4: $\lfloor n p_r \rfloor$, plus one for the
+   largest remainders, ties to the smaller $r$.
+   - So the expected number of policies per postcode is the same in every
+     region, before the size tilt.
+   - At $n = 2000$: R01 425 … R20 39. At $n = 200$: R20 4.
+   - A test checks, for every valid $n$, that the gap between the last
+     remainder chosen and the first one left out exceeds $10^{-9}$, so the
+     `pow` in $p_r$ cannot change a quota.
+3. **Partition into regions** (recursive bisection with connectivity-checked
+   cuts). Call `split(cells, regions)` with the country and the list R01 …
+   R20.
+   - If the list has one region, all the cells go to it.
+   - Otherwise, try the split points $j = 0..L-2$ of the list ($L$ regions),
+     most balanced first: sort them by $(|2 Q_j - Q|, j)$ with $Q_j =
+     \sum_{k \le j} n_k$ and $Q = Q_{L-1}$. Part 1 gets the regions $0..j$
+     and $Q_j$ cells.
+   - For each $j$, try 8 orderings of the cells in this order:
+     - Base orderings: O1 sorts by $(a, -b)$, O2 by $(a, b)$, O3 by
+       $(-b, a)$, O4 by $(-b, -a)$.
+     - If the bounding box of the current cells is at least as wide as it is
+       tall, use O1, O2, O3, O4; otherwise O3, O4, O1, O2.
+     - Then try the same four lists reversed.
+
+     Part 1 is the first $Q_j$ cells of the ordering, part 2 the rest.
+   - Take the first (split point, ordering) whose two parts are both
+     4-connected (`scipy.ndimage.label` with the default cross structure on
+     the bounding-box mask), and recurse on both parts.
+
+   This succeeds for every $n$ in [200, 5000]: a probe checked every $n$,
+   with exact quotas and connected regions. It fails for 18 values of $n$ in
+   100 … 125 (the largest failing $n$ is 125) and for many smaller $n$ (51
+   failures in 20 … 200), hence the lower bound 200, which gives R20 at
+   least 4 postcodes. A slow test checks every valid $n$ (about 35 s).
+4. **Urban rank.** For region $r$ with $m = n_r$ cells and integer sums
+   $A = \sum a$, $B = \sum b$ over its cells:
+   - the distance to the centroid, exactly in integers, is $d_c = (m a -
+     A)^2 + (m b - B)^2$;
+   - the rank $k = 1..m$ orders the cells by $(d_c, \text{country order})$.
+     $k = 1$ is the capital, the most urban postcode;
+   - the index $j = m - k$ runs from rural to urban ($j = 0$ is the most
+     rural).
+5. **Sizes and thresholds** (size tilt $\kappa_s = 0.5$ *(prov.)*):
+
+   $$
+   s_j = \exp\big(\kappa_s\, \Phi^{-1}((j + \tfrac12)/m)\big),
+   \qquad
+   S_j = \sum_{i \le j} s_i,
+   \qquad
+   \pi_{r,j} = s_j / S_{m-1},
+   \qquad
+   t_{r,j} = \Phi^{-1}(S_j / S_{m-1}),\ j = 0..m-2 .
+   $$
+
+   - $S$ is a sequential `cumsum`, and $\Phi^{-1}$ is `scipy.special.ndtri`.
+   - Urban postcodes are larger: the ratio of the largest to the smallest
+     $\pi$ is 21 in R01 at $n = 2000$.
+   - At 200 000 policies and $n = 2000$ a postcode expects between 19 and
+     404 policies (median 88).
+   - At 160 000 training policies it expects 4.46 training claims on
+     average (median 3.9, smallest 0.86, largest 18). About 4.5 % of the
+     postcodes (89) expect no training claim (Poisson approximation).
+6. **Labels.** `"P%05d"`, numbered $1..n$ region by region (R01 first) and,
+   within a region, by urban rank (capital first). The label of the rank-$k$
+   postcode of region $r$ has the number $\sum_{s < r} n_s + k$.
+   - The category list of `postcode` is all $n$ labels in this order.
+   - Labels reveal the region, like a postal prefix, and the urban rank,
+     which is correlated with the density that `X` already holds. They
+     reveal no coordinates.
+
+**`insbench.postcode_table(n_postcodes)`** (public, D-088). A pure function
+that returns a new `pandas.DataFrame` on every call, with one row per label
+in label order and a fresh `RangeIndex`. Its columns:
+
+- `postcode`: categorical with all $n$ labels as categories;
+- `region`: categorical with the categories R01–R20;
+- `x`, `y`: float64;
+- `col`, `row`: int64.
+
+`n_postcodes` is validated like the knob (§12.1) but must be in 200 … 5000:
+0 raises `ValueError`, and a wrong kind raises `TypeError`.
+
+Coordinates are never columns of `X`. The card does not store them: the
+table is rebuilt from `n_postcodes`. A model whose `fit` sees only a
+`Dataset` finds $n$ as the length of the category list of `postcode`. The
+CLI writes the table (§12.11). It is exported in `insbench.__all__`.
+
+**Sampler** (inside `sample_features`, after `density`, only when $n > 0$).
+With $r(i)$ the policy's actual region and $Z_i$ the standard normal of its
+density draw ($\log D = m_{\tilde r} + 1.1 Z$, §4, with $\tilde r$ the region
+the density uses, actual or ghost):
+
+1. Draw $\varepsilon_i \sim N(0, 1)$, one per policy, with one vectorised
+   `standard_normal` draw from `features/postcode`.
+2. Set $Z^\text{used}_i = Z_i$ if the policy is coupled (below), otherwise
+   the ghost $Z'_i$.
+3. Compute $U^*_i = \rho_c Z^\text{used}_i + \bar\rho_c\, \varepsilon_i$, with
+   $\rho_c = 0.95$ *(prov.)*. $\bar\rho_c$ = `math.sqrt(1 - rho * rho)` is
+   computed once as a Python float, written `rho * rho`, not `rho**2`.
+4. Find $j^*_i = \#\{j : t_{r(i), j} \le U^*_i\} \in 0..n_{r(i)} - 1$
+   (`searchsorted(..., side="right")`, one call per region). The postcode
+   is the one of urban rank $k = n_{r(i)} - j^*_i$ in region $r(i)$.
+
+Properties:
+
+- **Exact shares.** $Z^\text{used} \sim N(0, 1)$, independent of the region,
+  so $U^* \sim N(0, 1)$ and $\Pr(\text{postcode } j \mid r) = \pi_{r,j}$
+  exactly, at every $d$.
+- **Urban means dense.** Within a region, $\operatorname{corr}(Z, U^*) =
+  d\rho_c$ ($\rho_c$ at $d = 1$): urban postcodes hold the dense policies.
+  At $d = 1$ the sd of the log density within a postcode is about
+  $1.1\sqrt{1 - \rho_c^2} \approx 0.34$.
+- **Latent $Z$.** The copula uses the latent $Z$, not the observed density.
+  So the postcode marginal does not change when density follows a ghost
+  region (§4), with the clip at 30 000, or with time. Covariate drift
+  (§12.8) shifts $\log D$ without transporting $Z$, so $\Pr(\text{postcode}
+  \mid \text{region}, \tau) = \pi$ at every start time. Postcodes do not
+  drift; the density of every postcode moves by the same shift.
+- **Reproducibility.** $U^*$ uses only IEEE basic operations on the variates.
+  A postcode can flip between platforms only if $U^*$ falls within an ulp of
+  a threshold ($t$ uses `exp` and `ndtri`), about $10^{-16}$ per policy: the
+  same class as the inverse CDFs of brand and fuel.
+- **Prefix stability.** Each stream makes one draw of length $n$, and policy
+  $i$'s postcode depends only on its own draws.
+- **Nesting.** The postcode always lies in the policy's actual region. This
+  is a logical constraint, not a coupling.
+
+**DAG reading.** The postcode is a node of the fixed feature DAG (§4) with
+the parents `region` and the latent normal $Z$ of `density` (the ghost $Z'$
+for an uncoupled policy), plus its own normal $\varepsilon$. Given its
+parents it has a fixed conditional distribution, which `feature_dag`
+records (§12.11). "Copula" names the construction (a bivariate normal
+thresholded per region), not a joint law fitted to data, so the overview's
+reason for sampling "without copulas" (a world that is easy to reproduce and
+to describe in the card) holds. The owner is asked to confirm this reading
+or to amend the overview's sentence (§11).
+
+**Sixth coupling** (postcode ← density position, D-055 pattern; D-095).
+
+- Policy $i$ is coupled iff $u_i < d$, with $u_i \sim U[0, 1)$ from
+  `features/couple_postcode`. That stream is drawn for every policy iff
+  $0 < d < 1$.
+- The ghost $Z'_i \sim N(0, 1)$ from `features/ghost_density` is "the
+  density position of an independent policy". It is drawn for every policy
+  iff $d < 1$.
+- At $d = 1$ neither stream is used. At $d = 0$ every policy uses the ghost
+  and no coupling stream is drawn.
+- Consequences:
+  - the postcode marginal and the joint law of (region, postcode) are the
+    same at every $d$;
+  - within a region, $\operatorname{Cov}(g(\text{postcode}), h(Z)) = d \cdot
+    \operatorname{Cov}_1$;
+  - the indicators do not depend on $d$, so a policy coupled at a smaller
+    $d$ stays coupled at a larger one.
+- $R$ draws its postcodes at $d = 1$ from `ref/postcode` with its own $Z$
+  (§12.3).
+
+**Covariance.** Matérn 3/2 *(prov.)* plus a nugget, with variance 1:
+
+$$
+C(\delta) = (1 - \nu)\Big(1 + \frac{\sqrt3\, \delta}{\ell}\Big) e^{-\sqrt3\, \delta/\ell} + \nu\, \mathbb 1[\delta = 0],
+\qquad \nu = 0.1 \text{ (prov.)},\ \ell = \texttt{spatial\_range}.
+$$
+
+- Two distinct postcodes at distance $\ell$ have correlation 0.43, and 0.13
+  at $2\ell$.
+- Neighbouring postcodes at the preset ($n = 2000$, $\ell = 0.15$) have
+  correlation 0.87.
+- The nugget is the unstructured postcode part (the iid part of the BYM
+  models common in actuarial spatial work). It also carries positive
+  definiteness (below).
+
+**Torus.** Each axis has its own side ($e = a, b$):
+
+$$
+M_e = \operatorname{fast\_len}\Big(\max\big(2(K_e - 1),\ K_e + P\big)\Big),
+\qquad
+P = \texttt{math.ceil((8.0 * ell) * math.sqrt(n))},
+$$
+
+- `fast_len` is the smallest integer $\ge$ its argument of the form
+  $2^i 3^j 5^k$, found by integer search. $P$ is evaluated exactly in this
+  order, so the sides are the same on every platform.
+- The sides are 108 × 108 at the preset and 375 × 375 at (5000, 0.5).
+- Wrapped offsets: $\delta_a(i) = \min(i, M_a - i)$, $i = 0..M_a - 1$, and
+  likewise $\delta_b$.
+- The table $c[i, j] = C\big(h\sqrt{\delta_a(i)^2 + \delta_b(j)^2}\big)$ has
+  exact integer squares, and the nugget only at $i = j = 0$.
+- Its eigenvalues are $\Lambda = \operatorname{Re}\,\texttt{rfft2}(c)$
+  (`numpy.fft`, unnormalised forward transform). They are the eigenvalues of
+  the block-circulant covariance of the torus.
+
+**Guard.** $\min \Lambda < \nu/4$ raises `WorldError`.
+
+- A scan over $n$ = 200, 250, …, 5000 and 49 equally spaced $\ell$ in
+  [0.02, 0.5] gave a smallest eigenvalue of 0.076 ($n = 4900$, $\ell = 0.5$).
+- The Matérn part alone is indefinite on the torus at long ranges, so
+  positive definiteness rests on the nugget.
+- A slow test over every valid $n$ and that $\ell$ grid (about 100 s on one
+  core) reports the true worst case and asserts that it is at least
+  $\nu/4$. A probe over every $n$ at $\ell = 0.5$ found a smallest
+  eigenvalue of about 0.075 ($n = 4935$, torus 360 × 360), slightly below
+  the 50-step scan.
+
+**Draw.**
+
+1. $W$ = one `standard_normal((M_a, M_b))` from `spatial/field`.
+2. $Y = \texttt{irfft2}\big(\sqrt{\Lambda} \odot \texttt{rfft2}(W),\
+   s=(M_a, M_b)\big)$.
+3. $g_p = Y[a_p - \min a,\ b_p - \min b]$ for every postcode $p$.
+
+Why it is exact:
+
+- $M_e \ge 2(K_e - 1)$, so every offset between two country cells is its
+  own wrapped offset, and the torus covariance restricted to the country is
+  exactly $[C(\lVert x_p - x_q \rVert)]$.
+- With $\Lambda \ge 0$, the map $W \mapsto Y$ is the symmetric square
+  root $F^{-1}\operatorname{diag}(\sqrt{\Lambda})F$ of that covariance.
+  So $g$ has exactly the target covariance, up to rounding, and
+  $\operatorname{Var} g_p = 1$. A probe checked $SS^\top = C$ to
+  $2 \times 10^{-15}$ on a small torus.
+
+**Reproducibility.**
+
+- Design probes compared numpy's `rfft2` with `scipy.fft`, the complex
+  `fft2`, per-axis transforms in reverse order, and 2-ulp perturbations of
+  $c$. The fields differed by at most $10^{-13}$, at the hardest setting.
+- The nugget bounds the amplification ($\Lambda \ge \nu/4$). The
+  resulting error in $\log\lambda$ is about $10^{-13}$, far inside the
+  $10^{-10}$ budget; its effect on the counts is of the class of D-015.
+- The field values are stored in the card, and `World.from_dict` never
+  redraws them.
+
+**Component `postcode`** (`insbench/components/spatial.py`; built only when
+$w_\text{pc} > 0$). On $R$:
+
+1. Region means: $\bar g_r$ is the mean of $g_{p(i)}$ over the policies of
+   $R$ in region $r$ (`bincount`).
+2. Centred values, for every postcode $p$ (also those absent from $R$):
+   $\varrho_p = g_p - \bar g_{r(p)}$, with $r(p)$ the region of $p$ in the
+   geometry.
+3. Standardisation: $z_\text{pc}(x) = \big(\varrho_{p(x)} -
+   \operatorname{mean}_R \varrho\big) / \operatorname{sd}_R \varrho$, over
+   the policies of $R$.
+
+Properties:
+
+- On $R$ it has mean 0 and sd 1 and is exactly orthogonal to every function
+  of the region. It is a function of the postcode alone: the D-063 analogue,
+  since the region is a function of the postcode.
+- Its correlation with the density functions of `lin` and `nonlin` is a
+  chance property of the world's field, through the copula.
+- Guards (§5.1): `WorldError` if $\operatorname{sd}_R\varrho \le 10^{-4}$,
+  or if $\varrho$ keeps no more than $10^{-6}$ of the variance of $g$ on
+  $R$. The nugget alone keeps about 0.1.
+- Card: `world["components"]["postcode"]` = `None`, or a dict with:
+  - `target`, `family` (`"matern32"`), `spatial_range`, `nugget`,
+    `n_postcodes`, `spacing` ($h$), `torus` ($[M_a, M_b]$),
+    `min_eigenvalue`;
+  - `field` ($g$, $n$ floats in label order), `region_means` (20 floats),
+    `mean` and `sd`.
+
+  `from_dict` recomputes $z_\text{pc}$ from `field` with the same
+  operations, bit for bit, and checks the lengths.
+- **Truth and region.** λ uses the postcode's value whatever the policy's
+  `region` column says. `World.lambda_true` does not check that the postcode
+  lies in the policy's region, as licence ≤ age − 18 is not checked (§4);
+  task data are always consistent.
+
+**Severity** (D-108). An independent field from `sev_spatial/field`, with
+the same family, range, nugget and torus. It is residualised on the region
+and standardised over the policies of $R$ in the same way, and weighted by
+$\sqrt{w_\text{pc}}$ in $\eta^\text{sev}$. The card block is the same, with
+`"target": "severity"`.
+
+**Validation.** When $w_\text{pc} > 0$ the world requires `postcode` and
+validates it against the labels of its `n_postcodes`, as for
+`vehicle_model`. At weight 0 the column is not read.
+
+**Cost.**
+
+- Sampler at 1 000 000 policies (prototype): about 80 ms and 31 MB
+  transient.
+- Geometry: under 20 ms per $n$ (cached).
+- Field: under 3 ms at the largest torus, and a few MB.
+- The card grows by about 50 KB per 1 000 postcodes (two fields).
+
+### 12.6 The truth with vehicle models and postcodes
+
+Decisions: D-084, D-097, D-108.
+
+**Linear predictor.** With $\mathcal C$ = (lin, nonlin, inter, vehicle_model,
+postcode), the components in combine order, $w_\text{vm}$ =
+`vehicle_model_weight` and $w_\text{pc}$ = `postcode_weight`:
+
+$$
+\eta = \sum_{k \in \mathcal C:\, w_k > 0} \sqrt{w_k}\, z_k,
+\qquad
+\tilde\eta = \eta / \operatorname{sd}_R(\eta),
+\qquad
+\log\lambda = \beta_0 + s\,\tilde\eta,
+$$
+
+- `combine` adds the parts in the order of $\mathcal C$. A part with zero weight is
+  not evaluated and creates no stream (D-024). Floating-point addition is
+  not associative, so this order keeps η bit-identical when the new parts
+  are absent.
+- β₀ keeps its closed form (§5.5), so `target_freq` holds exactly on $R$.
+  The guards and the clip of §5.5 are unchanged.
+- $s$ stays the sd of $\log\lambda$ on $R$ (at the start of the window
+  under concept drift, §12.8).
+- On $R$:
+
+  $$
+  \operatorname{Var}_R(\eta) = \sum_k w_k + 2\sum_{k<l}\sqrt{w_k w_l}\,
+  \operatorname{corr}_R(z_k, z_l)
+  $$
+
+  as in §5.5:
+  - $z_\text{vm}$ is orthogonal on $R$ to every function of the brand, and
+    nearly uncorrelated with everything else;
+  - $z_\text{pc}$ is orthogonal on $R$ to every function of the region, and
+    correlated with density functions only by chance.
+- So $\operatorname{Var}_R(\eta) \approx \operatorname{Var}_R(\eta_2) +
+  w_\text{vm} + w_\text{pc}$, with $\eta_2$ the base part.
+- The sd of each hc effect in $\log\lambda$ on $R$ is exactly
+  $s\sqrt{w_k}/\operatorname{sd}_R(\eta)$, because $z_k$ has sd 1 there.
+  Both factors are in the card.
+- Estimate at the level-3 preset: $\operatorname{Var}_R(\eta) \approx 1.35 +
+  0.30 = 1.65$, using the level-2 value of §5.5. That gives about
+  $0.6\sqrt{0.15/1.65} \approx 0.18$ per effect (a relativity of 1.20 per
+  sd), and about $0.6\sqrt{1.35/1.65} \approx 0.54$ for the base part.
+- **Nesting of levels.** For one `dgp_seed`, $z_\text{lin}$,
+  $z_\text{nonlin}$ and $z_\text{inter}$ at level 3 equal those of level 2,
+  because the base columns of $R$ and their streams are unchanged. The
+  level-3 truth is the level-2 η plus the two hc parts, renormalised, with
+  β₀ recalibrated. A test checks that the components on $R$ are identical.
+- **Which columns λ reads.** λ depends on `vehicle_model` iff $w_\text{vm} >
+  0$ and on `postcode` iff $w_\text{pc} > 0$. Neither is in any interaction
+  term: adding them to the whitelist would change its permutation and break
+  level 2.
+
+**Severity world** (D-108). Severity is built like the frequency, with
+independent draws, as D-065 requires:
+
+$$
+\eta^\text{sev} = \sum_{k \in \mathcal C:\, w_k > 0} \sqrt{w_k}\, z^\text{sev}_k
+$$
+
+with the same weights and order. $z^\text{sev}_\text{vm}$ and
+$z^\text{sev}_\text{pc}$ are as in §12.4 and §12.5.
+
+- γ₀ and `mu_true` keep the formulas of §10.3. The directions table of §10.3
+  is unchanged; the hc components have no direction.
+- The hc draws of frequency and severity are independent, so the hc effects
+  add no correlation between $\log\lambda$ and $\log\mu$. At level 3,
+  `corr_log_lambda_log_mu` falls below its level-2 value.
+
+**Main effects** (`reference["main_effects"]`, `World.main_effect`) keep the
+definition of §5.6: `lin` and `nonlin` of a numeric feature, scaled by
+$s/\operatorname{sd}_R(\eta)$. They therefore shrink by
+$\operatorname{sd}_R(\eta_2)/\operatorname{sd}_R(\eta)$ against the
+level-2 world of the same `dgp_seed`. The hc components depend on model or
+postcode alone. So for a numeric feature in no interaction term, two
+policies with the same model and postcode still differ by exactly the main
+effect, and the directions of §5.3 hold.
+
+**Shares** (D-097). `reference["shares"]` becomes a partition of
+$\operatorname{Var}_R(\log\lambda)$ (equivalently of η) with the keys
+`linear`, `nonlinear`, `vehicle_model`, `postcode`, `interaction`, in this
+order, summing to 1.
+
+Write $R^2(\eta \mid M) = 1 - \operatorname{sd}_R(\operatorname{res}(\eta \mid
+M))^2 / \operatorname{sd}_R(\eta)^2$, the least-squares fit on $R$ with an
+intercept. $A$ is the additive class design of §5.6 on the ten base features
+of $R$ (`additive_class_design`, unchanged), and $z_\text{vm}$, $z_\text{pc}$
+are the single standardised component columns, for the components present.
+Then:
+
+| Key | Definition | Absent component |
+| --- | --- | --- |
+| `linear` | $R^2(\eta \mid X_\text{lin})$ (§5.6, dense QR, unchanged) | |
+| `nonlinear` | $R^2(\eta \mid A) - $ `linear` | |
+| `vehicle_model` | $R^2(\eta \mid A \oplus z_\text{vm}) - R^2(\eta \mid A)$ | 0.0, not computed |
+| `postcode` | $R^2(\eta \mid A \oplus z_\text{vm} \oplus z_\text{pc}) - R^2(\eta \mid A \oplus z_\text{vm})$ | 0.0, not computed ($z_\text{vm}$ omitted when absent) |
+| `interaction` | $1 - R^2(\eta \mid A \oplus z_\text{vm} \oplus z_\text{pc})$ | |
+
+- **Shortcut.** The shortcut of §5.6 ($R^2(\eta \mid A) := 1$, not
+  computed, `interaction` exactly 0) applies only when `inter`,
+  `vehicle_model` and `postcode` are all absent.
+- **Levels 0–2.** The three old values are computed by the same operations
+  as in v0.2, so they are bit-identical, and the two new keys are 0.0.
+  Readers and tests that list the keys or assume every share is in $(0, 1)$
+  must allow the two zeros.
+- **Meaning.**
+  - `vehicle_model` is what the model effect adds to every additive function
+    of the base features, brand included. It is about
+    $w_\text{vm}/\operatorname{Var}_R(\eta)$, because $z_\text{vm}$ is
+    orthogonal to the brand and independent of the other features given the
+    brand.
+  - `postcode` is what the postcode effect adds beyond that. $A$ holds the
+    log-density spline, so it can hold the small chance part of
+    $z_\text{pc}$ that is tied to density through the copula.
+  - `interaction` is what neither additive functions of the base features
+    nor the two hc effects hold: the interaction terms, as in §5.6.
+- **Computation** (exact least squares, cheap; Frisch–Waugh–Lovell on the
+  factor of $A$ that §5.6 already computes and caches per $R$):
+  1. $e_0 = \operatorname{res}_A(\eta)$, $q_\text{vm} =
+     \operatorname{res}_A(z_\text{vm})$ and $q_\text{pc} =
+     \operatorname{res}_A(z_\text{pc})$, each by the triangular solves of
+     §5.6, with the residual evaluated from the design;
+  2. if `vehicle_model` is present: $e_1 = e_0 - \frac{\langle e_0,
+     q_\text{vm}\rangle}{\langle q_\text{vm}, q_\text{vm}\rangle} q_\text{vm}$,
+     otherwise $e_1 = e_0$;
+  3. if `postcode` is present: $\tilde q_\text{pc} = q_\text{pc} -
+     \frac{\langle q_\text{pc}, q_\text{vm}\rangle}{\langle q_\text{vm},
+     q_\text{vm}\rangle} q_\text{vm}$ ($= q_\text{pc}$ without
+     `vehicle_model`) and $e_2 = e_1 - \frac{\langle e_1, \tilde
+     q_\text{pc}\rangle}{\langle \tilde q_\text{pc}, \tilde
+     q_\text{pc}\rangle} \tilde q_\text{pc}$, otherwise $e_2 = e_1$;
+  4. $R^2_k = 1 - \operatorname{sd}_R(e_k)^2/\operatorname{sd}_R(\eta)^2$.
+     Then `nonlinear` $= R^2_0 -$ `linear`, `vehicle_model` $= R^2_1 -
+     R^2_0$, `postcode` $= R^2_2 - R^2_1$ and `interaction` $= 1 - R^2_2$.
+
+  $\langle u, v\rangle = \sum_{i \in R} u_i v_i$. A $q$ (or $\tilde q$) that
+  keeps no more than $10^{-6}$ of the variance of its $z$ raises
+  `WorldError` (§5.1). That cannot happen by construction. The factor of
+  $A$ is not changed, so it stays shared by the frequency and the severity.
+  The cost is a few sparse products and triangular solves, tens of
+  milliseconds at $n_R = 200\,000$.
+- **Severity.** The severity reference gets the same five keys from
+  $\eta^\text{sev}$, $z^\text{sev}_\text{vm}$ and $z^\text{sev}_\text{pc}$.
+- **L3.3** (§12.12) is a criterion on `vehicle_model` + `postcode` of the
+  frequency.
+
+**Coefficient recovery** (§8.4, §10.8). `coefficient_recovery` refuses, with
+`ValueError`, a task whose `vehicle_model_weight` or `postcode_weight` is
+positive, for `target="frequency"` and for `target="severity"`. Both truths
+then carry terms outside the 39 columns of the card's coefficients. The
+refusals under drift are in §12.8.
+
+`World.linear_coefficients` and `Card.linear_coefficients` keep their
+meaning: the `lin` component alone, now scaled by the level-3
+$\operatorname{sd}_R(\eta)$. With hc columns at weight 0 the test runs as in
+§8.4: the default `PoissonGLM` is then the flat GLM on the sparse engine
+(§12.10); its indicator columns have true coefficient 0 and take part in the
+Wald test, and the columns that the engine drops (steps 2, 3 and 5 of
+§12.10, for example levels without training claims) are unidentified and
+left out, with df the number of identified coefficients (open item, §11).
+`GammaGLM` ignores the hc columns, so the severity test at weight 0 runs as
+in v0.2.
+
+**Ceilings are unchanged** (D-097). `Ceilings`, `Task.ceilings` and the
+classes of §8.7 stay as they are:
+
+- both classes are built on the ten base features;
+- `vehicle_model` and `postcode` never enter a class, and `Task.ceilings`
+  does not pass them;
+- at level 3, 1 − additive holds the vehicle-model and postcode effects
+  together with the interactions: the share of the attainable Score that no
+  additive function of the base features reaches. The level-2 criterion
+  1 − additive ≥ 0.08 is not a level-3 criterion.
+- The overview's additive class is amended to "any function of each integer
+  and categorical **base** feature".
+
+Why: a class with one indicator per postcode, on a 40 000-policy test part,
+is dominated by in-sample averaging of the non-additive truth over cells of
+about 20 policies. In design probes on tuning worlds 0 and 1, with no
+postcode effect at all, the KL-optimal postcode factor on the test part
+gained about 0.04 of the Score at 2 500 postcodes, the same with postcodes
+drawn at random. That is about the size of the effect such a ceiling would
+certify. The level-3 structure is instead certified on $R$, by the exact
+shares of L3.3. No public `Ceilings` field changes.
+
+### 12.7 Level 3
+
+Decisions: D-098. The level-3 preset is level 2's knobs plus the
+high-cardinality knobs. The values below are provisional; the tuned values
+will be recorded in D-098. The presets of levels 0–2 are unchanged, with the eight new knobs at
+their defaults.
+
+| Knob | Level 2 | Level 3 | Note |
+| --- | --- | --- | --- |
+| `target_freq`, `signal_strength`, `weights` | 0.10, 0.6, 0.3 / 0.3 / 0.4 | same | the overview's 0.3 / 0.3 / 0.4 holds literally (D-084) |
+| `n_interactions`, `interaction_order`, `step_share` | 3, 2, 0.3 | same | |
+| `frailty_var`, `n_noise_features` | 0.3, 10 | same | |
+| `dependence_strength`, `full_year_share` | 1.0, 0.25 | same | |
+| severity knobs (§10.1) | defaults | same | |
+| `n_vehicle_models` | 0 | 400 *(prov.)* | about 33 models per brand, 22 expected training claims per model on average |
+| `vehicle_model_weight` | 0.0 | 0.15 *(prov.; tuned values: D-098)* | sd of the effect in $\log\lambda$ about 0.18 (§12.6) |
+| `n_postcodes` | 0 | 2000 *(prov.; tuned values: D-098)* | 4.5 expected training claims per postcode |
+| `spatial_range` | 0.15 | 0.15 *(prov.)* | about 6.7 cells at $n = 2000$ |
+| `postcode_weight` | 0.0 | 0.15 *(prov.; tuned values: D-098)* | sd about 0.18 |
+| `covariate_drift`, `concept_drift`, `inflation` | 0 | 0 | drift is switched on by overrides (§12.12) and by level 4 |
+
+The name is `geography`. `description` stays "Cardinality and geography:
+hundreds of vehicle models and postcodes with spatially correlated risk."
+`structure` (in `list_levels()`) becomes "geography: vehicle models nested in
+brands and postcodes nested in regions, with effects within the brand and
+within the region, the postcode effect spatially correlated; level 2's
+interactions, step functions and noise features stay".
+
+Expected shares at the preset, a formula estimate on $R$ (§12.6), not a
+measurement:
+
+- `vehicle_model` and `postcode` each about $0.15/1.65 \approx 0.09$, the
+  postcode share a little less where $A$ holds a chance part;
+- their sum about 0.17–0.18, against the criterion 0.08 (L3.3);
+- measured values at the preset: D-098.
+
+**Tuning rule** (D-098; `dgp_seed` 0–99 with `seed` 0 only, D-023, D-090).
+Fixed before tuning: `n_vehicle_models` 400, `spatial_range` 0.15,
+`n_postcodes` 2000, and level 2's other knobs.
+
+1. **Weights from the shares.** Use one common value $w$ =
+   `vehicle_model_weight` = `postcode_weight`, starting at 0.15. Build the
+   100 worlds and read `reference["shares"]`. The weights pass if both hold:
+   - (a) the smallest, over the worlds, of `vehicle_model` + `postcode` is
+     at least 0.12 (a margin over the criterion 0.08);
+   - (b) the median over the worlds of each of the two shares is at least
+     0.05.
+
+   If they fail, raise $w$ in steps of 0.025, up to 0.30. If only (b) fails,
+   and only for one share, raise that share's weight alone. The weights are
+   never lowered below 0.15.
+2. **Confirm L3.2.** On tuning worlds 0–19 (`seed` 0, 200 000 policies,
+   `split("random", 0.2)`), fit `PoissonGLMM()` and `PoissonGLM` without the
+   hc columns. Their Score gap must be positive in all 20 worlds, with
+   smallest gap ≥ 0.01 *(prov.)*. Record the median, smallest and sd of the gap,
+   together with the L3.1 gap.
+
+   If the gap fails, raise both weights by 0.025 and repeat steps 1 and 2.
+3. **Runtime.** If `PoissonGLMM` takes more than 15 s at 160 000 training
+   policies (§12.10) on the tuning worlds, lower `n_postcodes` to 1500, then
+   to 1000, and repeat from step 1.
+4. **Record.** Record the chosen values, the share table (median and
+   [min, max] of the five shares over the 100 worlds) and the gaps in D-098,
+   and update this table. If no setting passes, the design is revisited,
+   not the thresholds (invariant 9).
+
+Commands:
+
+```bash
+python benchmarks/score_table.py run tuning3.jsonl --levels 3 --first 0 --last 99 --seed 0 --ceilings-only   # shares (rows gain the five shares)
+python benchmarks/score_table.py run models3.jsonl --levels 3 --first 0 --last 19 --seed 0                   # step 2
+```
+
+### 12.8 Calendar time, covariate drift, concept drift and inflation
+
+Decisions: D-086 (owner: dates are always generated and kept outside `X`;
+with concept drift or inflation the truth is a period average; hard
+invariant 4 amended), D-087 (owner: renewals and cancellations are deferred,
+every row stays an independent policy period and exposure stays the draw of
+§4.5), D-091 (owner: provisional constants), D-102 (calendar and start
+dates), D-103 (covariate drift), D-104 (concept drift), D-105 (claim times
+and inflation). The knobs `covariate_drift`, `concept_drift` and `inflation`
+(valid $[0, 1]$, default 0, validation of §5.7) are in the knob table of
+§12.1; their streams in the stream table of §12.2.
+
+Symbols ($\xi$, $\zeta$, $r$, $\iota$, $K$, $T$, $k_i$, $D_i$, $\tau$, $\kappa$,
+$a_i$, $b_i$, $\phi$) are those of the notation table at the start of §12.
+
+**Calendar** (D-102). Constants of `insbench/timeline.py`, fixed (not knobs,
+not calibration claims):
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `ORIGIN` | `numpy.datetime64("2021-01-01", "D")` | day 0; price level 1 (below) |
+| `N_START_DAYS` $K$ | 1 826 | start days 2021-01-01 … 2025-12-31 |
+| `YEAR_DAYS` | 365 | length of a year, as for exposure (D-021) |
+| `HORIZON` $T$ | $(K - 1 + 365)/365 = 6.0$ (exact) | every period at risk ends before $\tau = 6$ |
+
+- Start day: one `random(n)` draw $u_i$ from the sample stream
+  `timeline/start`, made for every task at every knob value, and
+  $k_i = \min(K - 1, \lfloor K u_i \rfloor) \in \{0, \dots, 1825\}$ (the
+  minimum never binds: $\lfloor 1826\,(1 - 2^{-53}) \rfloor = 1825$). An
+  IEEE product and floor, identical on every platform.
+  `start_date`$_i$ = `ORIGIN + k_i` as `timedelta64[D]` (an integer added
+  without a unit is deprecated in numpy).
+- $D_i$ is the integer day count of §4.5 (unchanged draws; `sample_exposure`
+  is split internally into an integer `_exposure_days` and `days / 365`,
+  bit-identical to v0.2), $e_i = D_i / 365$.
+- The period at risk is $[\tau_i, \tau_i + e_i)$ in years, the days
+  $k_i, \dots, k_i + D_i - 1$. The last day of cover, `start_date + D_i − 1`,
+  is at the latest 2026-12-30; it is derivable and not stored.
+- A year is 365 days throughout; leap days are calendar labels only (a
+  365-day policy starting 2024-01-01 ends 2024-12-30).
+- Start days are independent of exposure. At $\xi = 0$ they are independent
+  of the features, the exposure, the truth, the claims and the random
+  split; at $\xi > 0$ the features depend on them (below).
+
+**Covariate drift** (D-103). A portfolio knob: the world, $R$ and $\beta_0$
+do not depend on $\xi$ (D-056), and the truth is the same function of $x$.
+The drift is a deterministic transport of the existing draws of §4 by the
+policy's own $\tau_i$; no stream gains or loses a draw and no new stream is
+used. At $\xi = 0$ the v0.2 code path runs, whatever the start days (no
+transport with factor 1 is applied). Rates are per year and *(prov.)*,
+identical in every world (D-020):
+
+| Feature | Draw of §4 | Drifted definition (evaluated left to right as written) |
+| --- | --- | --- |
+| `driver_age` $A$ | $B \sim \text{Beta}(2.0, 3.2)$ | $A = \min\big(90,\ 18 + \lfloor 73\, B^{\exp(-0.03\,\xi\tau_i)} \rfloor\big)$: a monotone transport of $B$ that ages the portfolio |
+| `vehicle_age` $V$ | $G \sim \text{Gamma}(1.6,\ \text{scale } 4.5)$ | $V = \min\big(30,\ \lfloor G \cdot \exp(0.04\,\xi\tau_i) \rfloor\big)$: a scale transport (fleet ageing) |
+| `density` | $Z \sim N(0, 1)$ | $\log \text{density} = m_{\tilde r} + 1.1 Z + 0.04\,\xi\tau_i$, $m_{\tilde r}$ the log median (§4.3) of the region $\tilde r$ that the density uses (actual or ghost), then clipped to $[1, 30\,000]$; `area` follows |
+| `fuel` | one uniform, inverse CDF | logits relative to petrol: diesel $0.1 + 0.04\,(V - 7) - 0.30\,\xi\tau_i$, hybrid $-2.0 - 0.30\,(V - 3) + 0.50\,\xi\tau_i\, e^{-V/5}$, $V$ the vehicle age used; one CDF row per policy (`_row_cdf` of the $n \times 3$ weights $e^{\text{logit}}$), the same uniform and comparison rule as §4 |
+
+- **Ghost parents** (D-103, keeping D-055). Every ghost draw of §4 gets
+  the same transport with the policy's own $\tau_i$: the ghost ages inside
+  `ghost_licence_years`, `ghost_driver_age` and `ghost_vehicle_power` use
+  $B'^{\exp(-0.03\xi\tau_i)}$, the ghost vehicle age uses
+  $G' \exp(0.04\,\xi\tau_i)$, and the fuel row of an uncoupled policy uses
+  $V'$ and $\tau_i$. The ghost region of `density` and the ghost latent
+  density $Z'$ of the postcode (`features/ghost_density`, §12.5) are not
+  transported (region and $Z$ do not drift).
+- **Followers.** `licence_years`, `bonus_malus`, `vehicle_power`,
+  `vehicle_brand`, `vehicle_model` (within the brand actually drawn, §12.4)
+  and the noise features follow through the DAG. `region`, the exposure and
+  the postcode do not drift: the postcode is drawn from the latent $Z$ and
+  the region (§12.5), which the transport does not change, so its
+  distribution and the joint distribution of region and postcode are
+  exactly those of §12.5 at every $\tau$; the log density within every
+  postcode shifts by $0.04\,\xi\tau_i$. The odd noise features keep their
+  fixed standardisation constants of §4.4 (population values at
+  $\tau = 0$), so their marginals move slightly with their base features.
+- **Dependence.** Given $\tau_i$, a ghost has the conditional law of the
+  actual parent and the child's law given the parent used does not depend
+  on $d$, so the marginal of every DAG feature is the same at every $d$, at
+  every $\tau$ and unconditionally. For each edge,
+  $\operatorname{Cov}(g(\text{child}), h(\text{parent})) = d\,
+  \mathbb E_\tau[\operatorname{Cov}_1(g, h \mid \tau)] +
+  \operatorname{Cov}_\tau(\mathbb E[g \mid \tau], \mathbb E[h \mid \tau])$:
+  the first term scales with $d$, the second (dependence through the shared
+  $\tau$) does not depend on $d$.
+- **Pairing** across values of $\xi$ (same `seed`): start dates,
+  `driver_age`, `licence_years`, `vehicle_age`, `fuel`, `region`,
+  `density`, `area`, the postcode and the exposure are functions of the same
+  draws. As for $d$ (D-055), `bonus_malus` (Poisson rates depend on
+  $L < 3$), `vehicle_power` (binomial with $p(A)$), `vehicle_brand` and
+  `vehicle_model` are not paired.
+- **Reproducibility.** The drifted integers are floors of `pow` and `exp`
+  results and the drifted fuel rows come from `exp`; a tie within one ulp of
+  a threshold is implausible, the class of $\lfloor 73 B \rfloor$ (§2).
+- **Exact population values** at time $\tau$ (recomputed by the tests):
+  $\Pr(A \ge 18 + j) = 1 - I_{(j/73)^{1/\gamma}}(2, 3.2)$ with
+  $\gamma = \exp(-0.03\,\xi\tau)$, $j = 1..72$;
+  $\Pr(V \ge v) = Q\big(1.6,\ v e^{-0.04\xi\tau}/4.5\big)$ ($Q$ the regularised
+  upper incomplete gamma function), $v = 1..30$; fuel shares from these and
+  the logits; the density median is $261.7\, e^{0.04\xi\tau}$. At $\xi = 1$:
+
+| $\tau$ (years) | 0 | 2.5 | 5 |
+| --- | --- | --- | --- |
+| mean driver age | 45.58 | 47.31 | 49.04 |
+| mean vehicle age | 6.680 | 7.416 | 8.215 |
+| petrol / diesel / hybrid (%) | 45.45 / 49.88 / 4.67 | 57.69 / 31.62 / 10.69 | 64.41 / 17.88 / 17.71 |
+| hybrid share among vehicle age ≤ 2 (%) | 11.3 | 31.4 | 57.9 |
+| density median | 261.7 | 289.2 | 319.6 |
+
+  $\xi = 1$ is a strong stress; the implied trends of the expected frequency
+  and severity by start year depend on the world and are reported in
+  calibration.md from the card's `by_start_year` (tuning worlds only).
+  `target_freq` and $s$ hold on $R$ (the portfolio at $\tau = 0$), not on a
+  drifted portfolio.
+
+**Concept drift: the drift world** (D-104). For $\zeta > 0$ the world also
+holds a drift world on the same $R$; at $\zeta = 0$ nothing of it is built
+and no `drift_*` stream is used.
+
+- Components `lin`, `nonlin`, `inter` are rebuilt by the builders of
+  §5.2–5.4 with the component target `"drift"`, whose stream roots are
+  `drift_lin`, `drift_nonlin`, `drift_inter`: the frequency's signs,
+  anchors, shapes, saturation, step features, young-driver prior (D-054)
+  and residualisation (D-063); only the roots differ (the mechanism of the
+  `sev_*` roots, D-075). The level's `weights`, `step_share`,
+  `n_interactions` and `interaction_order` apply; a component with zero
+  weight creates no drift stream (D-024).
+- **Interaction terms are reused** (D-104). The drift `inter` takes the
+  base world's selected terms (the whitelist positions, in selection order)
+  and draws nothing from `drift_inter/pairs` or `drift_inter/triples`. Term
+  $k$ draws from `drift_inter/term_<kk>`, in the order of `inter/term_<kk>`:
+  1 uniform (weight $\omega''_k$), 1 standard normal per level of each
+  categorical factor in factor order (scores), 1 uniform (sign; overridden
+  by the youth prior where it applies, but always drawn). Its additive basis
+  $[D_\text{cat}, S]$ is the base world's (same features, same $R$). So the
+  features in no interaction term are the same at every $\tau$.
+- The high-cardinality components `vehicle_model` and `postcode` (§12.4,
+  §12.5) are **shared**: the drift world uses the base world's $z$ values
+  with the same weights, and no drift stream exists for them (a vehicle and
+  a place do not change their risk over the window).
+
+Definitions on $R$, with $\eta_0$ the base world's predictor of §12.6 and the
+combine order lin, nonlin, inter, vehicle_model, postcode:
+
+- $\eta_1 = \sum_{k:\, w_k > 0} \sqrt{w_k}\, z_k^{(1)}$, with
+  $z^{(1)}_k$ the drift components for lin, nonlin, inter and the shared ones
+  for vehicle_model and postcode; $\tilde\eta_j = \eta_j /
+  \operatorname{sd}_R(\eta_j)$, $j = 0, 1$;
+- $\rho_{01} = \operatorname{corr}_R(\tilde\eta_0, \tilde\eta_1)$;
+- $m = (1 - \zeta)\tilde\eta_0 + \zeta\tilde\eta_1$,
+  $\tilde\eta_\text{end} = m / \operatorname{sd}_R(m)$ (guard of §5.1:
+  `WorldError` if $\operatorname{sd}_R(m) \le 10^{-4}$, unreachable unless
+  $\rho_{01} \approx -1$);
+- $c_\text{end} = \operatorname{corr}_R(\tilde\eta_0, \tilde\eta_\text{end})$;
+- $\beta_1 = \log \texttt{target\_freq} - \log \big(\sum_R e\,
+  \exp(\operatorname{clip}(s\tilde\eta_\text{end}, \pm 300)) / \sum_R e\big)$,
+  with the log-sum-exp shift of §5.5.
+
+The drift world is a function of `dgp_seed` and the truth knobs; $\eta_0$,
+$\beta_0$ and every reference statistic of the base world are unchanged by
+$\zeta$.
+
+**Log-rate in calendar time.** With $c_{0,i} = \operatorname{clip}(s
+\tilde\eta_{0,i}, \pm 300)$ (the scaled predictor of §5.5) and $c_{1,i} =
+\operatorname{clip}(s\tilde\eta_{\text{end},i}, \pm 300)$, for $\tau \in [0, T]$
+
+$$
+\log \lambda(x_i, \tau) = a_i + b_i\, \tau,
+\qquad
+a_i = \beta_0 + c_{0,i},
+\qquad
+b_i = \kappa\zeta + \frac{(\beta_1 - \beta_0) + (c_{1,i} - c_{0,i})}{T},
+$$
+
+each evaluated in the order written. $a(x)$ and $b(x)$ are functions of the
+features alone; §12.12's frozen-time oracle uses them. At $\tau = 0$ this is
+the world of §12.6: $a_i$ is the argument of the exponential of §5.5, so
+$\exp(a_i)$ floored is v0.2's λ at levels 0–2. At $\tau = T$ it is
+$\beta_1 + c_{1,i} + \kappa\zeta T$. `World.lambda_true(X)` stays the
+instantaneous rate at $\tau = 0$. $\kappa$ is the level trend per year
+(below).
+
+- At $\tau = T$: $\operatorname{sd}_R \log\lambda = s$ and the
+  exposure-weighted $R$-mean of λ is $\texttt{target\_freq}\cdot
+  e^{\kappa\zeta T}$; the relativities are those of $\tilde\eta_\text{end}$.
+- With $f = \tau/T$ (no clip active): $\operatorname{sd}_R \log\lambda(\cdot,
+  \tau) = s\sqrt{(1-f)^2 + f^2 + 2f(1-f)c_\text{end}}$, smallest at
+  $f = \frac12$, $s\sqrt{(1 + c_\text{end})/2}$;
+  $\operatorname{corr}_R(\log\lambda(\cdot, 0), \log\lambda(\cdot, T)) =
+  c_\text{end}$. Between the ends the $R$-mean of λ departs from
+  $\texttt{target\_freq}\cdot e^{\kappa\zeta\tau}$ by a Jensen term; its value
+  at $T/2$ is stored (card, below).
+- $\tilde\eta_1$ does not depend on $\zeta$: a larger $\zeta$ moves further
+  towards the same drift world.
+
+**The truth is the period average** (D-086). The truth of a policy is the
+expected annual frequency given its features, start date and exposure:
+
+$$
+\lambda_{\text{true},i} = \frac{1}{e_i}\int_{\tau_i}^{\tau_i + e_i}
+\lambda(x_i, \tau)\, d\tau = \exp(a_i + b_i\tau_i)\,
+\phi(b_i e_i).
+$$
+
+- Numerics: $L_i = (a_i + b_i\tau_i) + \log\phi(b_i e_i)$ and
+  $\lambda_{\text{true},i} = \max(\exp L_i,\ \text{smallest normal float})$,
+  the floor of §5.5. $\phi(z)$ is `expm1(z) / z` for $z \ne 0$ (relative
+  error a few ulps for every $z$, subnormal $z$ included) and exactly 1 at
+  $z = 0$; no series is needed. There is no second clip: $L_i$ lies between
+  the endpoint log-rates $a_i$ and $\beta_1 + c_{1,i} + \kappa\zeta T$, both
+  below $\log 2 + 600 + 6|\kappa|$ ($\beta_0, \beta_1 \le \log 2 + 300$
+  since `target_freq` ≤ 2), so $\exp L_i$ is finite (an internal assertion
+  requires $|\kappa| \le 1$); $|b_i e_i| \le |b_i| \le |\kappa| + (600 +
+  |\beta_1 - \beta_0|)/6$, so `expm1` cannot overflow.
+- Checked against adaptive quadrature to a relative $10^{-12}$ for $b \in
+  \{0, \pm 10^{-12}, 0.3, -2, \pm 80\}$ (design probe).
+- At $\zeta = 0$ no drift code runs and $\lambda_\text{true}$ is
+  `World.lambda_true(X)` bit for bit.
+- Counts are drawn as in §5.5 from the unchanged `claims` stream with mean
+  $e_i \lambda_{\text{true},i}\Theta_i$, $\Theta$ fresh per policy. This is
+  exactly a Poisson process with intensity $\Theta_i\lambda(x_i, \tau)$ on
+  the period: its count is Poisson with mean $\Theta_i \int \lambda\, d\tau =
+  \Theta_i e_i\lambda_{\text{true},i}$. Hence
+  $\mathbb E[N_i \mid x_i, k_i, D_i] = e_i\lambda_{\text{true},i}$, and the
+  identity of §8.1 holds with no change to `metrics`.
+
+**Properties of the drifting truth.**
+
+- *Directions* (D-051). Where no clip is active, the part of
+  $\log\lambda(x, \tau)$ that depends on $x$ is $s\big[(1 - f) + f(1 -
+  \zeta)/\operatorname{sd}_R(m)\big]\tilde\eta_0 + s f\zeta /
+  \operatorname{sd}_R(m)\,\tilde\eta_1$, a combination with non-negative
+  factors. The main effect of a numeric feature at every $\tau$ is
+  therefore a conic combination of the main effects of the two worlds, and
+  the monotone directions of §5.3 hold exactly at every $\tau$; for a feature
+  in no interaction term (the same set in both worlds) this is the direction
+  of the truth itself, for every policy. The unimodality of the driver-age
+  valley is not guaranteed by construction (a sum of two valleys need not be
+  unimodal); a test over the tuning worlds reports it.
+- *Level structure.* Both worlds have the level's structure, so at every
+  fixed $\tau$ level 0 is log-linear in $X_\text{lin}$ (plus the shared hc
+  effects), level 1 additive and level 2 a sum of the same pairs. The period
+  average adds $\log\phi(b_i e_i) \approx b_i e_i / 2$, which depends on
+  $x$ only through $b_i$.
+- *What a time-aware model can learn.* At level 0, $\log\lambda(x, \tau) \in
+  \operatorname{span}[X_\text{lin}, \tau X_\text{lin}]$; a GLM with the date
+  and date × feature terms is almost correctly specified, the level trend is
+  a date main effect. No baseline of §12.10 uses the date, so all of them
+  extrapolate the training period flat.
+- *Ceilings* (§8.7, unchanged code) take $\lambda_\text{true}$ of the dataset.
+  Under concept drift the truth is not a function of $x$, so a ceiling is the
+  best time-unaware member of its class on the dataset (in-sample); the
+  level-0 linear ceiling is below 1 there. Covariate drift alone keeps the
+  truth a function of $x$ and the ceilings' meaning.
+- *Severity* has no concept drift in v0.3 (owner); it drifts through the
+  covariate mix and inflation only.
+
+**The level trend κ** (D-104, D-107). $\kappa$ is a module constant
+(`timeline.LEVEL_TREND`, not a knob, identical in every world, D-020),
+stored in the card. It is the only tuned constant of this section; the
+covariate-drift rates stay fixed *(prov.)*. Value: $-0.06$ per year
+*(prov.)*, a placeholder from design toys that is not validated (D-090).
+The tuning rule of the drift protocol, whose first candidate is $-0.04$,
+chooses sign and size (§12.12: candidates in a fixed order, negative first
+so that the level trend adds to the frequency trend that the drifting
+portfolio already has; deterministic screening on `dgp_seed` 0–99 with
+`seed` 0, fitted confirmation on 0–19); the tuned value is recorded in D-107
+and replaces the provisional one here. $|\kappa| \le 1$ is asserted (the
+candidates are at most 0.10).
+
+Candidate sources (calibration.md, no numbers used yet): national
+insurance-association statistics of motor claim frequency by year (frequency
+trend), national vehicle-fleet statistics (fleet age, fuel mix by vehicle
+age), population statistics of licence holders (driver age), price indices of
+vehicle repair and spare parts (claims inflation).
+
+**Claim times and claim dates** (D-105). Given $x_i$ and $\Theta_i$, claims
+arrive at intensity $\propto e^{b_i\tau}$ on the period, so given $N_i$ the
+claim times are i.i.d. with density $\propto e^{b_i \tau}$ on $[\tau_i,
+\tau_i + e_i)$, independent of $\Theta_i$ (a constant factor), of the
+amounts' uniforms and of the other policies. With the claims numbered as in
+§10.4 (policy order, then $j$; claim $m$ of policy $i$):
+
+- $v_m$: one `random(M)` draw of length $M = \sum_i N_i$ from the sample
+  stream `claim_times`, made for every task (also at $\zeta = r = 0$), in
+  claim order; prefix-stable like `amounts`.
+- $z_i = b_i e_i$ ($z_i = 0$ at $\zeta = 0$);
+  $q_m = v_m$ if $|z_i| < 2^{-1022}$ (zero or subnormal, where the product
+  $v_m\operatorname{expm1}(z_i)$ loses its precision), otherwise $q_m =
+  \operatorname{log1p}\big(v_m \operatorname{expm1}(z_i)\big) / z_i$, the
+  inverse CDF of the density
+  $\propto e^{z_i q}$ on $[0, 1)$ ($q_m \ge 0$; rounding can give $q_m$
+  slightly above 1 only as $v_m \to 1$).
+- Day offset $o_m = \min(D_i - 1, \lfloor D_i q_m \rfloor) \in \{0, \dots,
+  D_i - 1\}$; `claim_date`$_m$ = `start_date`$_i$ + $o_m$ days. In exact
+  arithmetic $o_m = \lfloor 365\, t_m \rfloor - k_i$, the day that contains
+  the claim time. At $\zeta = 0$, $o_m = \min(D_i - 1, \lfloor D_i v_m
+  \rfloor)$ is an IEEE product and floor (the minimum never binds there).
+- Claim time $t_m = (k_i + D_i q_m)/365$ years, used only by inflation; not
+  stored.
+- A uniform within the period is right only for a constant rate; under
+  concept drift the density must follow the rate, which this sampler does
+  exactly (a design probe matched the mean of $q$ to its theoretical value
+  within 0.1 standard errors for $z \in \{0.7, -1.3, 10^{-10}\}$).
+
+**Inflation** (D-105). Price index $I(t) = e^{\iota t} = (1 + r)^t$,
+$\iota = \operatorname{log1p}(r)$, price level 1 at `ORIGIN`: `target_sev`
+(§10.1) is in money of 2021-01-01, and $R$, $\gamma_0$ and the severity
+reference statistics (§10.3) describe $\tau = 0$ without inflation.
+
+- Amount (only when $r > 0$; at $r = 0$ amounts are bit-identical to v0.2):
+  $\texttt{amount}_m = \big((\mu^0_i \cdot Y(u_m)) \cdot g_i\big) \cdot
+  \exp(\iota\, t_m)$, the product of §10.4 evaluated first (with $g_i$
+  skipped when it is 1), then one multiplication. Validity is checked after
+  it (finite, $> 0$).
+- True severity, the claim-weighted mean over the period:
+
+$$
+\texttt{mu\_true}_i = \big(\mu^0_i (1 + \rho\varphi)\big)\cdot F_i,
+\qquad
+F_i = \exp(\iota\tau_i)\cdot\frac{\phi\big((b_i + \iota) e_i\big)}{\phi(b_i e_i)},
+$$
+
+  with $\varphi$ the frailty variance of §10.3 (not the function $\phi$);
+  $F_i$ is applied only when $r > 0$ ($F_i = \exp(\iota\tau_i)\,
+  \phi(\iota e_i)$ at $\zeta = 0$). $F_i$ is the mean of $I(t)$ over the
+  claim-time density, so $1 \le F_i \le (1 + r)^6 \le 64$.
+  $\texttt{pp\_true}_i = \lambda_{\text{true},i}\cdot\texttt{mu\_true}_i$
+  (§10.3, both period quantities).
+- Proof: $\mathbb E[I(t)] = \int e^{(b+\iota)t} dt / \int e^{bt} dt$ over the
+  period $= e^{\iota\tau_i}\phi((b_i+\iota)e_i)/\phi(b_i e_i)$. Given
+  $\Theta_i$, $N_i$ is Poisson and the times are i.i.d. and independent of
+  $N_i$ and of $Y$; $g_i$ is a function of $\Theta_i$ only. So
+  $\mathbb E[\sum_j \texttt{amount}_{ij} \mid x_i, k_i, D_i] =
+  \mu^0_i\, \mathbb E[g_i N_i]\, \mathbb E[I(t)] = e_i\lambda_{\text{true},i}
+  \cdot \mu^0_i(1 + \rho\varphi) F_i = e_i\lambda_{\text{true},i}\,
+  \texttt{mu\_true}_i$, using $\mathbb E[g_i N_i] =
+  e_i\lambda_{\text{true},i}\,\mathbb E[\Theta^{1+\rho}]/\mathbb
+  E[\Theta^\rho]$ (§10.4). Checked: closed form against quadrature and
+  against Monte Carlo (2 000 000 draws, within 0.1 standard errors; design
+  probe).
+- The published `claim_date` is the day of $t_m$; the amount uses $t_m$
+  itself, so it is not an exact function of the published date (inflation on
+  the discrete day was rejected: messier closed forms).
+
+**Exactness of the evaluation.** Rows stay independent given their
+observables $(x_i, k_i, D_i)$: no renewals, no holder id, no claim-driven
+feature (D-087). With $\mathbb E[N_i \mid \cdot] = e_i\lambda_{\text{true},i}$
+and $\mathbb E[S_i \mid \cdot] = e_i\lambda_{\text{true},i}\,
+\texttt{mu\_true}_i$ ($S_i$ the total amount), the derivations of §8.1 and
+§10.7 go through unchanged, because the unit-deviance differences are affine
+in the response: Excess remains the expected excess observed deviance for the
+frequency, the severity (weights $e\lambda_\text{true}$) and the pure premium,
+for every family, tail, $\rho$, $\xi$, $\zeta$ and $r$, under the random and
+the out-of-time split, and whether or not a model uses the date. `Oracle`
+scores 1 on both splits.
+
+**Coefficient recovery under drift** (§8.4, §10.8; the refusals for the hc
+weights are in §12.6). In addition to the refusals of v0.1, v0.2 and §12.6,
+`coefficient_recovery` raises `ValueError`, naming the reason:
+
+| Target | Refused when | Reason |
+| --- | --- | --- |
+| frequency | `concept_drift` > 0 | the period-average truth is not log-linear in $X_\text{lin}$: $b_i\tau_i$ and $\log\phi(b_ie_i)$ depend on the date and on $x$ through $b_i$ |
+| severity | `inflation` > 0 | `mu_true` carries the period factor $F_i$, which depends on the date |
+
+Accepted: covariate drift for both targets (the truth function and the
+GLM's specification are unchanged; only the design's distribution moves),
+and, for the severity, `concept_drift` > 0 at `inflation` 0. There `mu_true`
+is unchanged and the law of an amount given its policy and frailty is that
+of §10.4 (no price factor), and $\mathbb E[S_i - N_i\mu_i \mid \cdot] =
+e_i\lambda_{\text{true},i}(\texttt{mu\_true}_i - \mu_i)$ for any $\mu_i$, so
+the estimating equations of `GammaGLM` (sums over the claims of
+$(\texttt{amount} - \mu_i)/\mu_i$ times the design row) stay unbiased at the
+true coefficients; only the claim weights move. Tests cover each refusal and
+each accepted case.
+
+**Order of the steps** is that of §12.3: the drift world is built with the
+world (step 2), the transports run inside the feature draw (step 4),
+$\lambda_\text{true}$ is `World.lambda_true(X)` at $\zeta = 0$ and the period
+average otherwise (step 7), `mu_true` gets $F_i$ iff $r > 0$ (step 9), the
+claim times and day offsets follow the counts (step 10), the amounts get
+$\exp(\iota t_m)$ iff $r > 0$ (step 11). `Task` stores the start days
+($k_i$, int64) and the claim day offsets ($o_m$, int64) and builds the
+datasets' dates from them (§12.9); `Task.__reduce__` and `_restore_task`
+carry both.
+
+`World` gains `timeline` and two internal methods, `lambda_period(X, start,
+exposure)` and `mu_period(X, start, exposure)`:
+
+- `start` (years since `ORIGIN`) and `exposure` (years) are float arrays of
+  the length of `X`, finite, with $0 \le \texttt{start}$, $0 < \texttt{exposure}
+  \le 1$ and $\texttt{start} + \texttt{exposure} \le T(1 + 10^{-12})$
+  (`ValueError` otherwise; for task data the sum is at most 6 exactly,
+  reached only by $k = 1825$, $D = 365$); they return $\exp(a + b\,\texttt{start})\,\phi(b\,
+  \texttt{exposure})$ floored, and `mu_true` with $F$ at that period;
+- `make_task` calls them with $\tau_i = k_i/365$ and $e_i = D_i/365$ (one
+  IEEE division each, so the values are exact functions of the integers);
+- the frozen-time oracle of §12.12 calls them with the training mean start
+  time $\bar\tau$ in place of $\tau_i$;
+- `lambda_period` returns `lambda_true(X)` bit for bit at $\zeta = 0$, and
+  `mu_period` returns `mu_true(X)` bit for bit at $r = 0$, whatever the
+  period and the other knob;
+- `World.from_dict(card.world)` reproduces both from a card.
+
+**Card** (schema 3; the whole card is in §12.11). `world["timeline"]`:
+`origin` (`"2021-01-01"`), `start_days` (1826), `year_days` (365),
+`horizon_years` (6.0), `concept_drift` and `inflation`.
+
+- `concept_drift` is `null` at $\zeta = 0$, otherwise: `components`
+  (`lin`, `nonlin`, `inter`, `None` for a zero weight, else the description of
+  §5.2–5.4 with `"target": "drift"`; the drift `inter` stores the reused
+  whitelist positions), `shared` (the names of the shared hc components),
+  `sd_eta` ($\operatorname{sd}_R \eta_1$), `rho` ($\rho_{01}$), `mix_sd`
+  ($\operatorname{sd}_R m$), `correlation_start_end` ($c_\text{end}$),
+  `beta_end` ($\beta_1$), `kappa` ($\kappa$), `trend_per_year`
+  ($\kappa\zeta$), `horizon_years` ($T$), and `reference`:
+  `mean_lambda_weighted_end` ($= \texttt{target\_freq}\, e^{\kappa\zeta T}$
+  up to rounding), `mean_lambda_weighted_mid` and `sd_log_lambda_mid`
+  (instantaneous λ at $T/2$ on $R$), `n_clipped_end` (policies of $R$ with
+  $|s\tilde\eta_\text{end}| > 300$).
+- `inflation`: `rate` ($r$) and `log_rate` ($\iota$), at every knob value.
+- In `feature_dag(knobs)`, `driver_age`, `vehicle_age`, `density` and `fuel`
+  gain a `drift` entry: the rule of the table above and its rates, stored at
+  every knob value (the knob itself is in `knobs`), with the sentence that
+  ghost parents get the same transport. The `start_date` entry and the date
+  statistics of `calibration["achieved"]` are in §12.9.
+
+**Defaults, prefix stability, reproducibility.**
+
+- At $\xi = \zeta = r = 0$ every v0.2 column, $\lambda$, `mu_true`, counts,
+  amounts and the random split are bit-identical (no transport, no drift
+  world, no factor); the additions are the start dates, the claim dates and
+  card schema 3. `timeline` and `claim_times` are new roots (D-008, D-093).
+- Prefix stability (§2) holds at every knob value: one vectorised draw per
+  generator, and transports, $\lambda_\text{true}$, `mu_true`, claim days
+  and the inflation factor are per-policy or per-claim functions of the
+  policy's own draws, start day and day count.
+- Start days and claim days at $\zeta = 0$ are IEEE products and floors;
+  drifted integers are floors of transcendental results (class of §2);
+  floats use `exp`, `expm1`, `log1p`, within the rtol $10^{-10}$ of
+  invariant 1. The timeline golden snapshots (§12.9) pin them.
+- Cost at 1 000 000 policies: two uniform draws, the transports and the
+  $\phi$ terms, about 0.1 s and 40 MB; building the drift world adds about
+  1 s at level 2 and less at levels 0–1 (estimates; `benchmarks/generation.py`
+  measures).
+
+**Tests.** $\xi = 0$ bit-identical to v0.2 for any start days; the exact
+population values above against large samples (4 standard errors); the
+marginals of the DAG features at $\xi = 1$ equal for $d \in \{0, 0.5, 1\}$,
+conditionally on the start year; pairing of the listed features across
+$\xi$; $\zeta = 0$ builds nothing; the base components identical for every
+$\zeta$; the drift `inter` has the base world's terms; at $\tau = 0$ and $T$:
+$\operatorname{sd}_R\log\lambda = s$ and the $R$-means $\texttt{target\_freq}$
+and $\texttt{target\_freq}\,e^{\kappa\zeta T}$ (relative $10^{-12}$);
+$\lambda_\text{true}$ and $F$ against quadrature (relative $10^{-12}$, $b$
+near 0, negative, large); directions of the features in no term at 11 times
+on the 100 tuning worlds; a report of valley unimodality; level 0 log-linear
+at fixed $\tau$ (linear ceiling of the instantaneous rate ≥ $1 - 10^{-6}$);
+claim times: Kolmogorov–Smirnov against the truncated exponential, offsets in
+$[0, D_i - 1]$; Monte Carlo of $\sum\texttt{amount}/\sum N$ by bins against
+the claim-weighted `mu_true` and of the metric (§8.5) under $\zeta$ and $r$
+(4 standard errors); `World.from_dict` reproduces the period truth.
+
+### 12.9 Dates in the API and the out-of-time split
+
+Decisions: D-086 (owner), D-106. Dates are always generated and never part
+of `X` (D-086): in `X` they would change `X` and every baseline at the
+default knobs (`extra_numeric_columns` would add an integer date linearly to
+`PoissonGLM`, as a spline to `PoissonGAM`; a `datetime64` column makes the
+LightGBM encoder raise `TypeError`), and freMTPL2 has no date feature. A user
+model reads `data.start_date`.
+
+**`Dataset.start_date`.** `Dataset(policy_id, X, exposure, claim_count,
+claims=None, start_date=None)`; the new field is last, so positional calls of
+v0.2 keep working.
+
+- Accepted input: `None`, or a one-dimensional array of a `datetime64` dtype
+  of any unit (a numpy array, a pandas `Series` or `Index` of a time-zone-naive
+  `datetime64[unit]` dtype; a list or tuple goes through `numpy.asarray`).
+  Anything else (strings, integers, objects, a time-zone-aware dtype, the
+  generic unit) raises `TypeError`.
+- Rules (`ValueError`): one dimension; length $n$; no NaT; every value a
+  whole day (units finer than a day: the value is a multiple of one day;
+  coarser units `W`, `M`, `Y` convert exactly to their first day); every
+  value representable in `datetime64[s]` (the frame unit).
+- Stored converted exactly to `datetime64[D]`, as a read-only view (no copy
+  when it already has that dtype), like the other arrays (§6, D-038).
+- Equality: `__eq__` also requires both `start_date` to be `None` or both
+  equal arrays; a dataset with dates differs from the same dataset without.
+  `__reduce__` rebuilds from all fields, so pickling and copying carry the
+  dates.
+- Datasets of a task (`Task.data`, both parts of `Task.split`) always carry
+  `start_date` (independent copies); user-built datasets may omit it.
+- `start_date` is a reserved column name (§12.3): `X` may not have a column
+  of that name (`ValueError`). A user who adds a date to `X` for a model
+  uses another name.
+
+**`Dataset.to_frame()`** appends `start_date` after `claim_count` when it is
+not `None`, as `datetime64[s]` (pandas holds no `[D]` unit); the existing
+columns keep their positions. The policies table of the CLI is this frame
+(§12.11).
+
+**Claims with `claim_date`.** `Dataset.claims` has the columns `policy_id`,
+`claim_id`, `amount` (§10.5) or these and `claim_date`, in any order; stored
+in the order `policy_id`, `claim_id`, `amount`, `claim_date`.
+
+- `claim_date`: a `datetime64` column of any unit with the dtype and value
+  rules of `start_date` (`TypeError`, `ValueError`), stored as
+  `datetime64[s]`. An empty frame is accepted whatever its dtypes; its
+  stored `claim_date` column is an empty `datetime64[s]`.
+- When the dataset has `start_date`, every claim must lie in its policy's
+  period: with $\Delta_m$ = `claim_date − start_date` of its policy in whole
+  days (exact integer arithmetic) and $D_i = \max\big(1, \lfloor 365\, e_i +
+  \tfrac12 \rfloor\big)$ (float64 product; for task data
+  $e_i = D_i/365$ and the formula returns $D_i$ exactly, checked for every
+  $D_i = 1..365$), $0 \le \Delta_m \le D_i - 1$, otherwise `ValueError`
+  naming the first claim. Without `start_date` no range check is made; claims
+  without `claim_date` are accepted with or without `start_date`.
+- Task datasets always carry `claim_date`: `start_date` of the policy plus
+  the stored offset $o_m$ (§12.8). Equality compares it (`DataFrame.equals`,
+  D-078).
+
+**Task identity check** (`_positions`, D-037). When `on.start_date` is not
+`None`, it must equal the task's start dates of those policies, exactly;
+otherwise `ValueError` ("the start_date of k of its n policies differs from
+the task's …"). A dataset without dates is still accepted. `on.claims`, its
+`claim_date` included, is not looked at (as in §10.7).
+
+**`Task.truth(on)`**: the columns of §10.5, unchanged. `lambda_true` is the
+expected annual frequency given the features, the start date and the
+exposure (the period average of §12.8), `mu_true` the expected amount of a
+claim of the policy (claim-weighted over the period), `pp_true` their
+product. At $\zeta = r = 0$ they are the v0.2 values.
+
+**`Task.split("out_of_time", test_size)`** (D-106). `SPLIT_KINDS` becomes
+`("random", "out_of_time")`; `_FUTURE_SPLIT_KINDS` becomes empty.
+
+- `test_size` is validated as in §3.1; $n_\text{test} = \lfloor
+  \texttt{test\_size}\cdot n + \frac12\rfloor$; both parts non-empty.
+- Order the policies by start day descending, then `policy_id` ascending
+  (`numpy.lexsort((policy_id, -start_day))`); the test part is the first
+  $n_\text{test}$, the training part the rest. Ties on the boundary day go
+  to the smaller `policy_id`, as in §3.1. Both parts are sorted by
+  `policy_id` and carry their claims and start dates (`_part`).
+- Every training policy starts on or before every test policy:
+  $\max k_\text{train} \le \min k_\text{test}$. Policies are split by start
+  date (underwriting cohort); a training period may run into the test
+  window, and exposure is never cut. With `test_size` 0.2 the test part is
+  about the policies starting in 2025, $\approx 2.5$ years after the
+  training mean.
+- No stream is used. The split depends only on `seed` (through the start
+  days), $n$ and `test_size`, not on `dgp_seed` or any knob; it is
+  deterministic, and the test part of a larger `test_size` contains that of
+  a smaller one. Like the random split it is not prefix-stable.
+- Always available. Without drift ($\xi = \zeta = r = 0$) the start days are
+  independent of the features, the exposure, the truth and the claims, so
+  the pair (train, test) has the distribution of a random split of the same
+  sizes: a placebo, whose Score differs from the random split's only by
+  sampling noise. With $\xi > 0$ only the features shift (covariate shift,
+  the truth function is the same); with $\zeta > 0$ or $r > 0$ the truth
+  moves as well.
+- The overview sentence "the split is deterministic through the stream
+  `split`" holds for `"random"` only (§11 addition).
+
+**Card: dates** (§12.11 lists the card).
+
+- `feature_dag(knobs)["features"]["start_date"]`, with the keys of the
+  other entries: `dtype` `"datetime64[D]"`, `range` `["2021-01-01",
+  "2025-12-31"]`, `parents` `[]`, `definition` "ORIGIN + min(K - 1,
+  floor(K * u)) days, u ~ U(0, 1)", `parameters` {`origin`:
+  `"2021-01-01"`, `start_days`: 1826}, `coupling` `None`, `stream`
+  `"timeline/start"` (the full name: its root is `timeline`, not
+  `features`). It is not in `columns`, because it is not a column of `X`.
+- `calibration["achieved"]` gains, after the keys of §12.11 and in this
+  order:
+  - `first_start_date` and `last_start_date` of the task (ISO strings
+    `"YYYY-MM-DD"`);
+  - `by_start_year`: a list of five entries, one per start year 2021 …
+    2025, each with `year`, `n_policies`, `total_exposure`, `n_claims`,
+    `observed_frequency` ($\sum N/\sum e$), `expected_frequency`
+    ($\sum e\lambda_\text{true}/\sum e$), `observed_severity`
+    ($\sum\texttt{amount}/\sum N$, `None` without claims) and
+    `expected_severity` ($\sum e\lambda_\text{true}\texttt{mu\_true} /
+    \sum e\lambda_\text{true}$). A year without policies has
+    `n_policies` 0 and `None` ratios. The sums are computed like those of
+    the other `achieved` keys.
+
+  They are statistics of the task (the whole portfolio, not a split), like
+  the other `achieved` keys. Under drift they show the trends by cohort
+  (§12.8); at the defaults they are flat up to noise.
+
+**Files** (§12.11). In CSV, `start_date` and `claim_date` are written as
+ISO dates `YYYY-MM-DD` (`to_csv(..., date_format="%Y-%m-%d")`, so the form
+does not depend on the pandas version; every value is a midnight). In
+Parquet they are the time-zone-naive timestamp columns that pandas and
+pyarrow write for `datetime64[s]`; a reader gets a `datetime64` column whose
+unit may depend on the versions, which `Dataset` accepts (above). A user who
+rebuilds a `Dataset` from the files passes `start_date=frame["start_date"]`
+and the claims table as read. From CSV the hc columns come back as strings,
+which `PoissonGLM`, `PoissonGAM` and `PoissonGLMM` refuse (§12.10); rebuild
+them as categoricals before fitting these baselines:
+`pandas.Categorical(frame["postcode"],
+categories=postcode_table(n).postcode.cat.categories)`, and for
+`vehicle_model` the categories
+`card.feature_dag["features"]["vehicle_model"]["categories"]`. Parquet keeps
+the categoricals.
+
+**Golden snapshots** (D-077, additions only; every existing file stays
+byte-identical except `rng_raw_streams.json`, which gains entries, §12.11).
+Dates are stored as int64 day offsets from `ORIGIN`. `dgp_seed` 0, `seed` 0,
+5 000 policies, levels 0, 2 and 3:
+
+| File | Knobs | Content |
+| --- | --- | --- |
+| `timeline_l{0,2,3}_default.json` | the preset | start days; claims `policy_id`, `claim_id` and the claim day offsets; both parts of `split("out_of_time", 0.2)` (policy ids) |
+| `timeline_l{0,2,3}_drift.json` | the preset with `covariate_drift` 1, `concept_drift` 1, `inflation` 0.1 | start days; every column of `X`; exposure; claim counts; `lambda_true`, `mu_true`, `pp_true`; the claims table (`amount` as a float, `claim_date` as a day offset); both parts of `split("out_of_time", 0.2)` |
+
+Integer and categorical columns must match exactly, floats with rtol
+$10^{-10}$ (§2). The drift files pin the transports, the drift world, the
+period truth, the claim-time sampler and the price index; the default files
+pin the start-day and claim-day draws that every task now makes. The
+`timeline_l*_drift.json` files depend on $\kappa$ and the level-3 files on
+the level-3 preset, so they are written after the tunings of D-107 and
+D-098.
+
+### 12.10 Baselines (v0.3)
+
+Decisions: D-089 (owner: the flat `PoissonGLM`, the new `PoissonGLMM`,
+`GammaGLM` unchanged), D-099 (sparse engine; flat GLM and GAM), D-100
+(`PoissonGLMM`), D-101 (LightGBM codes), D-108 (the severity truth has hc
+components), D-088 (`postcode_table`). Levels 0–2 (no hc column in `X`):
+every baseline gives the v0.2 results bit for bit.
+
+| Baseline | `vehicle_model`, `postcode` in `X` | `start_date` | Engine |
+| --- | --- | --- | --- |
+| `Null` (every target) | not used | not used | — |
+| `Oracle` | not used (looks up the truth) | not used | — |
+| `PoissonGLM` | flat one-hot, per-parent reference | not used | sparse engine iff an hc column is present, else statsmodels (v0.2) |
+| `PoissonGAM` | the same flat blocks | not used | same rule |
+| `PoissonGLMM` (new) | random effects: iid (models), proper CAR (postcodes) | not used | sparse engine |
+| `LightGBMPoisson`, `LightGBMTweedie` | integer codes, numeric | not used | LightGBM |
+| `GammaGLM` | ignored | not used | statsmodels (v0.2) |
+
+**What the baselines do with dates.** Nothing: `start_date` is not a column
+of `X`, and no baseline reads `Dataset.start_date` or the claim dates. Under
+drift every baseline therefore extrapolates its training period flat, which
+is what the drift acceptance (§12.12) measures. A user column added to `X`
+under another name is treated by its dtype as in v0.2 (numeric: linear in
+`PoissonGLM`, `GammaGLM` and the GLMM's fixed part, a spline in
+`PoissonGAM`, numeric in LightGBM; `datetime64`: ignored by the regressions,
+`TypeError` in LightGBM). Coordinates are never columns of `X` (§12.5), so
+no baseline uses them; `PoissonGLMM` uses the grid adjacency only.
+
+**High-cardinality columns.** `PoissonGLM`, `PoissonGAM` and `PoissonGLMM`
+require a column named `vehicle_model` or `postcode`, when present, to be a
+pandas `Categorical` whose categories are exactly, in order, the labels of
+the catalogue (§12.4) or of `postcode_table(n)` (§12.5) for $n$ = the number
+of categories (`TypeError` for another dtype, `ValueError` for another list;
+task data always qualify). The parent of a level (brand of a model, region of
+a postcode) and the postcode grid come from these tables, never from the
+labels' text. A missing value raises `ValueError` at fit and predict, as
+for the brand. At predict the column must have exactly the categories seen
+at fit (`ValueError` otherwise, naming both numbers of categories).
+
+**Sparse Poisson engine** (`insbench/baselines/_sparse.py`, internal; numpy
+and scipy only; D-099). It fits
+
+$$
+N_i \sim \text{Poisson}\big(e_i \exp(\eta_i)\big),
+\qquad
+\eta_i = f_i^\top\beta + \sum_{k} b_{k, c_k(i)},
+\qquad
+\mathcal L(\theta) = \sum_i \big[N_i\eta_i - e_i e^{\eta_i}\big] - \tfrac12\sum_k b_k^\top P_k b_k
+$$
+
+with a dense block $F$ ($n \times p_F$, rows $f_i$, first column the intercept), one-hot
+blocks $k$ given by codes $c_k(i)$, the set of levels that have a column (a
+level without a column has $b = 0$) and an optional penalty $P_k$ (symmetric,
+positive definite on the block), $\theta = (\beta, b_1, \dots)$. Columns of
+$F$ and of blocks without penalty are *unpenalised*. The design $X = [F \mid
+Z_1 \mid \dots]$ is held as a CSR matrix; Gram matrices are assembled like
+those of §8.7 (scipy's single-threaded sparse products, exactly symmetrised),
+the penalties added on the block diagonal.
+
+1. *No claims*: `ValueError` (as §8.6).
+2. *D-045 in one pass*, on the unpenalised columns: a column that is
+   non-negative, non-zero on some training policy and zero on every policy
+   with claims is dropped (coefficient 0, covariance NaN), and the policies
+   where it is non-zero are left out of the fit. One `RuntimeWarning` gives
+   the number of such columns, the first 10 names in design order and the
+   number of policies left out (the statsmodels path keeps naming every
+   column). Penalised columns are never dropped.
+3. Unpenalised columns that are zero on every kept policy are dropped
+   silently (coefficient 0, covariance NaN). One pass suffices, and the code
+   asserts it: a left-out policy lies in the support of a dropped column, so
+   it has no claim, and every kept column that had a claim keeps it.
+4. With $n_\text{fit}$ kept policies and $k$ remaining unpenalised columns,
+   $n_\text{fit} \le k$ raises `ValueError` with the text of §8.6.
+5. *Rank*: `dpstrf` of the exposure-weighted Gram matrix of the remaining
+   unpenalised columns on the kept policies, scaled to unit diagonal, with
+   `RANK_TOLERANCE` $10^{-10}$ (§8.7). Columns outside the pivoted rank are
+   dependent: coefficient 0, covariance NaN in their rows and columns only
+   (the statsmodels path returns the minimum-norm solution and a wholly NaN
+   covariance; amendment of D-045 in D-099).
+6. *Start*: the intercept at $\log(\sum N/\sum e)$ of the kept policies,
+   every other coefficient 0, or a given start (warm start of the GLMM).
+7. *Newton*, at most `MAX_ITERATIONS` = 100 iterations. With $\mu_i = e_i
+   e^{\eta_i}$, $g = X^\top(N - \mu) - P\theta$ and $H = X^\top
+   \operatorname{diag}(\mu) X + P$ on the kept columns, solve $H\Delta = g$
+   by Cholesky after unit-diagonal scaling; if that factorisation fails,
+   solve on the columns kept by `dpstrf` of the scaled $H$ (step 0
+   elsewhere). With $\delta\eta = X\Delta$ and the objective change of the
+   step size $\alpha$, summed term by term,
+   $G(\alpha) = \sum_i [N_i\alpha\,\delta\eta_i - \mu_i
+   \operatorname{expm1}(\alpha\,\delta\eta_i)] - \alpha (P\theta)^\top\Delta
+   - \tfrac12\alpha^2 \Delta^\top P \Delta$:
+   - if $\max_i |\delta\eta_i| < 10^{-10}$: take the full step; converged;
+   - else if $|G(1)| < 10^{-12}(|\mathcal L(\theta)| + 1)$: take the full step
+     if $G(1) \ge 0$; converged (this stops a fit whose estimate does not
+     exist in some direction, where $\delta\eta$ stays of order 1 while the
+     gain vanishes);
+   - else take the largest $\alpha \in \{1, \frac12, \dots, 2^{-59}\}$ with
+     $G(\alpha) \ge 0$; if there is none, stop: not converged.
+   Not converged (no step size, or 100 iterations): `converged` is `False`
+   and a `RuntimeWarning` says so. Coefficients that are not finite raise
+   `RuntimeError`.
+8. *Separation check* after every fit: a fitted training rate $\mu_i/e_i$
+   below `MIN_RATE_RATIO` $\cdot\sum N/\sum e$ (kept policies) gives the
+   `RuntimeWarning` of the statsmodels path, with the same text.
+9. *Covariance* (fits without penalty): HC0, $B M B$ with $B = H^{-1}$ on the
+   independent kept columns and $M = X^\top\operatorname{diag}((N -
+   \mu)^2)X$, assembled the same way; NaN as in steps 2, 3 and 5.
+
+The engine is deterministic: no random numbers, fixed start, order and
+tolerances; LAPACK only on dense $p \times p$ matrices (results agree across
+platforms to rounding, and baselines are not golden-tested). Target at
+160 000 training policies and the level-3 preset (about 2 450 columns):
+≤ 5 s and ≤ 1.5 GB for the flat GLM (a prototype took 1.4 s at 1 709
+columns on a tuning world).
+
+**Flat `PoissonGLM` and `PoissonGAM`** (D-089, D-099). The engine is used
+iff `X` has a column `vehicle_model` or `postcode`, whatever its truth
+weight (a model cannot know it); otherwise the v0.2 statsmodels path runs
+unchanged.
+
+- Design: the v0.2 design (`PoissonGLM`: the 39 columns of $X_\text{lin}$,
+  then the extra numeric columns; `PoissonGAM`: its splines and one-hot
+  columns of §8.6), then one unpenalised block per present hc column,
+  `vehicle_model` first: one indicator per level except one reference level
+  per parent, in category order, named `vehicle_model[<label>]` and
+  `postcode[<label>]`. With the brand and region one-hot of the v0.2 design
+  the span is the full one-hot of the hc column.
+- Reference of a parent (brand, region): among its levels with at least one
+  training claim, the one with the most training exposure; the smallest code
+  on a tie. D-099 restricts the rule "most training exposure" to levels with
+  training claims, because a reference without claims would leave the
+  parent's effect without a finite estimate (the reference rate wants 0
+  while the other levels have claims). A parent without training claims
+  takes, among all its levels, the one with the most training exposure (the
+  smallest code on a tie, hence the smallest code when the parent has no
+  training policy); the hc columns of its levels are then all dropped (steps
+  2 and 3 of the engine). The exposure of a level is the exactly rounded sum
+  (`math.fsum`) of its training policies' exposures, so the choice does not
+  depend on the row order.
+- A level without training claims is dropped by D-045 and so predicted at
+  its parent's reference rate; a level without training policies likewise.
+  The references are not a public attribute: they are the levels without a
+  column in `columns`.
+- `params`, `covariance`, `std_errors`, `converged` and `n_iter` keep their
+  meaning; on this path `n_iter` counts Newton iterations and the covariance
+  follows step 9.
+- At the level-3 preset every flat fit warns (postcodes without training
+  claims); tests run under `filterwarnings = error` expect the warning.
+- `GammaGLM` shares the v0.2 linear design class with `PoissonGLM`; the hc
+  blocks are added in `PoissonGLM` only, so `GammaGLM` is unchanged.
+- Equivalence tests: on designs that both engines can fit (levels 0–2 and a
+  small design with one-hot blocks), coefficients and fitted log rates agree
+  within $10^{-8}$ (relative to $\max(1, |\cdot|)$) and the HC0 covariances
+  within $10^{-6}$; on a separated toy design both paths warn and flag the
+  same policies below `MIN_RATE_RATIO`.
+
+**`PoissonGLMM(*, spatial=True)`** (new public baseline,
+`insbench.baselines`; core dependencies only; D-100). `spatial` must be a
+`bool` (`TypeError`).
+
+- *Fixed part*: `PoissonGLM`'s v0.2 design ($X_\text{lin}$, brand and region
+  one-hot included, then the extra numeric columns), unpenalised, with steps
+  2–5 of the engine.
+- *Random effects*, one block per hc column present, every level of the
+  category list (no reference):
+  - `vehicle_model`: $b_m \sim N(0, \lambda_m^{-1} I)$, shrinkage around
+    the brand's fixed effect (credibility; Ohlsson and Johansson 2010,
+    ch. 4);
+  - `postcode`: precision $S_p = \lambda_s L_G + \lambda_n I$, with $L_G =
+    D_G - A_G$ the Laplacian of the rook graph of the grid
+    (`postcode_table(n)`: an edge iff $|\Delta\text{col}| +
+    |\Delta\text{row}| = 1$; the digital disc is 4-connected, so $L_G$ has
+    one zero eigenvalue). This is a proper conditional autoregressive prior
+    of Leroux type (Leroux, Lei and Breslow 2000), precision $\tau_p[\rho_p L_G
+    + (1 - \rho_p) I]$ with $\tau_p = \lambda_s + \lambda_n$, $\rho_p =
+    \lambda_s/\tau_p$; it is not "ICAR plus iid" (BYM). With `spatial=False`,
+    $S_p = \lambda_n I$.
+- *Inner fit* at fixed penalties: the engine on the fixed part and the
+  penalised blocks (policies left out by step 2 are left out of every block).
+- *Penalties by empirical Bayes*: the Laplace-approximate marginal likelihood
+  maximised by the generalised Fellner–Schall update (Wood and Fasiolo 2017,
+  Biometrics 73, 1071–1081), with $H$ the penalised Hessian of the converged
+  inner fit and $\hat b$ its random effects:
+
+$$
+\lambda_j \leftarrow \lambda_j\,
+\frac{\operatorname{tr}(S_\lambda^{-1} S_j) - \operatorname{tr}(H^{-1} S_j)}{\hat b^\top S_j \hat b}
+$$
+
+  | Penalty | $\operatorname{tr}(S_\lambda^{-1}S_j)$ | $\operatorname{tr}(H^{-1}S_j)$ | $\hat b^\top S_j\hat b$ |
+  | --- | --- | --- | --- |
+  | $\lambda_m$ | $L_m/\lambda_m$ | $\operatorname{tr} H^{-1}_{mm}$ | $\lVert\hat b_m\rVert^2$ |
+  | $\lambda_s$ (spatial) | $\sum_r \omega_r/(\lambda_s\omega_r + \lambda_n)$ | $\sum_p \deg_p (H^{-1})_{pp} - 2\sum_{(u,v)\in E}(H^{-1})_{uv}$ | $\sum_{(u,v)\in E}(\hat b_u - \hat b_v)^2$ |
+  | $\lambda_n$ (spatial) | $\sum_r 1/(\lambda_s\omega_r + \lambda_n)$ | $\operatorname{tr} H^{-1}_{pp}$ | $\lVert\hat b_p\rVert^2$ |
+  | $\lambda_n$ (`spatial=False`) | $L_p/\lambda_n$ | $\operatorname{tr} H^{-1}_{pp}$ | $\lVert\hat b_p\rVert^2$ |
+
+  $L_m$, $L_p$ are the numbers of levels, $E$ the edges, $\omega_r$ the
+  eigenvalues of $L_G$, computed once per `n_postcodes` by `eigvalsh` of the
+  dense $L_G$ (cached; negative rounding set to 0): the country is a disc, so
+  there is no closed-form spectrum. The needed blocks of $H^{-1}$ come from
+  its Cholesky factor (LAPACK `dpotri`), once per outer iteration. All
+  penalties are updated together from the same fit. The new value is
+  clipped to its bounds; when the numerator is $\le 0$ or the denominator is
+  0 (no information on the block, or $\hat b = 0$) it is set to its upper
+  bound.
+- *Bounds*: $\lambda_m, \lambda_s \in [10^{-2}, 10^8]$; $\lambda_n \in [1,
+  10^8]$ when spatial ($\lambda_n$ is the properness weight: without the
+  bound EB drives it towards 0 on smooth fields and does not converge; the
+  bound caps the variance of the smoothest modes at 1, harmless for effects
+  of sd about 0.2), $[10^{-2}, 10^8]$ otherwise. Start: every $\lambda_j =
+  1/0.3^2$.
+- *Loop*: inner fit (cold start of step 6, then warm-started from the
+  previous inner solution), update; stop when $\max_j |\log\lambda_j^\text{new}
+  - \log\lambda_j^\text{old}| < 0.01$ (a penalty that stays at its bound
+  contributes 0), at most 50 updates, otherwise a `RuntimeWarning`. Then a
+  final inner fit at the last penalties gives the estimates. No
+  cross-validation and no random numbers.
+- *Warnings*, each kind at most once per `fit`. Steps 2–5 run once, before
+  the loop, because the fixed part and the left-out policies do not change
+  between inner fits, so the D-045 warning of step 2 is issued once. The
+  inner fits of the loop issue no warning; one that stops without
+  converging is used as it stands and does not set `converged` to `False`.
+  The final inner fit issues the warnings of steps 7 and 8, and the loop its
+  own warning after 50 updates.
+- *Without hc columns* it fits the fixed part alone through the engine (no
+  update loop) and agrees with `PoissonGLM` within $10^{-8}$ (test).
+- *Prediction*: $\exp(f^\top\hat\beta + \sum_k \hat b_{k, c_k})$ with the
+  clip of the v0.1 regressions. A level without training policies has its
+  penalised estimate: 0 (its parent's fixed effect) in an iid block; in the
+  spatial block the neighbour average $\lambda_s\sum_{q \sim p}\hat b_q /
+  (\lambda_s \deg_p + \lambda_n)$, from the stationarity condition.
+- *Attributes* (after `fit`, `RuntimeError` before): `columns` and `params`
+  (fixed part, as `PoissonGLM`), `random_effects` (dict: `"vehicle_model"`,
+  `"postcode"` → `pandas.Series` over all labels in category order),
+  `variance_components` (dict of floats: `sigma_vehicle_model` $=
+  \lambda_m^{-1/2}$; spatial: `tau_postcode` $= \lambda_s + \lambda_n$ and
+  `rho_postcode` $= \lambda_s/(\lambda_s + \lambda_n)$; otherwise
+  `sigma_postcode` $= \lambda_n^{-1/2}$), `converged` (outer loop and final
+  inner fit converged), `n_outer` (number of updates), `n_iter` (Newton
+  iterations over all inner fits). `random_effects` and
+  `variance_components` have only the keys of the present blocks, in block
+  order (`vehicle_model` first); both are empty dicts without hc columns.
+  No covariance. `repr`: `PoissonGLMM(spatial=True)`. Frequency only; no
+  severity counterpart in v0.3.
+- *Cost target*: ≤ 15 s at 160 000 training policies and the level-3 preset
+  (dominated by $H^{-1}$, about $p^3$ per outer iteration; at
+  `n_postcodes` 5 000 `eigvalsh` alone takes about 10 s, once per process).
+- *Tests*: simulated nested Poisson data: $\hat\sigma$ within 20 % of the
+  truth, lower Excess than the flat GLM; an unseen postcode predicted from its
+  neighbours; the $\lambda_n$ bound active on a smooth toy, with a Score change
+  below $10^{-3}$ between bounds 1 and 0.1; non-convergence warns;
+  deterministic; importable without statsmodels and LightGBM.
+
+**LightGBM** (D-101). In `LightGBMPoisson` and `LightGBMTweedie` the schema
+hc features `vehicle_model` and `postcode`, and only these, enter as integer
+codes, as numeric features: for a `Categorical` column the position in its
+category list (brand-major and region-major orders, so contiguous code ranges
+are brands and regions), for a string or object column the position in the
+sorted distinct training labels (the encoder's v0.2 rule); a missing or
+unknown value is NaN. Every other categorical, a user's large one included,
+stays a native LightGBM categorical, so levels 0–2 are unchanged. Source:
+the LightGBM documentation (Advanced Topics, categorical features: for
+high-cardinality categoricals "it often works best to treat the feature as
+numeric"); native categoricals with the D-044 parameters overfit badly at
+these cardinalities.
+
+**`GammaGLM`, `Null`, `Oracle`.** `GammaGLM` keeps its v0.2 design and
+ignores both hc columns (they are not numeric); this deviates from D-072's
+"design of `PoissonGLM`" (D-089). The severity truth carries the hc
+components at level 3 (D-108), which `GammaGLM` therefore misses; a flat
+gamma GLM with about 2 400 one-hot columns on about 9 000 training claims
+(§12.12) is expected to score far below `Null` (an estimate from the
+level-3 design, not measured). `Null` and `Oracle` are unchanged.
+
+**Coefficient recovery** (§8.4, §10.8): the refusals and the test with hc
+columns at weight 0 are in §12.6, the refusals under drift in §12.8.
+
+**Benchmarks.** `benchmarks/score_table.py` and `learning_curves.py` fit
+`PoissonGLMM` and record a refused fit (`ValueError`, for example
+$n_\text{fit} \le k$ at small $n$) as a NaN Score with its message, and count
+the fits that warned; comparisons between models report refused or warned
+fits separately.
+
+### 12.11 Card (schema 3), command line and golden snapshots
+
+Decisions: D-092, D-086, D-088, D-077.
+
+**Card.** `card.SCHEMA_VERSION` becomes 3. The keys change: eight knobs, new
+components, a timeline section, and five shares.
+
+- Cards of schema 1 and 2 are refused with the message that says how to
+  regenerate them (D-060, D-078 precedent), and so is a dict or JSON form
+  without the version.
+- Everything else of §6.1 and §10.6 holds:
+  - the JSON is strict, ASCII, indented by 2, and byte-identical for the
+    same task on the same platform and numpy version;
+  - `World.from_dict(card.world)` evaluates the same truth, bit for bit:
+    `lambda_true(X)` and `mu_true(X)` (the instantaneous values at
+    $\tau = 0$), and the task's `lambda_true`, `mu_true` and `pp_true` as
+    `lambda_period(X, k/365, D/365)`, `mu_period(X, k/365, D/365)` and their
+    product, with the task's start days $k$ and day counts $D$ (§12.8); at
+    $\zeta = r = 0$ the two coincide;
+  - `make_task(card.level, n_policies=card.n_policies,
+    dgp_seed=card.dgp_seed, seed=card.seed, overrides=card.knobs)`
+    regenerates the task.
+
+Changes, in key order:
+
+- **`knobs`:** the 24 knobs of `KNOB_NAMES`.
+- **`feature_dag`** = `portfolio.feature_dag(knobs)` (the argument may be
+  `None` for the defaults):
+  - `columns` lists the columns of `X` before the noise features, in order:
+    `FEATURES`, then `vehicle_model` and `postcode` when present.
+  - `features` gains `vehicle_model` and `postcode` when present, and
+    `start_date` always (§12.9). The drifted features carry their drift rule
+    (§12.8).
+  - `vehicle_model` entry:
+    - `dtype` `"categorical"`, `parents` `["vehicle_brand"]`;
+    - `definition` "within the policy's brand b: Pr(rank k | b) = (1/k) /
+      H(m_b), k = 1..m_b; label '<brand>-<kkk>'";
+    - `parameters`: `n_vehicle_models`, `models_per_brand` (12 integers),
+      `zipf_exponent` 1.0, and `allocation` "Webster (Sainte-Lague), at
+      least 2 per brand, by the brand shares pi_b";
+    - `coupling` `None`, `stream` `"vehicle_model"`, `categories` (the
+      labels).
+  - `postcode` entry:
+    - `dtype` `"categorical"`, `parents` `["region", "density"]`;
+    - `definition` "U* = rho Z + sqrt(1 - rho^2) eps compared with the
+      region's thresholds t_{r,j} = Phi^-1(S_j / S_{m-1}); Z the latent
+      normal of density";
+    - `parameters`: `n_postcodes`, `rho` 0.95, `size_tilt` 0.5, and
+      `quotas` (20 integers);
+    - `coupling` {`parent`: `"density"`, `indicator_stream`:
+      `"couple_postcode"`, `ghost_stream`: `"ghost_density"`, `ghost`: "Z' ~
+      N(0, 1), the latent density position of an independent policy"};
+    - `stream` `"postcode"`, `categories` (the labels).
+
+    Coordinates are not in the card: `postcode_table(n_postcodes)` rebuilds
+    them (D-088).
+- **`world`:**
+  - `components`: `lin`, `nonlin`, `inter`, `vehicle_model`, `postcode`, in
+    this order, each `None` or the block of §12.4 or §12.5. The same five
+    keys appear in `world["severity"]["components"]`, with `"target":
+    "severity"`.
+  - `timeline`: the calendar, the concept-drift block (`None` at $\zeta =
+    0$) and the inflation, as defined in §12.8.
+  - `reference["shares"]` and `world["severity"]["reference"]["shares"]`:
+    the five keys of §12.6. `linear_coefficients` is unchanged (§12.6).
+- **`calibration`:** `targets` is unchanged in keys. `achieved` gains, after
+  the v0.2 keys and in this order:
+  - `vehicle_models_with_policies` and `vehicle_models_with_claims` (the
+    number of catalogue labels with at least one policy, or one claim, in
+    the task; `None` without the column);
+  - `postcodes_with_policies` and `postcodes_with_claims` (the same for the
+    labels; `None` without the column);
+  - then the date statistics of §12.9.
+
+Size at the level-3 preset:
+
+- the hc blocks add about 4 800 floats (draws and fields, frequency and
+  severity), and the categories add 2 400 labels;
+- the card grows by about 0.2 MB;
+- at the caps (2000 models, 5000 postcodes) it grows by about 0.6 MB.
+
+**Command line** (§10.9, extended).
+
+- `insbench generate` writes:
+  - `policies.<ext>` = `Dataset.to_frame()`: `policy_id`, the columns of
+    `X` (with `vehicle_model` and `postcode` before `aux_*` when present),
+    `exposure`, `claim_count`, `start_date`;
+  - `claims.<ext>`: `policy_id`, `claim_id`, `amount`, `claim_date`;
+  - `truth.<ext>`, unchanged;
+  - `card.json`;
+  - `postcodes.<ext>` = `postcode_table(n_postcodes)` when `n_postcodes` >
+    0, whatever `postcode_weight` is.
+- Formats: in CSV, categorical columns are written as their labels and dates
+  in the form of §12.9. In Parquet, categoricals are dictionary columns and
+  dates follow §12.9.
+- The rules of §10.9 cover the postcodes file: it is not overwritten without
+  `--overwrite`, nothing is written until every input is checked, and a
+  failed run leaves DIR as it was.
+- After a run with `n_postcodes` = 0, the warning on stderr also names a
+  `postcodes.<ext>` left in DIR, which the new card does not describe. Such
+  a file is never deleted.
+- `--set` takes the new knobs (`--set n_postcodes=2000
+  postcode_weight=0.15`). `--level 3` works.
+- `insbench levels` prints the eight new knob lines per level and level 3 as
+  available. The summary line is unchanged.
+
+**Golden snapshots** (D-077: additions only). Every existing file stays
+byte-identical (`world_l{0,1,2}_d{0,1,2}`, the severity files,
+`rng_primitives.json`) except `rng_raw_streams.json`, which gains entries
+for the new roots while its existing entries stay byte-identical. The
+level-3 files and `timeline_l*_drift.json` are written after the tunings of
+D-098 and D-107, since they depend on the level-3 preset and on $\kappa$.
+
+New or extended files:
+
+| File | Content |
+| --- | --- |
+| `rng_raw_streams.json` (extended) | the nine new roots (additions only; the `meta` line may change) |
+| `world_l3_d{0,1,2}.json` | level-3 preset, 5 000 policies: every column of `X` (`vehicle_model` and `postcode` exact), λ, both parts of `split("random")` |
+| `severity_l3_d{0,1,2}.json` | `mu_true`, `pp_true`, and the claims table with `claim_date` as an int64 day offset |
+| `geography_n{200,2000,5000}.json` | `postcode_table`: `postcode`, `region`, `col`, `row` exact; `x`, `y` as floats |
+| `vehicle_models_n{24,400,2000}.json` | labels and `models_per_brand` (exact) |
+| `spatial_field_n{200,2000,5000}_d0.json` | `dgp_seed` 0 (the field $g$ of `spatial/field` depends only on $n$, $\ell$ and `dgp_seed`): torus sides (exact) and $\exp(g)$ in label order at $(n, \ell)$ = (200, 0.02), (2000, 0.15) and (5000, 0.5) |
+| timeline files | as in §12.9; dates as int64 day offsets from `ORIGIN` |
+
+- The field is stored as $\exp(g)$ because a relative tolerance with
+  absolute tolerance 0 fails near 0.
+- Never run `--update-golden` on the whole suite. It rewrites the `meta`
+  line of files that must stay byte-identical. Run it only on the new or
+  extended files, for example `pytest tests/golden/test_golden_rng.py
+  tests/golden/test_golden_geography.py --update-golden`, then check that
+  `git diff --stat tests/golden/data` lists only those files. Record the
+  additions in the CHANGELOG.
+
+### 12.12 Acceptance protocol for v0.3
+
+Decisions: D-085 (owner), D-090 (owner), D-107. The level-3 criteria come
+from the owner's wording. The drift criterion is the roadmap's, with one drift
+setting per target fixed by a tuning rule.
+
+- **Data:**
+  - `make_task(level, n_policies=200_000, dgp_seed=d, seed=d)`;
+  - `split("random", test_size=0.2)`, and for the drift criterion also
+    `split("out_of_time", test_size=0.2)` (§12.9);
+  - Scores on the test part of 40 000 policies.
+- **Worlds** (D-090, owner):
+  - the v0.3 criteria (level 3, frequency at level 3, drift) are checked on
+    fresh, pre-registered worlds, `dgp_seed` 2000–2019 with `seed` =
+    `dgp_seed`. During the design, toy probes looked at 1000–1019 (the
+    model-effect toy at 1000–1019, the drift toys at 1000–1006, a flat-GLM
+    separation probe at 1000–1002; this completes the owner's list), which
+    is why fresh worlds are used;
+  - the criteria of v0.1 and v0.2 (§9, §10.10) stay on 1000–1019 and must
+    still hold;
+  - presets and drift settings are tuned on `dgp_seed` 0–99 with `seed` 0
+    (D-023, D-058). The single exception is the noise estimate of the drift
+    tuning rule (step 3 below): `dgp_seed` 0 with `seed` 1–20, which are
+    neither acceptance worlds nor acceptance seeds (D-107; this reading of
+    D-090 is to be confirmed by the owner, §11).
+
+**Level 3**, in each world 2000–2019 at the level-3 preset (D-085). Models
+are fitted on the training part with their defaults (§12.10) and scored on
+the test part:
+
+- **L3.1**: `PoissonGLMM()` (`spatial=True`) has a higher Score than the
+  flat `PoissonGLM()` in at least 18 of the 20 worlds. The flat GLM has the
+  same fixed design plus the one-hot blocks of `vehicle_model` and
+  `postcode` (this is the roadmap criterion as written).
+- **L3.2**: `PoissonGLMM()` has a higher Score than `PoissonGLM()` fitted
+  and scored on the same parts **without** the columns `vehicle_model` and
+  `postcode` (dropped from `X` before `fit` and `predict`; the v0.2
+  statsmodels path), in at least 18 of the 20 worlds. The hc structure is
+  real and learnable. The fixed parts of the two models are identical, so
+  the gap is the gain from the two hc effects alone.
+- **L3.3**: in every world, `shares["vehicle_model"] + shares["postcode"]
+  ≥ 0.08`. These are the exact shares of $\operatorname{Var}_R(\log\lambda)$
+  from the world's reference statistics (§12.6), read from the card, with no
+  sample noise.
+- **Frequency**: on 1 000 000 policies at level 3 (`dgp_seed` 2000, `seed`
+  2000), ΣN/Σe is within ±2 % of `target_freq` (a 4-sigma band, as in §9).
+
+**Unchanged data.**
+
+- Every existing golden file is byte-identical, except the added entries of
+  `rng_raw_streams.json` (fast suite, §12.11).
+- At levels 0–2, on 200 000 policies (`dgp_seed` = `seed` = 2000), each
+  override set below, applied to the preset, leaves the listed outputs
+  bit-identical to the task at the preset. It also changes what the last
+  column says, so the check is not vacuous.
+
+| Override | Bit-identical | Changes (asserted) |
+| --- | --- | --- |
+| `n_vehicle_models` 400 | every other column of `X`, exposure, start dates, λ, `mu_true`, counts, claims (amounts, claim dates), random split | `X` gains `vehicle_model` |
+| `n_postcodes` 2000 | the same | `X` gains `postcode` |
+| `spatial_range` 0.3 | everything (`n_postcodes` is 0) | only `knobs` in the card |
+| `n_vehicle_models` 400, `vehicle_model_weight` 0.15 | every other column of `X`, exposure, start dates, random split | `X` gains `vehicle_model`; λ, `mu_true`, counts |
+| `n_postcodes` 2000, `postcode_weight` 0.15 | every other column of `X`, exposure, start dates, random split | `X` gains `postcode`; λ, `mu_true`, counts |
+| `covariate_drift` 1 | exposure, start dates, `region`, random split | `driver_age`, `vehicle_age`, `fuel`, `density` |
+| `concept_drift` 1 | `X`, exposure, start dates, `mu_true`, random split | λ, counts, claim dates |
+| `inflation` 0.1 | `X`, exposure, start dates, λ, counts, claim dates, random split | amounts, `mu_true` |
+
+The frequency-invariance check of §10.10 (the six v0.2 knobs) still holds.
+
+**Drift** (D-107). The criterion: with drift switched on, every
+baseline scores lower out of time.
+
+- **Models**, by target:
+  - frequency: `Null()`, `PoissonGLM`, `PoissonGAM`, `LightGBMPoisson`, and
+    `PoissonGLMM()` at level 3;
+  - severity: `Null(target="severity")` and `GammaGLM`;
+  - pure premium: `Null(target="pure_premium")` and `LightGBMTweedie`
+    (power 1.5).
+- **Scope:** every level 0–3 at its preset plus the drift setting of the
+  model's target, every world 2000–2019. Each model is fitted on the
+  training part of each split and scored on its test part.
+- **Criterion:** $\text{Score}(\text{out\_of\_time}) <
+  \text{Score}(\text{random})$ for every model, level and world, with no
+  exception.
+- **Check:** `Oracle` scores 1 on both splits.
+- **Settings** (one per target, applied as overrides to the level preset;
+  values fixed by the tuning rule below and recorded in D-107):
+  - **F** (frequency models): `covariate_drift` 1, `concept_drift` 1,
+    `inflation` 0, with the level trend $\kappa$ of §12.8.
+  - **S** (severity models): `covariate_drift` 1, `concept_drift` 0,
+    `inflation` $r_S$.
+  - **P** (pure-premium models): `covariate_drift` 1 and either
+    `concept_drift` 0 with `inflation` $r_P$, or, only if the tuned
+    $\kappa > 0$, `concept_drift` 1 with `inflation` $r_P$. The frequency
+    trend and the inflation must not cancel: with $\kappa < 0$ they would,
+    for the Null model of the pure premium.
+- **Tuning rule** (D-107; `dgp_seed` 0–99, `seed` 0 (noise estimate:
+  `seed` 1–20 on `dgp_seed` 0), levels 0–3, 200 000 policies, `test_size`
+  0.2; fixed before any acceptance run).
+  1. *Candidates*, tried in this order:
+     - F: $\kappa \in (-0.04, -0.06, -0.08, -0.10, +0.04, +0.06, +0.08,
+       +0.10)$ per year. Negative first: a falling frequency adds to the
+       trend that covariate drift gives the frequency, instead of cancelling
+       it.
+     - S: $r_S \in (0.05, 0.10, 0.15, 0.20)$.
+     - P: $r_P \in (0.10, 0.15, 0.20, 0.30)$; with $\kappa > 0$, the
+       variants with `concept_drift` 1 first.
+  2. *Screen* each candidate on all 100 worlds and 4 levels with two
+     deterministic proxies, no model fit beyond `Null`. Each proxy is a
+     margin $\Delta S = \text{Score}(\text{random}) - \text{Score}(\text{out\_of\_time})$:
+     - (i) $\Delta S$ of the target's `Null`;
+     - (ii) $\Delta S$ of the *frozen-time oracle*: the truth of each test policy
+       with its start time replaced by the mean start time $\bar\tau$ of the
+       training part, with its own features and exposure. For frequency
+       that is $\exp(a_i + b_i\bar\tau)\,\phi(b_i e_i)$; for severity, the
+       `mu_true` of §12.8 at $\bar\tau$; for the pure premium, their
+       product. (§12.8 defines $a$, $b$ and $\phi$.) It is what a perfect
+       time-unaware model loses.
+
+     A candidate passes the screen if both proxies are ≥ 0.02 *(prov.)* in
+     every world and at every level.
+  3. *Confirm* the first candidate that passes the screen.
+     - Fit every model of the target on worlds 0–19 (`seed` 0), both
+       splits, levels 0–3.
+     - Estimate $\operatorname{sd}_{m,L}$, the sd of the paired difference
+       $\Delta S$ of model $m$ at level $L$, from `dgp_seed` 0 with `seed`
+       1–20. Other sample seeds are needed because worlds that share `seed`
+       0 share their portfolio (D-058). With 19 degrees of freedom the true
+       sd lies within 0.79–1.37 times the estimate (90 %); with 5 seeds it
+       would be 0.65–2.37, too loose for a rule over about 660 comparisons
+       per acceptance run (33 per world).
+     - The candidate is confirmed if $\Delta S \ge 4\operatorname{sd}_{m,L}$
+       *(prov.)* for every model in every one of the 20 worlds.
+     - Otherwise, try the next candidate, from step 2.
+  4. *Record* in D-107: the chosen $\kappa$, $r_S$ and $r_P$, the proxy
+     minima, the per-model sds and the smallest margins per model and level.
+     §12.8 and this section take $\kappa$ from there. If no candidate
+     passes, the drift design is revisited, not the criterion (invariant 9).
+
+**Reported results (not criteria).**
+
+- `benchmarks/score_table.py` at levels 0–3, worlds 2000–2019:
+  - the Scores of every baseline;
+  - at level 3, also `PoissonGLM` without the hc columns (row name
+    `PoissonGLM-nohc`) and `PoissonGLMM(spatial=False)`;
+  - the five shares.
+- Learning curves at level 3 (`benchmarks/learning_curves.py run
+  curves_v03.jsonl --levels 3 --first 2000 --last 2019`; `n_policies`
+  10 000, 25 000, 50 000, 100 000 and 200 000; split 0.2):
+  - median Scores of the flat `PoissonGLM`, `PoissonGLMM`,
+    `PoissonGLM-nohc`, `PoissonGAM` and `LightGBMPoisson`, and of
+    `PoissonGLMM(spatial=False)` against `spatial=True`;
+  - per $n$, the number of worlds in which `PoissonGLMM` beats each GLM;
+  - the ceilings of each test part;
+  - a refused fit is recorded as NaN with its message, and fits with a
+    D-045 warning are counted separately.
+- From `benchmarks/drift_table.py`: per level, model and world, both
+  Scores, the margin, the Gini ratio and the overall calibration ratio,
+  out of time against random.
+- Score depends on $n$, so the Scores are comparable within a level and
+  size only (§9).
+- L3.1 is expected to hold by a wide margin (below). It certifies that the
+  hierarchy is learnable and that the baselines work, not effect sizes. L3.2
+  is the informative comparison.
+
+**Implementation.**
+
+- **`tests/test_acceptance.py`** (marked slow). The level-3 table generates
+  each world once and fits:
+  - the flat `PoissonGLM` (its D-045 `RuntimeWarning` about zero-claim
+    postcodes is expected and recorded, as `filterwarnings = error` is in
+    force);
+  - `PoissonGLMM()`;
+  - `PoissonGLM` without the hc columns;
+  - and it scores `Null` and `Oracle`.
+
+  On failure the module prints the per-world table: both shares, the three
+  Scores, both gaps and the warnings. The drift module does the same per
+  (level, world, setting), with every model on both splits, and prints its
+  table on failure. The frequency and unchanged-data checks run as in §9
+  and §10.10.
+- **`benchmarks/drift_table.py`** (new): `run` and `summary`, with
+  `--levels`, `--first`/`--last`, `--seed`, `--workers` and `--setting F|S|P`
+  (or explicit overrides). It writes JSON-lines rows that can be resumed,
+  like `score_table`. `--proxies-only` computes the screening proxies of the
+  tuning rule without fitting models.
+- **`benchmarks/score_table.py`** gains level 3, `PoissonGLMM`,
+  `PoissonGLM-nohc`, the five shares per row and the level-3 criteria lines.
+  `benchmarks/generation.py` gains level 3 (target: < 10 s and < 2 GB
+  at 1 000 000 policies).
+
+**Feasibility estimates.** These come from the designs' formulas, with
+$n_\text{test}/n_\text{train} = 1/4$, about 8 912 expected training
+claims, and the summed test Excess($c^*$) of about 1 000 (§9). They are not
+from acceptance worlds; the tuning rules measure the real values.
+
+- **Costs per level** (summed test Excess) for a level with $m$ expected
+  training claims and an effect of sd $\sigma_\text{hc}$ in $\log\lambda$:
+  - flat one-hot estimate: about $\frac14(1 + \frac{5}{6m})$;
+  - shrinkage with a known variance: about $\frac14\, m\sigma_\text{hc}^2/(1 +
+    m\sigma_\text{hc}^2)$;
+  - ignoring the level: about $\frac14\, m\sigma_\text{hc}^2$.
+
+  At the preset, $\sigma_\text{hc} \approx 0.18$ for both effects (§12.6). Summed over
+  the catalogue and the postcode sizes of §12.4 and §12.5, in Score units:
+
+| | Flat | Shrinkage (iid) | Ignore |
+| --- | --- | --- | --- |
+| 400 vehicle models | 0.11 | 0.03 | 0.07 |
+| 2000 postcodes | 0.62 | 0.06 | 0.07 |
+
+- **L3.1:** the flat GLM costs about 0.7 of the Score more than the GLMM on
+  the hc parts, against a between-draw Score sd of about 0.01 (§9). It holds
+  in every world with a very wide margin.
+- **L3.2:** the gain of shrinkage over ignoring is about 0.04 (models) plus
+  0.01 (postcodes, iid bound; spatial smoothing adds to it), about 0.05.
+  A design probe on tuning worlds 0–19, with the non-hc part fitted rather
+  than known, found the postcode smoothing gain about 25 % below the
+  design's known-offset value, so 0.035–0.05 is expected. The fixed parts
+  of the two models are identical, so the gap varies only through the hc
+  fits; its sd is not yet measured on level-3 worlds. The tuning rule
+  (§12.7) measures it on worlds 0–19 before acceptance.
+- **L3.3:** the expected sum is about $0.30/1.65 \approx 0.18$ (§12.7), more
+  than twice 0.08. The tuning rule requires a smallest value of 0.12.
+- **Frequency:** the relative sd of ΣN/Σe at 1 000 000 policies is about
+  0.5 %, as in §9. The hc effects add no sample noise to it, because β₀ is
+  exact on $R$.
+- **Drift:** a time-unaware model extrapolates the level of the training
+  period. The out-of-time test part starts on average $\Delta \approx 2.5$
+  years after the training part (the last 20 % of the start days against
+  the first 80 %).
+  - A log trend $\beta$ per year then costs about $(\beta\Delta)^2/s^2$ of
+    the Score out of time, against about $\beta^2 \operatorname{Var}(\tau)/s^2
+    \approx 2.1\,\beta^2/s^2$ on the random split.
+  - Frequency at $\kappa = -0.06$ (plus the trend from the covariate drift):
+    $(0.15/0.6)^2 \approx 0.06$ out of time against about 0.02 at random.
+  - Severity at $r_S = 0.10$ ($\iota = 0.095$, $s_\text{sev} = 0.3$): about
+    0.6 against 0.2.
+  - The pure premium needs a net trend of about 0.1 per year in absolute
+    value; hence the separate setting P.
+
+**Runtime** (estimates from the fit times of §9, §10.10 and §12.10, single
+process, two BLAS threads; to be measured).
+
+- **Level 3**, per world: generation about 2 s, flat GLM 2–3 s,
+  `PoissonGLMM` up to 15 s, GLM without hc about 1 s. That is about 20 s
+  per world and about 7 min for 20 worlds. The 1 000 000-policy frequency
+  check adds about 10 s; the unchanged-data checks about 20 s.
+- **Drift**, per (level, world): three tasks, two splits.
+  - Levels 0–2: about 25 s, with `PoissonGAM` (about 5 s per fit) as the
+    largest part.
+  - Level 3: about 60 s, with `PoissonGLMM` on both splits.
+  - Total: about 45 min for 20 worlds and 4 levels.
+  - Peak memory is set by `PoissonGAM`'s dense statsmodels fit at levels
+    0–2, about 4 GB at 160 000 training policies (§11).
+- **Whole suite:** `pytest --runslow` grows from about 6 min to about
+  60 min. `benchmarks/drift_table.py` with `--workers` runs the same
+  criterion in parallel for the stage report.
+- **Tuning:** the share step of §12.7 costs about 2–3 s per world. The drift
+  screen costs about 3 tasks × 4 levels × 100 worlds per candidate (about
+  40 min); the confirmation runs one acceptance-sized run on 20 worlds, and
+  the noise estimate a second one on `seed` 1–20 of `dgp_seed` 0 (about
+  45 min each per confirmed candidate).
+
+**Results:** to be filled in after the acceptance run.
