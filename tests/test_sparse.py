@@ -9,6 +9,7 @@ to the same optimum, so they agree to rounding (about 1e-11 measured), far
 inside the bounds below.
 """
 
+import dataclasses
 import warnings
 from collections.abc import Callable
 from typing import Any
@@ -17,6 +18,7 @@ import numpy as np
 import pytest
 from scipy import sparse
 
+from insbench import ceilings
 from insbench.baselines import _regression, _sparse
 from insbench.baselines._sparse import (
     OneHotBlock,
@@ -709,6 +711,265 @@ def test_hessian_inverse_refuses_a_hessian_that_is_not_positive_definite(
     monkeypatch.setattr(_sparse, "_inverse", lambda matrix: None)
     with pytest.raises(RuntimeError, match="not positive definite"):
         hessian_inverse(problem, fitted)
+
+
+# --- the weighted Gram matrices: Hessian, bread and meat --------------------------------
+#
+# `_weighted_gram` assembles X' diag(w) X block by block. Each entry is a sum of the same
+# n products w_i X_ij X_ik as in the sparse product of the CSR design that the engine
+# used before (`ceilings._gram`, kept as the reference) or a dense product; only the order
+# of summation differs. Any order lies within gamma_{n+1} sum_i |w_i X_ij X_ik| of the
+# exact sum, with gamma_m = m u / (1 - m u) and u = 2**-53 (Higham 2002, §3.1; two
+# roundings per product), and sum_i |w_i X_ij X_ik| <= sqrt(G_jj G_kk) by Cauchy-Schwarz.
+# Two assemblies therefore differ by at most 2 gamma_{n+1} sqrt(G_jj G_kk) (plus one
+# rounding of the reference's symmetrisation): 6.7e-13 for n = 3 000, under the bound
+# 1e-12 used below. Entries without any product are exactly 0 on both sides.
+
+GRAM_BOUND = 1e-12
+"""Bound on ``|difference| / sqrt(G_jj G_kk)`` of two assemblies of a Gram matrix, n <= 3 000."""
+
+
+def reference_gram(problem: _sparse.SparseProblem, weight: np.ndarray) -> np.ndarray:
+    """The weighted Gram matrix as the engine assembled it before: the sparse product."""
+    return np.asarray(ceilings._gram(problem.design, problem.transposed, weight))
+
+
+def assert_gram_close(actual: np.ndarray, expected: np.ndarray) -> None:
+    scale = np.sqrt(np.outer(np.diag(expected), np.diag(expected)))
+    assert actual.shape == expected.shape
+    assert np.all(np.abs(actual - expected) <= GRAM_BOUND * scale)
+
+
+def gram_data(
+    seed: int, n: int = 3_000
+) -> tuple[np.ndarray, list[np.ndarray], np.ndarray, np.ndarray, tuple[OneHotBlock, ...]]:
+    """A design with every kind of column the engine leaves out of the fit.
+
+    Dense: the intercept, three normal columns of different scales, an indicator, a
+    copy of the first normal column (one of the pair is dependent), a non-negative column
+    on the policies of level 5 of the first block, which have no claims (D-045: dropped,
+    its policies left out), and a negative column on those policies only (zero on every
+    kept policy: dropped by step 3). Blocks: unpenalised with reference 0, level 5
+    without claims and level 11 without policies; penalised, level 8 without policies;
+    unpenalised without reference, whose levels 0 and 1 make up the indicator (one of
+    the columns involved is dependent).
+    """
+    stream = sample_stream(seed, "split", "gram")
+    normal = stream.normal(size=(n, 3)) * [1.0, 10.0, 0.01]
+    indicator = (stream.random(n) < 0.2).astype(np.float64)
+    first = stream.integers(0, 11, n)
+    second = stream.integers(0, 8, n)
+    third = np.where(indicator == 1.0, stream.integers(0, 2, n), 2)
+    on_five = (first == 5) * stream.uniform(0.5, 2.0, n)
+    dense = np.column_stack([np.ones(n), normal, indicator, normal[:, 0], on_five, -on_five])
+    exposure = stream.uniform(0.1, 1.0, n)
+    eta = -1.0 + 0.3 * normal[:, 0] + 0.2 * indicator + 0.3 * np.cos(first + second)
+    counts = stream.poisson(exposure * np.exp(eta)).astype(np.float64)
+    counts[first == 5] = 0.0
+    blocks = (
+        OneHotBlock("first", tuple(f"f{level}" for level in range(12)), references=(0,)),
+        OneHotBlock("second", tuple(f"s{level}" for level in range(9)), penalised=True),
+        OneHotBlock("third", ("t0", "t1", "t2")),
+    )
+    return dense, [first, second, third], counts, exposure, blocks
+
+
+def gram_problem(seed: int) -> tuple[_sparse.SparseProblem, np.ndarray]:
+    """The problem of `gram_data` and a full design of its columns, dense, in design order."""
+    dense, codes, counts, exposure, blocks = gram_data(seed)
+    names = ("intercept", "x1", "x2", "x3", "indicator", "copy", "on_five", "negative")
+    with pytest.warns(RuntimeWarning, match="have no claims"):
+        problem = prepare_problem(
+            dense, codes, counts, exposure, dense_names=names, blocks=blocks, model="M"
+        )
+    full = np.hstack(
+        [
+            dense,
+            *(
+                one_hot(level, block.n_levels, block.references)
+                for level, block in zip(codes, blocks, strict=True)
+            ),
+        ]
+    )
+    return problem, full
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_the_block_gram_matrix_is_that_of_the_sparse_product(seed: int) -> None:
+    problem, full = gram_problem(seed)
+    # Every kind of column is there: dropped by D-045, empty, dependent, references.
+    assert problem.without_claims.sum() == 2  # on_five and first[f5]
+    assert problem.empty.sum() == 2  # negative and first[f11]
+    # One of x1 and copy; two of intercept, indicator, t0, t1 and t2 (intercept = t0 + t1 +
+    # t2 and indicator = t0 + t1).
+    assert problem.dependent.sum() == 3
+    assert 0 < problem.n_fit < problem.n_policies
+    stream = sample_stream(seed, "split", "weights")
+    for weight in (
+        problem.exposure * np.exp(stream.normal(-1.0, 1.0, problem.n_fit)),  # a mean
+        (problem.counts - 0.5 * problem.exposure) ** 2,  # as in the HC0 meat
+    ):
+        gram = _sparse._weighted_gram(problem, weight)
+        np.testing.assert_array_equal(gram, gram.T)  # exactly symmetric
+        assert_gram_close(gram, reference_gram(problem, weight))
+        # The same matrix from a dense design built from the data, not from the CSR form:
+        # the kept policies and the fitted columns are those of the problem.
+        design = full[problem.kept][:, problem.fitted]
+        assert_gram_close(gram, design.T @ (weight[:, None] * design))
+    # The level without policies of the penalised block is fitted, with a zero column.
+    empty = problem.fitted_block(1).stop - 1
+    assert not gram[empty].any()
+    # The block structure is read once per problem.
+    assert problem._layout is problem._layout
+
+
+def test_the_hessian_is_that_of_the_sparse_product() -> None:
+    problem, _ = gram_problem(3)
+    mu = problem.exposure * np.exp(sample_stream(3, "split", "mu").normal(-1.0, 0.5, problem.n_fit))
+    for penalty in (chain_penalty(9, smooth=3.0, ridge=0.5), sparse.csr_array(np.eye(9))):
+        terms = _sparse._penalties(problem, [None, penalty, None])
+        hessian = _sparse._hessian(problem, terms, mu)
+        expected = reference_gram(problem, mu)
+        rows = problem.fitted_block(1)
+        expected[rows, rows] += sparse.csr_array(penalty).toarray()
+        np.testing.assert_array_equal(hessian, hessian.T)
+        assert_gram_close(hessian, expected)
+
+
+def test_a_design_without_blocks_or_without_dense_columns_in_the_fit() -> None:
+    # Dense columns only: F' W F alone.
+    dense, codes, counts, exposure, _ = gram_data(4, n=500)
+    problem = prepare_problem(
+        dense[:, :4], [], counts, exposure, dense_names=("i", "a", "b", "c"), model="M"
+    )
+    weight = problem.exposure
+    assert_gram_close(_sparse._weighted_gram(problem, weight), reference_gram(problem, weight))
+    # The intercept spanned by a full one-hot block: dpstrf may leave out the intercept,
+    # and with it every dense column; the Gram matrix is then that of the blocks.
+    block = OneHotBlock("b", tuple("abcdefgh"))
+    problem = prepare_problem(
+        np.ones((500, 1)),
+        [codes[1]],
+        counts,
+        exposure,
+        dense_names=("i",),
+        blocks=[block],
+        model="M",
+    )
+    assert_gram_close(
+        _sparse._weighted_gram(problem, problem.exposure),
+        reference_gram(problem, problem.exposure),
+    )
+    if problem.fitted[0] == 0:  # LAPACK kept the intercept: leave it out by hand
+        problem = dataclasses.replace(
+            problem,
+            fitted=problem.fitted[1:],
+            design=sparse.csr_array(problem.design[:, 1:]),
+            transposed=sparse.csr_array(problem.transposed[1:]),
+        )
+    assert problem._layout.dense.shape == (500, 0)
+    assert_gram_close(
+        _sparse._weighted_gram(problem, problem.exposure),
+        reference_gram(problem, problem.exposure),
+    )
+
+
+# Fits with the block Gram matrices against fits with the sparse product. Newton's method
+# converges to the root of the same gradient (computed identically); the Hessian only
+# sets the path, so the estimates agree to rounding when both take the same number of
+# steps (asserted). To first order, a perturbation delta of the unit-diagonal Gram
+# matrices (bread and meat) moves the inverse Hessian and the HC0 covariance by at most
+# about 3 kappa delta relative to sqrt(C_jj C_kk), kappa the condition number of the
+# unit-diagonal Hessian. Here kappa is at most 3.5e3 (flat fit; 170 and 1.4e3 for the
+# penalised ones) and the realised delta at most 4e-17 (measured, as in the Gram tests
+# above), so about 4e-13 at most: the bound 1e-10 (asked for by the change that brought
+# the block assembly) holds with a wide margin. Measured: params within 1.1e-14 relative
+# to max(1, |.|) (as in the equivalence tests of spec §12.10), covariances and inverse
+# Hessians within 1.7e-13 of sqrt(C_jj C_kk).
+
+FIT_BOUND = 1e-10
+"""Bound on differences of fits, relative to ``max(1, |params|)`` and ``sqrt(C_jj C_kk)``."""
+
+
+def assert_fits_agree(fit: SparseFit, reference: SparseFit) -> None:
+    assert fit.n_iter == reference.n_iter
+    assert fit.converged == reference.converged
+    scale = np.maximum(1.0, np.abs(reference.params))
+    assert np.all(np.abs(fit.params - reference.params) <= FIT_BOUND * scale)
+    np.testing.assert_array_equal(fit.params == 0.0, reference.params == 0.0)
+    assert abs(fit.log_likelihood - reference.log_likelihood) <= FIT_BOUND * abs(
+        reference.log_likelihood
+    )
+    if reference.covariance is None:
+        assert fit.covariance is None
+        return
+    assert fit.covariance is not None
+    assert_scaled_close(fit.covariance, reference.covariance)
+
+
+def assert_scaled_close(actual: np.ndarray, expected: np.ndarray) -> None:
+    np.testing.assert_array_equal(np.isnan(actual), np.isnan(expected))
+    finite = ~np.isnan(expected)
+    scale = np.sqrt(np.abs(np.outer(np.diag(expected), np.diag(expected))))
+    assert np.all(np.abs(actual - expected)[finite] <= FIT_BOUND * scale[finite])
+
+
+def test_flat_fits_are_those_of_the_sparse_product(
+    data: Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two levels without claims (dropped, their policies left out) and a dependent copy.
+    missing = without_claims_in(data, [4, 17])
+    dense = np.column_stack([missing.dense, missing.dense[:, 3]])
+
+    def fit() -> SparseFit:
+        return fit_sparse_poisson(
+            dense,
+            [missing.codes],
+            missing.counts,
+            missing.exposure,
+            dense_names=(*DESIGN_COLUMNS, "copy"),
+            blocks=[group_block()],
+            model="M",
+        )
+
+    ours, _ = recorded(fit)
+    monkeypatch.setattr(_sparse, "_weighted_gram", reference_gram)
+    reference, _ = recorded(fit)
+    assert ours.converged
+    assert ours.covariance is not None
+    assert np.isnan(ours.covariance).any()
+    assert_fits_agree(ours, reference)
+
+
+def test_penalised_fits_and_inverse_hessians_are_those_of_the_sparse_product(
+    penalised_data: tuple[np.ndarray, list[np.ndarray], np.ndarray, np.ndarray],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dense, codes, counts, exposure = penalised_data
+    problem = prepare_problem(
+        dense,
+        codes,
+        counts,
+        exposure,
+        dense_names=("intercept", "x1", "x2"),
+        blocks=PENALISED_BLOCKS,
+        model="M",
+    )
+    penalties = [
+        [None, chain_penalty(8, smooth=3.0, ridge=0.5)],
+        [None, sparse.csr_array(chain_penalty(8, smooth=0.2, ridge=0.05))],
+    ]
+    ours = [fit_problem(problem, given) for given in penalties]
+    inverses = [
+        hessian_inverse(problem, fit, given) for fit, given in zip(ours, penalties, strict=True)
+    ]
+    monkeypatch.setattr(_sparse, "_weighted_gram", reference_gram)
+    for fit, inverse, given in zip(ours, inverses, penalties, strict=True):
+        reference = fit_problem(problem, given)
+        assert fit.converged
+        assert_fits_agree(fit, reference)
+        assert_scaled_close(inverse, hessian_inverse(problem, reference, given))
+        np.testing.assert_array_equal(inverse, inverse.T)
 
 
 # --- warnings point at the caller --------------------------------------------------------

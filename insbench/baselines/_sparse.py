@@ -14,10 +14,22 @@ without a column, a reference, has ``b = 0``) and an optional penalty ``P_k``
 per block (symmetric, positive definite on the block), ``theta = (beta, b_1,
 ...)``. Columns of ``F`` and of blocks without a penalty are *unpenalised*.
 The design ``X = [F | Z_1 | ...]`` is held as a CSR matrix and never as a
-dense ``n x p`` array; its Gram matrices are assembled like those of the
-class ceilings (`insbench.ceilings`, spec §8.7): scipy's single-threaded
-sparse products, exactly symmetrised, the penalties added on the block
-diagonal. Only the dense ``p x p`` matrices go through LAPACK.
+dense ``n x p`` array. The Gram matrix of step 5 is assembled like those of
+the class ceilings (`insbench.ceilings`, spec §8.7): scipy's single-threaded
+sparse product, exactly symmetrised, so the rank decisions do not depend on
+BLAS. The weighted Gram matrices ``X' diag(w) X`` of steps 7 and 9 and of
+`hessian_inverse`, up to about 100 per ``PoissonGLMM`` fit, are assembled
+block by block (`_weighted_gram`): ``F' W F`` by BLAS, exactly
+symmetrised; ``Z_k' W F`` by a sparse-dense product; ``Z_k' W Z_k``, which
+is diagonal, and ``Z_j' W Z_k`` by `numpy.bincount` over the columns and
+the pairs of columns of the policies. They equal the sparse product to
+rounding (entries within ``2 (n + 1) u sqrt(G_jj G_kk)``, ``u = 2**-53``),
+and the penalties are added on the block diagonal. Only the dense ``p x p``
+matrices go through LAPACK. Agreement to rounding does not carry over to
+decisions taken at the edge of positive definiteness: on a near-singular
+Hessian a rounding-level difference can decide the Cholesky test of
+`hessian_inverse` either way (seen on a 300-policy level-3 portfolio, where
+the sparse product gave the ``RuntimeError`` and this assembly a fit).
 
 Steps
 -----
@@ -77,6 +89,7 @@ The engine is deterministic: no random numbers, a fixed start, order and
 tolerances. Results agree across platforms to rounding.
 """
 
+import functools
 import itertools
 import math
 import warnings
@@ -368,6 +381,38 @@ def _check_int(name: str, value: object, minimum: int) -> int:
 
 
 @dataclass(frozen=True, eq=False)
+class _Layout:
+    """The fitted design as a dense block and one-hot blocks, for `_weighted_gram`.
+
+    Read from the CSR design of a problem once (`SparseProblem._layout`).
+    The fitted dense columns are the first ``f`` fitted columns (`fitted` is
+    ascending and the dense block comes first in the design); the others are
+    the fitted columns of the blocks, each block's contiguous.
+    """
+
+    dense: FloatArray
+    """The ``f`` fitted dense columns on the kept policies, C order, shape ``(n_fit, f)``."""
+
+    indicators: Any
+    """The other fitted columns, transposed: a ``(q - f, n_fit)`` CSC array of ones.
+
+    CSC, so that its product with a dense ``(n_fit, f)`` array runs over the
+    policies in order (scipy's ``csc_matvecs``): about 5 times faster than
+    the CSR form, which reads the rows of the dense array out of order.
+    """
+
+    spans: tuple[slice, ...]
+    """Positions among the fitted columns of each block that has fitted columns."""
+
+    codes: tuple[IntArray, ...]
+    """Per such block, the column of every kept policy: 1 + its place in the span, 0 for none.
+
+    0 for a reference level and a level whose column is not fitted
+    (dropped or dependent).
+    """
+
+
+@dataclass(frozen=True, eq=False)
 class SparseProblem:
     """The outcome of steps 1-5: the kept policies and columns, ready for Newton's method.
 
@@ -445,6 +490,42 @@ class SparseProblem:
         block = self.block_columns(index)
         first, last = np.searchsorted(self.fitted, [block.start, block.stop])
         return slice(int(first), int(last))
+
+    @functools.cached_property
+    def _layout(self) -> _Layout:
+        """The block structure of `design`, read on first use and kept (`_layout_of`)."""
+        return _layout_of(self)
+
+
+def _layout_of(problem: SparseProblem) -> _Layout:
+    """Read the dense block and the one-hot blocks of the fitted design from its CSR form."""
+    transposed = problem.transposed
+    width = int(np.searchsorted(problem.fitted, len(problem.dense_names)))
+    dense = np.ascontiguousarray(problem.design[:, :width].toarray(), dtype=np.float64)
+    spans = []
+    codes = []
+    for index in range(len(problem.blocks)):
+        span = problem.fitted_block(index)
+        if span.stop == span.start:
+            continue
+        first, last = int(transposed.indptr[span.start]), int(transposed.indptr[span.stop])
+        column = np.zeros(problem.n_fit, dtype=np.intp)
+        column[transposed.indices[first:last]] = np.repeat(
+            np.arange(1, span.stop - span.start + 1, dtype=np.intp),
+            np.diff(transposed.indptr[span.start : span.stop + 1]),
+        )
+        # `_assemble` gives every policy at most one column per block, with the value 1.
+        one_hot = bool((transposed.data[first:last] == 1.0).all())
+        if not one_hot or int(np.count_nonzero(column)) != last - first:  # pragma: no cover
+            raise AssertionError(f"the columns of block {index} are not one-hot")
+        spans.append(span)
+        codes.append(column)
+    return _Layout(
+        dense=dense,
+        indicators=sparse.csr_array(problem.design[:, width:]).T,
+        spans=tuple(spans),
+        codes=tuple(codes),
+    )
 
 
 def _assemble(
@@ -813,9 +894,66 @@ def _penalty_times(terms: Sequence[_Penalty], vector: FloatArray) -> FloatArray:
     return out
 
 
+def _weighted_gram(problem: SparseProblem, weight: FloatArray) -> FloatArray:
+    """Return ``X' diag(weight) X`` over the fitted columns, dense and exactly symmetric.
+
+    Block by block (`_Layout`), with ``F`` the fitted dense columns, ``Z_k``
+    the fitted columns of block ``k`` and ``W = diag(weight)``:
+
+    * ``F' W F`` by BLAS, then ``(G + G') / 2``;
+    * ``Z' W F`` for all blocks at once by a sparse-dense product, and its
+      transpose;
+    * ``Z_k' W Z_k`` is diagonal (a policy has at most one column per block):
+      the weight of each column's policies by `numpy.bincount`;
+    * ``Z_j' W Z_k`` for ``j < k`` by `numpy.bincount` over the pairs of
+      columns of the policies, and its transpose.
+
+    Every entry is a sum of the same products ``weight_i X_ij X_ik`` as in the
+    sparse product ``insbench.ceilings._gram(design, transposed, weight)``,
+    in another order where ``F`` is involved. Summed in any order, it lies
+    within ``gamma_{n+1} sum_i |weight_i X_ij X_ik| <= gamma_{n+1} sqrt(G_jj
+    G_kk)`` of the exact sum (``gamma_m = m u / (1 - m u)``, ``u = 2**-53``;
+    Higham 2002, §3.1, and Cauchy-Schwarz), so the two assemblies agree to
+    ``2 gamma_{n+1} sqrt(G_jj G_kk)``. Measured on the level-3 design
+    (160 000 policies): below ``1e-16 sqrt(G_jj G_kk)``; on random designs
+    (30-3 000 policies, 1-7 dense columns, 0-3 blocks): up to ``3.6e-15
+    sqrt(G_jj G_kk)``, within the bound. Sums over one-hot columns run over
+    the policies in order, as in the sparse product. About 10 times faster
+    than the sparse product on the level-3 design (160 000 policies, 49
+    dense and 2 400 one-hot columns: about 11 ms against 110 ms), which
+    spends its time on the products of the dense columns.
+    """
+    layout = problem._layout
+    size = problem.fitted.size
+    gram = np.zeros((size, size), dtype=np.float64)
+    width = layout.dense.shape[1]
+    if width:
+        weighted = layout.dense * weight[:, None]
+        product = np.asarray(weighted.T @ layout.dense, dtype=np.float64)
+        gram[:width, :width] = (product + product.T) / 2.0
+        if size > width:
+            cross = np.asarray(layout.indicators @ weighted, dtype=np.float64)
+            gram[width:, :width] = cross
+            gram[:width, width:] = cross.T
+    for index, (span, codes) in enumerate(zip(layout.spans, layout.codes, strict=True)):
+        levels = span.stop - span.start
+        positions = np.arange(span.start, span.stop)
+        gram[positions, positions] = np.bincount(codes, weights=weight, minlength=levels + 1)[1:]
+        for other, other_codes in zip(
+            layout.spans[index + 1 :], layout.codes[index + 1 :], strict=True
+        ):
+            stride = other.stop - other.start + 1
+            pairs = np.bincount(
+                codes * stride + other_codes, weights=weight, minlength=(levels + 1) * stride
+            ).reshape(levels + 1, stride)[1:, 1:]
+            gram[span, other] = pairs
+            gram[other, span] = pairs.T
+    return gram
+
+
 def _hessian(problem: SparseProblem, terms: Sequence[_Penalty], mu: FloatArray) -> FloatArray:
     """Return ``X' diag(mu) X + P`` over the fitted columns, dense and exactly symmetric."""
-    hessian = _gram(problem.design, problem.transposed, mu)
+    hessian = _weighted_gram(problem, mu)
     for term in terms:
         offset = term.columns.start
         if sparse.issparse(term.matrix):
@@ -1003,10 +1141,10 @@ def _robust_covariance(problem: SparseProblem, mu: FloatArray) -> FloatArray:
     """Return the HC0 covariance ``B M B`` over all design columns (step 9)."""
     width = problem.without_claims.size
     covariance = np.full((width, width), np.nan, dtype=np.float64)
-    bread = _inverse(_gram(problem.design, problem.transposed, mu))
+    bread = _inverse(_weighted_gram(problem, mu))
     if bread is None:
         return covariance
-    meat = _gram(problem.design, problem.transposed, (problem.counts - mu) ** 2)
+    meat = _weighted_gram(problem, (problem.counts - mu) ** 2)
     sandwich = bread @ meat @ bread
     sandwich = (sandwich + sandwich.T) / 2.0
     if np.isfinite(sandwich).all():
