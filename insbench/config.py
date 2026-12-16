@@ -12,7 +12,8 @@ Coercion rules
 * **Integer knobs** (and ``n_policies``) accept Python ``int`` and numpy
   integers, and also floats with an integral value (``3.0``, ``1e6``), so that
   values read back from JSON or from a pandas column work. They are stored as
-  Python ``int``.
+  Python ``int``. The two counts of v0.3, ``n_vehicle_models`` and
+  ``n_postcodes``, are integer knobs whose valid values are 0 (off) or a range.
 * ``weights`` accepts any sequence of three such numbers (tuple, list,
   one-dimensional numpy array) and is stored as a tuple of three floats.
 * ``bool`` is never a number here, ``NaN`` and infinities are rejected, and
@@ -24,6 +25,11 @@ Coercion rules
 A value of the wrong type raises ``TypeError``; a value of the right type
 outside its valid range raises ``ValueError``. Messages name the knob, the
 offending value and what is allowed.
+
+The knobs of v0.3 (spec §12.1) are checked after those of v0.1 and v0.2: first
+the six real knobs in knob order, then the two counts, then the two
+cross-constraints that a positive ``vehicle_model_weight`` (``postcode_weight``)
+needs a positive ``n_vehicle_models`` (``n_postcodes``).
 """
 
 import difflib
@@ -78,6 +84,35 @@ _INTERVALS: Final[Mapping[str, tuple[float, float, bool]]] = MappingProxyType(
     }
 )
 
+# Valid values of the six real knobs of v0.3 (spec §12.1), in knob order, as above. They
+# are checked after every check of spec §5.7 and §10.1, so they have their own table.
+_V03_INTERVALS: Final[Mapping[str, tuple[float, float, bool]]] = MappingProxyType(
+    {
+        "vehicle_model_weight": (0.0, 4.0, False),
+        "spatial_range": (0.02, 0.5, False),
+        "postcode_weight": (0.0, 4.0, False),
+        "covariate_drift": (0.0, 1.0, False),
+        "concept_drift": (0.0, 1.0, False),
+        "inflation": (0.0, 1.0, False),
+    }
+)
+
+# Valid values of the two counts of v0.3 (spec §12.1): 0 (off) or an integer from low to
+# high. Checked after the real knobs of v0.3, in knob order.
+_COUNTS: Final[Mapping[str, tuple[int, int]]] = MappingProxyType(
+    {
+        "n_vehicle_models": (24, 2000),
+        "n_postcodes": (200, 5000),
+    }
+)
+
+# Cross-constraints of v0.3 (spec §12.1), checked last and in this order: a positive
+# weight needs its count to be positive.
+_WEIGHT_COUNTS: Final[tuple[tuple[str, str], ...]] = (
+    ("vehicle_model_weight", "n_vehicle_models"),
+    ("postcode_weight", "n_postcodes"),
+)
+
 _WEIGHT_NAMES: Final[tuple[str, str, str]] = ("lin", "nonlin", "inter")
 _WEIGHT_SUM_TOLERANCE: Final[float] = 1e-9
 
@@ -124,6 +159,14 @@ def _in_interval(name: str, value: object, low: float, high: float, *, low_open:
     if not inside:
         interval = f"{'(' if low_open else '['}{low:g}, {high:g}]"
         raise ValueError(f"{name} must be in {interval}, got {value!r}")
+    return number
+
+
+def _as_count(name: str, value: object, low: int, high: int) -> int:
+    """Coerce a count of v0.3: 0 (off) or an integer from `low` to `high`."""
+    number = _as_int(name, value)
+    if number != 0 and not low <= number <= high:
+        raise ValueError(f"{name} must be 0 or an integer from {low} to {high}, got {value!r}")
     return number
 
 
@@ -187,12 +230,12 @@ def _as_family(value: object) -> str:
 
 @dataclass(frozen=True, kw_only=True)
 class Knobs:
-    """Resolved values of the knobs: frequency (v0.1) and severity (v0.2).
+    """Resolved values of the knobs: frequency (v0.1), severity (v0.2) and v0.3.
 
     Every instance is valid: the constructor coerces the values (see the module
-    docstring) and checks the ranges and cross-constraints of spec §5.7 and
-    §10.1, so an invalid combination cannot exist. Use `resolve_knobs` to build
-    one from a level and overrides.
+    docstring) and checks the ranges and cross-constraints of spec §5.7,
+    §10.1 and §12.1, so an invalid combination cannot exist. Use
+    `resolve_knobs` to build one from a level and overrides.
 
     Parameters
     ----------
@@ -255,6 +298,36 @@ class Knobs:
         `frailty_var` is positive, ``rho > -1 / (2 frailty_var)`` is also
         required, so that ``Theta**rho`` has a finite variance. With
         ``frailty_var = 0`` it has no effect.
+    n_vehicle_models : int
+        Number of vehicle models over the 12 brands: 0 (off, the default of
+        levels 0-2) or an integer from 24 to 2000. A positive value adds the
+        column ``vehicle_model`` (spec §12.4); without a positive
+        `vehicle_model_weight` the column is a redundant feature.
+    vehicle_model_weight : float
+        Nominal weight of the vehicle-model component, in ``[0, 4]``; a
+        positive value requires a positive `n_vehicle_models`. It is on the
+        scale of `weights` but not part of their sum (spec §12.6).
+    n_postcodes : int
+        Number of postcodes: 0 (off) or an integer from 200 to 5000. A
+        positive value fixes the geometry and adds the column ``postcode``
+        (spec §12.5); without a positive `postcode_weight` the column is a
+        redundant feature.
+    spatial_range : float
+        Matérn range of the postcode field in units of the square root of the
+        country area, in ``[0.02, 0.5]``. Used only when `postcode_weight` is
+        positive, but always validated and recorded.
+    postcode_weight : float
+        Nominal weight of the postcode component, in ``[0, 4]``; a positive
+        value requires a positive `n_postcodes` (spec §12.6).
+    covariate_drift : float
+        Drift ``xi`` of the feature mix over calendar time, in ``[0, 1]``; 0
+        switches it off (spec §12.8). Changes only the portfolio.
+    concept_drift : float
+        Drift ``zeta`` of the true frequency over calendar time, in ``[0, 1]``;
+        0 switches it off (spec §12.8).
+    inflation : float
+        Annual claims inflation ``r`` of the severity, in ``[0, 1]``; 0
+        switches it off (spec §12.8).
 
     Raises
     ------
@@ -273,6 +346,12 @@ class Knobs:
     True
     >>> knobs.target_sev, knobs.severity_family, knobs.tail_prob
     (2000.0, 'gamma', 0.0)
+    >>> knobs.n_vehicle_models, knobs.vehicle_model_weight, knobs.inflation
+    (0, 0.0, 0.0)
+    >>> resolve_knobs(2, {"n_vehicle_models": 23})
+    Traceback (most recent call last):
+        ...
+    ValueError: n_vehicle_models must be 0 or an integer from 24 to 2000, got 23
     >>> resolve_knobs(2, {"frailty_var": 10, "freq_sev_dependence": -0.05})  # doctest: +ELLIPSIS
     Traceback (most recent call last):
         ...
@@ -295,6 +374,14 @@ class Knobs:
     tail_prob: float
     tail_alpha: float
     freq_sev_dependence: float
+    n_vehicle_models: int
+    vehicle_model_weight: float
+    n_postcodes: int
+    spatial_range: float
+    postcode_weight: float
+    covariate_drift: float
+    concept_drift: float
+    inflation: float
 
     def __post_init__(self) -> None:
         put = object.__setattr__  # the dataclass is frozen
@@ -334,6 +421,17 @@ class Knobs:
                     f"freq_sev_dependence must be > -1/(2 frailty_var) = {bound!r} when "
                     f"frailty_var > 0, got freq_sev_dependence = {self.freq_sev_dependence!r} "
                     f"with frailty_var = {self.frailty_var!r}"
+                )
+        # v0.3 (spec §12.1): the real knobs, the counts, then the cross-constraints.
+        for name, (low, high, low_open) in _V03_INTERVALS.items():
+            put(self, name, _in_interval(name, getattr(self, name), low, high, low_open=low_open))
+        for name, (low_count, high_count) in _COUNTS.items():
+            put(self, name, _as_count(name, getattr(self, name), low_count, high_count))
+        for weight, count in _WEIGHT_COUNTS:
+            if getattr(self, weight) > 0.0 and getattr(self, count) == 0:
+                raise ValueError(
+                    f"{weight} > 0 requires {count} > 0, got {weight} = "
+                    f"{getattr(self, weight)!r} with {count} = 0"
                 )
 
     @property
@@ -418,22 +516,17 @@ KNOB_NAMES: Final[tuple[str, ...]] = tuple(field.name for field in fields(Knobs)
 """Names of the knobs: the valid keys of ``overrides``, in card order.
 
 The ten frequency knobs of v0.1 come first, then the six severity knobs of v0.2
-(``target_sev`` to ``freq_sev_dependence``).
+(``target_sev`` to ``freq_sev_dependence``), then the eight knobs of v0.3
+(``n_vehicle_models`` to ``inflation``, spec §12.1).
 """
 
 _INTEGER_KNOBS: Final[frozenset[str]] = frozenset(
-    {"n_interactions", "interaction_order", "n_noise_features"}
+    {"n_interactions", "interaction_order", "n_noise_features", *_COUNTS}
 )
 _OBJECT_KNOBS: Final[frozenset[str]] = frozenset({"weights", "severity_family"})
 
 FUTURE_KNOBS: Final[Mapping[str, str]] = MappingProxyType(
     {
-        "n_vehicle_models": "0.3",
-        "n_postcodes": "0.3",
-        "spatial_range": "0.3",
-        "covariate_drift": "0.3",
-        "concept_drift": "0.3",
-        "inflation": "0.3",
         "missing_rate": "0.4",
         "missing_mechanism": "0.4",
         "error_rate": "0.4",
@@ -493,13 +586,68 @@ class LevelPreset:
         return self.knobs is not None
 
 
+# The eight knobs of v0.3 at the defaults that switch them off (spec §12.1). Levels 0-2
+# use them, so their presets are those of v0.2 plus these eight values.
+_V03_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType(
+    {
+        "n_vehicle_models": 0,
+        "vehicle_model_weight": 0.0,
+        "n_postcodes": 0,
+        "spatial_range": 0.15,
+        "postcode_weight": 0.0,
+        "covariate_drift": 0.0,
+        "concept_drift": 0.0,
+        "inflation": 0.0,
+    }
+)
+
+# Knobs of v0.3 that resolve_knobs accepts only at their defaults (`_V03_DEFAULTS`) until
+# the world and the portfolio read them. Until then a non-default value would produce v0.2
+# data whose card claims the knob was applied, so it raises NotImplementedError instead.
+# Temporary: the integration of v0.3 empties this set when it wires the knobs in.
+_PENDING_KNOBS: Final[frozenset[str]] = frozenset(_V03_DEFAULTS)
+
 # Preset values of spec §7, tuned on dgp_seed 0-99 against the ceiling criteria of
 # spec §9 (D-023); this table is the only place where they live. Every level uses
 # target_freq 0.10, dependence_strength 1.0 and full_year_share 0.25, and the severity
 # knobs of spec §10.1 at the same values: target_sev 2000.0, sev_signal_strength 0.3,
 # severity_family "gamma", tail_prob 0.0, tail_alpha 2.5, freq_sev_dependence 0.0. Level 1 at
 # signal_strength 0.6 and weights 0.1 / 0.9 / 0 meets its criteria in all 100 tuning
-# worlds (tuning record in D-053).
+# worlds (tuning record in D-053). Levels 0-2 have the eight v0.3 knobs at their defaults.
+# Level 3 (spec §12.7): level 2's knobs plus the high-cardinality knobs. The values are
+# provisional (D-091) until the tuning of D-098 records the tuned ones here.
+_LEVEL_3_KNOBS: Final[Knobs] = Knobs(
+    target_freq=0.10,
+    signal_strength=0.6,
+    weights=(0.3, 0.3, 0.4),
+    n_interactions=3,
+    interaction_order=2,
+    step_share=0.3,
+    frailty_var=0.3,
+    n_noise_features=10,
+    dependence_strength=1.0,
+    full_year_share=0.25,
+    target_sev=2000.0,
+    sev_signal_strength=0.3,
+    severity_family="gamma",
+    tail_prob=0.0,
+    tail_alpha=2.5,
+    freq_sev_dependence=0.0,
+    n_vehicle_models=400,
+    vehicle_model_weight=0.15,
+    n_postcodes=2000,
+    spatial_range=0.15,
+    postcode_weight=0.15,
+    covariate_drift=0.0,
+    concept_drift=0.0,
+    inflation=0.0,
+)
+
+# Levels whose preset this version exposes. Level 3 is defined above but stays
+# unavailable until the world can build it: adding 3 here is the only change that makes
+# check_level, resolve_knobs and list_levels offer it.
+_AVAILABLE_LEVELS: Final[frozenset[int]] = frozenset({0, 1, 2})
+
 _PRESETS: Final[tuple[LevelPreset, ...]] = (
     LevelPreset(
         level=0,
@@ -531,6 +679,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             tail_prob=0.0,
             tail_alpha=2.5,
             freq_sev_dependence=0.0,
+            **_V03_DEFAULTS,
         ),
     ),
     LevelPreset(
@@ -562,6 +711,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             tail_prob=0.0,
             tail_alpha=2.5,
             freq_sev_dependence=0.0,
+            **_V03_DEFAULTS,
         ),
     ),
     LevelPreset(
@@ -593,6 +743,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             tail_prob=0.0,
             tail_alpha=2.5,
             freq_sev_dependence=0.0,
+            **_V03_DEFAULTS,
         ),
     ),
     LevelPreset(
@@ -602,9 +753,14 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             "Cardinality and geography: hundreds of vehicle models and postcodes with "
             "spatially correlated risk."
         ),
-        structure="high-cardinality vehicle models and spatially correlated postcodes",
+        structure=(
+            "geography: vehicle models nested in brands and postcodes nested in regions, "
+            "with effects within the brand and within the region, the postcode effect "
+            "spatially correlated; level 2's interactions, step functions and noise "
+            "features stay"
+        ),
         since="0.3",
-        knobs=None,
+        knobs=_LEVEL_3_KNOBS if 3 in _AVAILABLE_LEVELS else None,
     ),
     LevelPreset(
         level=4,
@@ -727,7 +883,9 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     All validation of ``level`` and ``overrides`` happens here, before anything
     is generated. Problems are reported in this order: the level; the type of
     `overrides` and of its keys; unknown keys (all of them in one message);
-    knobs of future versions; then the values and their cross-constraints.
+    knobs of future versions; then the values and their cross-constraints:
+    those of spec §5.7 and §10.1, the six real knobs of v0.3 in knob order,
+    the two counts of v0.3, and the two cross-constraints of v0.3 (spec §12.1).
 
     Parameters
     ----------
@@ -749,11 +907,13 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     ValueError
         If `level` is out of range, a key is unknown (the message names the
         closest valid knob and lists all of them), a value is outside its range,
-        or a cross-constraint of spec §5.7 or §10.1 fails.
+        or a cross-constraint of spec §5.7, §10.1 or §12.1 fails.
     NotImplementedError
         If the level, or a knob in `overrides`, belongs to a later version. A
         future knob is rejected whenever it is present, even at its default
-        value (D-024).
+        value (D-024). Until the generator reads them, the knobs of v0.3 are
+        validated but accepted only at their defaults; a valid value other
+        than the default raises after every other check.
 
     Examples
     --------
@@ -768,10 +928,20 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     ValueError: unknown knob in overrides: 'frailty_vr' (did you mean 'frailty_var'?). Valid ...
     >>> resolve_knobs(0, {"severity_family": "lognormal", "tail_prob": 0.05}).severity_family
     'lognormal'
-    >>> resolve_knobs(0, {"inflation": 0.0})
+    >>> resolve_knobs(0, {"n_postcodes": 0, "inflation": 0.0}).inflation
+    0.0
+    >>> resolve_knobs(0, {"postcode_weight": 0.2})  # doctest: +ELLIPSIS
     Traceback (most recent call last):
         ...
-    NotImplementedError: knob 'inflation' arrives in insbench 0.3 and cannot be set yet
+    ValueError: postcode_weight > 0 requires n_postcodes > 0, got postcode_weight = 0.2 ...
+    >>> resolve_knobs(0, {"n_postcodes": 500, "postcode_weight": 0.2})  # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+        ...
+    NotImplementedError: knobs 'n_postcodes', 'postcode_weight' take effect in insbench 0.3 ...
+    >>> resolve_knobs(0, {"missing_rate": 0.0})
+    Traceback (most recent call last):
+        ...
+    NotImplementedError: knob 'missing_rate' arrives in insbench 0.4 and cannot be set yet
     """
     preset = LEVELS[check_level(level)].knobs
     assert preset is not None  # check_level accepts implemented levels only
@@ -796,7 +966,25 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
             )
     values: dict[str, Any] = {name: getattr(preset, name) for name in KNOB_NAMES}
     values.update(overrides)
-    return Knobs(**values)
+    knobs = Knobs(**values)
+    _check_pending(knobs)
+    return knobs
+
+
+def _check_pending(knobs: Knobs) -> None:
+    """Reject valid knobs of v0.3 away from their defaults until the generator reads them."""
+    changed = [
+        name
+        for name in KNOB_NAMES
+        if name in _PENDING_KNOBS and getattr(knobs, name) != _V03_DEFAULTS[name]
+    ]
+    if changed:
+        names = ", ".join(repr(name) for name in changed)
+        defaults = ", ".join(f"{name} = {_V03_DEFAULTS[name]!r}" for name in changed)
+        raise NotImplementedError(
+            f"knob{'s' if len(changed) > 1 else ''} {names} take{'' if len(changed) > 1 else 's'} "
+            f"effect in insbench 0.3 and can only be set to the default for now ({defaults})"
+        )
 
 
 def list_levels() -> pd.DataFrame:
@@ -814,7 +1002,8 @@ def list_levels() -> pd.DataFrame:
         * one column per knob, named as in ``overrides``: the level's preset
           value. ``weights`` holds ``(lin, nonlin, inter)`` tuples and
           ``severity_family`` strings (both ``object`` dtype); integer knobs
-          use the nullable ``Int64`` dtype and the other knobs ``float64``.
+          (including the counts ``n_vehicle_models`` and ``n_postcodes``) use
+          the nullable ``Int64`` dtype and the other knobs ``float64``.
           Knob values are missing (``isna``) for levels that are not available
           yet.
 

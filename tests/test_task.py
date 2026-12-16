@@ -432,7 +432,6 @@ def test_joining_the_noise_features_does_not_copy_them(task2):
             ValueError,
             "freq_sev_dependence must be >",
         ),
-        ({"overrides": {"inflation": 0.0}}, NotImplementedError, "arrives in insbench 0.3"),
         ({"overrides": {"missing_rate": 0.0}}, NotImplementedError, "arrives in insbench 0.4"),
         ({"overrides": {"frailty_var": -1}}, ValueError, "frailty_var must be in"),
         ({"overrides": {"n_noise_features": 201}}, ValueError, "n_noise_features must be an"),

@@ -445,7 +445,7 @@ def test_set_list_value_reaches_the_knobs(tmp_path, capsys):
         (["severity_family=1"], ["severity_family must be a str"]),  # TypeError
         (["n_noise_features=true"], ["n_noise_features must be an integer"]),
         (['weights={"lin":1}'], ["weights must be a sequence"]),
-        (["inflation=0.0"], ["'inflation' arrives in insbench 0.3"]),  # NotImplementedError
+        (["missing_rate=0.0"], ["'missing_rate' arrives in insbench 0.4"]),  # NotImplementedError
     ],
 )
 def test_invalid_set_is_a_usage_error(tmp_path, capsys, items, fragments):

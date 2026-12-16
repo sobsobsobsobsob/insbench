@@ -2,6 +2,7 @@ import dataclasses
 import json
 import math
 from types import MappingProxyType
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -65,7 +66,26 @@ SPEC_ALL_LEVELS = {
     "tail_prob": 0.0,
     "tail_alpha": 2.5,
     "freq_sev_dependence": 0.0,
+    # Spec §12.1: the eight knobs of v0.3 at the defaults that switch them off.
+    "n_vehicle_models": 0,
+    "vehicle_model_weight": 0.0,
+    "n_postcodes": 0,
+    "spatial_range": 0.15,
+    "postcode_weight": 0.0,
+    "covariate_drift": 0.0,
+    "concept_drift": 0.0,
+    "inflation": 0.0,
 }
+V03_KNOBS = (
+    "n_vehicle_models",
+    "vehicle_model_weight",
+    "n_postcodes",
+    "spatial_range",
+    "postcode_weight",
+    "covariate_drift",
+    "concept_drift",
+    "inflation",
+)
 
 # Spec §5.7 and §10.1: knob -> (low, high, low is excluded).
 SPEC_INTERVALS = {
@@ -81,10 +101,37 @@ SPEC_INTERVALS = {
     "tail_alpha": (1.0, 20.0, True),
     "freq_sev_dependence": (-1.0, 1.0, False),
 }
-# An integral and a fractional value inside each interval, for the coercion tests.
-REAL_SAMPLES = dict.fromkeys(SPEC_INTERVALS, (1, 0.5)) | {
+# Spec §12.1: the six real knobs of v0.3, in knob order, as above.
+SPEC_V03_INTERVALS = {
+    "vehicle_model_weight": (0.0, 4.0, False),
+    "spatial_range": (0.02, 0.5, False),
+    "postcode_weight": (0.0, 4.0, False),
+    "covariate_drift": (0.0, 1.0, False),
+    "concept_drift": (0.0, 1.0, False),
+    "inflation": (0.0, 1.0, False),
+}
+ALL_INTERVALS = SPEC_INTERVALS | SPEC_V03_INTERVALS
+# Spec §12.1: the two counts, 0 (off) or an integer from low to high.
+SPEC_COUNTS = {"n_vehicle_models": (24, 2000), "n_postcodes": (200, 5000)}
+# A positive weight needs a positive count (spec §12.1): overrides that let a weight be
+# set alone in the tests of a single real knob.
+COMPANIONS = {
+    "vehicle_model_weight": {"n_vehicle_models": 24},
+    "postcode_weight": {"n_postcodes": 200},
+}
+
+
+def with_companion(name, value):
+    """Overrides setting one real knob, with the count its positive weight needs."""
+    return {name: value, **COMPANIONS.get(name, {})}
+
+
+# An integral and a fractional value inside each interval, for the coercion tests; None
+# where the interval holds no integer.
+REAL_SAMPLES = dict.fromkeys(ALL_INTERVALS, (1, 0.5)) | {
     "tail_prob": (0, 0.25),
     "tail_alpha": (2, 2.5),
+    "spatial_range": (None, 0.25),
 }
 SEVERITY_KNOBS = (
     "target_sev",
@@ -110,20 +157,19 @@ SPEC_STRUCTURE = {
         "interactions: pairwise interactions that no additive model can represent, monotone "
         "step functions and ten noise features"
     ),
-    3: "high-cardinality vehicle models and spatially correlated postcodes",
+    3: (
+        "geography: vehicle models nested in brands and postcodes nested in regions, with "
+        "effects within the brand and within the region, the postcode effect spatially "
+        "correlated; level 2's interactions, step functions and noise features stay"
+    ),
     4: "level 3 plus a heavy severity tail, drift and data defects",
 }
 
 # Overview knob table: knobs of later versions with their defaults. The four v0.2 knobs
 # of the overview (severity_family, tail_prob, tail_alpha, freq_sev_dependence) are
-# implemented since v0.2 (spec §10.1) and are no longer future knobs.
+# implemented since v0.2 (spec §10.1) and the six v0.3 knobs since v0.3 (spec §12.1), so
+# only the four data-quality knobs of v0.4 are future knobs.
 SPEC_FUTURE = {
-    "n_vehicle_models": ("0.3", None),
-    "n_postcodes": ("0.3", None),
-    "spatial_range": ("0.3", None),
-    "covariate_drift": ("0.3", 0),
-    "concept_drift": ("0.3", 0),
-    "inflation": ("0.3", 0),
     "missing_rate": ("0.4", 0),
     "missing_mechanism": ("0.4", "MCAR"),
     "error_rate": ("0.4", 0),
@@ -136,10 +182,26 @@ def base(**changes):
     return {**resolve_knobs(2).to_dict(), **changes}
 
 
+def wired():
+    """Context in which resolve_knobs accepts the v0.3 knobs away from their defaults.
+
+    Until the generator reads them, resolve_knobs validates the v0.3 knobs and then
+    refuses any value other than the default (config._PENDING_KNOBS). The validation
+    tests below check the values as the integration will see them, with the gate lifted.
+    """
+    return mock.patch.object(config, "_PENDING_KNOBS", frozenset())
+
+
+@pytest.fixture
+def v03_wired():
+    with wired():
+        yield
+
+
 # --- presets ---------------------------------------------------------------------
 
 
-def test_knob_names_are_the_v01_and_v02_knobs_in_card_order():
+def test_knob_names_are_the_v01_v02_and_v03_knobs_in_card_order():
     assert KNOB_NAMES == (
         "target_freq",
         "signal_strength",
@@ -158,7 +220,17 @@ def test_knob_names_are_the_v01_and_v02_knobs_in_card_order():
         "tail_prob",
         "tail_alpha",
         "freq_sev_dependence",
+        # v0.3, appended (spec §12.1).
+        "n_vehicle_models",
+        "vehicle_model_weight",
+        "n_postcodes",
+        "spatial_range",
+        "postcode_weight",
+        "covariate_drift",
+        "concept_drift",
+        "inflation",
     )
+    assert KNOB_NAMES[-8:] == V03_KNOBS
     assert tuple(f.name for f in dataclasses.fields(Knobs)) == KNOB_NAMES
 
 
@@ -205,7 +277,8 @@ def test_future_knobs_match_the_overview():
     assert dict(FUTURE_KNOBS) == {name: version for name, (version, _) in SPEC_FUTURE.items()}
     assert set(FUTURE_KNOBS).isdisjoint(KNOB_NAMES)
     assert set(FUTURE_KNOBS).isdisjoint(SEVERITY_KNOBS)
-    assert set(FUTURE_KNOBS.values()) == {"0.3", "0.4"}
+    assert set(FUTURE_KNOBS.values()) == {"0.4"}
+    assert set(V03_KNOBS) <= set(KNOB_NAMES)
 
 
 def test_whitelist_sizes():
@@ -314,9 +387,32 @@ def test_make_task_arguments_are_not_knobs(key):
 
 
 def test_typo_of_a_future_knob_names_its_version():
-    with pytest.raises(ValueError, match=r"'inflaton' \(did you mean 'inflation'\?") as info:
-        resolve_knobs(0, {"inflaton": 0.1})
-    assert "It arrives in insbench 0.3)" in str(info.value)
+    with pytest.raises(ValueError, match=r"'missing_rat' \(did you mean 'missing_rate'\?") as e:
+        resolve_knobs(0, {"missing_rat": 0.1})
+    assert "It arrives in insbench 0.4)" in str(e.value)
+
+
+@pytest.mark.parametrize(
+    ("typo", "name"),
+    [
+        ("inflaton", "inflation"),
+        ("n_vehicle_model", "n_vehicle_models"),
+        ("n_vehiclemodels", "n_vehicle_models"),
+        ("vehicle_models_weight", "vehicle_model_weight"),
+        ("n_postcode", "n_postcodes"),
+        ("n_post_codes", "n_postcodes"),
+        ("spatial_rang", "spatial_range"),
+        ("postcode_wieght", "postcode_weight"),
+        ("covariate_drfit", "covariate_drift"),
+        ("concept_drfit", "concept_drift"),
+    ],
+)
+def test_typo_of_a_v03_knob_suggests_it_without_a_version(typo, name):
+    with pytest.raises(ValueError, match="unknown knob in overrides") as info:
+        resolve_knobs(0, {typo: 0.1})
+    message = str(info.value)
+    assert f"{typo!r} (did you mean {name!r}?)" in message, message
+    assert "arrives in insbench" not in message
 
 
 @pytest.mark.parametrize(
@@ -363,9 +459,11 @@ def test_future_knob_is_rejected_even_at_its_default(name):
 
 def test_unknown_key_is_reported_before_future_knob_and_bad_values():
     with pytest.raises(ValueError, match="unknown knob in overrides: 'nope'"):
-        resolve_knobs(0, {"inflation": 0.0, "nope": 1, "target_freq": -1})
-    with pytest.raises(NotImplementedError, match="inflation"):
-        resolve_knobs(0, {"inflation": 0.0, "target_freq": -1})
+        resolve_knobs(0, {"missing_rate": 0.0, "nope": 1, "target_freq": -1})
+    with pytest.raises(NotImplementedError, match="missing_rate"):
+        resolve_knobs(0, {"missing_rate": 0.0, "target_freq": -1})
+    with pytest.raises(NotImplementedError, match="missing_rate"):
+        resolve_knobs(0, {"missing_rate": 0.0, "n_postcodes": 1, "postcode_weight": 9})
 
 
 @pytest.mark.parametrize(
@@ -383,14 +481,15 @@ def test_former_future_knobs_can_be_set(name):
 # --- values: real-valued knobs -------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", sorted(SPEC_INTERVALS))
+@pytest.mark.parametrize("name", sorted(ALL_INTERVALS))
+@pytest.mark.usefixtures("v03_wired")
 def test_interval_boundaries(name):
-    low, high, low_open = SPEC_INTERVALS[name]
+    low, high, low_open = ALL_INTERVALS[name]
     inside = [high, (low + high) / 2, math.nextafter(low, high), math.nextafter(high, low)]
     if not low_open:
         inside.append(low)
     for value in inside:
-        assert getattr(resolve_knobs(1, {name: value}), name) == value
+        assert getattr(resolve_knobs(1, with_companion(name, value)), name) == value
     outside = [math.nextafter(low, -math.inf), math.nextafter(high, math.inf), low - 1, high + 1]
     if low_open:
         outside.append(low)
@@ -404,9 +503,11 @@ def test_interval_boundaries(name):
 
 def test_interval_table_matches_the_spec():
     assert dict(config._INTERVALS) == SPEC_INTERVALS
+    assert list(config._V03_INTERVALS.items()) == list(SPEC_V03_INTERVALS.items())
+    assert list(config._COUNTS.items()) == list(SPEC_COUNTS.items())
 
 
-@pytest.mark.parametrize("name", sorted(SPEC_INTERVALS))
+@pytest.mark.parametrize("name", sorted(ALL_INTERVALS))
 @pytest.mark.parametrize(
     ("kind", "integral"),
     [
@@ -419,15 +520,22 @@ def test_interval_table_matches_the_spec():
         (np.uint16, True),
     ],
 )
+@pytest.mark.usefixtures("v03_wired")
 def test_real_knobs_accept_python_and_numpy_numbers(name, kind, integral):
-    value = kind(REAL_SAMPLES[name][0 if integral else 1])
+    sample = REAL_SAMPLES[name][0 if integral else 1]
+    if sample is None:
+        # No integer lies in the interval: an integer is of the right kind but out of range.
+        with pytest.raises(ValueError, match=f"{name} must be in"):
+            resolve_knobs(1, {name: kind(1)})
+        return
+    value = kind(sample)
     assert type(value) is kind
-    result = getattr(resolve_knobs(1, {name: value}), name)
+    result = getattr(resolve_knobs(1, with_companion(name, value)), name)
     assert type(result) is float
     assert result == float(value)
 
 
-@pytest.mark.parametrize("name", sorted(SPEC_INTERVALS))
+@pytest.mark.parametrize("name", sorted(ALL_INTERVALS))
 @pytest.mark.parametrize(
     "value", [True, False, np.True_, "0.5", None, [0.5], (0.5,), 0.5 + 0j, np.array(0.5), b"1"]
 )
@@ -436,7 +544,7 @@ def test_real_knobs_reject_non_numbers(name, value):
         resolve_knobs(1, {name: value})
 
 
-@pytest.mark.parametrize("name", sorted(SPEC_INTERVALS))
+@pytest.mark.parametrize("name", sorted(ALL_INTERVALS))
 @pytest.mark.parametrize(
     "value", [math.nan, math.inf, -math.inf, np.float64("nan"), np.float32("inf"), 10**400]
 )
@@ -659,7 +767,7 @@ def test_to_dict_is_json_ready_and_round_trips(level):
         if name == "weights":
             assert type(value) is list
             assert all(type(w) is float for w in value)
-        elif name in INTEGER_KNOBS:
+        elif name in INTEGER_KNOBS or name in SPEC_COUNTS:
             assert type(value) is int
         elif name == "severity_family":
             assert type(value) is str
@@ -680,9 +788,12 @@ def test_from_dict_requires_exactly_the_knob_keys():
     missing = {k: v for k, v in data.items() if k not in ("weights", "step_share")}
     with pytest.raises(ValueError, match="missing keys: weights, step_share"):
         Knobs.from_dict(missing)
-    with pytest.raises(ValueError, match="unexpected keys: 'inflation'"):
-        Knobs.from_dict({**data, "inflation": 0})
-    v01 = {k: v for k, v in data.items() if k not in SEVERITY_KNOBS}
+    with pytest.raises(ValueError, match="unexpected keys: 'missing_rate'"):
+        Knobs.from_dict({**data, "missing_rate": 0})
+    v02 = {k: v for k, v in data.items() if k not in V03_KNOBS}
+    with pytest.raises(ValueError, match="missing keys: " + ", ".join(V03_KNOBS) + "$"):
+        Knobs.from_dict(v02)
+    v01 = {k: v for k, v in v02.items() if k not in SEVERITY_KNOBS}
     with pytest.raises(ValueError, match="missing keys: " + ", ".join(SEVERITY_KNOBS)):
         Knobs.from_dict(v01)
     with pytest.raises(TypeError, match="knobs must be a mapping"):
@@ -799,6 +910,289 @@ def test_severity_knobs_are_the_same_at_every_level():
         }
 
 
+# --- values: knobs of v0.3 (spec §12.1) -----------------------------------------------
+
+
+@pytest.mark.parametrize("level", [0, 1, 2])
+def test_v03_knobs_are_off_at_levels_0_to_2(level):
+    knobs = resolve_knobs(level)
+    assert {name: getattr(knobs, name) for name in V03_KNOBS} == {
+        name: SPEC_ALL_LEVELS[name] for name in V03_KNOBS
+    }
+    assert type(knobs.n_vehicle_models) is int
+    assert type(knobs.n_postcodes) is int
+
+
+@pytest.mark.parametrize(
+    ("name", "valid", "invalid"),
+    [
+        ("n_vehicle_models", [0, 24, 25, 400, 1999, 2000], [-1, 1, 23, 2001, 10**30, -(10**30)]),
+        ("n_postcodes", [0, 200, 201, 2000, 4999, 5000], [-1, 1, 199, 5001, 10**30]),
+    ],
+)
+@pytest.mark.usefixtures("v03_wired")
+def test_count_boundaries(name, valid, invalid):
+    low, high = SPEC_COUNTS[name]
+    for value in valid:
+        assert getattr(resolve_knobs(2, {name: value}), name) == value
+    for value in invalid:
+        with pytest.raises(ValueError, match=f"{name} must be 0 or an integer") as info:
+            resolve_knobs(2, {name: value})
+        assert (
+            str(info.value) == f"{name} must be 0 or an integer from {low} to {high}, got {value}"
+        )
+
+
+def test_count_message_of_the_spec():
+    with pytest.raises(ValueError, match="n_vehicle_models") as info:
+        resolve_knobs(0, {"n_vehicle_models": 23})
+    assert str(info.value) == "n_vehicle_models must be 0 or an integer from 24 to 2000, got 23"
+
+
+@pytest.mark.parametrize("name", sorted(SPEC_COUNTS))
+@pytest.mark.parametrize(
+    "value",
+    [1e3, np.float32(1000.0), np.float64(1000.0), np.int64(1000), np.int16(1000), np.uint32(1000)],
+)
+@pytest.mark.usefixtures("v03_wired")
+def test_counts_accept_integral_numbers(name, value):
+    result = getattr(resolve_knobs(2, {name: value}), name)
+    assert type(result) is int
+    assert result == 1000
+
+
+@pytest.mark.parametrize("name", sorted(SPEC_COUNTS))
+@pytest.mark.parametrize("value", [0.0, -0.0, np.float32(0.0), np.int8(0)])
+def test_counts_accept_an_integral_zero(name, value):
+    result = getattr(resolve_knobs(2, {name: value}), name)
+    assert type(result) is int
+    assert result == 0
+
+
+@pytest.mark.parametrize("name", sorted(SPEC_COUNTS))
+@pytest.mark.parametrize(
+    "value", [True, False, np.True_, "400", None, [400], 400 + 0j, np.array(400), b"400"]
+)
+def test_counts_reject_non_numbers(name, value):
+    with pytest.raises(TypeError, match=f"{name} must be an integer, got"):
+        resolve_knobs(2, {name: value})
+
+
+@pytest.mark.parametrize("name", sorted(SPEC_COUNTS))
+@pytest.mark.parametrize(
+    "value", [400.5, np.float64(1000.000001), math.nan, math.inf, -math.inf, np.float32("nan")]
+)
+def test_counts_reject_fractions_nan_and_infinity(name, value):
+    with pytest.raises(ValueError, match=f"{name} must be an integer, got"):
+        resolve_knobs(2, {name: value})
+
+
+@pytest.mark.parametrize(
+    ("weight", "count", "low"),
+    [("vehicle_model_weight", "n_vehicle_models", 24), ("postcode_weight", "n_postcodes", 200)],
+)
+@pytest.mark.usefixtures("v03_wired")
+def test_positive_weight_needs_a_positive_count(weight, count, low):
+    with pytest.raises(ValueError, match="requires") as info:
+        resolve_knobs(2, {weight: 0.15})
+    assert str(info.value) == (
+        f"{weight} > 0 requires {count} > 0, got {weight} = 0.15 with {count} = 0"
+    )
+    with pytest.raises(ValueError, match=f"{weight} > 0 requires {count} > 0"):
+        resolve_knobs(2, {weight: math.nextafter(0.0, 1.0)})
+    knobs = resolve_knobs(2, {weight: 4, count: low})
+    assert (getattr(knobs, weight), getattr(knobs, count)) == (4.0, low)
+    # A count with weight 0 is valid: the column is then a redundant feature.
+    assert getattr(resolve_knobs(2, {count: low}), weight) == 0.0
+    # Weight 0 with count 0 is the default.
+    assert getattr(resolve_knobs(2, {weight: 0, count: 0}), count) == 0
+    # The constraint holds whichever of the two is changed later.
+    with pytest.raises(ValueError, match=f"{weight} > 0 requires {count} > 0"):
+        dataclasses.replace(knobs, **{count: 0})
+    with pytest.raises(ValueError, match=f"{weight} > 0 requires {count} > 0"):
+        Knobs.from_dict({**knobs.to_dict(), count: 0})
+
+
+@pytest.mark.usefixtures("v03_wired")
+def test_spatial_range_is_validated_without_a_postcode_component():
+    # Used only when postcode_weight > 0 but always validated (spec §12.1), like tail_alpha.
+    with pytest.raises(ValueError, match=r"spatial_range must be in \[0.02, 0.5\], got 0.01"):
+        resolve_knobs(0, {"spatial_range": 0.01})
+    with pytest.raises(ValueError, match=r"spatial_range must be in \[0.02, 0.5\], got 0"):
+        resolve_knobs(0, {"spatial_range": 0})
+    assert resolve_knobs(0, {"spatial_range": 0.5}).spatial_range == 0.5
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error", "message"),
+    [
+        # 1. The checks of spec §5.7 and §10.1 come first ...
+        ({"inflation": 2, "target_freq": -1}, ValueError, "target_freq must be in"),
+        ({"inflation": "x", "tail_prob": 0.9}, ValueError, "tail_prob must be in"),
+        ({"n_postcodes": 1, "weights": (1, 1, 1)}, ValueError, "weights must sum to 1"),
+        ({"n_vehicle_models": 23, "n_noise_features": 201}, ValueError, "n_noise_features must"),
+        ({"postcode_weight": 0.2, "n_interactions": 0}, ValueError, "n_interactions must be at"),
+        (
+            {"concept_drift": 5, "frailty_var": 10, "freq_sev_dependence": -0.05},
+            ValueError,
+            "freq_sev_dependence must be >",
+        ),
+        # ... 2. then the six real knobs of v0.3, in knob order ...
+        ({"inflation": 2, "vehicle_model_weight": 5}, ValueError, "vehicle_model_weight must"),
+        ({"postcode_weight": -1, "spatial_range": 1}, ValueError, "spatial_range must be in"),
+        ({"covariate_drift": 2, "postcode_weight": 5}, ValueError, "postcode_weight must be in"),
+        ({"concept_drift": 2, "covariate_drift": True}, TypeError, "covariate_drift must be a"),
+        ({"inflation": math.nan, "concept_drift": 2}, ValueError, "concept_drift must be in"),
+        ({"n_vehicle_models": 23, "inflation": -0.1}, ValueError, "inflation must be in"),
+        ({"n_postcodes": "x", "inflation": math.inf}, ValueError, "inflation must be a finite"),
+        # ... 3. then the two counts, in knob order ...
+        ({"n_postcodes": 1, "n_vehicle_models": 1}, ValueError, "n_vehicle_models must be 0"),
+        ({"n_postcodes": 1, "n_vehicle_models": True}, TypeError, "n_vehicle_models must be an"),
+        ({"vehicle_model_weight": 0.2, "n_postcodes": 199}, ValueError, "n_postcodes must be 0"),
+        ({"postcode_weight": 0.2, "n_postcodes": 2.5}, ValueError, "n_postcodes must be an int"),
+        # ... 4. then the two cross-constraints, in this order.
+        (
+            {"postcode_weight": 0.2, "vehicle_model_weight": 0.2},
+            ValueError,
+            "vehicle_model_weight > 0 requires n_vehicle_models > 0",
+        ),
+        (
+            {"postcode_weight": 0.2, "vehicle_model_weight": 0.2, "n_vehicle_models": 24},
+            ValueError,
+            "postcode_weight > 0 requires n_postcodes > 0",
+        ),
+    ],
+)
+def test_order_of_the_v03_checks(overrides, error, message):
+    with pytest.raises(error) as info:
+        resolve_knobs(2, overrides)
+    assert type(info.value) is error
+    assert str(info.value).startswith(message), str(info.value)
+
+
+@pytest.mark.usefixtures("v03_wired")
+def test_v03_knobs_round_trip_through_json():
+    overrides = {
+        "n_vehicle_models": np.int64(400),
+        "vehicle_model_weight": np.float32(0.25),
+        "n_postcodes": 2e3,
+        "spatial_range": 0.3,
+        "postcode_weight": 1,
+        "covariate_drift": 0.5,
+        "concept_drift": np.float64(1.0),
+        "inflation": 0.03,
+    }
+    knobs = resolve_knobs(2, overrides)
+    data = knobs.to_dict()
+    assert tuple(data) == KNOB_NAMES
+    assert [data[name] for name in V03_KNOBS] == [400, 0.25, 2000, 0.3, 1.0, 0.5, 1.0, 0.03]
+    assert [type(data[name]) for name in V03_KNOBS] == [int, *[float] * 1, int, *[float] * 5]
+    assert Knobs.from_dict(json.loads(json.dumps(data))) == knobs
+    assert resolve_knobs(0, data) == knobs
+
+
+# --- level 3 (spec §12.7) --------------------------------------------------------------
+
+# Spec §12.7, written out independently of the table in insbench.config: level 2's knobs
+# plus the high-cardinality knobs, at the provisional values.
+SPEC_LEVEL_3 = {
+    **SPEC_ALL_LEVELS,
+    **SPEC_PRESETS[2],
+    "n_vehicle_models": 400,
+    "vehicle_model_weight": 0.15,
+    "n_postcodes": 2000,
+    "spatial_range": 0.15,
+    "postcode_weight": 0.15,
+    "covariate_drift": 0.0,
+    "concept_drift": 0.0,
+    "inflation": 0.0,
+}
+
+
+def test_level_3_preset_data():
+    knobs = config._LEVEL_3_KNOBS
+    assert isinstance(knobs, Knobs)
+    assert set(SPEC_LEVEL_3) == set(KNOB_NAMES)
+    assert knobs.to_dict() == {
+        name: list(value) if name == "weights" else value for name, value in SPEC_LEVEL_3.items()
+    }
+    # Level 2's knobs plus the high-cardinality knobs: nothing else differs from level 2.
+    level_2 = resolve_knobs(2)
+    differs = {name for name in KNOB_NAMES if getattr(knobs, name) != getattr(level_2, name)}
+    assert differs == {
+        "n_vehicle_models",
+        "vehicle_model_weight",
+        "n_postcodes",
+        "postcode_weight",
+    }
+    assert LEVELS[3].name == "geography"
+    assert LEVELS[3].description == (
+        "Cardinality and geography: hundreds of vehicle models and postcodes with "
+        "spatially correlated risk."
+    )
+    assert LEVELS[3].structure == SPEC_STRUCTURE[3]
+
+
+def test_level_3_is_not_available_yet():
+    # The preset is defined, but level 3 stays unavailable until the world can build it;
+    # adding 3 to _AVAILABLE_LEVELS is the switch.
+    assert sorted(config._AVAILABLE_LEVELS) == [0, 1, 2]
+    assert {level for level, preset in LEVELS.items() if preset.available} == {0, 1, 2}
+    assert LEVELS[3].knobs is None
+    with pytest.raises(NotImplementedError, match=r"level 3 .* insbench 0\.3"):
+        check_level(3)
+    levels = list_levels()
+    assert not levels.loc[3, "available"]
+    assert levels.loc[3, list(KNOB_NAMES)].isna().all()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("n_vehicle_models", 400),
+        ("vehicle_model_weight", 0.15),
+        ("n_postcodes", 2000),
+        ("spatial_range", 0.3),
+        ("postcode_weight", 0.15),
+        ("covariate_drift", 1.0),
+        ("concept_drift", 1.0),
+        ("inflation", 0.5),
+    ],
+)
+def test_v03_knobs_are_accepted_only_at_their_defaults_until_wired(name, value):
+    # Until the world and the portfolio read them, a valid non-default value of a v0.3
+    # knob would give v0.2 data whose card records the knob as applied; it raises instead.
+    assert frozenset(V03_KNOBS) == config._PENDING_KNOBS
+    overrides = with_companion(name, value)
+    for level in (0, 1, 2):
+        with pytest.raises(NotImplementedError, match=r"insbench 0\.3") as info:
+            resolve_knobs(level, overrides)
+        assert repr(name) in str(info.value)
+        # At the default the knob is accepted, like the four former future knobs of v0.2.
+        default = getattr(resolve_knobs(level), name)
+        assert resolve_knobs(level, {name: default}) == resolve_knobs(level)
+        with wired():
+            assert getattr(resolve_knobs(level, overrides), name) == value
+
+
+def test_pending_v03_knobs_are_checked_after_every_value_check():
+    # Invalid values still raise their ValueError or TypeError first.
+    with pytest.raises(ValueError, match="inflation must be in"):
+        resolve_knobs(0, {"inflation": 2.0, "n_postcodes": 500})
+    with pytest.raises(ValueError, match="postcode_weight > 0 requires n_postcodes > 0"):
+        resolve_knobs(0, {"postcode_weight": 0.2, "concept_drift": 1.0})
+    with pytest.raises(NotImplementedError) as info:
+        resolve_knobs(0, {"inflation": 0.5, "n_postcodes": 500, "postcode_weight": 0.2})
+    assert str(info.value) == (
+        "knobs 'n_postcodes', 'postcode_weight', 'inflation' take effect in insbench 0.3 and "
+        "can only be set to the default for now "
+        "(n_postcodes = 0, postcode_weight = 0.0, inflation = 0.0)"
+    )
+    # The Knobs constructor and from_dict are not gated: they only validate.
+    knobs = Knobs.from_dict(base(inflation=0.5))
+    assert knobs.inflation == 0.5
+
+
 # --- n_policies ----------------------------------------------------------------------
 
 
@@ -845,6 +1239,20 @@ def test_list_levels_layout():
         *KNOB_NAMES,
     ]
     assert levels.shape == (5, 6 + len(KNOB_NAMES))
+    # Spec §12.1: the eight v0.3 columns follow freq_sev_dependence, the counts as Int64.
+    v03 = list(levels.columns[-8:])
+    assert v03 == list(V03_KNOBS)
+    assert levels.columns[-9] == "freq_sev_dependence"
+    assert [str(levels[name].dtype) for name in v03] == [
+        "Int64",
+        "float64",
+        "Int64",
+        "float64",
+        "float64",
+        "float64",
+        "float64",
+        "float64",
+    ]
     assert list(levels.index) == [0, 1, 2, 3, 4]
     assert levels["level"].dtype == np.int64
     assert levels["level"].tolist() == [0, 1, 2, 3, 4]
@@ -854,7 +1262,7 @@ def test_list_levels_layout():
     for name in KNOB_NAMES:
         if name in ("weights", "severity_family"):
             assert levels[name].dtype == object
-        elif name in INTEGER_KNOBS:
+        elif name in INTEGER_KNOBS or name in SPEC_COUNTS:
             assert str(levels[name].dtype) == "Int64"
         else:
             assert levels[name].dtype == np.float64
@@ -908,7 +1316,7 @@ def test_level_preset_is_a_frozen_dataclass():
 
 
 def interval(name):
-    low, high, low_open = SPEC_INTERVALS[name]
+    low, high, low_open = ALL_INTERVALS[name]
     return st.floats(
         min_value=low, max_value=high, exclude_min=low_open, allow_nan=False, allow_infinity=False
     )
@@ -922,6 +1330,11 @@ def weight_triples(draw):
     return (a / 1000, b / 1000, (1000 - a - b) / 1000)
 
 
+def count(name):
+    low, high = SPEC_COUNTS[name]
+    return st.one_of(st.just(0), st.integers(low, high))
+
+
 @st.composite
 def valid_overrides(draw):
     order = draw(st.sampled_from([2, 3]))
@@ -933,7 +1346,7 @@ def valid_overrides(draw):
     bound = -1.0 / (2.0 * frailty) if frailty > 0 else -math.inf
     rho = draw(st.floats(max(-1.0, bound), 1.0, exclude_min=bound >= -1.0, allow_nan=False))
     full = {
-        **{name: draw(interval(name)) for name in SPEC_INTERVALS},
+        **{name: draw(interval(name)) for name in ALL_INTERVALS},
         "frailty_var": frailty,
         "freq_sev_dependence": rho,
         "severity_family": draw(st.sampled_from(["gamma", "lognormal"])),
@@ -941,44 +1354,76 @@ def valid_overrides(draw):
         "interaction_order": order,
         "n_interactions": draw(st.integers(minimum, MAX_INTERACTIONS[order])),
         "n_noise_features": draw(st.integers(0, MAX_NOISE_FEATURES)),
+        **{name: draw(count(name)) for name in SPEC_COUNTS},
     }
+    # A positive weight needs a positive count (spec §12.1).
+    for weight, number in (
+        ("vehicle_model_weight", "n_vehicle_models"),
+        ("postcode_weight", "n_postcodes"),
+    ):
+        if full[number] == 0:
+            full[weight] = 0.0
     assert set(full) == set(KNOB_NAMES)
-    # Always keep the interaction knobs together: their constraints are joint.
-    joint = {"weights", "interaction_order", "n_interactions"}
+    # Always keep the knobs of a joint constraint together.
+    groups = [
+        {"weights", "interaction_order", "n_interactions"},
+        {"vehicle_model_weight", "n_vehicle_models"},
+        {"postcode_weight", "n_postcodes"},
+    ]
+    joint = set().union(*groups)
     optional = sorted(set(full) - joint)
     chosen = draw(st.sets(st.sampled_from(optional)))
-    keep_joint = draw(st.booleans())
-    return {k: v for k, v in full.items() if k in chosen or (keep_joint and k in joint)}
+    for group in groups:
+        if draw(st.booleans()):
+            chosen |= group
+    return {k: v for k, v in full.items() if k in chosen}
 
 
 @given(level=st.sampled_from([0, 1, 2]), overrides=valid_overrides())
 def test_any_valid_overrides_resolve_to_exactly_those_values(level, overrides):
-    knobs = resolve_knobs(level, overrides)
-    preset = LEVELS[level].knobs
-    for name in KNOB_NAMES:
-        expected = overrides[name] if name in overrides else getattr(preset, name)
-        assert getattr(knobs, name) == expected
-    data = json.loads(json.dumps(knobs.to_dict()))
-    assert Knobs.from_dict(data) == knobs
-    assert resolve_knobs(level, data) == knobs
-    assert math.isclose(sum(knobs.weights), 1.0, abs_tol=1e-9)
-    assert knobs.n_interactions <= MAX_INTERACTIONS[knobs.interaction_order]
-    assert knobs.w_inter == 0 or knobs.n_interactions >= 1
+    with wired():
+        knobs = resolve_knobs(level, overrides)
+        preset = LEVELS[level].knobs
+        for name in KNOB_NAMES:
+            expected = overrides[name] if name in overrides else getattr(preset, name)
+            assert getattr(knobs, name) == expected
+        data = json.loads(json.dumps(knobs.to_dict()))
+        assert Knobs.from_dict(data) == knobs
+        assert resolve_knobs(level, data) == knobs
+        assert math.isclose(sum(knobs.weights), 1.0, abs_tol=1e-9)
+        assert knobs.n_interactions <= MAX_INTERACTIONS[knobs.interaction_order]
+        assert knobs.w_inter == 0 or knobs.n_interactions >= 1
 
 
 @given(
     level=st.sampled_from([0, 1, 2]),
-    name=st.sampled_from(sorted(SPEC_INTERVALS)),
+    name=st.sampled_from(sorted(ALL_INTERVALS)),
     value=st.floats(allow_nan=False, allow_infinity=False),
 )
 def test_real_knob_is_accepted_exactly_inside_its_interval(level, name, value):
-    low, high, low_open = SPEC_INTERVALS[name]
-    inside = (low < value if low_open else low <= value) and value <= high
-    if inside:
-        assert getattr(resolve_knobs(level, {name: value}), name) == value
-    else:
-        with pytest.raises(ValueError, match=f"{name} must be in"):
-            resolve_knobs(level, {name: value})
+    with wired():
+        low, high, low_open = ALL_INTERVALS[name]
+        inside = (low < value if low_open else low <= value) and value <= high
+        if inside:
+            assert getattr(resolve_knobs(level, with_companion(name, value)), name) == value
+        else:
+            with pytest.raises(ValueError, match=f"{name} must be in"):
+                resolve_knobs(level, with_companion(name, value))
+
+
+@given(
+    level=st.sampled_from([0, 1, 2]),
+    name=st.sampled_from(sorted(SPEC_COUNTS)),
+    value=st.integers(-(10**6), 10**6),
+)
+def test_count_is_accepted_exactly_at_0_or_inside_its_range(level, name, value):
+    with wired():
+        low, high = SPEC_COUNTS[name]
+        if value == 0 or low <= value <= high:
+            assert getattr(resolve_knobs(level, {name: value}), name) == value
+        else:
+            with pytest.raises(ValueError, match=f"{name} must be 0 or an integer from {low}"):
+                resolve_knobs(level, {name: value})
 
 
 @given(key=st.text(max_size=30))
