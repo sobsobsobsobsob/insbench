@@ -1,4 +1,4 @@
-"""Golden snapshots of the dates at the default knobs (spec §12.9): levels 0 and 2.
+"""Golden snapshots of the dates at the default knobs (spec §12.9): levels 0, 2 and 3.
 
 Every task draws its start days (stream ``timeline/start``) and the day of
 every claim (stream ``claim_times``), whatever the knobs. Each snapshot holds,
@@ -10,9 +10,10 @@ for ``dgp_seed`` 0, ``seed`` 0 and 5,000 policies at the level's preset:
   claim dates as int64 day offsets from ``ORIGIN``;
 * both parts of ``split("out_of_time", 0.2)`` as policy ids.
 
-All columns are integers and must match bit for bit. The level-3 file and the
-drift files (``timeline_l*_drift.json``) depend on tuned constants and are
-written after the tunings of D-098 and D-107 (spec §12.11).
+All columns are integers and must match bit for bit. The level-3 file depends
+on the level-3 preset (D-098); the drift files (``timeline_l*_drift.json``)
+depend on the level trend kappa (D-107) and are written after its tuning
+(spec §12.11).
 """
 
 from typing import Any
@@ -23,7 +24,7 @@ import pytest
 from insbench import make_task
 from insbench.timeline import days_from_dates
 
-LEVELS = (0, 2)
+LEVELS = (0, 2, 3)
 DGP_SEED = 0
 N_POLICIES = 5_000
 SEED = 0

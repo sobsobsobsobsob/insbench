@@ -1,0 +1,12 @@
+{
+ "format_version": 1,
+ "meta": {"insbench": "0.2.0.dev0", "numpy": "2.5.3"},
+ "columns": {
+  "data/start_day": {"kind":"exact","n":5000,"sha256":"e0f10d5d75f9ccfe318d3cb2d6f3700181c45a8a0b41f5ba56b2bdbf07c3e587","head":[1644,217,977,1005,1554]},
+  "claims/policy_id": {"kind":"exact","n":287,"sha256":"63d4e322379227f21877dbfe36c0e336dcee3a468c0984713fcf5950f7b78239","head":[14,29,60,68,94]},
+  "claims/claim_id": {"kind":"exact","n":287,"sha256":"4446efddb6cac7126bffebf467473ab5606ca274658ffa4d1d59305d70cfcb26","head":[1,2,3,4,5]},
+  "claims/claim_date": {"kind":"exact","n":287,"sha256":"3d368cc1c73665176619ecf0be7b72f524dec8231b84cd02615bfb2bc657e9e9","head":[1817,693,1634,1464,1781]},
+  "out_of_time/train/policy_id": {"kind":"exact","n":4000,"sha256":"c7b34df368e40d1de04519de33a73aaece493f71c085cb9eb473d2016360b5d4","head":[2,3,4,6,7]},
+  "out_of_time/test/policy_id": {"kind":"exact","n":1000,"sha256":"58eb8bb808d61c767da1105ca5c12101b2c145233366ff904f52c2a3b0a7a40d","head":[1,5,12,13,14]}
+ }
+}

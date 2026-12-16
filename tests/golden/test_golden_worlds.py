@@ -10,6 +10,9 @@ The snapshots are those of v0.1: only ``lambda_true`` of the truth is in them,
 so the files stay byte-identical in v0.2 (spec §10.10, "Frequency unchanged").
 The severity, the pure premium and the claims are pinned by
 ``test_golden_severity.py``.
+
+The level-3 snapshots (v0.3, spec §12.11) are additions with the same content
+at the level-3 preset; ``vehicle_model`` and ``postcode`` are exact columns.
 """
 
 import pytest
@@ -24,7 +27,11 @@ TRUTH_COLUMNS = ("lambda_true",)
 """The truth columns of the v0.1 snapshots."""
 
 
-@pytest.mark.parametrize("level", LEVELS)
+LEVELS_V03 = (3,)
+"""Levels added in v0.3, as separate snapshots (D-077: additions only)."""
+
+
+@pytest.mark.parametrize("level", LEVELS + LEVELS_V03)
 @pytest.mark.parametrize("dgp_seed", DGP_SEEDS)
 def test_world(golden, dgp_seed, level):
     task = make_task(level, n_policies=N_POLICIES, dgp_seed=dgp_seed, seed=SEED)
