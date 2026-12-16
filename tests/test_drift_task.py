@@ -629,19 +629,18 @@ def test_metric_identity_by_monte_carlo_under_drift(monkeypatch):
     [
         ("frequency", {"covariate_drift": 1.0, "concept_drift": 1.0}),
         ("severity", {"covariate_drift": 1.0, "inflation": 0.1}),
-        ("pure_premium", {"covariate_drift": 1.0, "inflation": 0.2}),
+        ("pure_premium", {"covariate_drift": 1.0, "inflation": 0.15}),
     ],
     ids=["F", "S", "P"],
 )
 def test_null_scores_lower_out_of_time_than_at_random_under_drift(target, overrides):
     # A smoke check of the drift criterion of spec §12.12, not the acceptance criterion: the
     # Null model of each target extrapolates the level of the training period, which a later
-    # test period no longer has. The settings are F with kappa = LEVEL_TREND, and S and P with
-    # the first candidates r_S = 0.1 and r_P = 0.2 of the tuning rule (not yet tuned, D-107).
+    # test period no longer has. The settings are those of D-107: F with kappa = LEVEL_TREND,
+    # S with r_S = 0.10 and P with r_P = 0.15 (concept_drift 0, since kappa < 0).
     # Tuning world 0, seed 0, level 0, 200,000 policies, test_size 0.2. Measured margins
-    # Score(random) - Score(out_of_time) at kappa = -0.06: 0.169 (F), 0.250 (S), 0.121 (P),
-    # far above the 0.02 of the screening proxy. The test asserts only the sign, so a tuned
-    # kappa does not break it.
+    # Score(random) - Score(out_of_time) at kappa = -0.12: 0.551 (F), 0.250 (S), 0.056 (P),
+    # above the 0.02 of the screening proxy. The test asserts only the sign.
     task = make_task(0, n_policies=N_LARGE, dgp_seed=0, seed=0, overrides=overrides)
     evaluate = {
         "frequency": task.evaluate,

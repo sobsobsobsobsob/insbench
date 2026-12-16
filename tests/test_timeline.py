@@ -89,7 +89,7 @@ def test_calendar_constants() -> None:
     assert N_START_DAYS == 1826
     assert YEAR_DAYS == 365
     assert HORIZON == 6.0  # (1826 - 1 + 365) / 365, exact
-    assert LEVEL_TREND == -0.06
+    assert LEVEL_TREND == -0.12
     assert ORIGIN + np.timedelta64(N_START_DAYS - 1, "D") == np.datetime64("2025-12-31")
     # The last day of cover is at the latest 2026-12-30.
     last = ORIGIN + np.timedelta64(N_START_DAYS - 1 + YEAR_DAYS - 1, "D")

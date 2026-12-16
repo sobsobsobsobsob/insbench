@@ -11,9 +11,15 @@ for ``dgp_seed`` 0, ``seed`` 0 and 5,000 policies at the level's preset:
 * both parts of ``split("out_of_time", 0.2)`` as policy ids.
 
 All columns are integers and must match bit for bit. The level-3 file depends
-on the level-3 preset (D-098); the drift files (``timeline_l*_drift.json``)
-depend on the level trend kappa (D-107) and are written after its tuning
-(spec §12.11).
+on the level-3 preset (D-098).
+
+The drift snapshots ``timeline_l{0,2,3}_drift.json`` hold the same task at the
+preset with ``covariate_drift`` 1, ``concept_drift`` 1 and ``inflation`` 0.1:
+the start days, every column of ``X``, exposure, claim counts, ``lambda_true``,
+``mu_true`` and ``pp_true``, the claims table (``amount`` as a float,
+``claim_date`` as a day offset) and both parts of the out-of-time split. They
+pin the transports, the drift world, the period truth, the claim-time sampler
+and the price index, and depend on the level trend kappa of D-107.
 """
 
 from typing import Any
@@ -25,6 +31,8 @@ from insbench import make_task
 from insbench.timeline import days_from_dates
 
 LEVELS = (0, 2, 3)
+DRIFT = {"covariate_drift": 1.0, "concept_drift": 1.0, "inflation": 0.1}
+"""The knobs of the drift snapshots, applied to the preset (spec §12.9)."""
 DGP_SEED = 0
 N_POLICIES = 5_000
 SEED = 0
@@ -54,3 +62,32 @@ def _columns(level: int) -> dict[str, Any]:
 @pytest.mark.parametrize("level", LEVELS)
 def test_timeline_default(golden, level):
     golden(f"timeline_l{level}_default", _columns(level))
+
+
+def _drift_columns(level: int) -> dict[str, Any]:
+    task = make_task(level, n_policies=N_POLICIES, dgp_seed=DGP_SEED, seed=SEED, overrides=DRIFT)
+    data = task.data
+    claims = data.claims
+    assert claims is not None
+    assert data.start_date is not None
+    columns: dict[str, Any] = {"data/start_day": days_from_dates(data.start_date)}
+    for name, values in data.X.items():
+        columns[f"data/X/{name}"] = values
+    columns["data/exposure"] = data.exposure
+    columns["data/claim_count"] = data.claim_count
+    truth = task.truth(data)
+    for name in ("lambda_true", "mu_true", "pp_true"):
+        columns[f"data/truth/{name}"] = truth[name].to_numpy()
+    columns["claims/policy_id"] = claims["policy_id"].to_numpy()
+    columns["claims/claim_id"] = claims["claim_id"].to_numpy()
+    columns["claims/amount"] = claims["amount"].to_numpy()
+    columns["claims/claim_date"] = days_from_dates(claims["claim_date"])
+    train, test = task.split("out_of_time", TEST_SIZE)
+    columns["out_of_time/train/policy_id"] = train.policy_id
+    columns["out_of_time/test/policy_id"] = test.policy_id
+    return columns
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_timeline_drift(golden, level):
+    golden(f"timeline_l{level}_drift", _drift_columns(level))

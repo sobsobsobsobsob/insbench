@@ -144,12 +144,13 @@ YEAR_DAYS: Final[int] = 365
 HORIZON: Final[float] = (N_START_DAYS - 1 + YEAR_DAYS) / YEAR_DAYS
 """Horizon :math:`T = (K - 1 + 365) / 365 = 6.0` (exact) years: every period ends before it."""
 
-LEVEL_TREND: Final[float] = -0.06
+LEVEL_TREND: Final[float] = -0.12
 r"""Level trend :math:`\kappa` of the log frequency per year at ``concept_drift`` 1.
 
-Provisional (D-091): a placeholder from design toys, not validated. The tuning
-rule of spec §12.12 chooses its sign and size and records the tuned value in
-D-107, which then replaces this one. It is not a knob and is the same in every
+Tuned by the drift tuning rule of spec §12.12 on the tuning worlds (D-107, with
+the candidate list extended by D-125): the eight listed candidates were not
+confirmed, -0.12 was. Provisional (D-091): a stress setting for the drift
+criterion, not a calibrated trend. It is not a knob and is the same in every
 world (D-020); :math:`|\kappa| \le 1` is required (`log_rate_coefficients`).
 """
 
