@@ -33,9 +33,10 @@ model, both Scores, the margin and the seconds, then the warnings and errors.
 
 The criterion tests are marked ``drift``, ``slow`` and ``v03_acceptance``
 (`ACCEPTANCE_MARKS`) and are skipped unless ``--runslow``, ``--rundrift`` and
-``--runv03`` are all given (D-107): they take about 45 minutes in one process
-and peak at about 4-5 GB, set by `PoissonGAM`'s dense statsmodels fit at levels
-0-2 on 160,000 training policies, and the settings they read must be fixed and
+``--runv03`` are all given (D-107): they take from about 27 minutes to an hour
+in one process and peak at about 5 GB (4.9 GB measured on tuning worlds), set
+by `PoissonGAM`'s dense statsmodels fit at levels 0-2 on 160,000 training
+policies, and the settings they read must be fixed and
 recorded before any acceptance run (spec §12.12). The check of the settings'
 structure, `test_drift_settings_follow_the_spec`, generates no world and runs
 in the fast suite. The nightly CI runs the criterion in its own job

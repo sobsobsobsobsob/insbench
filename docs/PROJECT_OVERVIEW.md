@@ -6,6 +6,8 @@ Oct 8, 2026 · @InsaneDeveloper
 
 > **Revisions of 2026-12-12** (approved by the owner after the design review of v0.1): the overview is in English; `lin` and `nonlin` are no longer orthogonalised, so the weights are nominal and the shares of the components are measured (D-016 now applies to `inter` only); main effects are monotone or U-shaped with guaranteed directions; interaction terms have random signs; the reference sample and the marginals of the features do not depend on `dependence_strength`; levels are defined by class ceilings instead of an expected winner, and baseline rankings are reported as results with learning curves. After the review of the revision, `inter` is residualised only on the additive functions of the features of its own terms (D-063), approved by the owner on 2026-12-12. Reasons are in `docs/decisions.md`, the mathematics in `docs/spec.md`.
 
+> **Revisions of 2026-12-15** (owner decisions for v0.3): two nominal weight knobs `vehicle_model_weight` and `postcode_weight` next to the unchanged three-entry `weights`, and the reference sample gains the vehicle-model and postcode columns only when their weight is positive (D-084); the level-3 acceptance criteria (D-085); start and claim dates are always generated and kept outside `X`, and under concept drift or inflation the truth is a period average, which amends hard invariant 4 (D-086); renewals and cancellations are deferred (D-087); a public `postcode_table` (D-088); the flat `PoissonGLM`, a new `PoissonGLMM` and an unchanged `GammaGLM` (D-089); fresh acceptance worlds `dgp_seed` 2000–2019 for v0.3 (D-090); constants without a source are provisional (D-091). Reasons are in `docs/decisions.md`, the mathematics in `docs/spec.md`, §12.
+
 ## How to use this document
 
 This document is the single source of requirements for the insbench project. The agent implements it in stages, following the section "Roadmap and acceptance criteria"; the human makes decisions and accepts stages.
@@ -42,7 +44,7 @@ These rules apply at every stage. Any of them can be changed only with the human
 1. **Reproducibility.** Same insbench version + same parameters and seeds + numpy within the supported range = same data. Integer and categorical columns match bit for bit, floating-point columns with `rtol=1e-10`. Checked by golden tests at the ends of the numpy range; the numpy version is recorded in the world card (D-007).
 2. **Named random streams.** Every component (features, heterogeneity, claims, corruption, split) gets its own stream: `SeedSequence(entropy=seed, spawn_key=(domain, crc32(name), crc32(sub), ...))`, where `domain` is 0 for world streams and 1 for sample streams, and `sub` are optional sub-names (for example, a separate stream for each feature). Seeds are integers in [0, 2¹²⁸): for larger values `SeedSequence` encodes the seed and the key ambiguously. The bit generator is `PCG64DXSM`, named explicitly. Python's built-in `hash()` is forbidden because it is randomised. Adding a new component does not change the output of the existing ones at the default knob values (D-008).
 3. **Two seeds.** `dgp_seed` selects the world (coefficients, functions, interaction pairs, reference sample). `seed` selects the sample from the world. Their streams do not overlap: the domain is part of the stream key, so this holds even when `dgp_seed == seed`.
-4. **Known truth.** For every policy, `lambda_true` (the expected annual frequency given the features) and, from v0.2, `mu_true` (the expected severity of one claim) are stored. The truth is stored separately from the features and never enters `X`.
+4. **Known truth.** For every policy, `lambda_true` (the expected annual frequency given the features) and, from v0.2, `mu_true` (the expected severity of one claim) are stored. From v0.3, under concept drift or inflation, `lambda_true` is the expected annual frequency given the features and the policy's period (its average over the period) and `mu_true` the claim-weighted mean severity over the period; the start and claim dates are always generated and never enter `X` (D-086). The truth is stored separately from the features and never enters `X`.
 5. **No real row-level data.** Calibration uses aggregates only: published ones or ones computed locally on open datasets. The real data themselves are not committed. The source of every number is given in `docs/calibration.md`.
 6. **Licences.** Code: MIT (the default, see the open questions). Generated data: CC0, stated explicitly in the README and in the world card.
 7. **Core dependencies:** only `numpy`, `scipy`, `pandas`. Everything else goes into extras (`baselines`, `polars`). Dependencies with non-commercial licences (for example SDV under the BSL) are forbidden.
@@ -69,7 +71,7 @@ Features are sampled sequentially along a fixed DAG of conditional distributions
 | `region` | category | 20 levels | — |
 | `density` | float | 1–30,000 people/km², lognormal | region |
 | `area` | ordinal | A–F | derived from density |
-| `exposure` | float | (0, 1\] years, a whole number of days / 365 | independent of the features in v0.1; cancellations and dates from v0.3 |
+| `exposure` | float | (0, 1\] years, a whole number of days / 365 | independent of the features; from v0.3 each policy also has a start date, kept outside `X` (D-086); renewals and cancellations are deferred to v0.4 or later (D-087) |
 
 The share of full years is set by the knob `full_year_share`; the distribution of partial terms is fixed in `docs/spec.md`. Target values are kept in `docs/calibration.md`.
 
@@ -77,15 +79,15 @@ The share of full years is set by the knob `full_year_share`; the distribution o
 
 ```latex
 \begin{aligned}
-\eta_i &= \sum_{k} \sqrt{w_k}\, z_k(x_i), \qquad \sum_k w_k = 1 \\
+\eta_i &= \sum_{k} \sqrt{w_k}\, z_k(x_i), \qquad w_\mathrm{lin} + w_\mathrm{nonlin} + w_\mathrm{inter} = 1 \\
 \log \lambda_i &= \beta_0 + s \cdot \frac{\eta_i}{\operatorname{sd}_{\mathrm{ref}}(\eta)} \\
 N_i \mid x_i, \Theta_i &\sim \operatorname{Poisson}(e_i \lambda_i \Theta_i), \qquad \Theta_i \sim \operatorname{Gamma}(1/\varphi,\ \varphi)
 \end{aligned}
 ```
 
-- `z_k` are the components `lin`, `nonlin`, `inter`. Each is centred and scaled to sd = 1 on the reference sample.
-- `w_k` are the nominal weights of the components, set by the level. `lin` and `nonlin` are not orthogonalised. `inter` depends only on the features of its own terms and is residualised on the reference sample on the additive functions of those features, so no additive function of them in that design can represent it, and a feature in no interaction term moves log λ by exactly its main effect; it is not orthogonal to `lin` or `nonlin` (D-016 as revised by D-063). The shares of η (linear, non-linear additive, interaction) are measured on the reference sample and stored in the card. `s` (`signal_strength`) is the overall spread of log λ.
-- Reference sample: 200,000 policies from the same world, a separate stream `ref`. It is drawn with the default portfolio knobs (`dependence_strength` 1, `full_year_share` 0.25), so the world (the truth function) depends on neither `dependence_strength` nor `full_year_share`: other values change only the portfolio, and `target_freq` then holds on the reference sample, not exactly on the portfolio. The normalisation does not depend on `n_policies`.
+- `z_k` are the components `lin`, `nonlin`, `inter` and, from v0.3, `vehicle_model` and `postcode`. Each is centred and scaled to sd = 1 on the reference sample.
+- `w_k` are the nominal weights of the components, set by the level. The three base weights (`weights`: lin, nonlin, inter) sum to 1. The weights of `vehicle_model` and `postcode` (`vehicle_model_weight`, `postcode_weight`, from v0.3) are nominal on the same scale and come on top, so the five weights sum to 1 + w_vm + w_pc (D-084). `lin` and `nonlin` are not orthogonalised. `inter` depends only on the features of its own terms and is residualised on the reference sample on the additive functions of those features, so no additive function of them in that design can represent it, and a feature in no interaction term moves log λ by exactly its main effect; it is not orthogonal to `lin` or `nonlin` (D-016 as revised by D-063). The shares of η (linear, non-linear additive, interaction, and from v0.3 vehicle model and postcode, D-097) are measured on the reference sample and stored in the card. `s` (`signal_strength`) is the overall spread of log λ.
+- Reference sample: 200,000 policies from the same world, a separate stream `ref`. It is drawn with the default portfolio knobs (`dependence_strength` 1, `full_year_share` 0.25), so the world (the truth function) depends on neither `dependence_strength` nor `full_year_share`: other values change only the portfolio, and `target_freq` then holds on the reference sample, not exactly on the portfolio. From v0.3 the reference sample also has the columns `vehicle_model` and `postcode`, each only when its weight is positive (D-084, amending D-056). The normalisation does not depend on `n_policies`.
 - β₀ is computed in closed form, so that the exposure-weighted mean λ on the reference sample equals `target_freq`: β₀ = log(target\_freq) − log(Σ_ref e·exp(s·η̃) / Σ_ref e), where η̃ = η / sd_ref(η) (D-021).
 - Θ is the unobserved heterogeneity with mean 1 and variance φ (`frailty_var`). The oracle is λᵢ, not λᵢΘᵢ: Θ cannot be recovered from the features.
 - λ is not rounded before the counts are sampled; `lambda_true` stores exactly the λ used for sampling. Rounding does not protect against platform differences in the last bits (near a rounding boundary they still give different results), and the golden tests check that the counts match bit for bit (D-015).
@@ -105,8 +107,8 @@ N_i \mid x_i, \Theta_i &\sim \operatorname{Poisson}(e_i \lambda_i \Theta_i), \qq
 
 ### Output format
 
-- `policies`: policy\_id, features, exposure, claim\_count (as in freMTPL2freq).
-- `claims` (from v0.2): policy\_id, claim\_id, amount (as in freMTPL2sev).
+- `policies`: policy\_id, features, exposure, claim\_count (as in freMTPL2freq); from v0.3 also start\_date, which is not a feature (D-086).
+- `claims` (from v0.2): policy\_id, claim\_id, amount (as in freMTPL2sev); from v0.3 also claim\_date (D-086).
 - `truth`: policy\_id, lambda\_true, mu\_true, pp\_true; a separate table that never enters the features.
 
 ## Difficulty axes and levels
@@ -127,7 +129,7 @@ Difficulty is set by knobs. A level is a named preset of knobs with a defining s
 | `n_noise_features` | redundant features | 0 | 0.1 |
 | `dependence_strength` | for each coupled feature separately, the probability that a policy's value follows its actual parent in the DAG (otherwise the parent is an independent draw of its marginal); range [0, 1]; the marginals of the DAG features do not depend on it | 1.0 | 0.1 |
 | `target_sev`, `sev_signal_strength`, `severity_family`, `tail_prob`, `tail_alpha`, `freq_sev_dependence` | severity | 2,000 (provisional, D-064), 0.3, gamma, 0, 2.5, 0 | 0.2 |
-| `n_vehicle_models`, `n_postcodes`, `spatial_range` | cardinality, geography | off | 0.3 |
+| `n_vehicle_models`, `vehicle_model_weight`, `n_postcodes`, `spatial_range`, `postcode_weight` | cardinality, geography; the two weights are nominal, on top of `weights` (D-084) | off (counts and weights 0; `spatial_range` 0.15) | 0.3 |
 | `covariate_drift`, `concept_drift`, `inflation` | time | 0 | 0.3 |
 | `missing_rate`, `missing_mechanism`, `error_rate`, `duplicate_rate` | data quality | 0, MCAR, 0, 0 | 0.4 |
 
@@ -180,7 +182,7 @@ The ceiling of a model class on a dataset is the largest Score that any predicto
 ```
 
 - **linear:** the linear design of the GLM (the `lin` design, D-025);
-- **additive:** any function of each integer and categorical feature of the truth and a cubic spline with 20 interior knots of log density, summed over the features.
+- **additive:** any function of each integer and categorical base feature of the truth (`vehicle_model` and `postcode` never enter a class, D-097) and a cubic spline with 20 interior knots of log density, summed over the features.
 
 At interaction order 2 the truth is a sum of pairwise functions, so a pairwise ceiling is 1 by construction and is not computed. `Task.ceilings(on=dataset)` computes the ceilings on a dataset of the task. Levels are defined by their ceilings. Baseline rankings are results, reported with learning curves over n, not acceptance criteria.
 
@@ -199,23 +201,26 @@ Coefficient recovery is not part of `Report`: `evaluate` receives only the predi
 All baseline models implement `fit(Dataset) -> self` and `predict(Dataset) -> np.ndarray` returning the prediction of their target (λ̂, μ̂ or the pure premium), like user models.
 
 - `Null`: a constant.
-- `PoissonGLM`: statsmodels, offset log e, numeric features linear, categorical ones one-hot.
+- `PoissonGLM`: statsmodels, offset log e, numeric features linear, categorical ones one-hot. From v0.3 it also one-hot encodes `vehicle_model` and `postcode` when they are columns of `X` (the flat GLM, fitted by a sparse Newton engine on numpy and scipy; D-089).
 - `PoissonGAM`: the same GLM with B-splines of the numeric features (patsy `bs`), without a dependency on pygam.
 - `LightGBMPoisson`: objective `poisson`, `init_score` = log e + log(ΣN/Σe) of the training data, fixed hyperparameters.
 - `Oracle`: returns `lambda_true`. Serves as a check of the metrics: Excess = 0, Score = 1.
-- `GammaGLM` (v0.2): gamma GLM with log link on the design of `PoissonGLM`, one row per claiming policy, robust covariance clustered by policy.
+- `GammaGLM` (v0.2): gamma GLM with log link on the design of `PoissonGLM`, one row per claiming policy, robust covariance clustered by policy. Unchanged in v0.3: it keeps the v0.2 design and ignores `vehicle_model` and `postcode` (D-089).
 - `LightGBMTweedie` (v0.2): objective `tweedie`, variance power 1.5, the fixed hyperparameters of `LightGBMPoisson`.
+- `PoissonGLMM(spatial=True)` (v0.3): the fixed part of `PoissonGLM` plus random effects, iid for the vehicle models (shrinkage towards the brand) and a proper conditional autoregressive prior on the postcode grid (iid with `spatial=False`), with the penalties chosen by empirical Bayes; core dependencies only (D-089).
 - From v0.2 `Null` and `Oracle` take `target=` (`"frequency"`, `"severity"`, `"pure_premium"`).
 
 ## Public API
 
-The public API is minimal: `make_task`, `list_levels`, `Task`, `Dataset`, `Report`, `Card`, `Ceilings`. Everything else is internal and may change without notice. Before 0.1 the signatures may be refined; after 0.1 changes of the public API are agreed with the human.
+The public API is minimal: `make_task`, `list_levels`, `Task`, `Dataset`, `Report`, `Card`, `Ceilings`, and from v0.3 `postcode_table` (D-088). Everything else is internal and may change without notice. Before 0.1 the signatures may be refined; after 0.1 changes of the public API are agreed with the human.
 
 ```python
 def make_task(level: int = 0, *, n_policies: int = 100_000, dgp_seed: int = 0,
               seed: int = 0, overrides: dict | None = None) -> Task: ...
 
 def list_levels() -> pd.DataFrame: ...   # levels, their knobs and defining structures
+
+def postcode_table(n_postcodes: int) -> pd.DataFrame: ...  # from v0.3: postcode, region, x, y, col, row (D-088)
 
 class Task:
     def split(self, kind: str = "random", test_size: float = 0.2) -> tuple[Dataset, Dataset]: ...
@@ -233,7 +238,8 @@ class Dataset:
     X: pd.DataFrame                  # features only, without the truth
     exposure: np.ndarray
     claim_count: np.ndarray
-    claims: pd.DataFrame | None      # from v0.2: policy_id, claim_id, amount
+    claims: pd.DataFrame | None      # from v0.2: policy_id, claim_id, amount (+ claim_date from v0.3)
+    start_date: np.ndarray | None    # from v0.3: datetime64[D], outside X (D-086)
 
 @dataclass(frozen=True)
 class Ceilings:
@@ -260,12 +266,12 @@ print(task.evaluate(model.predict(test), on=test))
 
 **API rules:**
 
-- `split(kind=...)`: `"random"` from v0.1, `"out_of_time"` from v0.3. The split is deterministic through the stream `split`.
+- `split(kind=...)`: `"random"` from v0.1, `"out_of_time"` from v0.3. The random split is deterministic through the stream `split`; the out-of-time split uses no stream: the policies that start last form the test part (D-106).
 - `evaluate` checks the length and the positivity of the prediction and gives a clear error on a mismatch.
 - The truth is available through `truth()` on purpose: these are synthetic data for research. Hidden worlds keep the leaderboard honest.
 - `Report` prints as a compact table and has `to_dict()`; `Ceilings` has a readable repr and `to_dict()`.
 - `Card` contains the versions of insbench and numpy, the level, all knobs, both seeds, the feature DAG, the weights and coefficients of the components and their measured shares, the spline knots and coefficients, the interaction pairs and their signs, β₀, the calibration targets and the achieved statistics (mean frequency, share of policies with claims, Gini of the oracle). The card and the same version of the package rebuild the world completely.
-- CLI from v0.2: `insbench generate --level 2 --dgp-seed 7 --seed 42 --out data/` writes `policies`, `claims` and `truth` to Parquet or CSV plus `card.json`.
+- CLI from v0.2: `insbench generate --level 2 --dgp-seed 7 --seed 42 --out data/` writes `policies`, `claims` and `truth` to Parquet or CSV plus `card.json`; from v0.3 also `postcodes` (`postcode_table`) when `n_postcodes` > 0 (D-088).
 
 ## Architecture and standards
 
@@ -273,7 +279,7 @@ The pipeline is one-directional: parameters → world → portfolio → truth �
 
 Pipeline steps: parameter validation → world from `dgp_seed` (coefficients, functions, reference sample, normalisation, β₀) → portfolio from `seed` (features, exposure) → truth λ → claims (Θ, N) → corruption (from v0.4) → task (split) → report.
 
-The truth (λ, μ) is computed from the world and the features without randomness. The user's model receives only train and test without the truth, and `metrics.py` compares its λ̂ with the oracle.
+The truth (λ, μ) is computed from the world and the features (and, under concept drift or inflation, the policy's period, D-086) without randomness. The user's model receives only train and test without the truth, and `metrics.py` compares its λ̂ with the oracle.
 
 ### Repository structure
 
@@ -284,17 +290,18 @@ insbench/
   config.py         # knobs, level presets, validation of overrides
   world.py          # sampling the world from dgp_seed, calibration of β₀
   portfolio.py      # features and exposure along the DAG
-  components/       # lin.py, nonlin.py, inter.py, highcard.py (v0.3)
+  components/       # lin.py, nonlin.py, inter.py, highcard.py and spatial.py (v0.3)
+  geography.py      # postcode geometry, postcode_table, postcode sampler (v0.3, D-088)
   severity.py       # true severity μ (v0.2)
   claims.py         # counts, heterogeneity, claim amounts (v0.2)
-  timeline.py       # dates, renewals, drift (v0.3)
+  timeline.py       # dates, drift, inflation, out-of-time split (v0.3); renewals deferred (D-087)
   corruption.py     # data defects (v0.4)
   task.py           # Task, Dataset, split
   metrics.py        # Excess, Score, Gini, calibration
   ceilings.py       # class ceilings (Task.ceilings)
   card.py           # Card and JSON serialisation
   cli.py            # insbench generate (v0.2)
-  baselines/        # null, glm, gam, gamma, lgbm, oracle, recovery
+  baselines/        # null, glm, gam, gamma, lgbm, oracle, recovery; glmm (v0.3, D-089)
 tests/  benchmarks/  docs/  notebooks/
 ```
 
@@ -366,19 +373,30 @@ Stages are carried out strictly in order. The next one starts only after the hum
 
 ### v0.3 -- Complex features and time (6–8 weeks)
 
-- [ ] Hierarchy "brand → model" with hundreds of levels.
-- [ ] Postcodes on a grid with spatially correlated risk (Gaussian random field).
-- [ ] Level 3.
-- [ ] `timeline.py`: start dates, renewals, drift of features and dependencies, severity inflation.
-- [ ] `split("out_of_time")`.
+- [x] Hierarchy "brand → model" with hundreds of levels: `n_vehicle_models` (24–2000) models nested in the 12 brands, with an effect within the brand weighted by `vehicle_model_weight` (D-084).
+- [x] Postcodes on a grid with spatially correlated risk (Gaussian random field): `n_postcodes` (200–5000) nested in the regions, a Matérn field with range `spatial_range`, weighted by `postcode_weight` (D-084), and the public `postcode_table` (D-088).
+- [x] Level 3 (`geography`): level 2's knobs plus 400 vehicle models, 2000 postcodes, `spatial_range` 0.15 and both new weights 0.15 (D-098).
+- [x] `timeline.py`: start dates and claim dates, always generated and kept outside `X` (D-086), drift of features (covariate drift) and dependencies (concept drift, with the truth a period average), severity inflation. Renewals and cancellations are deferred to v0.4 or later (D-087).
+- [x] `split("out_of_time")` (D-106).
+- [x] Baselines: the flat `PoissonGLM` on vehicle models and postcodes, the new `PoissonGLMM(spatial=True)`, `GammaGLM` unchanged (D-089).
 
-**Acceptance:** at level 3, at the protocol size (200,000 policies), a model that accounts for the hierarchy or uses smoothing beats a flat GLM in at least 18 of 20 worlds, and the comparison is reported with learning curves. The criterion stays a comparison of baselines because the benefit of a hierarchy or smoothing is an estimation effect at finite n: a flat GLM can represent one effect per level. With drift switched on, the Score of every baseline model is lower on the out-of-time split than on the random split.
+**Acceptance** (D-085, D-090; the protocol is in `docs/spec.md`, §12.12), at the protocol size (200,000 policies, `split("random", 0.2)`, Scores on the test part):
+
+- L3.1: at level 3, `PoissonGLMM` beats the flat `PoissonGLM` in at least 18 of 20 worlds. This is the original criterion "a model that accounts for the hierarchy or uses smoothing beats a flat GLM".
+- L3.2: at level 3, `PoissonGLMM` beats `PoissonGLM` fitted without the columns `vehicle_model` and `postcode` in at least 18 of 20 worlds, so the high-cardinality structure is real and learnable.
+- The criteria L3.1 and L3.2 stay comparisons of baselines because the benefit of a hierarchy or smoothing is an estimation effect at finite n: a flat GLM can represent one effect per level. The comparisons are reported with learning curves.
+- L3.3: in every world, the shares of `vehicle_model` and `postcode` in the variance of log λ on the reference sample sum to at least 0.08.
+- The mean observed frequency on 1 M policies at level 3 is within ±2% of `target_freq`.
+- With drift switched on, the Score of every baseline model is lower on the out-of-time split than on the random split.
+- With the new knobs at their defaults, every data value of v0.2 is unchanged bit for bit; only the start dates and claim dates are added (D-086).
+- The acceptance worlds of v0.3 are fresh: `dgp_seed` 2000–2019 with `seed` = `dgp_seed`. The presets and drift settings are tuned on `dgp_seed` 0–99 with `seed` 0, and the v0.1 and v0.2 criteria stay on 1000–1019 and must still hold (D-090).
 
 ### v0.4 -- Real life (4–6 weeks)
 
 - [ ] `corruption.py`: missing values (MCAR, MAR and MNAR), input errors, duplicates, exposure artefacts.
 - [ ] The clean truth is stored separately from the corrupted data.
 - [ ] Level 4.
+- [ ] Renewals and cancellations, deferred from v0.3 (D-087), in v0.4 or later; only forms that keep the oracle exact (`docs/spec.md`, §11).
 
 **Acceptance:** with corruption switched off, the data equal those of v0.3 under the same seeds; metrics are always computed on the clean truth.
 
@@ -474,6 +492,9 @@ What was done; what deviates from the specification and why; a table of the Scor
 - [ ] Where to keep the hidden seeds and host the leaderboard.
 - [ ] v0.2: keep the acceptance criterion "Severity coefficients" at 200,000 policies, where it fails in acceptance world 1015 and has a measured size of 0.33 % per world, or run it on 1,000,000 policies, where the measured size is nominal (D-071, spec §11).
 - [ ] v0.2: sources for the mean severity (`target_sev` 2,000 is provisional) and the claim-size distribution (calibration.md).
+- [ ] v0.3: the postcode is drawn by a Gaussian copula construction on the latent density (D-095). Confirm the reading that it is a fixed conditional distribution in the DAG, so that the sentence "without copulas" in "Features and exposure" stands, or amend that sentence (spec §11).
+- [ ] v0.3: confirm the noise estimate of the drift tuning rule on `dgp_seed` 0 with `seed` 1–20, which are neither acceptance worlds nor acceptance seeds, as a reading of D-090 (D-107, spec §11).
+- [ ] v0.3: sources for the provisional constants of D-091 (calibration.md), and the other owner choices listed in spec §11 (entries marked v0.3).
 
 ### Glossary
 

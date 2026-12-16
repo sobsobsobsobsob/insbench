@@ -3129,8 +3129,9 @@ shares of L3.3. No public `Ceilings` field changes.
 ### 12.7 Level 3
 
 Decisions: D-098. The level-3 preset is level 2's knobs plus the
-high-cardinality knobs. The values below are provisional; the tuned values
-will be recorded in D-098. The presets of levels 0–2 are unchanged, with the eight new knobs at
+high-cardinality knobs. The tuning rule below kept the provisional values
+(D-098); they stay *(prov.)* in the sense of D-091, without a source. The
+presets of levels 0–2 are unchanged, with the eight new knobs at
 their defaults.
 
 | Knob | Level 2 | Level 3 | Note |
@@ -3141,10 +3142,10 @@ their defaults.
 | `dependence_strength`, `full_year_share` | 1.0, 0.25 | same | |
 | severity knobs (§10.1) | defaults | same | |
 | `n_vehicle_models` | 0 | 400 *(prov.)* | about 33 models per brand, 22 expected training claims per model on average |
-| `vehicle_model_weight` | 0.0 | 0.15 *(prov.; tuned values: D-098)* | sd of the effect in $\log\lambda$ about 0.18 (§12.6) |
-| `n_postcodes` | 0 | 2000 *(prov.; tuned values: D-098)* | 4.5 expected training claims per postcode |
+| `vehicle_model_weight` | 0.0 | 0.15 *(prov.; kept by the tuning, D-098)* | sd of the effect in $\log\lambda$ about 0.18 (§12.6) |
+| `n_postcodes` | 0 | 2000 *(prov.; kept by the tuning, D-098)* | 4.5 expected training claims per postcode |
 | `spatial_range` | 0.15 | 0.15 *(prov.)* | about 6.7 cells at $n = 2000$ |
-| `postcode_weight` | 0.0 | 0.15 *(prov.; tuned values: D-098)* | sd about 0.18 |
+| `postcode_weight` | 0.0 | 0.15 *(prov.; kept by the tuning, D-098)* | sd about 0.18 |
 | `covariate_drift`, `concept_drift`, `inflation` | 0 | 0 | drift is switched on by overrides (§12.12) and by level 4 |
 
 The name is `geography`. `description` stays "Cardinality and geography:
@@ -3160,7 +3161,7 @@ measurement:
 - `vehicle_model` and `postcode` each about $0.15/1.65 \approx 0.09$, the
   postcode share a little less where $A$ holds a chance part;
 - their sum about 0.17–0.18, against the criterion 0.08 (L3.3);
-- measured values at the preset: D-098.
+- measured values at the preset: below and D-098.
 
 **Tuning rule** (D-098; `dgp_seed` 0–99 with `seed` 0 only, D-023, D-090).
 Fixed before tuning: `n_vehicle_models` 400, `spatial_range` 0.15,
@@ -3198,6 +3199,36 @@ Commands:
 python benchmarks/score_table.py run tuning3.jsonl --levels 3 --first 0 --last 99 --seed 0 --ceilings-only   # shares (rows gain the five shares)
 python benchmarks/score_table.py run models3.jsonl --levels 3 --first 0 --last 19 --seed 0                   # step 2
 ```
+
+**Tuning result** (D-098; tuning worlds only). The provisional preset is
+kept.
+
+1. At $w$ = 0.15, the shares over the 100 worlds, median [min, max]:
+
+   | Share | Median [min, max] |
+   | --- | --- |
+   | `linear` | 0.5354 [0.4671, 0.5700] |
+   | `nonlinear` | 0.0463 [0.0309, 0.0736] |
+   | `vehicle_model` | 0.0905 [0.0844, 0.0991] |
+   | `postcode` | 0.0875 [0.0729, 0.0976] |
+   | `interaction` | 0.2377 [0.2165, 0.2664] |
+   | `vehicle_model` + `postcode` | 0.1778 [0.1640, 0.1967] |
+
+   Both conditions pass: the smallest sum is 0.1640 ≥ 0.12, and the medians
+   0.0905 and 0.0875 are ≥ 0.05.
+2. On worlds 0–19, the L3.2 gap (`PoissonGLMM()` minus `PoissonGLM` without
+   the hc columns) is positive in 20 of 20 worlds: median 0.0803, smallest
+   0.0520 ≥ 0.01, sd 0.0131. The L3.1 gap (minus the flat `PoissonGLM`):
+   median 0.5406, smallest 0.4453, sd 0.0550. Median Scores: `PoissonGLMM`
+   0.6669, flat `PoissonGLM` 0.1323, `PoissonGLM` without hc 0.5866.
+   `spatial=True` beats `spatial=False` in 20 of 20 worlds (gap median
+   0.0289, smallest 0.0139).
+3. In one process with two BLAS threads, `PoissonGLMM` took 15.1 s on
+   world 16 (14.9 s on a second run; 26 updates), above the 15 s of the
+   rule, and 7.1 to 11.1 s on worlds 0, 5, 11 and 14. Instead of lowering
+   `n_postcodes`, the engine's weighted Gram matrices are now assembled
+   block by block (§12.10), after which `PoissonGLMM` takes about 3–8 s at
+   this size, with results that agree to rounding.
 
 ### 12.8 Calendar time, covariate drift, concept drift and inflation
 
@@ -3307,7 +3338,7 @@ identical in every world (D-020):
 | mean vehicle age | 6.680 | 7.416 | 8.215 |
 | petrol / diesel / hybrid (%) | 45.45 / 49.88 / 4.67 | 57.69 / 31.62 / 10.69 | 64.41 / 17.88 / 17.71 |
 | hybrid share among vehicle age ≤ 2 (%) | 11.3 | 31.4 | 57.9 |
-| density median | 261.7 | 289.2 | 319.6 |
+| density median | 261.7 | 289.2 | 319.7 |
 
   $\xi = 1$ is a strong stress; the implied trends of the expected frequency
   and severity by start year depend on the world and are reported in
@@ -3461,14 +3492,14 @@ $$
 (`timeline.LEVEL_TREND`, not a knob, identical in every world, D-020),
 stored in the card. It is the only tuned constant of this section; the
 covariate-drift rates stay fixed *(prov.)*. Value: $-0.06$ per year
-*(prov.)*, a placeholder from design toys that is not validated (D-090).
-The tuning rule of the drift protocol, whose first candidate is $-0.04$,
-chooses sign and size (§12.12: candidates in a fixed order, negative first
-so that the level trend adds to the frequency trend that the drifting
-portfolio already has; deterministic screening on `dgp_seed` 0–99 with
-`seed` 0, fitted confirmation on 0–19); the tuned value is recorded in D-107
-and replaces the provisional one here. $|\kappa| \le 1$ is asserted (the
-candidates are at most 0.10).
+(D-107), the value chosen by the tuning rule of the drift protocol; it stays
+*(prov.)* in the sense of D-091 (no source). The rule, whose first candidate
+is $-0.04$, chooses sign and size (§12.12: candidates in a fixed order,
+negative first so that the level trend adds to the frequency trend that the
+drifting portfolio already has; deterministic screening on `dgp_seed` 0–99
+with `seed` 0, fitted confirmation on 0–19). $-0.04$ failed the screen and
+$-0.06$ passed it; the record is in §12.12 and D-107. $|\kappa| \le 1$ is
+asserted (the candidates are at most 0.10).
 
 Candidate sources (calibration.md, no numbers used yet): national
 insurance-association statistics of motor claim frequency by year (frequency
@@ -3824,7 +3855,8 @@ period truth, the claim-time sampler and the price index; the default files
 pin the start-day and claim-day draws that every task now makes. The
 `timeline_l*_drift.json` files depend on $\kappa$ and the level-3 files on
 the level-3 preset, so they are written after the tunings of D-107 and
-D-098.
+D-098. The level-3 files exist; the drift files are not written yet, since
+D-107 is complete only once its noise estimate is in.
 
 ### 12.10 Baselines (v0.3)
 
@@ -3881,9 +3913,17 @@ blocks $k$ given by codes $c_k(i)$, the set of levels that have a column (a
 level without a column has $b = 0$) and an optional penalty $P_k$ (symmetric,
 positive definite on the block), $\theta = (\beta, b_1, \dots)$. Columns of
 $F$ and of blocks without penalty are *unpenalised*. The design $X = [F \mid
-Z_1 \mid \dots]$ is held as a CSR matrix; Gram matrices are assembled like
-those of §8.7 (scipy's single-threaded sparse products, exactly symmetrised),
-the penalties added on the block diagonal.
+Z_1 \mid \dots]$ is held as a CSR matrix. The Gram matrix of the rank step
+(step 5) is assembled like those of §8.7 (`ceilings._gram`: scipy's
+single-threaded sparse product, exactly symmetrised), so the rank decisions
+do not depend on BLAS. The weighted Gram matrices $G = X^\top W X$, $W =
+\operatorname{diag}(w)$, of steps 7 and 9 (and of the GLMM's $H^{-1}$) are
+assembled block by block (`_weighted_gram`): $F^\top W F$ by BLAS, exactly
+symmetrised; $Z_k^\top W F$ by one sparse-dense product; the diagonal blocks
+$Z_k^\top W Z_k$ and the cross blocks $Z_j^\top W Z_k$ by `numpy.bincount`
+over the columns of the policies. They equal the sparse product to rounding
+(entries within $2\gamma_{n+1}\sqrt{G_{jj}G_{kk}}$, $\gamma_m = m u/(1 -
+m u)$, $u = 2^{-53}$). The penalties are added on the block diagonal.
 
 1. *No claims*: `ValueError` (as §8.6).
 2. *D-045 in one pass*, on the unpenalised columns: a column that is
@@ -4142,17 +4182,21 @@ Changes, in key order:
   - `features` gains `vehicle_model` and `postcode` when present, and
     `start_date` always (§12.9). The drifted features carry their drift rule
     (§12.8).
+  - Both entries have the keys of the other categorical entries, in their
+    order: `dtype`, `categories`, `parents`, `definition`, `parameters`,
+    `coupling`, `stream`.
   - `vehicle_model` entry:
-    - `dtype` `"categorical"`, `parents` `["vehicle_brand"]`;
+    - `dtype` `"categorical"`, `categories` (the labels), `parents`
+      `["vehicle_brand"]`;
     - `definition` "within the policy's brand b: Pr(rank k | b) = (1/k) /
       H(m_b), k = 1..m_b; label '<brand>-<kkk>'";
     - `parameters`: `n_vehicle_models`, `models_per_brand` (12 integers),
       `zipf_exponent` 1.0, and `allocation` "Webster (Sainte-Lague), at
       least 2 per brand, by the brand shares pi_b";
-    - `coupling` `None`, `stream` `"vehicle_model"`, `categories` (the
-      labels).
+    - `coupling` `None`, `stream` `"vehicle_model"`.
   - `postcode` entry:
-    - `dtype` `"categorical"`, `parents` `["region", "density"]`;
+    - `dtype` `"categorical"`, `categories` (the labels), `parents`
+      `["region", "density"]`;
     - `definition` "U* = rho Z + sqrt(1 - rho^2) eps compared with the
       region's thresholds t_{r,j} = Phi^-1(S_j / S_{m-1}); Z the latent
       normal of density";
@@ -4161,7 +4205,7 @@ Changes, in key order:
     - `coupling` {`parent`: `"density"`, `indicator_stream`:
       `"couple_postcode"`, `ghost_stream`: `"ghost_density"`, `ghost`: "Z' ~
       N(0, 1), the latent density position of an independent policy"};
-    - `stream` `"postcode"`, `categories` (the labels).
+    - `stream` `"postcode"`.
 
     Coordinates are not in the card: `postcode_table(n_postcodes)` rebuilds
     them (D-088).
@@ -4221,6 +4265,8 @@ byte-identical (`world_l{0,1,2}_d{0,1,2}`, the severity files,
 for the new roots while its existing entries stay byte-identical. The
 level-3 files and `timeline_l*_drift.json` are written after the tunings of
 D-098 and D-107, since they depend on the level-3 preset and on $\kappa$.
+The level-3 files exist; the drift files are not written yet (D-107 is
+complete only once its noise estimate is in).
 
 New or extended files:
 
@@ -4303,7 +4349,7 @@ the test part:
 | --- | --- | --- |
 | `n_vehicle_models` 400 | every other column of `X`, exposure, start dates, λ, `mu_true`, counts, claims (amounts, claim dates), random split | `X` gains `vehicle_model` |
 | `n_postcodes` 2000 | the same | `X` gains `postcode` |
-| `spatial_range` 0.3 | everything (`n_postcodes` is 0) | only `knobs` in the card |
+| `spatial_range` 0.3 | everything (`n_postcodes` is 0) | the card only in its knobs (`knobs` and `world["knobs"]`), and there only in `spatial_range` |
 | `n_vehicle_models` 400, `vehicle_model_weight` 0.15 | every other column of `X`, exposure, start dates, random split | `X` gains `vehicle_model`; λ, `mu_true`, counts |
 | `n_postcodes` 2000, `postcode_weight` 0.15 | every other column of `X`, exposure, start dates, random split | `X` gains `postcode`; λ, `mu_true`, counts |
 | `covariate_drift` 1 | exposure, start dates, `region`, random split | `driver_age`, `vehicle_age`, `fuel`, `density` |
@@ -4329,7 +4375,9 @@ baseline scores lower out of time.
   exception.
 - **Check:** `Oracle` scores 1 on both splits.
 - **Settings** (one per target, applied as overrides to the level preset;
-  values fixed by the tuning rule below and recorded in D-107):
+  values fixed by the tuning rule below and recorded in D-107; the tuned
+  values are $\kappa = -0.06$, $r_S = 0.10$ and $r_P = 0.15$, in
+  `insbench.timeline.LEVEL_TREND` and `benchmarks/drift_table.py`):
   - **F** (frequency models): `covariate_drift` 1, `concept_drift` 1,
     `inflation` 0, with the level trend $\kappa$ of §12.8.
   - **S** (severity models): `covariate_drift` 1, `concept_drift` 0,
@@ -4338,7 +4386,8 @@ baseline scores lower out of time.
     `concept_drift` 0 with `inflation` $r_P$, or, only if the tuned
     $\kappa > 0$, `concept_drift` 1 with `inflation` $r_P$. The frequency
     trend and the inflation must not cancel: with $\kappa < 0$ they would,
-    for the Null model of the pure premium.
+    for the Null model of the pure premium. With the tuned $\kappa < 0$, P
+    uses `concept_drift` 0.
 - **Tuning rule** (D-107; `dgp_seed` 0–99, `seed` 0 (noise estimate:
   `seed` 1–20 on `dgp_seed` 0), levels 0–3, 200 000 policies, `test_size`
   0.2; fixed before any acceptance run).
@@ -4382,12 +4431,42 @@ baseline scores lower out of time.
      §12.8 and this section take $\kappa$ from there. If no candidate
      passes, the drift design is revisited, not the criterion (invariant 9).
 
+**Tuning result** (D-107; tuning worlds only). Chosen: $\kappa = -0.06$,
+$r_S = 0.10$, $r_P = 0.15$, with `concept_drift` 0 in P because
+$\kappa < 0$: the first candidates that pass the screen. Step 3 is complete
+once the noise estimate below is in.
+
+- *Screen* (step 2), in the order tried: the smallest proxy over the 100
+  worlds per level, (i) `Null` / (ii) frozen-time oracle.
+
+  | Candidate | Level 0 | Level 1 | Level 2 | Level 3 | Screen |
+  | --- | --- | --- | --- | --- | --- |
+  | F, $\kappa = -0.04$ | 0.0267 / 0.0205 | 0.0407 / 0.0186 | 0.0314 / 0.0202 | 0.0368 / 0.0211 | fails |
+  | F, $\kappa = -0.06$ | 0.0718 / 0.0376 | 0.0775 / 0.0351 | 0.0596 / 0.0355 | 0.0708 / 0.0388 | passes |
+  | S, $r_S = 0.05$ | 0.0228 / 0.0878 | 0.0049 / 0.0543 | 0.0118 / 0.0654 | 0.0272 / 0.0741 | fails |
+  | S, $r_S = 0.10$ | 0.2503 / 0.3645 | 0.1209 / 0.2208 | 0.1652 / 0.2717 | 0.2373 / 0.3099 | passes |
+  | P, $r_P = 0.10$ | 0.0078 / 0.0409 | 0.0046 / 0.0307 | 0.0106 / 0.0347 | 0.0101 / 0.0413 | fails |
+  | P, $r_P = 0.15$ | 0.0446 / 0.0887 | 0.0297 / 0.0661 | 0.0515 / 0.0752 | 0.0517 / 0.0895 | passes |
+
+- *Confirmation fits* (step 3), worlds 0–19 with `seed` 0, both splits,
+  the models of `benchmarks/drift_table.py`: every fitted model and `Null`
+  scores lower out of time in every world and at every level; the smallest
+  margin is +0.0265 (`PoissonGAM`, level 1, world 15), and `Oracle` scores 1
+  on both splits in all 240 rows. One `PoissonGLMM` fit (world 11, level 3,
+  out of time) stopped at the former limit of 50 updates and converges at
+  update 57, hence the limit of 200 (§12.10).
+- *Noise estimate* (`dgp_seed` 0, `seed` 1–20), the per-model sds and the
+  check $\Delta S \ge 4\operatorname{sd}_{m,L}$:
+
+NOISE-ESTIMATE-PENDING
+
 **Reported results (not criteria).**
 
 - `benchmarks/score_table.py` at levels 0–3, worlds 2000–2019:
   - the Scores of every baseline;
   - at level 3, also `PoissonGLM` without the hc columns (row name
-    `PoissonGLM-nohc`) and `PoissonGLMM(spatial=False)`;
+    `PoissonGLM-nohc`) and `PoissonGLMM(spatial=False)` (row name
+    `PoissonGLMM-iid`);
   - the five shares.
 - Learning curves at level 3 (`benchmarks/learning_curves.py run
   curves_v03.jsonl --levels 3 --first 2000 --last 2019`; `n_policies`
@@ -4420,10 +4499,28 @@ baseline scores lower out of time.
   - and it scores `Null` and `Oracle`.
 
   On failure the module prints the per-world table: both shares, the three
-  Scores, both gaps and the warnings. The drift module does the same per
-  (level, world, setting), with every model on both splits, and prints its
-  table on failure. The frequency and unchanged-data checks run as in §9
-  and §10.10.
+  Scores, both gaps and the warnings. The frequency and unchanged-data checks
+  run as in §9 and §10.10.
+- **`tests/test_acceptance_drift.py`** (new) holds the drift criterion. It
+  reads the settings and the model lists from `benchmarks/drift_table.py`,
+  so the tuned values have one source. It does what the level-3 table does
+  per (level, world, setting), with every model on both splits, and prints
+  its table on failure.
+- **Markers and options** (`tests/conftest.py`). Every v0.3 acceptance test
+  (level 3, frequency, unchanged data, drift) is marked `slow` and
+  `v03_acceptance`, and the drift criterion also `drift`. A test marked
+  `v03_acceptance` is skipped unless `--runv03` is given, and one marked
+  `drift` unless `--rundrift` is given, in addition to `--runslow`. So a
+  routine `pytest --runslow` never scores the worlds 2000–2019:
+  `pytest --runslow --runv03` runs the level-3, frequency and unchanged-data
+  checks, and `pytest --runslow --runv03 --rundrift -m drift` the drift
+  criterion.
+- **Nightly CI** (`.github/workflows/nightly.yml`): the job `slow` runs
+  `pytest --runslow` (timeout 60 min); the new job `drift` runs
+  `pytest --runslow --rundrift -m drift` (timeout 240 min). Both add
+  `--runv03` once the level-3 preset (D-098) and the drift settings (D-107)
+  are recorded in `docs/decisions.md`; until then they skip every v0.3
+  acceptance test.
 - **`benchmarks/drift_table.py`** (new): `run` and `summary`, with
   `--levels`, `--first`/`--last`, `--seed`, `--workers` and `--setting F|S|P`
   (or explicit overrides). It writes JSON-lines rows that can be resumed,
@@ -4485,7 +4582,7 @@ from acceptance worlds; the tuning rules measure the real values.
     value; hence the separate setting P.
 
 **Runtime** (estimates from the fit times of §9, §10.10 and §12.10, single
-process, two BLAS threads; to be measured).
+process, two BLAS threads; the measurements on tuning worlds follow them).
 
 - **Level 3**, per world: generation about 2 s, flat GLM 2–3 s,
   `PoissonGLMM` up to 15 s, GLM without hc about 1 s. That is about 20 s
@@ -4498,9 +4595,21 @@ process, two BLAS threads; to be measured).
   - Total: about 45 min for 20 worlds and 4 levels.
   - Peak memory is set by `PoissonGAM`'s dense statsmodels fit at levels
     0–2, about 4 GB at 160 000 training policies (§11).
-- **Whole suite:** `pytest --runslow` grows from about 6 min to about
-  60 min. `benchmarks/drift_table.py` with `--workers` runs the same
-  criterion in parallel for the stage report.
+- **Measured** on a laptop, on tuning worlds with `seed` = `dgp_seed`
+  (level 3 on `dgp_seed` 0–2, the frequency and unchanged-data checks on
+  `dgp_seed` 5, drift on `dgp_seed` 0 and 1; never on acceptance worlds):
+  - level 3: about 5 s per world on an idle machine and up to 30 s under
+    load, so 2–10 min for 20 worlds; the frequency check 1.7 s; the
+    unchanged-data checks 3–9 s per level;
+  - drift: per world about 14, 14, 24 and 28 s at levels 0–3 on an idle
+    machine, so 27 min to about 1 h for 20 worlds and 4 levels; peak
+    resident set size 4.9 GB at level 2 (`PoissonGAM`).
+- **Whole suite:** a routine `pytest --runslow` skips every v0.3 acceptance
+  test. `pytest --runslow --runv03` adds the level-3, frequency and
+  unchanged-data checks; the drift criterion needs `--rundrift` as well and
+  runs in the nightly job `drift` (`-m drift`, timeout 240 min), not in the
+  job `slow` (timeout 60 min). `benchmarks/drift_table.py` with
+  `--workers` runs the same criterion in parallel for the stage report.
 - **Tuning:** the share step of §12.7 costs about 2–3 s per world. The drift
   screen costs about 3 tasks × 4 levels × 100 worlds per candidate (about
   40 min); the confirmation runs one acceptance-sized run on 20 worlds, and

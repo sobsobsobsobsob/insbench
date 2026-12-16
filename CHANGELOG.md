@@ -70,8 +70,8 @@ change within a major version.
   statistics, numpy version and licence (`CC0-1.0`) as strict, deterministic
   JSON (`to_json`, `from_json`); a card holds everything needed to rebuild
   its world and its task.
-- `Card.schema_version` (1 in v0.1, 2 from v0.2; see Changed), the first key
-  of a card; a card with another
+- `Card.schema_version` (1 in v0.1, 2 in v0.2, 3 from v0.3; see Changed), the
+  first key of a card; a card with another
   version, or without the key, is refused (D-060).
 - The world summary in the card (`world["reference"]`) has `shares`, the
   linear, non-linear and interaction shares of log λ measured on the
@@ -166,6 +166,110 @@ change within a major version.
     (D-071, D-082, D-083). The severity-recovery criterion fails in
     acceptance world 1015 (p = 1.06e-4); it is not relaxed, and the owner
     decides (D-071).
+- Complex features and time (v0.3; spec §12):
+  - Eight knobs, appended after `freq_sev_dependence` and off by default
+    (D-092): `n_vehicle_models` (0 or 24–2000), `vehicle_model_weight`
+    ([0, 4]), `n_postcodes` (0 or 200–5000), `spatial_range` ([0.02, 0.5],
+    default 0.15), `postcode_weight` ([0, 4]), `covariate_drift`,
+    `concept_drift` and `inflation` (each [0, 1]). A weight above 0 needs its
+    count above 0. The two weights are nominal on the scale of `weights`,
+    which stays the three-tuple of the base components (owner decision,
+    D-084). New stream roots, appended: world `highcard`, `sev_highcard`,
+    `spatial`, `sev_spatial`, `drift_lin`, `drift_nonlin`, `drift_inter`;
+    sample `timeline`, `claim_times` (D-093).
+  - Vehicle models (D-094): a catalogue per `n_vehicle_models` (Webster
+    allocation over the 12 brands with at least 2 models per brand, Zipf
+    exponent 1 within a brand, labels such as `"B03-017"`), the categorical
+    column `vehicle_model` of `X`, drawn within the policy's brand, and the
+    component `vehicle_model`, an effect within the brand.
+  - Postcodes (D-095, D-096): a geometry that depends only on `n_postcodes`
+    (the cells of a grid over a disc-shaped country, divided into the 20
+    regions; labels `"P00001"`, …), the categorical column `postcode` of
+    `X`, drawn within the policy's region through a Gaussian copula on the
+    latent density (ρ 0.95, provisional) with a sixth `dependence_strength`
+    coupling, and the component `postcode`, a Matérn 3/2 random field with a
+    nugget and range `spatial_range`, residualised on the region. The
+    public `insbench.postcode_table(n_postcodes)` gives the labels, regions,
+    coordinates and grid positions (owner decision, D-088); coordinates are
+    never columns of `X`.
+  - `X` holds the ten base features, then `vehicle_model` and `postcode`
+    when their counts are above 0, then the noise features. A column whose
+    weight is 0 has no effect. The truth combines five components, `lin`,
+    `nonlin`, `inter`, `vehicle_model` and `postcode`; the reference sample
+    gains the hc columns only when their weight is above 0 (amends D-056,
+    owner decision, D-084); `reference["shares"]` has the five keys
+    `linear`, `nonlinear`, `vehicle_model`, `postcode` and `interaction`,
+    which sum to 1 (D-097). The severity truth gets hc components of its
+    own, drawn independently with the same weights (D-108).
+  - Level 3 (`geography`) is available: level 2's knobs plus
+    `n_vehicle_models` 400, `vehicle_model_weight` 0.15, `n_postcodes` 2000,
+    `spatial_range` 0.15 and `postcode_weight` 0.15, provisional values
+    without a source (D-091), kept by the tuning rule on `dgp_seed` 0–99
+    (D-098: they pass its first two steps, and its runtime step was met by
+    a faster engine instead of fewer postcodes). Level 4 still raises
+    `NotImplementedError`.
+  - Calendar time (owner decisions D-086, D-087; D-102 to D-105): every
+    policy starts on a day from 2021-01-01 to 2025-12-31 and every claim
+    falls on a day within its policy's period; both are always generated
+    and kept outside `X`. `covariate_drift` moves driver age, vehicle age,
+    density and fuel with the start date; `concept_drift` moves the true
+    frequency towards a drift world, with the level trend
+    `insbench.timeline.LEVEL_TREND` (−0.06 per year at `concept_drift` 1,
+    D-107); `inflation` multiplies the amounts by the price index
+    (1 + r)^t at the claim time. Under concept drift or inflation
+    `lambda_true` and `mu_true` are averages over the policy's period (hard
+    invariant 4 amended). Renewals and cancellations are deferred.
+  - `Dataset.start_date` (a new last field, stored as `datetime64[D]`;
+    `None` is allowed for datasets built by the user), the column
+    `start_date` at the end of `Dataset.to_frame()`, and the column
+    `claim_date` at the end of the claims table; `start_date` is a reserved
+    column name of `X`.
+  - `Task.split("out_of_time", test_size)` (D-106): the policies with the
+    latest start dates form the test part, ties going to the smaller
+    `policy_id`; it uses no random numbers, and without drift it is a
+    placebo of the random split.
+  - Baselines (owner decision D-089; D-099 to D-101): `PoissonGLM` one-hot
+    encodes `vehicle_model` and `postcode` when they are in `X` (the flat
+    GLM, one reference level per brand and per region) and then fits with
+    a new sparse penalised Poisson Newton engine (numpy and scipy only), as
+    `PoissonGAM` does; the new `PoissonGLMM(*, spatial=True)` gives the
+    vehicle models independent random effects and the postcodes a proper
+    conditional autoregressive prior of Leroux type on the grid (independent
+    effects with `spatial=False`), with the penalties chosen by empirical
+    Bayes (generalised Fellner–Schall updates, at most 200) and the
+    attributes `random_effects`, `variance_components`, `converged`,
+    `n_outer` and `n_iter`; `LightGBMPoisson` and `LightGBMTweedie` take the
+    two columns as integer codes in category order; `GammaGLM` ignores them.
+    `coefficient_recovery` refuses a task with a positive hc weight, and for
+    the frequency under concept drift and for the severity under inflation.
+  - The card has schema version 3: the 24 knobs; `feature_dag` entries for
+    `vehicle_model`, `postcode` and `start_date` and the drift rules;
+    `world["components"]` with five keys (also in the severity part);
+    `world["timeline"]`; the five shares; and, in `calibration["achieved"]`,
+    the numbers of vehicle models and postcodes with policies and with
+    claims, the first and last start date and the statistics `by_start_year`.
+  - Command line: `--level 3`, the new knobs in `--set`, `start_date` in
+    the policies table, `claim_date` in the claims table, and
+    `postcodes.<ext>` (the `postcode_table` of the task) when the task has
+    postcodes; `insbench levels` prints the new knobs.
+  - Acceptance tests of the v0.3 protocol (spec §12.12) on fresh
+    pre-registered worlds, `dgp_seed` 2000–2019 with `seed` = `dgp_seed`
+    (owner decision, D-090): in `tests/test_acceptance.py` the level-3
+    criteria L3.1–L3.3 (owner decision, D-085), the frequency at level 3 on
+    1,000,000 policies and the unchanged-data checks at levels 0–2; in
+    `tests/test_acceptance_drift.py` the drift criterion, every baseline
+    scoring lower out of time than at random, with one drift setting per
+    target chosen by the tuning rule on `dgp_seed` 0–99 (κ = −0.06,
+    r_S = 0.10, r_P = 0.15; D-107). They are marked `v03_acceptance` and run
+    only with `pytest --runslow --runv03` (the drift criterion, marked
+    `drift`, also needs `--rundrift`), so a routine `pytest --runslow` does
+    not score those worlds.
+  - Benchmarks: level 3 in `score_table.py` (with `PoissonGLMM`, the
+    diagnostic rows `PoissonGLM-nohc` and `PoissonGLMM-iid`, the five shares
+    and the criteria lines L3.1–L3.3), in `learning_curves.py` and in
+    `generation.py`; the new `benchmarks/drift_table.py`, the drift table of
+    the stage report and the screen and confirmation of the drift tuning
+    rule.
 
 ### Changed
 
@@ -209,7 +313,8 @@ change within a major version.
   move the other way). The interaction share is 1 minus the R² of log λ on
   the additive class design. The card's `inter` section no longer has
   `on_nonlin` and `nonlin_share`; `schema_version` stays 1 (D-063).
-- Version `0.1.0.dev0`; `0.2.0.dev0` for the development of v0.2.
+- Version `0.1.0.dev0`; `0.2.0.dev0` for the development of v0.2;
+  `0.3.0.dev0` for the development of v0.3.
 - Doctests of the baseline models are skipped, not failed, when the
   `baselines` extra is not installed (a `conftest.py` at the repository root).
 - v0.2: `Card.schema_version` is 2; cards of schema version 1 are refused
@@ -218,6 +323,35 @@ change within a major version.
   Gini stays finite for weights near the smallest float. CI installs the
   `parquet` extra in the Python 3.14 cells of the test matrix and in the
   nightly jobs; the core-only job checks that pyarrow is absent.
+- Project overview amended with the owner's approval of 2026-12-15 for v0.3
+  (D-084 to D-091): the two weight knobs and the hc columns of the reference
+  sample (amends D-056), the level-3 criteria, dates outside `X` and the
+  period truth (hard invariant 4), renewals and cancellations deferred,
+  `postcode_table`, the baselines of v0.3, the acceptance worlds 2000–2019
+  and provisional constants.
+- v0.3: `Card.schema_version` is 3; cards of schema 1 and 2 are refused with
+  the message that says how to regenerate them. `list_levels()` gains the
+  eight knob columns (the two counts as `Int64`), and its row 3 is
+  available. `FUTURE_KNOBS` keeps only the four data-quality knobs of v0.4,
+  so `inflation` is no longer refused. `world["reference"]["shares"]` has
+  five keys; at levels 0–2 the three v0.2 values are unchanged and the two
+  new ones are 0. `Dataset` equality and pickling include `start_date`, and
+  `Task` checks the start dates of a dataset passed as `on` when it has
+  them. `SPLIT_KINDS` is `("random", "out_of_time")`.
+- v0.3: on the sparse engine (only with hc columns in `X`), the rule of
+  D-045 is applied in one pass with one warning that names the first 10
+  columns, and linearly dependent columns get the coefficient 0 with NaN
+  rows of the covariance (D-099 amends D-045). Without hc columns
+  `PoissonGLM` and `PoissonGAM` run the v0.2 statsmodels path, with the
+  results of v0.2.
+- v0.3 benchmarks and CI: `realism.py` also refuses the worlds 2000–2019 and
+  the sample seed of any acceptance world; `score_table.py` and
+  `learning_curves.py` refuse the sample seed of an acceptance world on
+  other worlds, record a refused or failed fit as a NaN Score with its
+  message and count the warnings of each fit; `score_table.py` lines store
+  the resolved knobs. pytest has the options `--runv03` and `--rundrift` and
+  the markers `v03_acceptance` and `drift`; the nightly workflow has a job
+  `drift` (timeout 240 min) for the drift criterion.
 
 ### Fixed
 
@@ -268,3 +402,32 @@ change within a major version.
   the new streams and the amount draw (additions only), and new snapshots
   `tests/golden/data/severity_*.json` pin the true severity and the claims
   (D-077).
+- With the eight new knobs at their defaults, as at the presets of levels
+  0–2, v0.3 changes no generated value (spec §12): `X`, exposure,
+  `lambda_true`, `mu_true`, `pp_true`, the claim counts, the columns
+  `policy_id`, `claim_id` and `amount` of the claims table and the random
+  split are bit-identical to v0.2. Additions (owner decision, D-086): the field
+  `Dataset.start_date` with the column `start_date` of the policies table,
+  and the column `claim_date` of the claims table, drawn from the two new
+  sample streams `timeline` and `claim_times`, on which no existing draw
+  depends. The card changes its layout (schema 3), not its data values.
+- Golden snapshots of v0.3, additions only (D-077), generated with numpy
+  2.5.3: every existing file is byte-identical except
+  `tests/golden/data/rng_raw_streams.json`, which gains the entries of the
+  nine new stream roots for both of its seeds (its existing entries are
+  byte-identical; its `meta` line changes). New files:
+  - `world_l3_d{0,1,2}.json` and `severity_l3_d{0,1,2}.json`: the level-3
+    preset, `dgp_seed` 0–2, 5,000 policies, `seed` 0 (both parts of the
+    random split with every column of `X`, exposure, claim counts and λ;
+    `mu_true`, `pp_true` and the claims with `claim_date`);
+  - `timeline_l{0,2,3}_default.json`: start days, claim day offsets and
+    both parts of `split("out_of_time", 0.2)` at the presets;
+  - `geography_n{200,2000,5000}.json`: `postcode_table`;
+  - `vehicle_models_n{24,400,2000}.json`: the catalogue's labels and models
+    per brand;
+  - `spatial_field_n{200,2000,5000}_d0.json`: the spatial field of
+    `dgp_seed` 0 at three (`n_postcodes`, `spatial_range`) settings.
+
+  The drift snapshots `timeline_l{0,2,3}_drift.json` of spec §12.9 are not
+  written yet: they depend on the level trend κ, and its tuning (D-107) is
+  complete only once its noise estimate is in.

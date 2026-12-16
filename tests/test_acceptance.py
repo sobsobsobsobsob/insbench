@@ -77,12 +77,15 @@ warnings. Unchanged data (`UNCHANGED_DATA`): the eight override sets of the
 §12.12 table at levels 0-2 on 200,000 policies (``dgp_seed`` = ``seed`` =
 2000) leave the listed outputs bit-identical and change the listed ones.
 
-Cost of the v0.3 part, measured on a laptop on tuning worlds (``dgp_seed``
-0-2, ``seed = dgp_seed``; never on the acceptance worlds): about 5 s per
+Cost of the v0.3 part, measured on a laptop on tuning worlds (``seed =
+dgp_seed``; level 3 on ``dgp_seed`` 0-2, the frequency and unchanged-data checks
+on ``dgp_seed`` 5; never on the acceptance worlds): about 5 s per
 level-3 world on an idle machine (generation, card, three fits; the GLMM is the
 largest part) and up to 30 s under load, so 2-10 min for 20 worlds; 1.7 s for
 the frequency check at level 3; 3-9 s per level for the unchanged-data checks
-(nine tasks of 200,000 policies). Peak memory stays below 1 GB.
+(nine tasks of 200,000 policies). Peak memory is about 2 GB per level-3 world
+(memory footprint 1.9-2.0 GB on ``dgp_seed`` 0 and 1) and 0.8 GB for the
+frequency check.
 """
 
 import dataclasses

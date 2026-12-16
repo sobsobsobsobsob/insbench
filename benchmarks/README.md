@@ -129,6 +129,33 @@ holds (the block Gram assembly of `insbench.baselines._sparse` halved the
 fit time; before it, about 20 s). The ceilings-only run costs about 3 s per
 world.
 
+Tuning record of the level-3 preset (D-098, spec §12.7; tuning worlds only,
+`seed` 0). Step 1, at `vehicle_model_weight` = `postcode_weight` = 0.15 on
+`dgp_seed` 0-99, the shares of Var_R(log λ), median [min, max]:
+
+| share | median [min, max] |
+| --- | --- |
+| `linear` | 0.5354 [0.4671, 0.5700] |
+| `nonlinear` | 0.0463 [0.0309, 0.0736] |
+| `vehicle_model` | 0.0905 [0.0844, 0.0991] |
+| `postcode` | 0.0875 [0.0729, 0.0976] |
+| `interaction` | 0.2377 [0.2165, 0.2664] |
+| `vehicle_model` + `postcode` | 0.1778 [0.1640, 0.1967] |
+
+Both conditions of the rule hold (smallest sum ≥ 0.12, median of each share
+≥ 0.05). Step 2, on `dgp_seed` 0-19 at 200,000 policies: the L3.2 gap
+(`PoissonGLMM` minus `PoissonGLM-nohc`) is positive in 20 of 20 worlds, median
+0.0803, smallest 0.0520, sd 0.0131; the L3.1 gap (minus the flat `PoissonGLM`)
+has median 0.5406, smallest 0.4453, sd 0.0550; spatial against iid is positive
+in 20 of 20 worlds (median 0.0289, smallest 0.0139); the median Scores are
+0.6669 (`PoissonGLMM`), 0.1323 (flat `PoissonGLM`) and 0.5866
+(`PoissonGLM-nohc`). Step 3: `PoissonGLMM` took up to 15.1 s (world 16) in one
+process with two BLAS threads, above the 15 s of the rule; instead of
+lowering `n_postcodes`, the engine's Gram matrices are now assembled block by
+block, which brings it to about 3-8 s with results that agree to rounding.
+The provisional preset (400 models, 2000 postcodes, `spatial_range` 0.15, both
+weights 0.15) is kept.
+
 `summary` prints, per level, sample seeds, overrides and set of models, the
 median, minimum and maximum of the ceilings (with `additive - linear` and
 `1 - additive`) and of each Score; how many worlds meet each criterion of the
@@ -207,8 +234,13 @@ also list their `models`. Small level-3 portfolios are expensive for the
 mixed model: on tuning worlds 0-1, `PoissonGLMM` took 8-31 s at 10,000 and
 25,000 policies (one fit stopped after 50 penalty updates with a warning) and
 about 60 s at 2,000; at 300 and 2,000 policies the flat GLM and the GAM refuse,
-and at 300 `PoissonGLMM` fails (`RuntimeError`, penalised Hessian not positive
-definite).
+and at 300 `PoissonGLMM` fails (`RuntimeError`, penalised Hessian not
+positive definite). These times were measured before the block Gram assembly
+and with the former limit of 50 penalty updates (now 200), so a fit that
+stopped at 50 updates may now run longer and converge. With the block Gram
+assembly, world 1 at 300 policies no longer raises: it gives a fit that
+reports convergence with a Score of about -6e109, which the scripts record as
+a number (only non-finite Scores count as failed fits); world 0 still raises.
 
 `summary` prints, per level, sample seeds, overrides and target, one Markdown table
 with a row per n: the number of worlds, the median Score of each model, the
@@ -275,13 +307,16 @@ after an upgrade), and `summary` refuses a file whose rows come from more than
 one version. `summary` prints one Markdown table per setting with the
 calibration target where there is one and the median [min, max] over worlds
 per level, then the mean ± standard error of the multi-claim relativity and
-the seconds per task. The default run (240 tasks) takes about 3 minutes in one
-process and 75-100 s with `--workers 3`. Results and their reading are in
+the seconds per task. Since level 3 is available, the default run has 320
+tasks: the 240 tasks of levels 0-2 took about 3 minutes in one process and
+75-100 s with `--workers 3` (v0.2), and a level-3 task takes about 2.4 s
+(median on tuning worlds 0-1, all four settings, one process under load from
+other jobs). Results and their reading are in
 docs/calibration.md, "Severity: achieved statistics of generated portfolios";
 they are properties of the generator, not facts about real portfolios.
 
 ```bash
-python benchmarks/realism.py run realism.jsonl --workers 3       # about 100 s
+python benchmarks/realism.py run realism.jsonl --workers 3       # levels 0-3, 320 tasks
 python benchmarks/realism.py run quick.jsonl --levels 0 --first 0 --last 4 \
     --settings default heavy_tail --n-policies 50000
 python benchmarks/realism.py summary realism.jsonl
@@ -289,13 +324,16 @@ python benchmarks/realism.py summary realism.jsonl
 
 ## Acceptance criteria and where they are defined
 
-The criteria are checked in each of the 20 acceptance worlds `dgp_seed`
-1000-1019 (`seed = dgp_seed`, 200,000 policies, ceilings and Scores on the test
-part). All hold except the level-0 severity coefficient recovery, which fails
-in `dgp_seed` 1015 (p = 1.06e-4, D-071). The owner decides whether that
-criterion stays at 200,000 policies or moves to 1,000,000 (spec §11). Until
-then `pytest --runslow` fails on
-`test_level_0_severity_wald_p_value_at_least_0001_in_every_world`.
+The criteria of v0.1 and v0.2 are checked in each of the 20 acceptance worlds
+`dgp_seed` 1000-1019 (`seed = dgp_seed`, 200,000 policies, ceilings and Scores
+on the test part). All hold except the level-0 severity coefficient recovery,
+which fails in `dgp_seed` 1015 (p = 1.06e-4, D-071). The owner decides whether
+that criterion stays at 200,000 policies or moves to 1,000,000 (spec §11).
+Until then `pytest --runslow` fails on
+`test_level_0_severity_wald_p_value_at_least_0001_in_every_world`. The
+criteria of v0.3 are checked in the 20 fresh worlds `dgp_seed` 2000-2019 with
+the same protocol (D-090); their results are recorded after the acceptance
+run.
 
 | Criterion | Defined in | Checked by |
 | --- | --- | --- |
@@ -315,9 +353,9 @@ then `pytest --runslow` fails on
 
 The v0.3 tests on the worlds 2000-2019 are marked `v03_acceptance` and skipped
 unless `--runv03` is given (`pytest --runslow --runv03`, plus `--rundrift` for
-the drift criterion): spec §12.12 fixes the level-3 preset and the drift
-settings before any acceptance run, so a routine `pytest --runslow` does not
-score those worlds until the settings are recorded (D-098, D-107).
+the drift criterion), so a routine `pytest --runslow` never scores those
+worlds: spec §12.12 fixes the level-3 preset and the drift settings (D-098,
+D-107) before any acceptance run.
 
 At level 1 the margin 0.08 is about four times the estimation cost of the
 83-parameter `PoissonGAM` at the protocol size (spec §9). At level 2 the
@@ -326,13 +364,25 @@ At level 1 the margin 0.08 is about four times the estimation cost of the
 worlds (spec §9 gives the numbers). Which baseline scores best is not
 a criterion: `score_table.py` and `learning_curves.py` report it.
 
-`pytest --runslow tests/test_acceptance.py` runs the acceptance protocol in one
-process: about 75 s on a laptop, peak memory about 1.2 GB, set by the
-1,000,000-policy checks. The only models it fits are `PoissonGLM` and
-`GammaGLM` at level 0; `Null` and `Oracle` check the protocol itself, for every
-target. `score_table.py`
-computes the same ceilings and adds the Scores of all baselines for reports;
-its criteria lines are for reading, the tests are the check.
+`pytest --runslow tests/test_acceptance.py` runs the acceptance protocols of
+v0.1 and v0.2 in one process: about 75 s on a laptop in v0.2, peak memory
+about 1.2 GB, set by the 1,000,000-policy checks. The only models it fits are
+`PoissonGLM` and `GammaGLM` at level 0; `Null` and `Oracle` check the protocol
+itself, for every target. With `--runv03` it adds the level-3 table (the flat
+`PoissonGLM`, `PoissonGLMM` and `PoissonGLM-nohc`, with `Null` and `Oracle`),
+the level-3 frequency check and the unchanged-data checks; measured on tuning
+worlds with `seed = dgp_seed`, about 5 s per level-3 world on an idle laptop
+and up to 30 s under load (`dgp_seed` 0-2), peak memory about 2 GB per world
+(peak memory footprint 1.9-2.0 GB on `dgp_seed` 0 and 1), and 1.7 s and
+0.8 GB for the frequency check and 3-9 s per level for the unchanged-data
+checks (`dgp_seed` 5). The drift criterion
+(`tests/test_acceptance_drift.py`), measured on tuning worlds 0 and 1, takes
+about 14, 14, 24 and 28 s per world at levels 0-3 on an idle laptop (27 min to
+about 1 h for 20 worlds and 4 levels) and peaks at 4.9 GB at level 2
+(`PoissonGAM`). Neither run is measured yet on the worlds 2000-2019.
+`score_table.py` computes the same ceilings and adds the Scores of all
+baselines for reports; its criteria lines are for reading, the tests are the
+check.
 
 ## Tuning worlds and acceptance worlds
 
@@ -363,11 +413,13 @@ world, setting) with both Scores, the margin ΔS = Score(random) -
 Score(out_of_time), the Gini and calibration ratios, the warnings of each fit,
 the `Oracle` check (Score 1 on both splits) and the frozen-time oracle (the
 truth at the training mean start time). The settings (`SETTINGS`, `R_S`,
-`R_P`, `P_CONCEPT_DRIFT`) are module constants, provisional until the tuning
-rule has run; `tests/test_acceptance_drift.py` imports them from here. The
-provisional values are the first candidates that pass the screen on
-`dgp_seed` 0-99 (`seed` 0): κ = -0.06, r_S = 0.10, r_P = 0.15 (κ = -0.04,
-r_S = 0.05 and r_P = 0.10 fail it); step 3 (confirmation) fixes them in D-107.
+`R_P`, `P_CONCEPT_DRIFT`) are module constants, and κ is
+`insbench.timeline.LEVEL_TREND`; `tests/test_acceptance_drift.py` imports them
+from here, so they have one source. They were chosen by the tuning rule of
+spec §12.12 on `dgp_seed` 0-99 (`seed` 0) and are recorded in D-107: κ =
+-0.06, r_S = 0.10, r_P = 0.15, with `concept_drift` 0 in P because κ < 0, the
+first candidates that pass the screen (κ = -0.04, r_S = 0.05 and r_P = 0.10
+fail it). Like the other constants of v0.3 they have no source (D-091).
 
 - `--proxies-only` fits only `Null`: the screen of the tuning rule (both
   proxies ≥ 0.02 in every world and level), about 1 s per (level, world,
@@ -396,6 +448,31 @@ Scores, Gini and calibration ratios on both splits), the criterion over all
 levels and worlds, the screen and the Oracle check; a seed-range group gives
 the sd of the paired ΔS per level and model, and a world group with a matching
 noise estimate in the same file adds the confirmation (ΔS ≥ 4 sd).
+
+Tuning record of the drift settings (D-107; tuning worlds only). The screen
+(step 2), smallest proxy over the 100 worlds per level, `Null` / frozen-time
+oracle:
+
+| candidate | level 0 | level 1 | level 2 | level 3 | screen |
+| --- | --- | --- | --- | --- | --- |
+| F, κ = -0.04 | 0.0267 / 0.0205 | 0.0407 / 0.0186 | 0.0314 / 0.0202 | 0.0368 / 0.0211 | fails |
+| F, κ = -0.06 | 0.0718 / 0.0376 | 0.0775 / 0.0351 | 0.0596 / 0.0355 | 0.0708 / 0.0388 | passes |
+| S, r_S = 0.05 | 0.0228 / 0.0878 | 0.0049 / 0.0543 | 0.0118 / 0.0654 | 0.0272 / 0.0741 | fails |
+| S, r_S = 0.10 | 0.2503 / 0.3645 | 0.1209 / 0.2208 | 0.1652 / 0.2717 | 0.2373 / 0.3099 | passes |
+| P, r_P = 0.10 | 0.0078 / 0.0409 | 0.0046 / 0.0307 | 0.0106 / 0.0347 | 0.0101 / 0.0413 | fails |
+| P, r_P = 0.15 | 0.0446 / 0.0887 | 0.0297 / 0.0661 | 0.0515 / 0.0752 | 0.0517 / 0.0895 | passes |
+
+The confirmation fits (step 3) on `dgp_seed` 0-19 with `seed` 0, both splits
+and the models of this script: every fitted model and `Null` scores lower out
+of time in every world and at every level, the smallest margin being 0.0265
+(`PoissonGAM`, level 1, world 15); the `Oracle` scores 1 on both splits in all
+240 rows. One `PoissonGLMM` fit (world 11, level 3, out of time) stopped at
+the former limit of 50 penalty updates; it converges at update 57, which is
+why the limit is now 200. The noise estimate of step 3 (`dgp_seed` 0, `seed`
+1-20, `--seeds 1-20`), the per-model sd of the paired margin and the check
+ΔS ≥ 4 sd:
+
+NOISE-ESTIMATE-PENDING
 
 ```bash
 python benchmarks/drift_table.py run screen-F.jsonl --levels 0 1 2 3 --first 0 --last 99 --seed 0 \

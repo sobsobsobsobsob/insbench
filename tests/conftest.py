@@ -28,7 +28,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--rundrift",
         action="store_true",
         default=False,
-        help="run the drift acceptance criterion (marked drift, about 45 min and 4 GB; "
+        help="run the drift acceptance criterion (marked drift, about 0.5-1 h and 5 GB; "
         "nightly CI job drift); it is also marked slow, so it needs --runslow too",
     )
     parser.addoption(
@@ -52,7 +52,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     run_slow, run_drift = config.getoption("--runslow"), config.getoption("--rundrift")
     run_v03 = config.getoption("--runv03")
     skip_slow = pytest.mark.skip(reason="statistical test; run with --runslow")
-    skip_drift = pytest.mark.skip(reason="drift acceptance (about 45 min); run with --rundrift")
+    skip_drift = pytest.mark.skip(reason="drift acceptance (about 0.5-1 h); run with --rundrift")
     skip_v03 = pytest.mark.skip(
         reason="v0.3 acceptance worlds 2000-2019; run with --runv03 once the settings are "
         "recorded (D-098, D-107)"

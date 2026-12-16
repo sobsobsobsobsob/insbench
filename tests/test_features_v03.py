@@ -534,7 +534,7 @@ def drifted_population(tau, xi=1.0):
     [
         (0.0, (45.58, 6.680, (45.45, 49.88, 4.67), 11.3, 261.7)),
         (2.5, (47.31, 7.416, (57.69, 31.62, 10.69), 31.4, 289.2)),
-        (5.0, (49.04, 8.215, (64.41, 17.88, 17.71), 57.9, 319.6)),
+        (5.0, (49.04, 8.215, (64.41, 17.88, 17.71), 57.9, 319.7)),
     ],
 )
 def test_exact_population_values_are_those_of_the_spec_table(tau, values):
@@ -545,8 +545,8 @@ def test_exact_population_values_are_those_of_the_spec_table(tau, values):
     assert population["vehicle_age"] == pytest.approx(vehicle, abs=0.00051)
     np.testing.assert_allclose(100 * population["fuel"], fuel, rtol=0, atol=0.0051)
     assert 100 * population["hybrid_new"] == pytest.approx(hybrid_new, abs=0.051)
-    # The median moves by exactly exp(0.04 xi tau). The table's 319.6 at tau = 5 is
-    # 261.7 * exp(0.2) from the rounded median; the exact value is 319.65.
+    # The median moves by exactly exp(0.04 xi tau). The table's 319.7 at tau = 5 is
+    # the exact value 319.654, rounded.
     shift = math.exp(0.04 * tau)
     assert population["density_median"] / shift == pytest.approx(261.7109, abs=1e-4)
     assert population["density_median"] == pytest.approx(median, abs=0.051 * shift)

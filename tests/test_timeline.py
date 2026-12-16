@@ -332,7 +332,7 @@ def population(tau: float, xi: float = 1.0) -> dict[str, Any]:
 SPEC_TABLE = {
     0.0: (45.58, 6.680, (45.45, 49.88, 4.67), 11.3, 261.7),
     2.5: (47.31, 7.416, (57.69, 31.62, 10.69), 31.4, 289.2),
-    5.0: (49.04, 8.215, (64.41, 17.88, 17.71), 57.9, 319.6),
+    5.0: (49.04, 8.215, (64.41, 17.88, 17.71), 57.9, 319.7),
 }
 
 
@@ -345,8 +345,8 @@ def test_exact_population_values_match_the_spec_table(tau: float) -> None:
     assert abs(pop["mean_vehicle_age"] - vehicle) <= 0.0005
     np.testing.assert_allclose(100 * pop["fuel_share"], fuel, rtol=0, atol=0.005)
     assert abs(100 * pop["hybrid_new"] - hybrid_new) <= 0.05
-    # The spec prints 319.6 for 261.7 exp(0.2) = 319.654 (cut, not rounded): 0.06.
-    assert abs(pop["median_density"] - median) <= 0.06
+    # 261.7 exp(0.2) = 319.654, printed as 319.7.
+    assert abs(pop["median_density"] - median) <= 0.05
     # The module's fuel rows are the logits of the spec. Differences of cumulative
     # probabilities (at most 1) carry an absolute rounding error of a few eps.
     np.testing.assert_allclose(

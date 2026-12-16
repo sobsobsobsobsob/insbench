@@ -17,6 +17,10 @@ Status values: **needs source** (no target chosen yet; choosing one without a
 source requires the owner's decision), **provisional** (a working value from
 `spec.md`, not yet sourced), **sourced** (target and source recorded).
 
+The constants of v0.3 (vehicle models, postcodes, calendar time and drift;
+spec §12) are listed in
+[v0.3: vehicle models, postcodes and calendar time](#v03-vehicle-models-postcodes-and-calendar-time).
+
 ## Portfolio-level targets
 
 | Quantity | Target | Status | Source | How computed |
@@ -47,6 +51,11 @@ dependence defaults and the body constants are working values of spec §10,
 none taken from published statistics or real data. So are the severity
 directions (those of the frequency with density reversed, D-065) and the
 shape anchors that the severity shares with the frequency.
+
+Level 3 has level 2's values of these knobs (spec §12.7). Under drift,
+`target_freq`, `signal_strength` and `target_sev` hold on the reference
+sample, which describes the start of the calendar window, not the drifting
+portfolio (spec §11, §12.8); see the v0.3 section below.
 
 ## Feature distributions
 
@@ -99,6 +108,9 @@ The features and exposure depend on `seed` and the knobs that shape the
 portfolio, not on the level's other knobs, so the exposure rows are equal
 across the three levels.
 
+The same statistics at level 3 are in "Level 3: tuning record and achieved
+statistics" (v0.3 section below).
+
 ## Main effects and shares of the truth
 
 Measured on the reference sample of the world (200,000 policies) at the
@@ -135,6 +147,10 @@ interaction = the rest; D-051, D-063) are:
 The nominal weights overstate the non-linear share: monotone shapes are
 largely linear in the transforms, so most of `nonlin` is captured by the
 linear design.
+
+At levels 0–2 the shares `vehicle_model` and `postcode` of v0.3 are 0. The
+five shares at level 3, over `dgp_seed` 0–99, are in "Level 3: tuning record
+and achieved statistics" (v0.3 section below).
 
 **The level-1 U of driver age is exaggerated on purpose** (D-053). Against
 the minimum of the age curve, drivers aged 20 have about 4.9 times the
@@ -392,6 +408,251 @@ What the tables show about the generator:
   `realism.py summary` prints these means and standard errors below each
   table.
 
+## v0.3: vehicle models, postcodes and calendar time
+
+**No constant in this section has a source either.** Spec §12 marks each of
+them *(prov.)*: by the owner's decision D-091 a constant without a source is
+provisional, and spec §11 lists them as open items. None of them is
+calibrated, and replacing one with a sourced value needs the owner's
+decision, as for the rest of this file. They are of three kinds:
+
+- **structural constants** of the generator: fixed in the code and the same
+  in every world (D-020); no tuning rule changes them;
+- **tuned values**: the level-3 preset (D-098) and the drift settings
+  (D-107), set by the fixed tuning rules of spec §12.7 and §12.12 on the
+  tuning worlds `dgp_seed` 0–99 with `seed` 0 (D-090, D-023). The rules size
+  them so that the v0.3 criteria hold with a margin. Like the weights of
+  levels 0–2 (above), they are properties of the benchmark, not statements
+  about real portfolios. No acceptance world (`dgp_seed` 1000–1019 or
+  2000–2019) was used;
+- **thresholds of the tuning rules**: properties of the protocol, not of
+  portfolios.
+
+Status values as above, plus **provisional, tuned**: no source, and the value
+was chosen or kept by a tuning rule on `dgp_seed` 0–99 (D-090). Paths are
+relative to the repository root. The calendar of spec §12.8 (`ORIGIN`
+2021-01-01, 1,826 start days, years of 365 days, a horizon of 6 years;
+`insbench/timeline.py`) is fixed and is not a calibration claim, so it is not
+listed. Candidate sources are described in "Candidate sources (not yet
+used)" below.
+
+### Vehicle models
+
+Spec §12.4 (D-094). The severity has its own vehicle-model effect, built in
+the same way from independent draws and with the same weight (D-108); it has
+no constant of its own.
+
+| Constant | Value | In the code | What it controls | Status | Candidate sources |
+| --- | --- | --- | --- | --- | --- |
+| Allocation of models to brands | Webster's method (Sainte-Laguë) over the brand shares of spec §4.2, at least 2 models per brand | `MIN_MODELS_PER_BRAND` = 2 and `vehicle_model_catalogue` in `insbench/portfolio.py` | the number of models $m_b$ of each brand: from 69 (B01) down to 6 (B12) at 400 models | provisional | models per make in vehicle-registration statistics |
+| Popularity within a brand | Zipf exponent 1: $p(k \mid b) \propto 1/k$ | `MODEL_ZIPF_EXPONENT` = 1.0 in `insbench/portfolio.py` | how strongly the policies of a brand concentrate on its popular models: at 400 models the top 10 % of the models hold 48 % of the policies, and `B01-001` holds 3.6 % | provisional | registrations or fleet counts by make and model |
+| `n_vehicle_models` | 400 at level 3 (default 0, no column) | `_LEVEL_3_KNOBS` in `insbench/config.py` | the number of vehicle models; at 160,000 training policies a model expects 22 training claims on average and 10.4 in the median (spec §12.4, §12.7) | provisional; fixed by the tuning rule before tuning (D-098) | models with policies in a motor portfolio; registration statistics |
+| `vehicle_model_weight` | 0.15 at level 3 (default 0) | `_LEVEL_3_KNOBS` in `insbench/config.py` | the nominal weight $w_\text{vm}$ of the effect of the model within its brand: sd about 0.18 in $\log\lambda$ (spec §12.6); the share `vehicle_model` is 0.0905 [0.0844, 0.0991] over `dgp_seed` 0–99 (below) | provisional, tuned (D-098) | rating classes of vehicle models (the GDV's type classes, the UK insurance group rating); no open dataset with the vehicle model identified |
+
+### Postcodes and the spatial field
+
+Spec §12.5 (D-095, D-096). The severity has an independent field with the
+same family, range and nugget and the same weight (D-108).
+
+| Constant | Value | In the code | What it controls | Status | Candidate sources |
+| --- | --- | --- | --- | --- | --- |
+| `n_postcodes` | 2000 at level 3 (default 0, no column) | `_LEVEL_3_KNOBS` in `insbench/config.py`; the geometry in `insbench/geography.py` | the number of postcodes; at 160,000 training policies a postcode expects 4.46 training claims on average (median 3.9, smallest 0.86; spec §12.5) | provisional; fixed before tuning and kept (D-098; step 3 below) | the number of postal codes of a country and the policies per code |
+| Size tilt $\kappa_s$ | 0.5 | `SIZE_TILT` in `insbench/geography.py` | how much larger the urban postcodes of a region are than its rural ones: in R01 at 2000 postcodes the largest share is 21 times the smallest; at 200,000 policies a postcode expects between 19 and 404 policies (median 88) | provisional | population by postal code or municipality (census counts of national statistical offices, Eurostat's GEOSTAT population grid) |
+| Copula correlation $\rho_c$ | 0.95 | `COPULA_CORRELATION` in `insbench/geography.py` | how closely the postcode follows the policy's latent density position within its region: the sd of the log density within a postcode is about 0.34 | provisional | population and area by municipality within postal codes (census): the spread of the log density within a postal code |
+| Covariance family | Matérn with smoothness 3/2 | `FAMILY` = `"matern32"` in `insbench/components/spatial.py` | the smoothness of the postcode field over the map | provisional | spatial claim-frequency models fitted to postal-code data (literature); `beMTPL97` |
+| Nugget $\nu$ | 0.1 | `NUGGET` in `insbench/components/spatial.py` (and the guard `MIN_EIGENVALUE` = $\nu/4$) | the share of the field's variance that is unstructured (iid per postcode); the positive definiteness of the torus covariance rests on it | provisional | as for the family |
+| `spatial_range` $\ell$ | 0.15 (default and level 3; valid 0.02–0.5) | `_V03_DEFAULTS` and `_LEVEL_3_KNOBS` in `insbench/config.py` | the distance, in units of $\sqrt{\text{country area}}$, at which two postcodes have correlation 0.435 (0.13 at $2\ell$); about 6.7 cells at 2000 postcodes, where neighbours have correlation 0.87 | provisional; fixed before tuning (D-098) | as for the family |
+| `postcode_weight` | 0.15 at level 3 (default 0) | `_LEVEL_3_KNOBS` in `insbench/config.py` | the nominal weight $w_\text{pc}$ of the effect of the postcode within its region: sd about 0.18 in $\log\lambda$; the share `postcode` is 0.0875 [0.0729, 0.0976] over `dgp_seed` 0–99 (below) | provisional, tuned (D-098) | rating classes of regions (the GDV's regional classes per registration district); spatial models on postal-code data |
+
+### Level 3: tuning record and achieved statistics
+
+The tuning rule of spec §12.7 (D-098) ran on `dgp_seed` 0–99 with `seed` 0
+and kept every provisional value of the preset: `n_vehicle_models` 400,
+`n_postcodes` 2000, `spatial_range` 0.15 and both weights 0.15.
+
+**Step 1, weights from the shares.** One weight, 0.15, for both effects. The
+shares of $\operatorname{Var}_R(\log\lambda)$
+(`card.world["reference"]["shares"]`, spec §12.6) over the 100 worlds,
+median [min, max]:
+
+| Share | Level 3 |
+| --- | --- |
+| `linear` | 0.5354 [0.4671, 0.5700] |
+| `nonlinear` | 0.0463 [0.0309, 0.0736] |
+| `vehicle_model` | 0.0905 [0.0844, 0.0991] |
+| `postcode` | 0.0875 [0.0729, 0.0976] |
+| `interaction` | 0.2377 [0.2165, 0.2664] |
+| `vehicle_model` + `postcode` | 0.1778 [0.1640, 0.1967] |
+
+The rule asks for a smallest sum of at least 0.12 (`TUNING_MIN_HC_SHARE`)
+and a median of each share of at least 0.05 (`TUNING_MIN_MEDIAN_SHARE`, both
+in `benchmarks/score_table.py`); both hold, so the weights stay at 0.15. The
+formula estimate of spec §12.7 (about 0.09 per share, a sum of 0.17–0.18)
+agrees. The criterion L3.3 asks for a sum of at least 0.08 in every world.
+
+**Step 2, L3.2.** On worlds 0–19 (`seed` 0, 200,000 policies,
+`split("random", 0.2)`), the gap of `PoissonGLMM()` over `PoissonGLM`
+without the hc columns is positive in 20 of the 20 worlds: median 0.0803,
+smallest 0.0520, sd 0.0131, against the threshold 0.01 *(prov.)*. The L3.1
+gap (over the flat `PoissonGLM`) has median 0.5406, smallest 0.4453 and sd
+0.0550. `PoissonGLMM` with the spatial prior beats the iid prior in 20 of
+the 20 worlds (median 0.0289, smallest 0.0139). Median Scores: 0.6669 for
+`PoissonGLMM`, 0.5866 without the hc columns and 0.1323 for the flat GLM.
+
+**Step 3, runtime.** `PoissonGLMM` took 15.1 s and 14.9 s on world 16 (two
+runs; 26 penalty updates) and 11.1, 10.2, 7.1 and 8.2 s on worlds 14, 11, 0
+and 5, in a single process with two BLAS threads. World 16 is above the
+15 s of the rule. Instead of lowering `n_postcodes`, the sparse engine now
+builds $X^\top \operatorname{diag}(w) X$ block by block (a lead decision);
+at the level-3 size `PoissonGLMM` then takes about 3–8 s, and its results
+agree to rounding. So `n_postcodes` stays 2000.
+
+**Achieved statistics** at level 3, `dgp_seed` 0, `seed` 0 and 200,000
+policies (`card.calibration["achieved"]`), next to the levels 0–2 of
+"Achieved statistics of generated portfolios" above:
+
+| Statistic | Level 3 |
+| --- | --- |
+| Target frequency / sd of log λ | 0.10 / 0.6 |
+| Claims | 11,064 |
+| Total exposure (years) | 111,414.3 |
+| Observed frequency ΣN / Σe | 0.0993 |
+| Expected frequency Σeλ / Σe | 0.0998 |
+| Share of policies with ≥ 1 claim | 5.13 % |
+| sd of log λ | 0.5999 |
+| Gini of the oracle | 0.343 |
+| Mean exposure (years) | 0.5571 |
+| Share of full-year policies | 25.10 % |
+| Vehicle models with policies / with claims | 400 / 399 |
+| Postcodes with policies / with claims | 2,000 / 1,910 |
+| First and last start date | 2021-01-01, 2025-12-31 |
+
+The exposure rows equal those of levels 0–2: the exposure depends only on
+`seed` and `full_year_share`. The shares of this world are 0.5576 linear,
+0.0389 non-linear, 0.0863 vehicle model, 0.0874 postcode and 0.2297
+interaction.
+
+### Calendar time and drift
+
+Spec §12.8 (D-103, D-104, D-105) and the drift settings of spec §12.12
+(D-107). The knobs `covariate_drift` ξ, `concept_drift` ζ and `inflation` r
+are 0 in every level preset. The drift settings use ξ = 1 and, for the
+frequency, ζ = 1: stress settings, not realistic trends (spec §11). The
+values at ξ = 1 below are the exact population values of spec §12.8 at the
+start times τ = 0 and τ = 5 years.
+
+| Constant | Value | In the code | What it controls | Status | Candidate sources |
+| --- | --- | --- | --- | --- | --- |
+| Driver-age transport | 0.03 per year: $B \mapsto B^{\exp(-0.03\,\xi\tau)}$ | `DRIVER_AGE_DRIFT` in `insbench/timeline.py` | the ageing of the portfolio: mean driver age 45.58 at τ = 0 and 49.04 at τ = 5 | provisional | population and licence-holder statistics by age and year |
+| Vehicle-age transport | 0.04 per year: $G \mapsto G\,e^{0.04\,\xi\tau}$ | `VEHICLE_AGE_DRIFT` in `insbench/timeline.py` | the ageing of the fleet: mean vehicle age 6.680 and 8.215 | provisional | fleet age by year (ACEA, Eurostat) |
+| Density shift | +0.04 per year in log density | `DENSITY_DRIFT` in `insbench/timeline.py` | the density median: 261.7 and 319.7 | provisional | population density by year (statistical offices) |
+| Diesel logit | −0.30 per year, relative to petrol | `DIESEL_DRIFT` in `insbench/timeline.py` | the diesel share: 49.88 % and 17.88 % | provisional | fleet and new registrations by fuel type and year (ACEA, Eurostat, registration authorities) |
+| Hybrid logit | +0.50 per year for a new vehicle, decaying as $e^{-V/5}$ in vehicle age $V$ | `HYBRID_DRIFT` = 0.50 and `HYBRID_DRIFT_SCALE` = 5.0 in `insbench/timeline.py` | the hybrid share: 4.67 % and 17.71 %; among vehicles aged 2 or less, 11.3 % and 57.9 % | provisional | as for diesel |
+| Level trend κ | −0.06 per year at ζ = 1 | `LEVEL_TREND` in `insbench/timeline.py` (read by `insbench/world.py`; stored in the card as `world["timeline"]["concept_drift"]["kappa"]`) | the trend of the frequency level under concept drift: the exposure-weighted mean of λ on $R$ is `target_freq` at τ = 0 and `target_freq`·$e^{\kappa\zeta T}$ at $T$ = 6 | provisional; screen passed, step 3 pending (D-107; step 3 below) | motor claim frequency by year from insurers' associations or regulators |
+| Inflation $r_S$ of setting S | 0.10 per year | `R_S` in `benchmarks/drift_table.py` (the drift test reads `drift_table.SETTINGS`) | `inflation` of the setting of the severity models (ξ 1, ζ 0) | provisional; screen passed, step 3 pending (D-107; step 3 below) | claims-inflation indices: consumer-price sub-indices of vehicle repair and spare parts; average claim cost by year |
+| Inflation $r_P$ of setting P | 0.15 per year, with `concept_drift` 0 | `R_P` and `P_CONCEPT_DRIFT` = 0.0 in `benchmarks/drift_table.py` | `inflation` of the setting of the pure-premium models (ξ 1, ζ 0, because κ < 0: a falling frequency and inflation would cancel) | provisional; screen passed, step 3 pending (D-107; step 3 below) | as for $r_S$, with claim frequency by year |
+
+The tuned κ equals the provisional placeholder of spec §12.8: the first
+candidate, −0.04, failed the screen. κ, $r_S$ and $r_P$ are the first
+candidates of the tuning rule that pass its screen, sized to give the drift
+criterion a margin; they are not estimates of a real frequency trend or of
+real claims inflation.
+
+### Drift settings: tuning record
+
+The tuning rule of spec §12.12 (D-107). **Step 2, screen**: the smallest
+margin $\Delta S$ = Score(random) − Score(out_of_time) over `dgp_seed` 0–99
+(`seed` 0, 200,000 policies, `test_size` 0.2) of the target's `Null` and of
+the frozen-time oracle, as "Null / frozen". A candidate passes if both are at
+least 0.02 *(prov.)* in every world and at every level. The candidates are
+tried in the order of spec §12.12, and the first that passes goes on to the
+confirmation of step 3.
+
+| Candidate | Result | Level 0 | Level 1 | Level 2 | Level 3 |
+| --- | --- | --- | --- | --- | --- |
+| F, κ = −0.04 | fail | 0.0267 / 0.0205 | 0.0407 / 0.0186 | 0.0314 / 0.0202 | 0.0368 / 0.0211 |
+| F, κ = −0.06 | pass | 0.0718 / 0.0376 | 0.0775 / 0.0351 | 0.0596 / 0.0355 | 0.0708 / 0.0388 |
+| S, $r_S$ = 0.05 | fail | 0.0228 / 0.0878 | 0.0049 / 0.0543 | 0.0118 / 0.0654 | 0.0272 / 0.0741 |
+| S, $r_S$ = 0.10 | pass | 0.2503 / 0.3645 | 0.1209 / 0.2208 | 0.1652 / 0.2717 | 0.2373 / 0.3099 |
+| P, $r_P$ = 0.10 | fail | 0.0078 / 0.0409 | 0.0046 / 0.0307 | 0.0106 / 0.0347 | 0.0101 / 0.0413 |
+| P, $r_P$ = 0.15 | pass | 0.0446 / 0.0887 | 0.0297 / 0.0661 | 0.0515 / 0.0752 | 0.0517 / 0.0895 |
+
+**Step 3, confirmation**: every model of each target fitted on worlds 0–19
+(`seed` 0, 200,000 policies, `test_size` 0.2, both splits). The smallest
+margin over the 20 worlds, with its world in brackets:
+
+| Setting | Model | Level 0 | Level 1 | Level 2 | Level 3 |
+| --- | --- | --- | --- | --- | --- |
+| F | `Null` | 0.0957 (5) | 0.0927 (16) | 0.1001 (9) | 0.0889 (16) |
+| F | `PoissonGLM` | 0.0293 (18) | 0.0372 (17) | 0.0661 (5) | 0.0628 (5) |
+| F | `PoissonGAM` | 0.0324 (18) | 0.0265 (15) | 0.0559 (15) | 0.0523 (5) |
+| F | `LightGBMPoisson` | 0.0336 (9) | 0.0274 (9) | 0.0581 (7) | 0.0581 (5) |
+| F | `PoissonGLMM` | — | — | — | 0.0449 (5) |
+| S | `Null` | 0.2503 (0) | 0.1486 (3) | 0.2191 (7) | 0.2817 (7) |
+| S | `GammaGLM` | 0.3518 (0) | 0.2675 (10) | 0.3263 (16) | 0.3553 (7) |
+| P | `Null` | 0.0506 (9) | 0.0297 (3) | 0.0578 (8) | 0.0698 (5) |
+| P | `LightGBMTweedie` | 0.2358 (0) | 0.2068 (3) | 0.3030 (12) | 0.3307 (5) |
+
+Every model scores lower out of time in every world and at every level, and
+`Oracle` scores 1 on both splits in all 240 rows. The rows were computed with
+at most 50 penalty updates of `PoissonGLMM`; one fit (world 11, level 3,
+out-of-time split) stopped there, and with the current limit of 200
+(`MAX_UPDATES` in `insbench/baselines/glmm.py`) it converges at update 57,
+with Score 0.63073 against 0.63060. The sd of the paired difference of each
+model and level, estimated on `dgp_seed` 0 with `seed` 1–20 (neither
+acceptance worlds nor acceptance seeds; the owner is to confirm this reading
+of D-090, spec §11), and the check $\Delta S \ge 4\,\operatorname{sd}$
+*(prov.)* of step 3:
+
+NOISE-ESTIMATE-PENDING
+
+### Expected frequency and severity by start year
+
+Spec §12.8 asks for the trends that the drift implies for the expected
+frequency and severity by start year; they depend on the world. From
+`card.calibration["achieved"]["by_start_year"]`, the table gives the ratio of
+each statistic over the policies that start in 2025 to the same statistic
+over those that start in 2021, median [min, max] over the tuning worlds
+`dgp_seed` 0–19 with `seed` = `dgp_seed`, at 200,000 policies and at each
+level preset plus the overrides of the setting. Over the policies of a start
+year, the expected frequency is Σeλ / Σe, the expected severity
+Σeλ·`mu_true` / Σeλ and the expected pure premium their product,
+Σe·`pp_true` / Σe; under concept drift or inflation these are the period
+averages of D-086. "ξ = 1" is `covariate_drift` 1 alone; F, S and P are the
+drift settings above.
+
+| Setting | Statistic | Level 0 | Level 1 | Level 2 | Level 3 |
+| --- | --- | --- | --- | --- | --- |
+| ξ = 1 | Expected frequency | 0.881 [0.846, 0.912] | 0.887 [0.845, 0.908] | 0.891 [0.869, 0.952] | 0.903 [0.879, 0.956] |
+| ξ = 1 | Expected severity | 0.916 [0.897, 0.950] | 0.886 [0.864, 0.901] | 0.912 [0.884, 0.938] | 0.921 [0.901, 0.944] |
+| ξ = 1 | Expected pure premium | 0.811 [0.762, 0.851] | 0.786 [0.730, 0.812] | 0.818 [0.776, 0.880] | 0.836 [0.806, 0.890] |
+| F | Expected frequency | 0.696 [0.665, 0.719] | 0.696 [0.676, 0.714] | 0.693 [0.680, 0.722] | 0.704 [0.687, 0.731] |
+| S | Expected severity | 1.342 [1.314, 1.392] | 1.298 [1.265, 1.319] | 1.335 [1.294, 1.374] | 1.349 [1.319, 1.382] |
+| P | Expected pure premium | 1.419 [1.333, 1.490] | 1.374 [1.276, 1.421] | 1.433 [1.358, 1.540] | 1.463 [1.410, 1.558] |
+
+In log terms per year (the log of the ratio over 4; medians by level),
+covariate drift alone lowers the expected frequency by 0.025–0.032 and the
+expected severity by 0.020–0.030. Setting F lowers the frequency by
+0.088–0.092: κ = −0.06 plus the covariate part. Setting S raises the
+severity by 0.065–0.075, about $\iota = \operatorname{log1p}(0.10) \approx
+0.095$ less the fall under covariate drift alone, and setting P raises the
+pure premium by 0.080–0.095. The expected frequency of S and P equals that of
+ξ = 1 alone, because their `concept_drift` is 0 and inflation does not change
+λ. Under ξ = 1 the expected frequency falls from each start year to the next
+in 20 of the 20 worlds at levels 0 and 1 and in 19 of the 20 at levels 2
+and 3; under S and P the expected severity rises from each start year to the
+next in every world and at every level. **These trends are properties of the
+generator's provisional rates, not facts about real portfolios**; no number
+here has been compared with a sourced trend.
+
+### Thresholds of the tuning rules
+
+| Threshold | Value | In the code | What it controls | Status | Candidate sources |
+| --- | --- | --- | --- | --- | --- |
+| Smallest L3.2 gap (level-3 rule, step 2) | 0.01 | `TUNING_MIN_L32_GAP` in `benchmarks/score_table.py` | the Score gap of `PoissonGLMM()` over `PoissonGLM` without the hc columns that the level-3 weights must reach in each of the tuning worlds 0–19 | provisional | no candidate source identified: a property of the protocol |
+| Screen margin (drift rule, step 2) | 0.02 | `SCREEN_MARGIN` in `benchmarks/drift_table.py` | the margin that both proxies (the target's `Null` and the frozen-time oracle) must reach in every tuning world and at every level | provisional | no candidate source identified: a property of the protocol |
+| Confirmation (drift rule, step 3) | 4 sd of the paired difference | `CONFIRMATION_SDS` = 4.0 in `benchmarks/drift_table.py` | the margin that every fitted model must reach in each of the tuning worlds 0–19 | provisional | no candidate source identified: a property of the protocol |
+
 ## Candidate sources (not yet used)
 
 - freMTPL2freq ([OpenML 41214](https://api.openml.org/d/41214),
@@ -434,3 +695,73 @@ development state (paid, incurred or ultimate; open claims) are stated. The
 generator's amounts are ultimate amounts of single claims in unspecified
 currency units, without deductibles, limits or reporting delay, and
 `target_sev` sets only their scale.
+
+### Vehicle models, postcodes and time (v0.3)
+
+Nothing below is used yet, and no number from these sources has been
+adopted; replacing a constant of the section "v0.3: vehicle models, postcodes
+and calendar time" with a sourced value needs the owner's decision. Row-level
+data is not downloaded into or committed to the repository, and published
+figures are cited with URL and access date.
+
+- **freMTPL2freq** (above) has the brand (`VehBrand`) and the region
+  (`Region`) but neither the vehicle model nor a postal code. Its aggregates
+  could give the spread of the frequency relativities between brands and
+  between regions: a scale against which to judge the effects within the
+  brand and within the region (`vehicle_model_weight`, `postcode_weight`),
+  not those effects themselves.
+- **Vehicle-registration statistics by make and model** of registration
+  authorities (for example the UK Department for Transport's vehicle
+  licensing statistics and the German Kraftfahrt-Bundesamt): the number of
+  models per make and the popularity of the models within a make (the
+  allocation, the Zipf exponent, `n_vehicle_models`), and the fleet by age
+  and fuel type over the years (the vehicle-age and fuel rates of covariate
+  drift).
+- **Rating classes of vehicle models and regions.** In Germany the GDV
+  publishes type classes (Typklassen) per car model and regional classes
+  (Regionalklassen) per registration district, recalculated every year from
+  the claims of the market; in the UK cars are rated in insurance groups.
+  The spread of the classes within a make, or of the districts within a
+  federal state, could bound `vehicle_model_weight` and `postcode_weight`.
+  They are classes, not relativities: turning them into a spread of log
+  relativities needs the definition of the classes, and a district is much
+  larger than a postcode.
+- **Open motor data with a postal code:** `beMTPL97` in
+  [CASdatasets](https://github.com/dutangc/CASdatasets), a Belgian motor
+  third-party liability portfolio with the postal code of the policyholder.
+  With public boundary files of the postal codes, the spatial structure of
+  the frequency (range, smoothness, unstructured share) could be estimated
+  locally, as for freMTPL2. Its variables and its license terms for derived
+  aggregates should be confirmed first.
+- **Spatial claim-frequency models in the actuarial literature**, which fit
+  an effect of the region or postal code next to the other rating factors,
+  for example Denuit and Lang (2004), Gschlößl and Czado (2007) and
+  Henckaerts et al. (2018). Refitted to open data with postal codes, such a
+  model would give the size, range and smoothness of a spatial effect and its
+  unstructured part (the covariance family, the nugget, `spatial_range`,
+  `postcode_weight`).
+- **Census population by postal code or municipality** (national statistical
+  offices; Eurostat's GEOSTAT population grid): how unequal the postcodes of
+  a region are (the size tilt), the number of postal codes of a country
+  (`n_postcodes`), and the spread of the log density within a postal code
+  (the copula correlation).
+- **Fleet statistics:** ACEA's reports on the vehicles in use in the EU and
+  Eurostat's road-transport statistics of passenger cars by age and fuel
+  type, for the rates of vehicle age and fuel.
+- **Population and licence-holder statistics by age** (statistical offices,
+  licensing authorities), for the rate of driver age; population density by
+  year, for the density shift.
+- **Motor claim frequency and average claim cost by year** from insurers'
+  associations and regulators (for example the GDV's yearly motor
+  statistics), for κ and for comparison with the trends by start year above.
+- **Price indices** for claims inflation ($r_S$, $r_P$): the sub-indices of
+  Eurostat's harmonised index of consumer prices for the maintenance and
+  repair of vehicles and for spare parts, and the corresponding items of the
+  US consumer price index of the Bureau of Labor Statistics. Bodily-injury
+  costs follow other indices (wages, medical costs), which the generator's
+  single rate does not separate.
+
+A trend is comparable with the generator only when its cover, period and
+price basis are stated and when it is a trend by underwriting cohort: the
+trends above are by start year of the policy, with period-average truths
+(D-086), while published statistics are often by accident or calendar year.
