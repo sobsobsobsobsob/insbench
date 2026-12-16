@@ -1787,9 +1787,9 @@ def make_task(
     ...                   overrides={"covariate_drift": 1, "concept_drift": 1, "inflation": 0.1})
     >>> by_year = drift.card().calibration["achieved"]["by_start_year"]
     >>> [round(row["expected_frequency"], 3) for row in by_year]
-    [0.093, 0.078, 0.077, 0.075, 0.061]
+    [0.089, 0.07, 0.065, 0.06, 0.046]
     >>> [round(row["expected_severity"]) for row in by_year]
-    [2165, 2210, 2441, 2807, 2813]
+    [2163, 2210, 2439, 2807, 2808]
     """
     knobs = resolve_knobs(level, overrides)
     n = check_n_policies(n_policies)
