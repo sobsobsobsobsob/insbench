@@ -78,7 +78,7 @@ __all__ = [
 
 IntArray = npt.NDArray[np.intp]
 
-MAX_UPDATES: Final = 50
+MAX_UPDATES: Final = 200
 """Penalty updates allowed before `PoissonGLMM.fit` stops without converging."""
 
 UPDATE_TOLERANCE: Final = 0.01
@@ -397,7 +397,7 @@ class PoissonGLMM:
     1e8]`` when spatial and ``[1e-2, 1e8]`` otherwise. Each update follows a
     penalised Newton fit at the current penalties, warm-started from the
     previous one; the updates stop when no penalty changes by 1 % or more on
-    the log scale, after at most 50 updates. A final fit at the last
+    the log scale, after at most 200 updates. A final fit at the last
     penalties gives the estimates. No cross-validation and no random numbers
     are involved, so the fit is deterministic.
 
@@ -445,7 +445,7 @@ class PoissonGLMM:
 
     The updates converge slowly when a block has (almost) no variance, as for
     a column that does not affect the claims: its penalty then grows by
-    small steps towards its upper bound, and the fit may stop after 50
+    small steps towards its upper bound, and the fit may stop after 200
     updates with a `RuntimeWarning`. The estimates are then shrunk almost to
     0 and the predictions barely differ from those at the bound.
 
@@ -553,7 +553,7 @@ class PoissonGLMM:
             because their training policies have no claims (the first 10 are
             named); if the final fit did not converge or has fitted rates
             below ``1e-4`` times the overall rate (the estimate may not
-            exist); if the penalties did not converge in 50 updates. See
+            exist); if the penalties did not converge in 200 updates. See
             `converged`.
         """
         name = type(self).__name__

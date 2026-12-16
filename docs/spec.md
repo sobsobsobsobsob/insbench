@@ -4040,7 +4040,7 @@ $$
 - *Loop*: inner fit (cold start of step 6, then warm-started from the
   previous inner solution), update; stop when $\max_j |\log\lambda_j^\text{new}
   - \log\lambda_j^\text{old}| < 0.01$ (a penalty that stays at its bound
-  contributes 0), at most 50 updates, otherwise a `RuntimeWarning`. Then a
+  contributes 0), at most 200 updates, otherwise a `RuntimeWarning`. Then a
   final inner fit at the last penalties gives the estimates. No
   cross-validation and no random numbers.
 - *Warnings*, each kind at most once per `fit`. Steps 2–5 run once, before
@@ -4049,7 +4049,7 @@ $$
   inner fits of the loop issue no warning; one that stops without
   converging is used as it stands and does not set `converged` to `False`.
   The final inner fit issues the warnings of steps 7 and 8, and the loop its
-  own warning after 50 updates.
+  own warning after 200 updates.
 - *Without hc columns* it fits the fixed part alone through the engine (no
   update loop) and agrees with `PoissonGLM` within $10^{-8}$ (test).
 - *Prediction*: $\exp(f^\top\hat\beta + \sum_k \hat b_{k, c_k})$ with the
