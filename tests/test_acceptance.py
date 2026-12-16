@@ -1,4 +1,4 @@
-"""Acceptance protocols of v0.1 (docs/spec.md §9) and v0.2 (§10.10), run as written.
+"""Acceptance protocols of v0.1, v0.2 and v0.3 (docs/spec.md §9, §10.10, §12.12), run as written.
 
 Every test here is marked slow: the statistical layer of the test strategy runs
 in the nightly CI and before a release (``pytest --runslow``), not on every
@@ -56,13 +56,43 @@ tasks of 200,000 policies). The module takes about 75 s; peak memory is about
 1.2 GB, set by the checks on 1,000,000 policies. `_world_row` and `_portfolio`
 collect garbage after each world, because the fitted statsmodels objects hold
 reference cycles and the memory of several worlds would otherwise add up.
+
+v0.3 adds the criteria of spec §12.12 (D-107) except the drift criterion, which
+lives in ``tests/test_acceptance_drift.py`` (marked ``drift``, about 45 min).
+They are checked on the fresh worlds ``dgp_seed`` 2000-2019 (D-090,
+`ACCEPTANCE_WORLDS_V03`), with ``seed = dgp_seed``; the v0.1 and v0.2 criteria
+above stay on 1000-1019. The v0.3 tests are also marked ``v03_acceptance`` and
+run only with ``--runslow --runv03`` (`V03_ACCEPTANCE`): the settings they
+depend on must be fixed and recorded before any acceptance run. Level 3
+(`_level_3_row`, `_level_3_table`): each world is generated once and split at
+random; the flat `PoissonGLM` (its D-045 warnings about levels without
+training claims are expected and recorded, as ``filterwarnings = error`` is
+in force), ``PoissonGLMM()`` and `PoissonGLM` without the hc columns are
+fitted, `Null` and `Oracle` scored. L3.1 and L3.2
+need the GLMM ahead in at least 18 of the 20 worlds, L3.3 an hc share of at
+least 0.08 in every world (from the card, no sample noise); the frequency of
+1,000,000 policies at level 3 must be within ±2 % of ``target_freq``. A
+failure prints the per-world table: both shares, the Scores, both gaps and the
+warnings. Unchanged data (`UNCHANGED_DATA`): the eight override sets of the
+§12.12 table at levels 0-2 on 200,000 policies (``dgp_seed`` = ``seed`` =
+2000) leave the listed outputs bit-identical and change the listed ones.
+
+Cost of the v0.3 part, measured on a laptop on tuning worlds (``dgp_seed``
+0-2, ``seed = dgp_seed``; never on the acceptance worlds): about 5 s per
+level-3 world on an idle machine (generation, card, three fits; the GLMM is the
+largest part) and up to 30 s under load, so 2-10 min for 20 worlds; 1.7 s for
+the frequency check at level 3; 3-9 s per level for the unchanged-data checks
+(nine tasks of 200,000 policies). Peak memory stays below 1 GB.
 """
 
+import dataclasses
 import functools
 import gc
 import math
+import re
 import time
-from typing import Final
+import warnings
+from typing import Any, Final
 
 import numpy as np
 import pandas as pd
@@ -71,6 +101,7 @@ import pytest
 import insbench.baselines
 from insbench import make_task
 from insbench.config import LEVELS
+from insbench.portfolio import FEATURES
 from insbench.task import Dataset, Task
 
 pytestmark = pytest.mark.slow
@@ -683,3 +714,446 @@ def test_severity_knobs_leave_the_frequency_unchanged(level: int) -> None:
         del other, other_parts, other_claims
     gc.collect()
     assert not changed, f"level {level}: a severity knob changed the frequency data: {changed}"
+
+
+# --- protocol and thresholds of v0.3 (docs/spec.md §12.12) -----------------------------
+
+ACCEPTANCE_WORLDS_V03: Final = tuple(range(2000, 2020))
+"""§12.12 Worlds (D-090): the 20 fresh, pre-registered worlds of the v0.3 criteria.
+
+Never used for tuning or probes: the presets and drift settings are tuned on
+``dgp_seed`` 0-99 with ``seed`` 0, and design toys looked at 1000-1019. Every
+world draws its portfolio with ``seed = dgp_seed``, as in §9.
+"""
+V03_ACCEPTANCE: Final = pytest.mark.v03_acceptance
+"""Mark of every test on `ACCEPTANCE_WORLDS_V03`: skipped unless ``--runv03`` is given.
+
+§12.12 fixes the level-3 preset (§12.7, D-098) and the drift settings (D-107)
+"before any acceptance run". Until they are recorded in docs/decisions.md, a
+routine ``pytest --runslow`` (AGENTS.md) must not score the pre-registered
+worlds, so these tests need ``--runslow --runv03``; the v0.1 and v0.2 criteria
+run with ``--runslow`` alone, as before.
+"""
+LEVEL_3: Final = 3
+"""The level of the level-3 criteria (``geography``, spec §12.7)."""
+HC_COLUMNS: Final = ("vehicle_model", "postcode")
+"""The high-cardinality columns of ``X`` at level 3, dropped for ``PoissonGLM-nohc``."""
+D045_WARNING: Final = re.compile(r"have no claims|may not exist")
+"""The two D-045 warnings of a Poisson fit: columns without training claims, and an
+estimate that may not exist (the separation test of D-045).
+
+At level 3 most postcodes have about 4.5 expected training claims (spec §12.7),
+so in every world some have none: the flat `PoissonGLM` drops their indicators
+and warns (spec §12.10, step 2 of the sparse engine). These are the warnings
+that §12.12 expects and records; any other warning of any fit (for example a
+fit that does not converge) is unexpected, and
+`test_level_3_fits_warn_only_about_levels_without_claims` fails on it, as it
+would under ``filterwarnings = error``.
+"""
+
+L3_MIN_WORLDS: Final = 18
+"""§12.12 L3.1 and L3.2: the GLMM must beat the GLM in at least 18 of the 20 worlds.
+
+The owner's wording (D-085). Expected margins (spec §12.12, feasibility): for
+L3.1 the flat one-hot GLM costs about 0.7 of the Score more than the GLMM on the
+hc parts, against a between-draw Score sd of about 0.01, so it holds in every
+world by a wide margin. For L3.2 the gain of shrinkage over ignoring the hc
+columns is about 0.035-0.05; on the tuning worlds ``dgp_seed`` 0-19 (``seed``
+0, the level-3 preset, the tuning rule of §12.7 step 2) the gap was positive in
+all 20 worlds, median 0.080 and smallest 0.052, so two failures of 20 leave
+room for worlds with a weak hc signal, not for a broken model.
+"""
+L3_MIN_HC_SHARE: Final = 0.08
+"""§12.12 L3.3: ``shares["vehicle_model"] + shares["postcode"]`` in every world.
+
+Exact shares of Var_R(log lambda) from the card (spec §12.6), with no sample
+noise. The expected sum is about 0.18 (spec §12.7); the tuning rule required a
+smallest value of 0.12 on ``dgp_seed`` 0-99, and the preset reached 0.164
+there (medians 0.0905 and 0.0875).
+"""
+LEVEL_3_FREQUENCY_DGP_SEED: Final = 2000
+"""§12.12 Frequency: world of the frequency check at level 3."""
+LEVEL_3_FREQUENCY_SEED: Final = 2000
+"""§12.12 Frequency: sample seed of the frequency check at level 3 (``seed = dgp_seed``).
+
+The policies (1,000,000, `FREQUENCY_N_POLICIES`) and the tolerance (±2 %,
+`FREQUENCY_TOLERANCE`) are those of §9: β₀ is exact on the reference sample at
+level 3 too, and the hc effects add no sample noise to sum(N) / sum(e) beyond
+the Poisson, Θ and policy noise of the argument there (spec §12.12,
+feasibility).
+"""
+LEVEL_3_COLUMNS: Final = (
+    "vehicle_model share",
+    "postcode share",
+    "hc share",
+    "Null",
+    "Oracle",
+    "PoissonGLM",
+    "PoissonGLMM",
+    "PoissonGLM-nohc",
+    "L3.1 gap",
+    "L3.2 gap",
+    "expected warnings",
+    "unexpected warnings",
+)
+"""Columns of the level-3 table (plus ``seconds``), in the order they are printed."""
+
+
+# --- level 3 ---------------------------------------------------------------------------
+
+
+def _fit_recording(
+    model: Any, train: Dataset, name: str, expected: bool, log: list[tuple[str, bool, str]]
+) -> Any:
+    """Fit `model` on `train`, recording its warnings in `log` instead of raising them.
+
+    Each warning is logged as ``(name, is_expected, message)``; it is expected
+    if `expected` is true (the model may meet levels without claims) and it is
+    a D-045 ``RuntimeWarning`` (`D045_WARNING`).
+    """
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        model.fit(train)
+    for record in caught:
+        message = str(record.message)
+        is_expected = (
+            expected
+            and issubclass(record.category, RuntimeWarning)
+            and D045_WARNING.search(message) is not None
+        )
+        log.append((name, is_expected, f"{record.category.__name__}: {message}"))
+    return model
+
+
+@functools.cache
+def _level_3_row(dgp_seed: int) -> dict[str, Any]:
+    """Run the §12.12 level-3 protocol in one world and return its row of the table.
+
+    The world is generated once, split at random (0.2), and the flat
+    `PoissonGLM`, ``PoissonGLMM()`` and `PoissonGLM` without the hc columns
+    (``PoissonGLM-nohc``) are fitted on the training part with their
+    defaults; `Null` and `Oracle` are scored too. The shares are those of the
+    card (``world["reference"]["shares"]``). The gaps are Score(PoissonGLMM)
+    minus Score(PoissonGLM) (L3.1) and minus Score(PoissonGLM-nohc) (L3.2).
+    ``warnings`` lists the recorded warnings as ``(model, expected, text)``.
+    """
+    pytest.importorskip("statsmodels")
+    start = time.perf_counter()
+    task = make_task(LEVEL_3, n_policies=N_POLICIES, dgp_seed=dgp_seed, seed=dgp_seed)
+    shares = task.card().world["reference"]["shares"]
+    train, test = task.split(SPLIT_KIND, test_size=TEST_SIZE)
+    log: list[tuple[str, bool, str]] = []
+    row: dict[str, Any] = {
+        "vehicle_model share": float(shares["vehicle_model"]),
+        "postcode share": float(shares["postcode"]),
+    }
+    row["hc share"] = row["vehicle_model share"] + row["postcode share"]
+    baselines = insbench.baselines
+    models = {
+        "Null": (baselines.Null(), train, test, False),
+        "Oracle": (baselines.Oracle(task), train, test, False),
+        "PoissonGLM": (baselines.PoissonGLM(), train, test, True),
+        "PoissonGLMM": (baselines.PoissonGLMM(), train, test, False),
+        "PoissonGLM-nohc": (
+            baselines.PoissonGLM(),
+            dataclasses.replace(train, X=train.X.drop(columns=list(HC_COLUMNS))),
+            dataclasses.replace(test, X=test.X.drop(columns=list(HC_COLUMNS))),
+            False,
+        ),
+    }
+    for name, (model, fit_on, score_on, expected) in models.items():
+        _fit_recording(model, fit_on, name, expected, log)
+        row[name] = task.evaluate(model.predict(score_on), on=score_on).score
+    row["L3.1 gap"] = row["PoissonGLMM"] - row["PoissonGLM"]
+    row["L3.2 gap"] = row["PoissonGLMM"] - row["PoissonGLM-nohc"]
+    row["expected warnings"] = sum(1 for _, is_expected, _ in log if is_expected)
+    row["unexpected warnings"] = len(log) - row["expected warnings"]
+    row["warnings"] = tuple(log)
+    row["seconds"] = time.perf_counter() - start
+    del task, train, test, models
+    gc.collect()
+    return row
+
+
+@functools.cache
+def _level_3_table() -> pd.DataFrame:
+    """Return the level-3 table: one row per world of `ACCEPTANCE_WORLDS_V03`."""
+    return pd.DataFrame(
+        [_level_3_row(dgp_seed) for dgp_seed in ACCEPTANCE_WORLDS_V03],
+        index=pd.Index(ACCEPTANCE_WORLDS_V03, name="dgp_seed"),
+    )
+
+
+def _level_3_report() -> str:
+    """Format the level-3 table with medians, and every recorded warning, for a failure."""
+    table = _level_3_table()
+    numbers = table[[*LEVEL_3_COLUMNS, "seconds"]]
+    medians = numbers.median()
+    lines = [
+        f"level {LEVEL_3} ({LEVELS[LEVEL_3].name}): {N_POLICIES:,} policies, seed = dgp_seed, "
+        f"split {SPLIT_KIND!r} {TEST_SIZE}; shares from the card, Scores on the test part; "
+        "L3.1 gap = PoissonGLMM - PoissonGLM, L3.2 gap = PoissonGLMM - PoissonGLM-nohc",
+        numbers.to_string(float_format=lambda value: f"{value:.6g}"),
+        "median  " + "  ".join(f"{name} {medians[name]:.6g}" for name in numbers.columns),
+        "warnings (expected: D-045 warnings of the flat PoissonGLM):",
+    ]
+    for dgp_seed, log in table["warnings"].items():
+        for name, is_expected, text in log:
+            kind = "expected" if is_expected else "UNEXPECTED"
+            lines.append(f"  {dgp_seed} {name} ({kind}): {text}")
+    return "\n" + "\n".join(lines)
+
+
+def _not_positive(table: pd.DataFrame, column: str) -> list[int]:
+    """Return the worlds whose gap `column` is not positive (or undefined)."""
+    return table.index[~(table[column] > 0.0)].tolist()
+
+
+@V03_ACCEPTANCE
+def test_level_3_glmm_beats_the_flat_glm_in_18_of_20_worlds() -> None:
+    # Spec §12.12, L3.1.
+    table = _level_3_table()
+    failing = _not_positive(table, "L3.1 gap")
+    assert len(table) - len(failing) >= L3_MIN_WORLDS, (
+        f"L3.1: PoissonGLMM Score <= flat PoissonGLM Score in {failing}" + _level_3_report()
+    )
+
+
+@V03_ACCEPTANCE
+def test_level_3_glmm_beats_the_glm_without_hc_columns_in_18_of_20_worlds() -> None:
+    # Spec §12.12, L3.2.
+    table = _level_3_table()
+    failing = _not_positive(table, "L3.2 gap")
+    assert len(table) - len(failing) >= L3_MIN_WORLDS, (
+        f"L3.2: PoissonGLMM Score <= PoissonGLM-nohc Score in {failing}" + _level_3_report()
+    )
+
+
+@V03_ACCEPTANCE
+def test_level_3_hc_shares_are_at_least_008_in_every_world() -> None:
+    # Spec §12.12, L3.3.
+    table = _level_3_table()
+    failing = _failing(table, "hc share", L3_MIN_HC_SHARE)
+    assert not failing, (
+        f"L3.3: vehicle_model + postcode share < {L3_MIN_HC_SHARE} in {failing}" + _level_3_report()
+    )
+
+
+@V03_ACCEPTANCE
+def test_level_3_oracle_scores_one_and_null_slightly_below_zero() -> None:
+    # The sanity bounds of the §9 table at level 3. The argument of NULL_SCORE_FLOOR holds
+    # unchanged: Null predicts the training frequency, whose error does not depend on the hc
+    # effects, and the level-3 preset keeps s = 0.6 >= 0.3.
+    preset = LEVELS[LEVEL_3].knobs
+    assert preset is not None
+    assert preset.signal_strength >= NULL_FLOOR_MIN_SIGNAL, "the Null floor assumes s >= 0.3"
+    table = _level_3_table()
+    assert (table["Oracle"] == 1.0).all(), "the Oracle must score exactly 1" + _level_3_report()
+    null = table["Null"]
+    assert ((null >= NULL_SCORE_FLOOR) & (null < 0.0)).all(), (
+        f"Null Score outside [{NULL_SCORE_FLOOR}, 0)" + _level_3_report()
+    )
+
+
+@V03_ACCEPTANCE
+def test_level_3_fits_warn_only_about_levels_without_claims() -> None:
+    # Spec §12.12, Implementation: the D-045 warnings of the flat GLM are expected and
+    # recorded; every other warning would fail under filterwarnings = error.
+    table = _level_3_table()
+    failing = table.index[table["unexpected warnings"] > 0].tolist()
+    assert not failing, f"unexpected warnings in {failing}" + _level_3_report()
+
+
+@V03_ACCEPTANCE
+def test_level_3_observed_frequency_is_within_two_percent_of_target() -> None:
+    # Spec §12.12, Frequency: as §9, on 1,000,000 policies of world 2000 at level 3.
+    portfolio = _portfolio(
+        LEVEL_3,
+        FREQUENCY_N_POLICIES,
+        LEVEL_3_FREQUENCY_DGP_SEED,
+        LEVEL_3_FREQUENCY_SEED,
+        "defaults",
+    )
+    observed, target = portfolio["observed_frequency"], portfolio["target_freq"]
+    preset = LEVELS[LEVEL_3].knobs
+    assert preset is not None
+    assert target == preset.target_freq
+    assert abs(observed / target - 1.0) <= FREQUENCY_TOLERANCE, (
+        f"level {LEVEL_3}: sum(N) / sum(e) = {observed:.5f}, target_freq {target}"
+    )
+
+
+# --- unchanged data at levels 0-2 (docs/spec.md §12.12) --------------------------------
+
+UNCHANGED_DGP_SEED: Final = 2000
+"""§12.12 Unchanged data: world of the check (``dgp_seed`` = ``seed`` = 2000, 200,000 policies)."""
+UNCHANGED_OUTPUTS: Final = (
+    "X",
+    "exposure",
+    "start_date",
+    "lambda_true",
+    "mu_true",
+    "counts",
+    "claim_ids",
+    "claim_dates",
+    "amounts",
+    "split",
+)
+"""The outputs compared by the unchanged-data check.
+
+``X`` is ``X`` without the hc columns (so "every other column of X");
+``claim_ids`` are the ``policy_id`` and ``claim_id`` of the claims, ``split``
+the policy ids of the two parts of ``split("random", 0.2)``. A name that is a
+column of ``X`` (``region``, ``driver_age``, ...) compares that column.
+"""
+_EVERYTHING: Final = UNCHANGED_OUTPUTS
+_BASE_LAYOUT: Final = ("X", "exposure", "start_date", "split")
+UNCHANGED_DATA: Final[
+    dict[str, tuple[dict[str, object], tuple[str, ...], tuple[str, ...], tuple[str, ...]]]
+] = {
+    "n_vehicle_models 400": ({"n_vehicle_models": 400}, ("vehicle_model",), _EVERYTHING, ()),
+    "n_postcodes 2000": ({"n_postcodes": 2000}, ("postcode",), _EVERYTHING, ()),
+    "spatial_range 0.3": ({"spatial_range": 0.3}, (), _EVERYTHING, ()),
+    "n_vehicle_models 400, vehicle_model_weight 0.15": (
+        {"n_vehicle_models": 400, "vehicle_model_weight": 0.15},
+        ("vehicle_model",),
+        _BASE_LAYOUT,
+        ("lambda_true", "mu_true", "counts"),
+    ),
+    "n_postcodes 2000, postcode_weight 0.15": (
+        {"n_postcodes": 2000, "postcode_weight": 0.15},
+        ("postcode",),
+        _BASE_LAYOUT,
+        ("lambda_true", "mu_true", "counts"),
+    ),
+    "covariate_drift 1": (
+        {"covariate_drift": 1.0},
+        (),
+        ("exposure", "start_date", "region", "split"),
+        ("driver_age", "vehicle_age", "fuel", "density"),
+    ),
+    "concept_drift 1": (
+        {"concept_drift": 1.0},
+        (),
+        ("X", "exposure", "start_date", "mu_true", "split"),
+        ("lambda_true", "counts", "claim_dates"),
+    ),
+    "inflation 0.1": (
+        {"inflation": 0.1},
+        (),
+        (
+            "X",
+            "exposure",
+            "start_date",
+            "lambda_true",
+            "counts",
+            "claim_ids",
+            "claim_dates",
+            "split",
+        ),
+        ("amounts", "mu_true"),
+    ),
+}
+"""§12.12 Unchanged data: the eight override sets of the table, applied to the level preset.
+
+Each entry is ``(overrides, columns X gains, bit-identical outputs, changed
+outputs)``; the names are those of `UNCHANGED_OUTPUTS` or columns of ``X``.
+The added columns are asserted too ("X gains ..."), before the noise features,
+and with ``spatial_range`` alone (``n_postcodes`` is 0) the card differs only in
+its knobs. The changes are asserted so that the check is not vacuous.
+"""
+
+
+def _outputs(task: Task) -> dict[str, Any]:
+    """Return the outputs of `task` that the unchanged-data check compares."""
+    data = task.data
+    claims = data.claims
+    assert claims is not None
+    truth = task.truth(data)
+    train, test = task.split(SPLIT_KIND, test_size=TEST_SIZE)
+    return {
+        "columns": list(data.X.columns),
+        "X": data.X.drop(columns=[name for name in HC_COLUMNS if name in data.X.columns]),
+        "exposure": data.exposure,
+        "start_date": data.start_date,
+        "lambda_true": truth["lambda_true"].to_numpy(),
+        "mu_true": truth["mu_true"].to_numpy(),
+        "counts": data.claim_count,
+        "claim_ids": claims[["policy_id", "claim_id"]],
+        "claim_dates": claims["claim_date"],
+        "amounts": claims["amount"],
+        "split": (train.policy_id, test.policy_id),
+    }
+
+
+def _same(outputs: dict[str, Any], base: dict[str, Any], name: str) -> bool:
+    """Return whether the output `name` is bit-identical in `outputs` and `base`."""
+    if name not in UNCHANGED_OUTPUTS:  # a column of X
+        return bool(outputs["X"][name].equals(base["X"][name]))
+    a, b = outputs[name], base[name]
+    if isinstance(a, pd.DataFrame | pd.Series):
+        return bool(a.equals(b))
+    if isinstance(a, tuple):
+        return all(np.array_equal(x, y) for x, y in zip(a, b, strict=True))
+    return bool(np.array_equal(a, b))
+
+
+def _unchanged_task(level: int, overrides: dict[str, object] | None) -> Task:
+    """Return the task of the unchanged-data check at `level` with `overrides`."""
+    return make_task(
+        level,
+        n_policies=N_POLICIES,
+        dgp_seed=UNCHANGED_DGP_SEED,
+        seed=UNCHANGED_DGP_SEED,
+        overrides=overrides,
+    )
+
+
+@functools.cache
+def _unchanged_base(level: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return the outputs and the card (as a dict) of the task at the preset of `level`."""
+    task = _unchanged_task(level, None)
+    outputs, card = _outputs(task), task.card().to_dict()
+    del task
+    gc.collect()
+    return outputs, card
+
+
+@V03_ACCEPTANCE
+@pytest.mark.parametrize("case", list(UNCHANGED_DATA))
+@pytest.mark.parametrize("level", ACCEPTANCE_LEVELS)
+def test_unchanged_data_at_levels_0_to_2(level: int, case: str) -> None:
+    # Spec §12.12, "Unchanged data": the override set leaves the listed outputs bit-identical
+    # to the task at the preset and changes the others it lists.
+    overrides, added, same, changed = UNCHANGED_DATA[case]
+    base, base_card = _unchanged_base(level)
+    task = _unchanged_task(level, overrides)
+    outputs = _outputs(task)
+    problems = [f"{name} changed" for name in same if not _same(outputs, base, name)]
+    problems += [f"{name} unchanged" for name in changed if _same(outputs, base, name)]
+    # X gains exactly the hc column(s), after the base features and before the noise features.
+    columns = base["columns"]
+    assert columns[: len(FEATURES)] == list(FEATURES)
+    expected_columns = [*FEATURES, *added, *columns[len(FEATURES) :]]
+    if outputs["columns"] != expected_columns:
+        problems.append(f"columns of X {outputs['columns']} instead of {expected_columns}")
+    if not added and not changed:
+        # spatial_range alone: the card differs only in its knobs. The world block stores
+        # every resolved knob (as in v0.2), so the knobs are card["knobs"] and
+        # card["world"]["knobs"]; nothing else in the world block may change.
+        card = task.card().to_dict()
+        differs = {key for key in card if card[key] != base_card[key]}
+        world, base_world = dict(card["world"]), dict(base_card["world"])
+        world.pop("knobs")
+        base_world.pop("knobs")
+        knobs = {key for key in card["knobs"] if card["knobs"][key] != base_card["knobs"][key]}
+        if not differs <= {"knobs", "world"} or world != base_world:
+            problems.append(f"the card differs in {sorted(differs)}, not only in the knobs")
+        if knobs != set(overrides):
+            problems.append(f"the knobs of the card differ in {sorted(knobs)}")
+    del task, outputs
+    gc.collect()
+    assert not problems, (
+        f"level {level}, {case} (dgp_seed = seed = {UNCHANGED_DGP_SEED}, "
+        f"{N_POLICIES:,} policies): {problems}"
+    )

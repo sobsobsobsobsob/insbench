@@ -17,8 +17,13 @@ env:
 
 jobs:
   slow:
-    # Includes the acceptance protocol of docs/spec.md section 9 (tests/test_acceptance.py):
-    # class ceilings in twenty worlds per level at 200,000 policies, about 40 s in one process.
+    # Includes the acceptance protocols of docs/spec.md sections 9 and 10.10
+    # (tests/test_acceptance.py, about 75 s). The v0.3 criteria of section 12.12 on the
+    # pre-registered worlds 2000-2019 (level 3, about 10 min for twenty worlds in one process,
+    # and the unchanged-data checks) are marked v03_acceptance and skipped without --runv03:
+    # add --runv03 here and in the drift job once the level-3 preset (D-098) and the drift
+    # settings (D-107) are recorded in docs/decisions.md ("fixed before any acceptance run").
+    # The drift criterion is marked drift and runs in the job below.
     name: Full suite incl. statistical and acceptance tests
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -30,6 +35,27 @@ jobs:
           activate-environment: true
       - run: uv pip install -e ".[dev,baselines,parquet]"
       - run: python -m pytest --runslow
+
+  drift:
+    # The drift criterion of the v0.3 acceptance protocol (docs/spec.md section 12.12,
+    # tests/test_acceptance_drift.py, D-107): every baseline scores lower out of time than at
+    # random in twenty worlds per level 0-3, about 45 min in one process and about 4 GB peak
+    # (PoissonGAM). Marked drift as well as slow, so the job above skips it; until --runv03 is
+    # added (see the job above) every test of the job is skipped. Measured on a 10-core laptop
+    # at 27 min to about 1 h; a 4-vCPU runner may need longer, so the timeout leaves room.
+    # Watch the wall time and memory of the first real run; if needed, split the job by level
+    # (a matrix over the four levels of the parametrised tests).
+    name: Drift acceptance criterion
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          python-version: "3.14"
+          activate-environment: true
+      - run: uv pip install -e ".[dev,baselines,parquet]"
+      - run: python -m pytest --runslow --rundrift -m drift
 
   prerelease:
     # Non-blocking: a failure here means an upcoming dependency release changes a
