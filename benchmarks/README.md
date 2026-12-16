@@ -22,8 +22,16 @@ resident set size of the whole child process (from `resource.getrusage`;
 not available on Windows, where only the time is checked). 2 GB is read as
 2,000 MB of 10^6 bytes. The exit status is 1 when a budget is exceeded.
 
+After the table it prints the largest `make_task` time and the largest peak
+resident set size against their budgets. Since v0.3 the default levels are 0-3;
+level 3 (vehicle models and postcodes, spec §12.7) has the same budget, < 10 s
+and < 2 GB at 1,000,000 policies (spec §12.12). Measured on a laptop
+(`dgp_seed` 0, `seed` 0, v0.3 development tree): level 3 takes about 3.2 s and
+peaks at about 720 MB, like level 2.
+
 ```bash
-python benchmarks/generation.py                    # levels 0-2, 1,000,000 policies
+python benchmarks/generation.py                    # levels 0-3, 1,000,000 policies
+python benchmarks/generation.py --levels 3
 python benchmarks/generation.py --levels 2 --n-policies 2000000
 ```
 
@@ -43,7 +51,9 @@ recovery).
 - `--seed N` uses one sample seed for every world instead of `seed = dgp_seed`
   (`--seed 0` is the sampling of the tuning runs, those of D-028 and those of
   the revision recorded in D-053, in which all worlds have the same features
-  and exposures).
+  and exposures). The sample seed of an acceptance world (1000-1019,
+  2000-2019) is refused unless that world is the only one run (exit status
+  2): a portfolio is a function of its sample seed (D-058).
 - `--ceilings-only` fits no model: about 0.2-0.6 s per world instead of 5-25 s,
   enough to tune the presets against the ceiling criteria.
 - `--overrides` takes knob overrides as JSON.
@@ -58,8 +68,13 @@ recovery).
   `--ceilings-only` cannot be combined with `--targets` other than
   `frequency` (ceilings exist for the frequency only).
 - A world already in the output file with the same level, sample seeds,
-  overrides, models and targets is skipped, so an interrupted run can be restarted.
-  Files written before the class ceilings are refused (their truth differs).
+  overrides, models, targets and resolved knobs is skipped, so an interrupted
+  run can be restarted. Lines since v0.3 store the resolved knobs (`knobs`),
+  so a line computed before a preset changed is not reused and the summary
+  flags a group with mixed knobs; lines written before v0.3 have no knobs and
+  are matched without them (after a preset change of levels 0-2, start a new
+  file). Files written before the class ceilings are refused (their truth
+  differs).
 - `--workers` runs worlds in parallel processes (spawn context, one BLAS
   thread each). Per world with the models, expect about 5 s at levels 0 and 1
   and up to about 25 s at level 2 on one laptop core (with all three targets
@@ -67,11 +82,75 @@ recovery).
   `PoissonGAM` at levels 0 and 1 (83 columns) peaks at about 2.7 GB; at level 2
   (173 columns: it also splines the ten noise features) it needs more, so keep `--workers` small on a 16 GB machine.
 
+**Level 3** (v0.3, spec §12.12). `--levels 3` fits, besides the four models
+above, `PoissonGLMM` and two diagnostic rows:
+
+- `PoissonGLM-nohc`: `PoissonGLM` fitted and scored without the columns
+  `vehicle_model` and `postcode` (dropped from `X` of the training and the
+  test part before `fit` and `predict`; the v0.2 statsmodels path). Its fixed
+  part is that of `PoissonGLMM`, so the gap between the two is the gain from
+  the two hc effects (criterion L3.2).
+- `PoissonGLMM-iid`: `PoissonGLMM(spatial=False)`, independent postcode
+  effects, against the spatial prior of `PoissonGLMM`.
+
+The flat `PoissonGLM` (and `PoissonGAM`) at level 3 has one free coefficient
+per vehicle model and postcode; its D-045 `RuntimeWarning` about labels
+without training claims is expected. The default `--levels` stays 0 1 2.
+
+Since v0.3 every line also records:
+
+- `shares`: the five shares of Var_R(log λ) of the world (`linear`,
+  `nonlinear`, `vehicle_model`, `postcode`, `interaction`; the card's
+  `world["reference"]["shares"]`, spec §12.6), also with `--ceilings-only`,
+  which is the share step of the level-3 tuning rule (spec §12.7);
+- `hc` when `X` has hc columns: the card's numbers of vehicle models and
+  postcodes with policies and with claims in the task, and the numbers with
+  training claims;
+- per frequency model, a refused or failed fit (`ValueError`, which includes
+  `numpy.linalg.LinAlgError`, or `RuntimeError`) as a NaN Score with
+  `<model>_error`; the warnings of a fit as `<model>_warnings` (count) and
+  `<model>_warning_texts` (distinct texts, each cut to 300 characters);
+  for `PoissonGLMM` and `PoissonGLMM-iid` also `<model>_converged` and
+  `<model>_variance_components`.
+
+Lines written before v0.3 stay readable and resumable (they are matched
+without knobs), and the summary of levels 0-2 is unchanged for them. A fit
+whose Score is not finite is recorded like a failed fit (NaN and
+`<model>_error`); a finite but huge negative Score (the flat GLM on a few
+hundred claims) is a result and is kept.
+
+At level 3, tuning world 0 (`seed` 0) in one process on an idle laptop took
+14 s (`PoissonGLMM` 2.9 s, `PoissonGLMM-iid` 3.1 s, `PoissonGAM` 2.6 s,
+`LightGBMPoisson` 2.1 s, `PoissonGLM-nohc` 1.0 s, the flat GLM 0.8 s,
+generation 1.1 s), with a peak resident set of about 2.7 GB; under load from
+other jobs the same world took about 26 s (`PoissonGLMM` about 8 s). The
+§12.7 step-3 budget of 15 s for `PoissonGLMM` at 160,000 training policies
+holds (the block Gram assembly of `insbench.baselines._sparse` halved the
+fit time; before it, about 20 s). The ceilings-only run costs about 3 s per
+world.
+
 `summary` prints, per level, sample seeds, overrides and set of models, the
 median, minimum and maximum of the ceilings (with `additive - linear` and
 `1 - additive`) and of each Score; how many worlds meet each criterion of the
 level; and the ranking of the competitors (in how many worlds each has the
-highest Score, and the gap between the two best medians). With `--targets`, it
+highest Score, and the gap between the two best medians). At level 3 (and at
+levels 0-2 when overrides add hc components) the table gains the five shares
+and `share vehicle_model + postcode`, and the criteria lines are:
+
+- L3.1: in how many worlds `PoissonGLMM` has a higher Score than the flat
+  `PoissonGLM`, with the median, smallest and sd of the gap;
+- L3.2: the same against `PoissonGLM-nohc`, with the tuning condition of
+  spec §12.7 step 2 (positive in all tuning worlds 0-19, smallest ≥ 0.01);
+- L3.3: in how many worlds the share sum is ≥ 0.08, the smallest, and the
+  share conditions of the tuning rule (smallest ≥ 0.12; median of each share
+  ≥ 0.05);
+- spatial against iid: `PoissonGLMM` against `PoissonGLMM-iid` (a result);
+- the number of vehicle models and postcodes with training claims.
+
+The acceptance criteria (at least 18 of the 20 worlds 2000-2019) are quoted;
+a refused fit counts as not higher, and refused and warned fits are listed
+per comparison and per model. Medians, minima and maxima leave refused fits out
+(`n/a` if all were refused). With `--targets`, it
 adds one table per further target (median, minimum, maximum and seconds of each
 model), the severity Wald criterion at level 0 and the ranking of the
 pure-premium models. The ranking is a result, not an acceptance criterion.
@@ -84,6 +163,10 @@ python benchmarks/score_table.py run tuning-s05.jsonl --levels 1 --first 0 --las
 python benchmarks/score_table.py run scores.jsonl --levels 0 1 2 --first 0 --last 19 --workers 2
 python benchmarks/score_table.py run scores-v02.jsonl --levels 0 1 2 --first 0 --last 19 --workers 3 \
     --targets frequency severity pure_premium
+python benchmarks/score_table.py run tuning3.jsonl --levels 3 --first 0 --last 99 --seed 0 \
+    --ceilings-only                              # level-3 tuning, step 1: the shares
+python benchmarks/score_table.py run models3.jsonl --levels 3 --first 0 --last 19 --seed 0 \
+    --workers 2                                  # level-3 tuning, step 2: the L3.2 gap
 python benchmarks/score_table.py summary scores.jsonl
 ```
 
@@ -114,6 +197,19 @@ the correctly specified `GammaGLM` has a median Score of -0.15 at level 0
 (three of the five worlds below 0): read the small sizes as the cost of
 estimation, not as a property of the worlds.
 
+**Level 3** (spec §12.12): the frequency models are the flat `PoissonGLM`,
+`PoissonGLMM`, `PoissonGLM-nohc`, `PoissonGAM`, `LightGBMPoisson` and
+`PoissonGLMM-iid` (row names as in `score_table.py`), at the default sizes
+10,000-200,000. A refused or failed fit is recorded as a NaN Score with
+`<model>_error` and the run goes on; the warnings of each fit are counted
+(`<model>_warnings`) and their texts kept (`<model>_warning_texts`); new lines
+also list their `models`. Small level-3 portfolios are expensive for the
+mixed model: on tuning worlds 0-1, `PoissonGLMM` took 8-31 s at 10,000 and
+25,000 policies (one fit stopped after 50 penalty updates with a warning) and
+about 60 s at 2,000; at 300 and 2,000 policies the flat GLM and the GAM refuse,
+and at 300 `PoissonGLMM` fails (`RuntimeError`, penalised Hessian not positive
+definite).
+
 `summary` prints, per level, sample seeds, overrides and target, one Markdown table
 with a row per n: the number of worlds, the median Score of each model, the
 median linear and additive ceilings and the median seconds per job, followed by
@@ -124,6 +220,19 @@ estimation cost, which shrinks with n, plus its approximation error against the
 class (for `PoissonGAM`, fixed-knot clamped splines: 0.001-0.011 at 200,000
 policies), which does not; and on a small test part the in-sample optimum is
 itself optimistic (by 0.05-0.08 at n = 10,000, about 0.003 at n = 200,000).
+Medians leave refused fits out (`n/a` if all were refused); a median of
+absolute value 10^6 or more (the flat GLM at small n) is printed with three
+significant digits. Refused fits are listed after the table. At level 3 a
+second table gives, per n, the number of worlds in which `PoissonGLMM` has a
+higher Score than the flat `PoissonGLM`, `PoissonGLM-nohc` and
+`PoissonGLMM-iid`: `k of m` over the worlds where neither fit warned, then
+`D-045 k of m` over those whose only warnings were D-045 warnings (labels
+without training claims, an estimate that may not exist; spec §12.12 counts
+them separately), then `other warnings k of m` over those where one fit
+raised another warning (no convergence); worlds with a refused fit are listed
+as `refused` and not compared. The notes under the tables give, per model and
+n, the worlds with warnings and, for lines of v0.3, how many of them had a
+D-045 warning. A Score that is not finite is recorded as a failed fit.
 
 ```bash
 python benchmarks/learning_curves.py run curves.jsonl --levels 1 2 --first 0 --last 9 --workers 2
@@ -131,6 +240,8 @@ python benchmarks/learning_curves.py run small.jsonl --levels 1 --first 0 --last
     --n-policies 10000 25000                     # about 2 s
 python benchmarks/learning_curves.py run curves-pp.jsonl --levels 0 1 2 --first 0 --last 4 \
     --target pure_premium --workers 4
+python benchmarks/learning_curves.py run curves_v03.jsonl --levels 3 --first 2000 --last 2019 \
+    --workers 2                                  # reported results of v0.3 (spec §12.12)
 python benchmarks/learning_curves.py summary curves.jsonl
 ```
 
@@ -155,8 +266,9 @@ continuous distribution, finite but huge over the key grid, D-067).
 values run once.
 
 The report informs calibration, so it refuses the acceptance worlds
-`dgp_seed` 1000-1019 (D-023) and levels this version does not implement,
-before writing anything (exit status 2). Each row records the versions of
+`dgp_seed` 1000-1019 (D-023) and 2000-2019 (D-090), their use as `--seed`,
+and levels this version does not implement, before writing anything (exit
+status 2). Each row records the versions of
 insbench and numpy; `run` skips the tasks the file already holds (resume) and
 refuses a file written by other versions (exit status 1: start a new file
 after an upgrade), and `summary` refuses a file whose rows come from more than
@@ -196,7 +308,16 @@ then `pytest --runslow` fails on
 | Severity: Σ amount / ΣN within ±5 % of `target_sev` on 1,000,000 policies (`dgp_seed` 1000, `seed` 1000, levels 0-2, three severity settings) | docs/spec.md §10.10, D-071 | `tests/test_acceptance.py` (slow) |
 | Level 0: severity coefficient-recovery Wald p ≥ 0.001 (`GammaGLM`) | docs/spec.md §10.10, D-071 | `tests/test_acceptance.py` (slow; fails in `dgp_seed` 1015, D-071) |
 | The six severity knobs leave the policies, λ, the counts and the split unchanged; v0.1 world snapshots byte-identical | docs/spec.md §10.10 | `tests/test_acceptance.py` (slow), `tests/golden` |
-| 1,000,000 policies in < 10 s on one core and < 2 GB | docs/PROJECT_OVERVIEW.md | `benchmarks/generation.py` |
+| 1,000,000 policies in < 10 s on one core and < 2 GB (levels 0-3) | docs/PROJECT_OVERVIEW.md, docs/spec.md §12.12 | `benchmarks/generation.py` |
+| v0.3, L3.1-L3.3 at level 3 (worlds 2000-2019): `PoissonGLMM` beats the flat `PoissonGLM` and `PoissonGLM-nohc` in ≥ 18 of 20 worlds; hc share sum ≥ 0.08 in every world | docs/spec.md §12.12, D-085, D-090 | `tests/test_acceptance.py` (slow, `--runv03`); read in `score_table.py summary` |
+| v0.3, frequency at level 3 (1,000,000 policies, `dgp_seed` = `seed` = 2000) and unchanged data at levels 0-2 (eight override sets, `dgp_seed` = `seed` = 2000) | docs/spec.md §12.12 | `tests/test_acceptance.py` (slow, `--runv03`) |
+| v0.3, drift: every baseline scores lower out of time than at random, levels 0-3, worlds 2000-2019 | docs/spec.md §12.12, D-107 | `tests/test_acceptance_drift.py` (slow, `--rundrift --runv03`); read in `drift_table.py summary` |
+
+The v0.3 tests on the worlds 2000-2019 are marked `v03_acceptance` and skipped
+unless `--runv03` is given (`pytest --runslow --runv03`, plus `--rundrift` for
+the drift criterion): spec §12.12 fixes the level-3 preset and the drift
+settings before any acceptance run, so a routine `pytest --runslow` does not
+score those worlds until the settings are recorded (D-098, D-107).
 
 At level 1 the margin 0.08 is about four times the estimation cost of the
 83-parameter `PoissonGAM` at the protocol size (spec §9). At level 2 the
@@ -216,9 +337,70 @@ its criteria lines are for reading, the tests are the check.
 ## Tuning worlds and acceptance worlds
 
 Presets are tuned on `dgp_seed` 0-99 only. `dgp_seed` 1000-1019 are the
-pre-registered acceptance worlds (docs/decisions.md D-023): run them only to
+pre-registered acceptance worlds of v0.1 and v0.2 (docs/decisions.md D-023)
+and `dgp_seed` 2000-2019 those of the v0.3 criteria (D-090): run them only to
 check the final presets, never to choose knobs. Each acceptance world draws its
 own portfolio (`seed = dgp_seed`), so it shares no policies with the tuning
 worlds or with another acceptance world. `score_table.py run` and
 `learning_curves.py run` warn when overrides are combined with acceptance
-worlds; `realism.py run` refuses acceptance worlds.
+worlds of either set and refuse the sample seed of an acceptance world on any
+other world; `drift_table.py run` refuses its tuning options there;
+`realism.py run` refuses both sets of acceptance worlds and their seeds.
+
+## `drift_table.py`: Scores out of time against random under drift
+
+The drift criterion of v0.3 (docs/spec.md §12.12, D-107) and the tools of its
+tuning rule. For each level, world and drift setting `run` generates one task
+of 200,000 policies with the setting's overrides on the level preset (`F`:
+`covariate_drift` 1, `concept_drift` 1, `inflation` 0 and the level trend κ =
+`insbench.timeline.LEVEL_TREND`; `S`: `covariate_drift` 1, `inflation` r_S;
+`P`: `covariate_drift` 1, `inflation` r_P), splits it at random and out of
+time (`test_size` 0.2), fits the models of the setting's target on each
+training part (frequency: `Null`, `PoissonGLM`, `PoissonGAM`,
+`LightGBMPoisson`, `PoissonGLMM` at level 3; severity: `Null`, `GammaGLM`;
+pure premium: `Null`, `LightGBMTweedie`) and writes one JSON line per (level,
+world, setting) with both Scores, the margin ΔS = Score(random) -
+Score(out_of_time), the Gini and calibration ratios, the warnings of each fit,
+the `Oracle` check (Score 1 on both splits) and the frozen-time oracle (the
+truth at the training mean start time). The settings (`SETTINGS`, `R_S`,
+`R_P`, `P_CONCEPT_DRIFT`) are module constants, provisional until the tuning
+rule has run; `tests/test_acceptance_drift.py` imports them from here. The
+provisional values are the first candidates that pass the screen on
+`dgp_seed` 0-99 (`seed` 0): κ = -0.06, r_S = 0.10, r_P = 0.15 (κ = -0.04,
+r_S = 0.05 and r_P = 0.10 fail it); step 3 (confirmation) fixes them in D-107.
+
+- `--proxies-only` fits only `Null`: the screen of the tuning rule (both
+  proxies ≥ 0.02 in every world and level), about 1 s per (level, world,
+  setting) at level 0 and 1-4 s at level 3.
+- `--level-trend K` screens a candidate κ (a module constant, read when the
+  world is built: each job sets it around `make_task` and checks the world
+  holds it); `--overrides` changes one `--setting` (r_S, r_P); `--seeds 1-20`
+  with `--first 0 --last 0` is the noise estimate of step 3.
+- `--seed`, `--workers` and resuming work as in `score_table.py`. On the
+  acceptance worlds (2000-2019 and 1000-1019) only the protocol runs: the
+  tuning options are refused (exit status 2), and so are their sample seeds
+  on other worlds (`--seed 2000`, `--seeds 1000-1019`).
+- A fit, prediction or evaluation that raises (for example the
+  `PoissonGLMM` `RuntimeError` on a Hessian that is not positive definite) is
+  recorded with NaN Scores and its `error`, listed among the row's
+  `failures`, and the run goes on; the summary lists the errors per model.
+- Cost, one process on a laptop (tuning world 0, `seed` 0): all three
+  settings about 37 s at level 0 and 71 s at level 3 (`PoissonGLMM` about
+  11 s per fit); setting F alone about 63 s at level 2 (the GAM 45 s of it).
+  Peak RSS about 2.1 GB at level 0, 1.9 GB at level 2 and 1.2 GB at level 3,
+  set by `PoissonGAM`; keep `--workers` small on a 16 GB machine.
+
+`summary` prints per setting, overrides, κ, mode and sampling a table per
+level (median and smallest ΔS, worlds with a lower Score out of time, median
+Scores, Gini and calibration ratios on both splits), the criterion over all
+levels and worlds, the screen and the Oracle check; a seed-range group gives
+the sd of the paired ΔS per level and model, and a world group with a matching
+noise estimate in the same file adds the confirmation (ΔS ≥ 4 sd).
+
+```bash
+python benchmarks/drift_table.py run screen-F.jsonl --levels 0 1 2 3 --first 0 --last 99 --seed 0 \
+    --setting F --level-trend -0.04 --proxies-only --workers 4
+python benchmarks/drift_table.py run confirm.jsonl --first 0 --last 19 --seed 0 --workers 3
+python benchmarks/drift_table.py run confirm.jsonl --first 0 --last 0 --seeds 1-20 --workers 3
+python benchmarks/drift_table.py summary confirm.jsonl
+```
