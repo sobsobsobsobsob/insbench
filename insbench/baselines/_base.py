@@ -9,7 +9,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from insbench.portfolio import FEATURES
+from insbench.portfolio import FEATURES, HIGH_CARDINALITY_FEATURES
 from insbench.task import Dataset
 
 FloatArray = npt.NDArray[np.float64]
@@ -313,13 +313,17 @@ def extra_numeric_columns(X: pd.DataFrame) -> tuple[str, ...]:  # noqa: N803
 
     These are the noise features ``aux_*`` (and any numeric column a user
     added). Boolean, integer and floating columns count as numeric; the order
-    is that of `X`.
+    is that of `X`. The schema includes the high-cardinality columns
+    ``vehicle_model`` and ``postcode``
+    (`insbench.portfolio.HIGH_CARDINALITY_FEATURES`), which are categorical
+    and never extra numeric columns, whatever their dtype (spec §12.10).
     """
     types = pd.api.types
     return tuple(
         name
         for name, dtype in X.dtypes.items()
         if name not in FEATURES
+        and name not in HIGH_CARDINALITY_FEATURES
         and (
             types.is_bool_dtype(dtype)
             or types.is_integer_dtype(dtype)

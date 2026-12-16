@@ -63,7 +63,28 @@ class PoissonGLM(PoissonRegression):
     coarsening of ``density``, and the truth does not use it either. Every
     other numeric column of ``X`` (the noise features ``aux_*``) enters
     linearly, after the 39 columns of the linear design. Other columns are
-    ignored.
+    ignored, except the two below.
+
+    **High-cardinality columns** (spec §12.10, D-089, D-099). If ``X`` has a
+    column ``vehicle_model`` or ``postcode`` (a task has them when its
+    ``n_vehicle_models`` or ``n_postcodes`` is positive, as at level 3), this
+    is the *flat* GLM: after the columns above, the design gains one block of
+    indicators per such column, ``vehicle_model`` first, named
+    ``vehicle_model[<label>]`` and ``postcode[<label>]``: one per level
+    except one reference level per brand or region, the parent the level is
+    nested in. With the brand and region columns, the blocks then span every
+    level. The reference of a
+    parent is, among its levels with training claims, the one with the most
+    training exposure (the smallest code on a tie); a parent without training
+    claims takes its level with the most training exposure. The flat GLM is
+    fitted by a sparse Newton engine (numpy and scipy) instead of
+    statsmodels; a level without training claims is dropped as above, with a
+    `RuntimeWarning`, and predicted at its parent's reference rate, like a
+    level without training policies. The column must be a pandas
+    ``Categorical`` whose categories are exactly the labels of
+    `insbench.portfolio.vehicle_model_catalogue` or
+    `insbench.geography.postcode_table` for their number, without missing
+    values, and at predict exactly the categories seen at fit.
 
     At level 0 the truth is log-linear in this design, so the GLM is correctly
     specified and its coefficients estimate the true ones (spec §8.4).
@@ -101,6 +122,9 @@ class PoissonGLM(PoissonRegression):
     design that is rank deficient for another reason (a numeric column that
     repeats others), the coefficients are the minimum-norm solution, the
     fitted values are still well defined and the whole `covariance` is NaN.
+    The flat GLM instead sets the coefficients of the dependent columns to 0
+    and their rows and columns of `covariance` to NaN; its other
+    coefficients keep their covariance.
 
     Predictions extrapolate linearly on the scale of the design, also beyond
     the range of the training data.
@@ -131,6 +155,18 @@ class PoissonGLM(PoissonRegression):
     >>> prediction = model.predict(data)
     >>> prediction.shape, bool((prediction > 0).all())
     ((5000,), True)
+
+    With a ``vehicle_model`` column it is the flat GLM: one indicator per
+    model except the reference of each brand (here the more popular of its
+    two models, which has the most exposure):
+
+    >>> from insbench.portfolio import sample_vehicle_models
+    >>> X["vehicle_model"] = sample_vehicle_models(
+    ...     lambda name: sample_stream(0, "features", name), X["vehicle_brand"], 24
+    ... )
+    >>> flat = PoissonGLM().fit(Dataset(np.arange(1, n + 1), X, exposure, counts))
+    >>> len(flat.params), flat.columns[39:41]
+    (51, ('vehicle_model[B01-002]', 'vehicle_model[B02-002]'))
     """
 
     def __repr__(self) -> str:
