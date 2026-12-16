@@ -30,10 +30,12 @@ def test_public_namespace_is_minimal():
         "cli",
         "components",
         "config",
+        "geography",
         "metrics",
         "portfolio",
         "rng",
         "severity",
         "task",
+        "timeline",
         "world",
     }
