@@ -37,6 +37,7 @@ from insbench.portfolio import (
 )
 from insbench.rng import sample_stream, world_stream
 from insbench.world import (
+    COMBINE_ORDER,
     COMPONENTS,
     LOG_CLIP,
     MIN_LAMBDA,
@@ -250,7 +251,9 @@ def _r_squared(design: np.ndarray, target: np.ndarray) -> float:
 def test_shares_are_measured_on_reference(cases: dict[int, Case], level: int) -> None:
     case = cases[level]
     shares = case.world.reference["shares"]
-    assert list(shares) == ["linear", "nonlinear", "interaction"]
+    assert list(shares) == ["linear", "nonlinear", "vehicle_model", "postcode", "interaction"]
+    # Levels 0-2 have no high-cardinality component: their shares are exactly 0 (spec §12.6).
+    assert (shares["vehicle_model"], shares["postcode"]) == (0.0, 0.0)
     # linear: R^2 of log(lambda) on the linear design (an independent least-squares fit).
     log_lam = np.log(case.world.lambda_true(case.X))
     assert shares["linear"] == pytest.approx(
@@ -953,12 +956,25 @@ def test_description_is_plain_json_data(rich: Case) -> None:
         "beta_0",
         "log_clip",
         "components",
+        "timeline",
         "linear_coefficients",
         "reference",
         "severity",
     ]
-    assert list(description["components"]) == list(COMPONENTS)
-    assert list(description["severity"]["components"]) == list(COMPONENTS)
+    assert list(description["components"]) == list(COMBINE_ORDER)
+    # The calendar, no drift world at concept_drift 0, and the inflation (spec §12.8).
+    assert description["timeline"] == {
+        "origin": "2021-01-01",
+        "start_days": 1826,
+        "year_days": 365,
+        "horizon_years": 6.0,
+        "concept_drift": None,
+        "inflation": {"rate": 0.0, "log_rate": 0.0},
+    }
+    assert list(description["severity"]["components"]) == list(COMBINE_ORDER)
+    for part in (description, description["severity"]):
+        assert part["components"]["vehicle_model"] is None
+        assert part["components"]["postcode"] is None
     assert list(description["linear_coefficients"]) == list(DESIGN_COLUMNS)
     assert description["knobs"] == rich.world.knobs.to_dict()
 
@@ -1439,8 +1455,14 @@ def test_reference_sample_is_the_portfolio_sampler_on_world_streams() -> None:
 
 
 def test_reference_sample_depends_only_on_dgp_seed() -> None:
-    # No knob enters: the truth function is the same for every portfolio (spec §5.6).
-    assert list(inspect.signature(reference_sample).parameters) == ["dgp_seed", "n_ref"]
+    # No portfolio knob enters: the truth function is the same for every portfolio (spec §5.6);
+    # only the counts of the high-cardinality columns of the truth do (spec §12.3).
+    assert list(inspect.signature(reference_sample).parameters) == [
+        "dgp_seed",
+        "n_ref",
+        "n_vehicle_models",
+        "n_postcodes",
+    ]
     base, _ = reference_sample(11, n_ref=2_000)
     other_seed, _ = reference_sample(12, n_ref=2_000)
     assert not other_seed["driver_age"].equals(base["driver_age"])

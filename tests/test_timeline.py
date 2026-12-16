@@ -1039,3 +1039,6 @@ def test_days_at_risk_recovers_every_day_count() -> None:
     np.testing.assert_array_equal(days_at_risk(days / 365.0), days)
     np.testing.assert_array_equal(days_at_risk(years(days)), days)
     assert days_at_risk([1e-9])[0] == 1
+    # An absurd exposure gives the ceiling 2**62 on every platform, without a warning from an
+    # overflowing cast (filterwarnings = error turns one into a failure).
+    assert days_at_risk([1e17, 1e300, -1e300]).tolist() == [2**62, 2**62, 1]

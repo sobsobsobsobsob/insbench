@@ -213,6 +213,8 @@ _PERIOD_RTOL: Final[float] = 1e-12
 # -2**63 is NaT, so the range is symmetric.
 _INT64_MAX: Final[int] = 2**63 - 1
 _MAX_FRAME_DAYS: Final[int] = _INT64_MAX // 86_400
+# Ceiling of days_at_risk, far above _MAX_FRAME_DAYS (about 1.07e14) and exact in float64.
+_MAX_DAYS_AT_RISK: Final[float] = 2.0**62
 # Days per unit, at most, of the units that are a whole number of days.
 _UNIT_DAYS: Final[Mapping[str, int]] = MappingProxyType({"Y": 366, "M": 31, "W": 7, "D": 1})
 # Ticks of the units finer than a day per day.
@@ -1744,7 +1746,10 @@ def days_at_risk(exposure: ArrayLike) -> IntArray:
     Returns
     -------
     numpy.ndarray
-        int64 day counts, at least 1.
+        int64 day counts, at least 1 and at most ``2**62`` (a ceiling far
+        beyond any day span of ``datetime64[s]``, so that an absurd exposure
+        gives the same, platform-independent count without an overflowing
+        cast).
 
     Raises
     ------
@@ -1758,6 +1763,10 @@ def days_at_risk(exposure: ArrayLike) -> IntArray:
     >>> from insbench.timeline import days_at_risk
     >>> days_at_risk([1 / 365, 0.5, 1.0]).tolist()
     [1, 183, 365]
+    >>> days_at_risk([1e17]).tolist() == [2**62]
+    True
     """
     e = _vector(exposure, "exposure")
-    return np.maximum(1, np.floor(YEAR_DAYS * e + 0.5).astype(np.int64))
+    # Clipped as floats before the cast: float64 values beyond the int64 range would cast to a
+    # platform-dependent value with a RuntimeWarning. 2**62 is exact in float64.
+    return np.clip(np.floor(YEAR_DAYS * e + 0.5), 1.0, _MAX_DAYS_AT_RISK).astype(np.int64)

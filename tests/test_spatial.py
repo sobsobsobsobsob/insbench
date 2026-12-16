@@ -250,6 +250,8 @@ def test_field_is_deterministic():
         assert np.array_equal(values, surface[geo.col - geo.origin[0], geo.row - geo.origin[1]])
     with pytest.raises(ValueError, match="target"):
         spatial_field(5, 2000, 0.15, target="pure_premium")
+    with pytest.raises(ValueError, match="target must be 'frequency' or 'severity', got 'drift'"):
+        spatial_field(5, 2000, 0.15, target="drift")
 
 
 def test_field_variance_and_correlation():

@@ -16,12 +16,15 @@ the reference level included, gets a normal effect.
 The same code builds the ``lin`` component of the true severity (spec §10.3):
 its signs are those of the frequency except for ``density``, which lowers the
 severity (`LINEAR_SIGNS` ``["severity"]``), and it draws from the streams
-``sev_lin/...`` instead of ``lin/...``.
+``sev_lin/...`` instead of ``lin/...``. The concept-drift world (spec §12.8)
+builds its ``lin`` with the target ``"drift"``: the frequency's signs, drawn
+from ``drift_lin/...``.
 
 Streams (world, one per feature, so nothing shifts when a feature is added):
 ``lin/<numeric feature>`` gives one uniform, the magnitude of :math:`b_j`;
 ``lin/<categorical feature>`` gives one standard normal per level. The severity
-uses ``sev_lin/<feature>`` with the same draws.
+uses ``sev_lin/<feature>`` and the drift world ``drift_lin/<feature>``, with the
+same draws.
 """
 
 from collections.abc import Mapping
@@ -68,9 +71,13 @@ claims in dense areas are more frequent but smaller.
 """
 
 LINEAR_SIGNS: Final[Mapping[str, Mapping[str, int]]] = MappingProxyType(
-    {"frequency": LINEAR_SIGN, "severity": SEVERITY_LINEAR_SIGN}
+    {"frequency": LINEAR_SIGN, "severity": SEVERITY_LINEAR_SIGN, "drift": LINEAR_SIGN}
 )
-"""Signs of the linear effects for each target of the truth."""
+"""Signs of the linear effects for each component target.
+
+The targets of the truth, and the drift world (spec §12.8), which has the
+frequency's signs.
+"""
 
 
 @dataclass(frozen=True, eq=False)
@@ -92,8 +99,9 @@ class LinComponent:
         Mean and standard deviation of :math:`r_\text{lin}` on the reference
         sample.
     target : str, default "frequency"
-        ``"frequency"`` or ``"severity"``. The sign of every numeric
-        coefficient must be that of ``LINEAR_SIGNS[target]``.
+        ``"frequency"``, ``"severity"`` or ``"drift"`` (the concept-drift
+        world, spec §12.8). The sign of every numeric coefficient must be
+        that of ``LINEAR_SIGNS[target]``.
 
     Raises
     ------
@@ -124,7 +132,7 @@ class LinComponent:
 
     def __post_init__(self) -> None:
         put = object.__setattr__
-        put(self, "target", check_target(self.target))
+        put(self, "target", check_target(self.target, drift=True))
         size = len(NUMERIC_FEATURES)
         for name in ("coefficients", "centre", "scale"):
             values = frozen(getattr(self, name))
@@ -204,8 +212,8 @@ class LinComponent:
         Returns
         -------
         dict
-            ``target`` (only for the severity; a description without it is a
-            frequency component); ``numeric``: per feature its
+            ``target`` (only for the severity and the drift world; a
+            description without it is a frequency component); ``numeric``: per feature its
             ``coefficient``, ``centre`` and ``scale``; ``levels``: per
             categorical feature the effect of every level; ``mean`` and ``sd``
             of the raw sum on the reference sample.
@@ -254,12 +262,13 @@ def build_lin(dgp_seed: int, reference: Reference, *, target: str = "frequency")
     ----------
     dgp_seed : int
         World seed; the streams ``lin/<feature>`` are used for the frequency,
-        ``sev_lin/<feature>`` for the severity.
+        ``sev_lin/<feature>`` for the severity and ``drift_lin/<feature>`` for
+        the drift world.
     reference : Reference
         The reference sample.
     target : str, default "frequency"
-        ``"frequency"`` or ``"severity"``: the stream root and the signs
-        (`LINEAR_SIGNS`).
+        ``"frequency"``, ``"severity"`` or ``"drift"``: the stream root and
+        the signs (`LINEAR_SIGNS`).
 
     Returns
     -------

@@ -376,6 +376,8 @@ def build_vehicle_model(
             f"reference must be an insbench.components.Reference, got {type(reference).__name__}"
         )
     seed = check_seed(dgp_seed, "dgp_seed")
+    # The drift world shares this component (spec §12.8): only the two targets are valid.
+    target = check_target(target)
     root = stream_root("highcard", target)
     catalogue = vehicle_model_catalogue(n_vehicle_models)
     codes = _column_codes(reference.view, catalogue.n_vehicle_models)

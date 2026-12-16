@@ -378,8 +378,10 @@ def test_build_validates_the_reference_sample():
         build_vehicle_model(3, Reference(swapped, exposure), 400)
     with pytest.raises(ValueError, match="dgp_seed must be in"):
         build_vehicle_model(-1, reference(400), 400)
-    with pytest.raises(ValueError, match="target must be"):
+    with pytest.raises(ValueError, match="target must be 'frequency' or 'severity', got 'drift'"):
         build_vehicle_model(3, reference(400), 400, target="drift")
+    with pytest.raises(ValueError, match="target must be 'frequency' or 'severity', got 'bogus'"):
+        build_vehicle_model(3, reference(400), 400, target="bogus")
 
 
 def test_guard_against_a_single_model_per_brand():

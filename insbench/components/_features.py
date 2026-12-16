@@ -14,8 +14,14 @@ The summaries that a world stores of its reference sample are computed here
 too, for the frequency (`insbench.world`) and the severity
 (`insbench.severity`) alike: `evaluate_components` (every component on a
 view, after validating every feature of the truth), `linear_share` and
-`additive_share` (the shares of spec §5.6) and `main_effect_summary` with
-`check_main_effect_values` (the main effects of spec §5.6).
+`additive_share` and `variance_shares` (the shares of spec §5.6 and §12.6)
+and `main_effect_summary` with `check_main_effect_values` (the main effects of
+spec §5.6).
+
+The high-cardinality columns ``vehicle_model`` and ``postcode`` (spec §12.3)
+are not features of `FeatureView`: the components that read them
+(`insbench.components.highcard`, `insbench.components.spatial`) validate them
+from `FeatureView.frame`, and only when the world has them.
 """
 
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -30,11 +36,13 @@ from scipy.linalg import lapack
 
 from insbench.ceilings import RANK_TOLERANCE, additive_class_design
 from insbench.components._numerics import (
+    HIGH_CARDINALITY_COMPONENTS,
     FloatArray,
     IntArray,
     WorldError,
     frozen,
     moments,
+    residual_scale,
     solve_centred,
     spread,
 )
@@ -56,6 +64,7 @@ __all__ = [
     "MAIN_EFFECT_POINTS",
     "MAIN_EFFECT_RANGE",
     "QUANTILE_LEVELS",
+    "SHARE_KEYS",
     "FeatureView",
     "Reference",
     "Spline",
@@ -68,6 +77,7 @@ __all__ = [
     "linear_share",
     "main_effect_summary",
     "spline_basis",
+    "variance_shares",
 ]
 
 _TRUTH_FEATURES: Final[tuple[str, ...]] = (*NUMERIC_FEATURES, *CATEGORICAL_FEATURES)
@@ -84,6 +94,17 @@ MAIN_EFFECT_POINTS: Final[int] = 201
 GRID_FEATURES: Final[frozenset[str]] = frozenset({"density"})
 """Numeric features with continuous values; the others are integers."""
 
+SHARE_KEYS: Final[tuple[str, ...]] = (
+    "linear",
+    "nonlinear",
+    "vehicle_model",
+    "postcode",
+    "interaction",
+)
+"""Keys of ``reference["shares"]``, in this order (spec §12.6, `variance_shares`)."""
+
+_HIGH_CARDINALITY: Final[tuple[str, ...]] = HIGH_CARDINALITY_COMPONENTS
+
 
 class FeatureView:
     """Validated transforms and category codes of a feature frame, computed once.
@@ -92,7 +113,9 @@ class FeatureView:
     ----------
     frame : pandas.DataFrame
         Features with at least the numeric and categorical features of the
-        truth. Other columns (``area``, ``aux_*``) are never read.
+        truth. Other columns (``area``, ``aux_*``) are never read by the view;
+        the high-cardinality columns are read from `frame` by their
+        components only.
 
     Raises
     ------
@@ -337,7 +360,8 @@ class Reference:
     Parameters
     ----------
     features : pandas.DataFrame
-        Features of the reference policies (no noise features).
+        Features of the reference policies (no noise features), with the
+        high-cardinality columns that the truth reads (spec §12.3).
     exposure : numpy.ndarray
         Their exposure in years.
 
@@ -345,8 +369,11 @@ class Reference:
     ------
     WorldError
         If a numeric feature is (almost) constant on ``R`` or a level of a
-        categorical feature does not occur in ``R``: the sample is too small
-        to define the world.
+        categorical base feature (`insbench.portfolio.CATEGORICAL_FEATURES`)
+        does not occur in ``R``: the sample is too small to define the world.
+        Levels of ``vehicle_model`` and ``postcode`` absent from ``R`` are
+        allowed: every effect is defined by the world's draws for every
+        level, not estimated on ``R`` (spec §12.3).
 
     Notes
     -----
@@ -503,9 +530,11 @@ def evaluate_components(
 
     Notes
     -----
-    Every numeric and categorical feature of the truth is validated, also
-    those that no present component reads (``inter`` reads only the features
-    of its terms); the view caches what it read.
+    Every numeric and categorical base feature of the truth is validated,
+    also those that no present component reads (``inter`` reads only the
+    features of its terms); the view caches what it read. A high-cardinality
+    column is validated by its component, so only when that component is
+    present: a world without it never reads the column.
     """
     for name in NUMERIC_FEATURES:
         view.raw(name)
@@ -570,6 +599,21 @@ def _additive_factor(reference: Reference) -> _AdditiveFactor:
     return reference._additive
 
 
+def _additive_residual(fit: _AdditiveFactor, values: FloatArray) -> FloatArray:
+    """Return the residual of the least-squares fit of `values` on the additive class design.
+
+    The triangular solves of `additive_share` on the cached factor; the residual is
+    evaluated from the design, not from the normal equations.
+    """
+    target = values - float(np.mean(values))  # the design holds the intercept; helps rounding
+    rhs = np.asarray(fit.transposed @ target, dtype=np.float64)[fit.columns] * fit.scale
+    inner = linalg.solve_triangular(fit.upper, rhs, trans="T", check_finite=False)
+    solution = linalg.solve_triangular(fit.upper, inner, check_finite=False)
+    coef = np.zeros(fit.design.shape[1], dtype=np.float64)
+    coef[fit.columns] = solution * fit.scale
+    return np.asarray(target - np.asarray(fit.design @ coef, dtype=np.float64), dtype=np.float64)
+
+
 def additive_share(reference: Reference, eta: FloatArray) -> float:
     """Return the R^2 of a least-squares fit of `eta` on the additive class design on ``R``.
 
@@ -581,15 +625,150 @@ def additive_share(reference: Reference, eta: FloatArray) -> float:
     coefficient. The residual is evaluated from the design, not from the normal equations.
     The factorisation depends on ``R`` only and is computed once per `Reference`.
     """
-    fit = _additive_factor(reference)
-    target = eta - float(np.mean(eta))  # the design holds the intercept; this only helps rounding
-    rhs = np.asarray(fit.transposed @ target, dtype=np.float64)[fit.columns] * fit.scale
-    inner = linalg.solve_triangular(fit.upper, rhs, trans="T", check_finite=False)
-    solution = linalg.solve_triangular(fit.upper, inner, check_finite=False)
-    coef = np.zeros(fit.design.shape[1], dtype=np.float64)
-    coef[fit.columns] = solution * fit.scale
-    residual = target - np.asarray(fit.design @ coef, dtype=np.float64)
+    residual = _additive_residual(_additive_factor(reference), eta)
     return 1.0 - moments(residual)[1] ** 2 / moments(eta)[1] ** 2
+
+
+def _inner(first: FloatArray, second: FloatArray) -> float:
+    """Return the inner product over ``R`` (numpy's pairwise sum, not BLAS)."""
+    return float(np.sum(first * second))
+
+
+def variance_shares(
+    reference: Reference,
+    eta: FloatArray,
+    *,
+    interaction: bool,
+    high_cardinality: Mapping[str, FloatArray],
+) -> dict[str, float]:
+    r"""Return the shares of the variance of `eta` on ``R`` (spec §5.6, §12.6).
+
+    Parameters
+    ----------
+    reference : Reference
+        The reference sample.
+    eta : numpy.ndarray
+        The linear predictor on ``R`` (frequency or severity).
+    interaction : bool
+        Whether the ``inter`` component is present.
+    high_cardinality : mapping of str to numpy.ndarray
+        The standardised components ``vehicle_model`` and ``postcode`` on
+        ``R`` that are present (each a single column), and no other key.
+
+    Returns
+    -------
+    dict of str to float
+        `SHARE_KEYS`, in this order, summing to 1 by definition. With
+        :math:`R^2(\eta \mid M)` the least-squares fit with an intercept on
+        ``R``, :math:`A` the additive class design of the ten base features
+        (`insbench.ceilings.additive_class_design`) and :math:`\oplus` the
+        addition of a column:
+
+        * ``linear``: :math:`R^2(\eta \mid X_\text{lin})` (`linear_share`);
+        * ``nonlinear``: :math:`R^2(\eta \mid A)` minus ``linear``;
+        * ``vehicle_model``: :math:`R^2(\eta \mid A \oplus z_\text{vm}) -
+          R^2(\eta \mid A)`, exactly 0.0 (not computed) without the
+          component;
+        * ``postcode``: what :math:`z_\text{pc}` adds to :math:`A \oplus
+          z_\text{vm}` (:math:`z_\text{vm}` omitted when absent), exactly
+          0.0 without the component;
+        * ``interaction``: 1 minus :math:`R^2(\eta \mid A \oplus
+          z_\text{vm} \oplus z_\text{pc})`.
+
+    Raises
+    ------
+    ValueError
+        If `high_cardinality` has a key other than ``vehicle_model`` and
+        ``postcode``.
+    WorldError
+        If a least-squares problem is degenerate, or a high-cardinality
+        component keeps no more than `MIN_RESIDUAL_SHARE` of its variance once
+        residualised on :math:`A` (and on the earlier one); this cannot happen
+        by construction.
+
+    Notes
+    -----
+    Without ``inter``, ``vehicle_model`` and ``postcode`` the truth is
+    additive by construction: :math:`R^2(\eta \mid A)` is taken as 1 and not
+    computed, so ``interaction`` is exactly 0 (the shortcut of spec §5.6).
+    The three v0.2 values are then computed with the operations of v0.2, and
+    so they are whenever no high-cardinality component is present.
+
+    The high-cardinality fits use Frisch-Waugh-Lovell on the cached factor of
+    :math:`A`: :math:`e_0`, :math:`q_\text{vm}` and :math:`q_\text{pc}` are
+    the residuals on :math:`A` of :math:`\eta`, :math:`z_\text{vm}` and
+    :math:`z_\text{pc}`; :math:`q_\text{pc}` is orthogonalised to
+    :math:`q_\text{vm}`, and each :math:`e_k` is :math:`e_{k-1}` minus its
+    projection on the next :math:`q`. The factor is not changed, so the
+    frequency and the severity share it.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from insbench.components import Reference
+    >>> from insbench.components._features import SHARE_KEYS, variance_shares
+    >>> from insbench.world import reference_sample
+    >>> X, exposure = reference_sample(7, n_ref=5_000)
+    >>> reference = Reference(X, exposure)
+    >>> eta = reference.standardised("driver_age") ** 2 + reference.standardised("density")
+    >>> shares = variance_shares(reference, eta, interaction=False, high_cardinality={})
+    >>> list(shares) == list(SHARE_KEYS), shares["interaction"]
+    (True, 0.0)
+    >>> noise = np.cos(np.arange(5_000.0))  # a column outside the additive class
+    >>> shares = variance_shares(
+    ...     reference, eta + noise, interaction=False, high_cardinality={"postcode": noise}
+    ... )
+    >>> round(sum(shares.values()), 12), shares["vehicle_model"], shares["postcode"] > 0.1
+    (1.0, 0.0, True)
+    """
+    unknown = sorted(str(name) for name in high_cardinality if name not in _HIGH_CARDINALITY)
+    if unknown:
+        raise ValueError(
+            f"high_cardinality takes the components {list(_HIGH_CARDINALITY)}, got {unknown}"
+        )
+    linear = linear_share(reference, eta)
+    if not interaction and not high_cardinality:
+        additive = 1.0  # additive by construction (see the notes)
+        return {
+            "linear": linear,
+            "nonlinear": additive - linear,
+            "vehicle_model": 0.0,
+            "postcode": 0.0,
+            "interaction": 1.0 - additive,
+        }
+    fit = _additive_factor(reference)
+    residual = _additive_residual(fit, eta)
+    total = moments(eta)[1] ** 2
+    additive = 1.0 - moments(residual)[1] ** 2 / total
+    explained = additive
+    added = dict.fromkeys(_HIGH_CARDINALITY, 0.0)
+    earlier: list[FloatArray] = []
+    for name in _HIGH_CARDINALITY:  # at most two columns
+        if name not in high_cardinality:
+            continue
+        column = np.asarray(high_cardinality[name], dtype=np.float64)
+        if column.shape != eta.shape:
+            raise ValueError(f"the {name} component must have one value per reference policy")
+        q = _additive_residual(fit, column)
+        for previous in earlier:
+            q = q - (_inner(q, previous) / _inner(previous, previous)) * previous
+        residual_scale(
+            q,
+            moments(column)[1],
+            what=f"the {name} component, residualised on the additive class of the base features",
+        )
+        residual = residual - (_inner(residual, q) / _inner(q, q)) * q
+        current = 1.0 - moments(residual)[1] ** 2 / total
+        added[name] = current - explained
+        explained = current
+        earlier.append(q)
+    return {
+        "linear": linear,
+        "nonlinear": additive - linear,
+        "vehicle_model": added["vehicle_model"],
+        "postcode": added["postcode"],
+        "interaction": 1.0 - explained,
+    }
 
 
 def check_main_effect_values(feature: str, values: Any) -> FloatArray:

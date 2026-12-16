@@ -6,8 +6,11 @@ What lives here:
   is degenerate on the reference sample;
 * moments with a guard against a (near) zero standard deviation;
 * `solve_centred`, the only least-squares solver of the package;
-* the targets of the truth (`TARGETS`) and the stream root of a component for a
-  target (`stream_root`);
+* the targets of the truth (`TARGETS`), those of the components ``lin``,
+  ``nonlin`` and ``inter`` (`COMPONENT_TARGETS`, with the drift world) and the
+  stream root of a component for a target (`stream_root`);
+* the components in the order in which `combine` adds them (`COMBINE_ORDER`)
+  and their weights (`combine_weights`);
 * the overflow guard of a log-linear truth (`LOG_CLIP`, `MIN_NORMAL`,
   `guarded_exp`), the log of a weighted mean of exponentials without overflow
   (`log_mean_exp`), and `plain` and `freeze` for the summaries a world stores.
@@ -17,11 +20,21 @@ What lives here:
 Targets
 -------
 The frequency and the severity are built by the same component code (spec
-§10.3). A component of the severity draws its parameters from the world
-streams ``sev_lin``, ``sev_nonlin`` and ``sev_inter`` instead of ``lin``,
-``nonlin`` and ``inter``, with the same sub-streams, and has the severity
-directions (`insbench.components.lin.LINEAR_SIGNS`,
-`insbench.components.nonlin.TARGET_SHAPES`).
+§10.3, §12.6). A component of the severity draws its parameters from the world
+streams ``sev_lin``, ``sev_nonlin``, ``sev_inter``, ``sev_highcard`` and
+``sev_spatial`` instead of ``lin``, ``nonlin``, ``inter``, ``highcard`` and
+``spatial``, with the same sub-streams; ``lin`` and ``nonlin`` have the
+severity directions (`insbench.components.lin.LINEAR_SIGNS`,
+`insbench.components.nonlin.TARGET_SHAPES`), and the vehicle-model and
+postcode components have no direction (D-108).
+
+The concept-drift world of spec §12.8 (D-104) rebuilds ``lin``, ``nonlin``
+and ``inter`` with the component target ``"drift"`` (`DRIFT_TARGET`): the
+frequency's signs, anchors and shapes, drawn from the world streams
+``drift_lin``, ``drift_nonlin`` and ``drift_inter``. It is not a target of the
+truth: the vehicle-model and postcode components are shared by both ends of
+the drift, so they accept only `TARGETS`, and `stream_root` has no drift root
+for them.
 
 Least squares
 -------------
@@ -50,7 +63,14 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import linalg
 
+from insbench.config import Knobs
+
 __all__ = [
+    "COMBINE_ORDER",
+    "COMPONENT_TARGETS",
+    "DRIFT_COMPONENTS",
+    "DRIFT_TARGET",
+    "HIGH_CARDINALITY_COMPONENTS",
     "LOG_CLIP",
     "MAX_CONDITION",
     "MIN_NORMAL",
@@ -64,6 +84,7 @@ __all__ = [
     "WorldError",
     "check_target",
     "combine",
+    "combine_weights",
     "freeze",
     "frozen",
     "guarded_exp",
@@ -95,6 +116,21 @@ SATURATION: Final[float] = 3.0
 
 TARGETS: Final[tuple[str, ...]] = ("frequency", "severity")
 """Targets of the truth that the components are built for (spec §5 and §10.3)."""
+
+DRIFT_TARGET: Final[str] = "drift"
+"""Component target of the concept-drift world (spec §12.8): the frequency's directions."""
+
+COMPONENT_TARGETS: Final[tuple[str, ...]] = (*TARGETS, DRIFT_TARGET)
+"""Targets that the components ``lin``, ``nonlin`` and ``inter`` accept (spec §12.8)."""
+
+DRIFT_COMPONENTS: Final[tuple[str, ...]] = ("lin", "nonlin", "inter")
+"""The components that the drift world rebuilds; the high-cardinality ones are shared."""
+
+HIGH_CARDINALITY_COMPONENTS: Final[tuple[str, str]] = ("vehicle_model", "postcode")
+"""The components of the high-cardinality columns, in combine order (spec §12.4-§12.6)."""
+
+COMBINE_ORDER: Final[tuple[str, ...]] = ("lin", "nonlin", "inter", *HIGH_CARDINALITY_COMPONENTS)
+r"""The components :math:`\mathcal C` in the order in which `combine` adds them (spec §12.6)."""
 
 LOG_CLIP: Final[float] = 300.0
 r"""Bound on the scaled predictor :math:`|s\, \tilde\eta|` of a log-linear truth (spec §5.5)."""
@@ -128,13 +164,18 @@ class WorldError(RuntimeError):
     """
 
 
-def check_target(target: object) -> str:
+def check_target(target: object, *, drift: bool = False) -> str:
     """Validate the target of a component and return it.
 
     Parameters
     ----------
     target : object
-        ``"frequency"`` or ``"severity"`` (`TARGETS`).
+        ``"frequency"`` or ``"severity"`` (`TARGETS`); also ``"drift"``
+        (`DRIFT_TARGET`) if `drift` is true.
+    drift : bool, default False
+        Whether the drift world's target is accepted: true for ``lin``,
+        ``nonlin`` and ``inter`` (`COMPONENT_TARGETS`), false for the shared
+        high-cardinality components.
 
     Returns
     -------
@@ -146,55 +187,116 @@ def check_target(target: object) -> str:
     TypeError
         If `target` is not a ``str``.
     ValueError
-        If `target` is not one of `TARGETS`.
+        If `target` is not one of the accepted targets.
 
     Examples
     --------
     >>> from insbench.components._numerics import check_target
-    >>> check_target("severity")
-    'severity'
+    >>> check_target("severity"), check_target("drift", drift=True)
+    ('severity', 'drift')
+    >>> check_target("drift")
+    Traceback (most recent call last):
+    ...
+    ValueError: target must be 'frequency' or 'severity', got 'drift'
     """
     if not isinstance(target, str):
         raise TypeError(f"target must be a str, got {type(target).__name__}")
-    if target not in TARGETS:
+    if drift:
+        if target not in COMPONENT_TARGETS:
+            raise ValueError(f"target must be 'frequency', 'severity' or 'drift', got {target!r}")
+    elif target not in TARGETS:
         raise ValueError(f"target must be 'frequency' or 'severity', got {target!r}")
     return str(target)
 
 
 def stream_root(component: str, target: str) -> str:
-    """Return the world stream root of a component for a target (spec §10.2).
+    """Return the world stream root of a component for a target (spec §10.2, §12.2).
 
     Parameters
     ----------
     component : str
-        ``"lin"``, ``"nonlin"`` or ``"inter"``.
+        The root of the component's frequency streams: ``"lin"``,
+        ``"nonlin"``, ``"inter"``, ``"highcard"`` (the ``vehicle_model``
+        component) or ``"spatial"`` (the ``postcode`` component).
     target : str
-        ``"frequency"`` or ``"severity"``.
+        ``"frequency"``, ``"severity"`` or, for ``lin``, ``nonlin`` and
+        ``inter`` only (`DRIFT_COMPONENTS`), ``"drift"``.
 
     Returns
     -------
     str
-        `component` for the frequency, ``"sev_" + component`` for the severity.
+        `component` for the frequency, ``"sev_" + component`` for the severity
+        and ``"drift_" + component`` for the drift world (spec §12.8).
+
+    Raises
+    ------
+    ValueError
+        If `target` is invalid, or ``"drift"`` for a component that the drift
+        world shares with the base world.
 
     Examples
     --------
     >>> from insbench.components._numerics import stream_root
     >>> stream_root("nonlin", "frequency"), stream_root("nonlin", "severity")
     ('nonlin', 'sev_nonlin')
+    >>> stream_root("highcard", "severity"), stream_root("spatial", "severity")
+    ('sev_highcard', 'sev_spatial')
+    >>> stream_root("inter", "drift")
+    'drift_inter'
     """
-    return component if check_target(target) == "frequency" else f"sev_{component}"
+    target = check_target(target, drift=True)
+    if target == "frequency":
+        return component
+    if target == "severity":
+        return f"sev_{component}"
+    if component not in DRIFT_COMPONENTS:
+        raise ValueError(
+            f"the drift world has no streams for {component!r}: only {DRIFT_COMPONENTS} are "
+            f"rebuilt, the high-cardinality components are shared (spec §12.8)"
+        )
+    return f"drift_{component}"
+
+
+def combine_weights(knobs: Knobs) -> dict[str, float]:
+    """Return the nominal weight of every component, in `COMBINE_ORDER` (spec §12.6).
+
+    Parameters
+    ----------
+    knobs : insbench.config.Knobs
+        Resolved knobs.
+
+    Returns
+    -------
+    dict of str to float
+        ``lin``, ``nonlin`` and ``inter`` from the knob ``weights``, then
+        ``vehicle_model`` (``vehicle_model_weight``) and ``postcode``
+        (``postcode_weight``). The frequency and the severity use the same
+        weights (D-108).
+
+    Examples
+    --------
+    >>> from insbench.components._numerics import combine_weights
+    >>> from insbench.config import resolve_knobs
+    >>> combine_weights(resolve_knobs(2))
+    {'lin': 0.3, 'nonlin': 0.3, 'inter': 0.4, 'vehicle_model': 0.0, 'postcode': 0.0}
+    """
+    values = (*knobs.weights, knobs.vehicle_model_weight, knobs.postcode_weight)
+    return dict(zip(COMBINE_ORDER, (float(value) for value in values), strict=True))
 
 
 def combine(parts: Mapping[str, FloatArray], weights: Mapping[str, float]) -> FloatArray:
-    r"""Return the linear predictor :math:`\eta = \sum_k \sqrt{w_k}\, z_k` (spec §5.5, §10.3).
+    r"""Return the linear predictor :math:`\eta = \sum_k \sqrt{w_k}\, z_k` (spec §5.5, §12.6).
 
     Parameters
     ----------
     parts : mapping of str to numpy.ndarray
-        The components that are present, in the order of the knob ``weights``
-        (``lin``, ``nonlin``, ``inter``); the terms are added in this order.
+        The components that are present, in `COMBINE_ORDER` (``lin``,
+        ``nonlin``, ``inter``, ``vehicle_model``, ``postcode``); the terms
+        are added in this order. Floating-point addition is not associative:
+        the two high-cardinality parts come last, so without them the sum is
+        that of v0.2, bit for bit.
     weights : mapping of str to float
-        The weight of every component in `parts`.
+        The weight of every component in `parts` (`combine_weights`).
 
     Returns
     -------

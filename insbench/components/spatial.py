@@ -461,7 +461,8 @@ def spatial_field(
     """
     geo = geometry(n_postcodes)
     ell = check_spatial_range(spatial_range)
-    root = stream_root("spatial", target)
+    # The drift world shares this component (spec §12.8): only the two targets are valid.
+    root = stream_root("spatial", check_target(target))
     sides = torus_sides(geo.n_postcodes, ell)
     eigenvalues = torus_eigenvalues(geo.n_postcodes, ell)
     smallest = float(np.min(eigenvalues))
