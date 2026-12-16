@@ -5,7 +5,9 @@ under 10 seconds on one laptop core and within 2 GB of memory. For each level
 this script runs ``make_task(level, n_policies=...)`` in a fresh Python process
 whose BLAS and OpenMP libraries are limited to one thread, measures the wall
 time of the call and the peak resident set size of the process, prints a
-table, and exits with status 1 when a budget is exceeded.
+table, and exits with status 1 when a budget is exceeded. The default levels are
+0-3: level 3 (vehicle models and postcodes, spec §12.7) has the same budget
+(spec §12.12, Implementation).
 
 The peak resident set size covers the whole child process (interpreter,
 imports and the task). It comes from `resource.getrusage`, which reports
@@ -15,6 +17,7 @@ and only the time is reported and checked.
 Usage::
 
     python benchmarks/generation.py
+    python benchmarks/generation.py --levels 3
     python benchmarks/generation.py --levels 0 2 --n-policies 200000
 """
 
@@ -42,6 +45,8 @@ TIME_BUDGET_S = 10.0
 """Wall-time budget of one ``make_task`` call, in seconds (overview)."""
 MEMORY_BUDGET_MB = 2_000.0
 """Peak resident set size budget of the process, in MB of 10**6 bytes (overview: 2 GB)."""
+LEVELS = (0, 1, 2, 3)
+"""Levels measured by default; level 3 since v0.3 (spec §12.12)."""
 
 
 def peak_rss_mb() -> float | None:
@@ -151,7 +156,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         The parsed options.
     """
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--levels", type=int, nargs="+", default=[0, 1, 2])
+    parser.add_argument("--levels", type=int, nargs="+", default=list(LEVELS))
     parser.add_argument("--n-policies", type=int, default=N_POLICIES)
     parser.add_argument("--dgp-seed", type=int, default=0)
     parser.add_argument("--seed", type=int, default=0)
@@ -187,17 +192,37 @@ def main(argv: Sequence[str] | None = None) -> int:
     print("| level | import (s) | make_task (s) | peak RSS (MB) | sum(N)/sum(e) | within budget |")
     print("| ---: | ---: | ---: | ---: | ---: | :---: |")
     ok = True
+    slowest: tuple[float, int] | None = None
+    largest: tuple[float, int] | None = None
     for level in args.levels:
         result = run_child(level, args.n_policies, args.dgp_seed, args.seed)
         seconds = float(result["make_task_s"] or 0.0)
         rss = result["peak_rss_mb"]
         within = seconds <= args.time_budget and (rss is None or rss <= args.memory_budget)
         ok = ok and within
+        slowest = max(slowest or (seconds, level), (seconds, level))
+        if rss is not None:
+            largest = max(largest or (rss, level), (rss, level))
         rss_text = "n/a" if rss is None else f"{rss:,.0f}"
         print(
             f"| {level} | {result['import_s']:.2f} | {seconds:.2f} | {rss_text} |"
             f" {result['observed_frequency']:.4f} | {'yes' if within else 'NO'} |"
         )
+    print()
+    if slowest is not None:
+        within = slowest[0] <= args.time_budget
+        print(
+            f"- time: largest make_task {slowest[0]:.2f} s (level {slowest[1]}), budget "
+            f"{args.time_budget} s: {'within' if within else 'EXCEEDED'}"
+        )
+    if largest is not None:
+        within = largest[0] <= args.memory_budget
+        print(
+            f"- memory: largest peak RSS {largest[0]:,.0f} MB (level {largest[1]}), budget "
+            f"{args.memory_budget:,.0f} MB: {'within' if within else 'EXCEEDED'}"
+        )
+    else:
+        print("- memory: not measured on this platform (no resource module)")
     return 0 if ok else 1
 
 

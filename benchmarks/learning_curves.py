@@ -10,7 +10,11 @@ part:
 
 * ``frequency`` (the default): `PoissonGLM`, `PoissonGAM` and
   `LightGBMPoisson`, scored by ``Task.evaluate``, together with the class
-  ceilings of the test part (``Task.ceilings``);
+  ceilings of the test part (``Task.ceilings``); at level 3 (spec §12.12) the
+  flat `PoissonGLM`, `PoissonGLMM`, ``PoissonGLM-nohc`` (`PoissonGLM` fitted
+  and scored without the columns ``vehicle_model`` and ``postcode``),
+  `PoissonGAM`, `LightGBMPoisson` and ``PoissonGLMM-iid``
+  (``PoissonGLMM(spatial=False)``);
 * ``severity``: `GammaGLM`, scored by ``Task.evaluate_severity`` (spec §10.7);
 * ``pure_premium``: `LightGBMTweedie` and the product ``PoissonGLM x
   GammaGLM`` of a frequency and a severity prediction, scored by
@@ -25,7 +29,12 @@ of spec §9 and of ``score_table.py``.
 Each (level, world, n, target) becomes one JSON line of the output file, with
 the Score of each model and the seconds and the number of warnings of its fit,
 prediction and evaluation (at small n the GLMs and the GAM may warn about
-columns without claims, spec §8.6; for a product, of both factors). The run is
+columns without claims, spec §8.6, D-045; `PoissonGLMM` warns when it does not
+converge; for a product, of both factors), with their distinct texts. A fit
+refused with a `ValueError` (for example too few policies for the
+parameters; ``numpy.linalg.LinAlgError`` is one) or failed with a
+`RuntimeError` is recorded as a NaN Score with its message (``<model>_error``)
+and the run goes on. The run is
 resumable: a line already in the file with the same level, world, n, sample
 seeds, overrides and target is skipped (lines written before ``--target``
 existed are frequency lines). Jobs run in parallel in ``--workers`` processes
@@ -47,11 +56,23 @@ n = 50,000 and about 0.003 at n = 200,000 (level 2, tuning worlds).
 ``summary`` prints, for each level, sample seeds, overrides and target, a
 Markdown table of the median Score of each model (and, for the frequency, the
 median ceilings, otherwise the median number of training claims) by n, with
-the number of worlds, and the fits that raised warnings. Which model is best at
-which n is a result, not an acceptance criterion.
+the number of worlds, and the fits that raised warnings or were refused
+(medians leave refused fits out). At level 3 a second table gives, per n, the
+number of worlds in which `PoissonGLMM` has a higher Score than the flat
+`PoissonGLM`, ``PoissonGLM-nohc`` and ``PoissonGLMM-iid``, counted separately
+over the worlds where neither fit warned, those where the only warnings were
+D-045 warnings (spec §12.12: "fits with a D-045 warning are counted
+separately") and those with another warning (a `PoissonGLMM` that did not
+converge); worlds with a refused fit are not compared. The notes under a
+table give, per model and size, the worlds with warnings and, for lines of
+v0.3, how many of them had a D-045 warning. Which model is best at which n is a
+result, not an acceptance criterion.
 
-Presets are tuned on ``dgp_seed`` 0-99 only; ``dgp_seed`` 1000-1019 are the
-pre-registered acceptance worlds (D-023) and must not be used to choose knobs.
+Presets are tuned on ``dgp_seed`` 0-99 only; ``dgp_seed`` 1000-1019 (v0.1 and
+v0.2, D-023) and 2000-2019 (v0.3, D-090) are the pre-registered acceptance
+worlds and must not be used to choose knobs. ``--seed`` with the sample seed of
+an acceptance world is refused unless it is the one world run, since a
+portfolio is a function of its sample seed (D-058; exit status 2).
 
 Usage::
 
@@ -60,6 +81,8 @@ Usage::
     python benchmarks/learning_curves.py run small.jsonl --levels 1 --first 0 --last 0 \
         --n-policies 10000 25000
     python benchmarks/learning_curves.py run severity.jsonl --levels 0 1 2 --target severity
+    python benchmarks/learning_curves.py run curves3.jsonl --levels 3 --first 0 --last 4 \
+        --seed 0 --workers 2
     python benchmarks/learning_curves.py summary curves.jsonl
 """
 
@@ -71,6 +94,7 @@ import json
 import math
 import multiprocessing
 import os
+import re
 import statistics
 import sys
 import time
@@ -91,6 +115,7 @@ for _name in (
 
 import insbench.baselines  # noqa: E402
 from insbench import make_task  # noqa: E402
+from insbench.task import Dataset  # noqa: E402
 
 N_POLICIES = (10_000, 25_000, 50_000, 100_000, 200_000)
 """Default sizes of the curves; 200,000 is the size of the acceptance protocol (spec §9)."""
@@ -99,9 +124,40 @@ SPLIT_KIND = "random"
 TEST_SIZE = 0.2
 """Share of policies in the test part (spec §9, Data)."""
 ACCEPTANCE_WORLDS = range(1000, 1020)
-"""Pre-registered acceptance worlds (spec §9, D-023)."""
+"""Pre-registered acceptance worlds of v0.1 and v0.2 (spec §9, D-023)."""
+ACCEPTANCE_WORLDS_V03 = range(2000, 2020)
+"""Pre-registered acceptance worlds of the v0.3 criteria (spec §12.12, D-090)."""
 MODELS = ("PoissonGLM", "PoissonGAM", "LightGBMPoisson")
-"""Frequency models fitted at every size, by class name in insbench.baselines."""
+"""Frequency models fitted at every size at levels 0-2, by class name in insbench.baselines."""
+NOHC = "PoissonGLM-nohc"
+"""`PoissonGLM` fitted and scored without the columns ``vehicle_model`` and ``postcode``."""
+IID = "PoissonGLMM-iid"
+"""``PoissonGLMM(spatial=False)``: independent postcode effects (spec §12.10)."""
+LEVEL3_MODELS = ("PoissonGLM", "PoissonGLMM", NOHC, "PoissonGAM", "LightGBMPoisson", IID)
+"""Frequency models fitted at every size from level 3 on (spec §12.12, Reported results)."""
+VARIANTS: dict[str, tuple[str, dict[str, Any], bool]] = {
+    NOHC: ("PoissonGLM", {}, True),
+    IID: ("PoissonGLMM", {"spatial": False}, False),
+}
+"""Row names that are not class names: ``(class name, keyword arguments, drop the hc columns)``."""
+HC_COLUMNS = ("vehicle_model", "postcode")
+"""The high-cardinality columns of ``X`` (spec §12.3), dropped for `NOHC`."""
+GLMM_RIVALS = ("PoissonGLM", NOHC, IID)
+"""Models the level-3 summary compares `PoissonGLMM` with, per size (spec §12.12)."""
+MAX_WARNING_CHARS = 300
+"""Characters kept of a warning or refusal text in an output line."""
+D045_WARNING = re.compile(r"have no claims|may not exist")
+"""The two D-045 warnings of a Poisson fit (columns without training claims, an estimate
+that may not exist), as in ``tests/test_acceptance.py``; other warnings (a `PoissonGLMM`
+that did not converge, ...) are counted apart from them (spec §12.12, Reported results)."""
+FIT_FAILURES = (ValueError, RuntimeError)
+"""Exceptions of a fit or prediction recorded as a NaN Score with the message, not raised.
+
+`ValueError` is a refusal (spec §12.10: e.g. ``n_fit <= k`` at small n;
+``numpy.linalg.LinAlgError`` is one); `RuntimeError` a failed fit (`PoissonGLMM`
+raises it when its penalised Hessian is not positive definite, seen at a few hundred
+policies). The message keeps the exception type, so the two stay apart.
+"""
 TARGETS = ("frequency", "severity", "pure_premium")
 """Values of ``--target``."""
 PRODUCT = " x "
@@ -111,7 +167,46 @@ TARGET_MODELS = {
     "severity": ("GammaGLM",),
     "pure_premium": ("LightGBMTweedie", f"PoissonGLM{PRODUCT}GammaGLM"),
 }
-"""Models of each target, by class name or product of two class names."""
+"""Models of each target at levels 0-2, by class name or product of two class names."""
+
+
+def target_models(level: int, target: str) -> tuple[str, ...]:
+    """Return the models fitted for `target` at `level`.
+
+    Parameters
+    ----------
+    level : int
+        Difficulty level.
+    target : str
+        A name from `TARGETS`.
+
+    Returns
+    -------
+    tuple of str
+        `LEVEL3_MODELS` for the frequency from level 3 on, `TARGET_MODELS`
+        otherwise.
+    """
+    if target == "frequency" and level >= 3:
+        return LEVEL3_MODELS
+    return TARGET_MODELS[target]
+
+
+def row_models(row: dict[str, Any]) -> tuple[str, ...]:
+    """Return the models of an output line; lines written before v0.3 have no ``models``.
+
+    Parameters
+    ----------
+    row : dict
+        An output line of ``run``.
+
+    Returns
+    -------
+    tuple of str
+        The line's ``models``, or `target_models` of its level and target.
+    """
+    if "models" in row:
+        return tuple(row["models"])
+    return target_models(row["level"], row_target(row))
 
 
 # --- run -------------------------------------------------------------------------------
@@ -149,24 +244,107 @@ def sampling_key(seed: int | None) -> str:
     return "seed = dgp_seed" if seed is None else f"seed = {seed}"
 
 
-def _score(name: str, train: Any, test: Any, evaluate: Any) -> tuple[float, float, int]:
+def check_sample_seed(seed: int | None, dgp_seeds: Iterable[int]) -> None:
+    """Refuse the sample seed of an acceptance world on any other world (D-058, D-090).
+
+    A portfolio is a function of its sample seed (D-058), so ``--seed 2000`` on
+    a tuning world would draw the portfolio of acceptance world 2000; spec
+    §12.12 allows only seeds that are "neither acceptance worlds nor
+    acceptance seeds" for tuning. The protocol itself (``seed = dgp_seed``,
+    or ``--seed`` equal to the one world run) is allowed.
+
+    Parameters
+    ----------
+    seed : int or None
+        The sample seed of every world, or ``None`` for ``seed = dgp_seed``.
+    dgp_seeds : iterable of int
+        The worlds of the run.
+
+    Raises
+    ------
+    ValueError
+        If `seed` is in `ACCEPTANCE_WORLDS` or `ACCEPTANCE_WORLDS_V03` and a
+        world of `dgp_seeds` differs from it.
+    """
+    if seed is None or (seed not in ACCEPTANCE_WORLDS and seed not in ACCEPTANCE_WORLDS_V03):
+        return
+    others = sorted(set(dgp_seeds) - {seed})
+    if others:
+        shown = ", ".join(map(str, others[:5])) + (", ..." if len(others) > 5 else "")
+        raise ValueError(
+            f"seed {seed} is the sample seed of a pre-registered acceptance world (D-023, "
+            f"D-058, D-090): it is used only with dgp_seed {seed}, not with dgp_seed {shown}; "
+            "tune with seed 0"
+        )
+
+
+def without_hc(data: Any) -> Any:
+    """Return `data` without the columns of `HC_COLUMNS` in ``X``; the rest is unchanged.
+
+    Parameters
+    ----------
+    data : insbench.task.Dataset
+        A training or test part.
+
+    Returns
+    -------
+    insbench.task.Dataset
+        The same policies, exposure, claim counts, claims and start dates.
+    """
+    dropped = [column for column in HC_COLUMNS if column in data.X.columns]
+    return Dataset(
+        data.policy_id,
+        data.X.drop(columns=dropped),
+        data.exposure,
+        data.claim_count,
+        claims=data.claims,
+        start_date=data.start_date,
+    )
+
+
+def _cut(text: str) -> str:
+    """Return `text` cut to `MAX_WARNING_CHARS` characters (a D-045 warning lists every column)."""
+    return text if len(text) <= MAX_WARNING_CHARS else text[:MAX_WARNING_CHARS] + "..."
+
+
+def _score(
+    name: str, train: Any, test: Any, evaluate: Any
+) -> tuple[float, float, list[str], str | None]:
     """Fit model `name` (both factors of a product) on `train` and score it on `test`.
 
-    Returns the Score, the seconds of the fits, predictions and evaluation, and
-    the number of warnings they raised.
+    Returns the Score, the seconds of the fits, predictions and evaluation,
+    the warnings they raised (``"<category>: <message>"``) and the refusal: one
+    of `FIT_FAILURES` from a fit, prediction or evaluation gives the Score NaN
+    and ``"<exception type>: <message>"``, a Score that is not finite gives
+    NaN and ``"non-finite Score ..."``, otherwise ``None``. A name of
+    `VARIANTS` builds its class with its keyword arguments, on the parts
+    without the hc columns if it drops them.
     """
     start = time.perf_counter()
+    error: str | None = None
+    score = math.nan
+    fitted: list[Any] = []
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        factors = name.split(PRODUCT)
-        models = [getattr(insbench.baselines, factor)().fit(train) for factor in factors]
-        prediction = math.prod([model.predict(test) for model in models])
-        score = evaluate(prediction, on=test).score
+        try:
+            predictions = []
+            for factor in name.split(PRODUCT):
+                cls_name, kwargs, drop_hc = VARIANTS.get(factor, (factor, {}, False))
+                fit_train, fit_test = (
+                    (without_hc(train), without_hc(test)) if drop_hc else (train, test)
+                )
+                fitted.append(getattr(insbench.baselines, cls_name)(**kwargs).fit(fit_train))
+                predictions.append(fitted[-1].predict(fit_test))
+            score = evaluate(math.prod(predictions), on=test).score
+        except FIT_FAILURES as exc:
+            error = _cut(f"{type(exc).__name__}: {exc}")
+    if error is None and not math.isfinite(score):
+        error, score = f"non-finite Score {score}", math.nan
     seconds = time.perf_counter() - start
-    count = len(caught)
-    del models, caught
+    messages = [f"{item.category.__name__}: {item.message}" for item in caught]
+    del fitted, caught
     gc.collect()  # fitted statsmodels objects hold reference cycles
-    return score, seconds, count
+    return score, seconds, messages, error
 
 
 def score_size(
@@ -195,7 +373,10 @@ def score_size(
         Score under its name, the seconds of its fit, prediction and
         evaluation (``<name>_s``) and the number of warnings they raised
         (``<name>_warnings``); for a product, the seconds and warnings of both
-        factors.
+        factors. Since v0.3 also ``models`` (`target_models`), for a fit that
+        warned ``<name>_warning_texts`` (the distinct texts, each cut to
+        `MAX_WARNING_CHARS`), and for a refused or failed fit (`FIT_FAILURES`) the Score
+        NaN and ``<name>_error``.
     """
     level, dgp_seed, n_policies, seed, overrides = job[:5]
     target = job[5] if len(job) > 5 else "frequency"
@@ -231,11 +412,17 @@ def score_size(
         "severity": task.evaluate_severity,
         "pure_premium": task.evaluate_pure_premium,
     }[target]
-    for name in TARGET_MODELS[target]:
-        score, seconds, count = _score(name, train, test, evaluate)
+    models = target_models(level, target)
+    row["models"] = list(models)
+    for name in models:
+        score, seconds, messages, error = _score(name, train, test, evaluate)
         row[name] = score
         row[f"{name}_s"] = round(seconds, 3)
-        row[f"{name}_warnings"] = count
+        row[f"{name}_warnings"] = len(messages)
+        if messages:
+            row[f"{name}_warning_texts"] = list(dict.fromkeys(map(_cut, messages)))
+        if error is not None:
+            row[f"{name}_error"] = error
     del task, train, test
     gc.collect()
     return row
@@ -339,14 +526,17 @@ def run(
     Raises
     ------
     ValueError
-        If `target` is not in `TARGETS`.
+        If `target` is not in `TARGETS`, or `seed` is the sample seed of an
+        acceptance world and another world is run with it
+        (`check_sample_seed`), before anything is computed.
     """
     if target not in TARGETS:
         raise ValueError(f"target must be one of {TARGETS}, got {target!r}")
+    seeds = list(dgp_seeds)
+    check_sample_seed(seed, seeds)
     key = overrides_key(overrides)
     sampling = sampling_key(seed)
     done = {resume_key(row) for row in read_rows(path)}
-    seeds = list(dgp_seeds)
     sizes = list(sizes)
     jobs = [
         (level, dgp_seed, n_policies, seed, overrides, target)
@@ -358,6 +548,12 @@ def run(
     if overrides and set(seeds) & set(ACCEPTANCE_WORLDS):
         print(
             "warning: overrides on the acceptance worlds 1000-1019; never tune on them (D-023)",
+            file=sys.stderr,
+        )
+    if overrides and set(seeds) & set(ACCEPTANCE_WORLDS_V03):
+        print(
+            "warning: overrides on the v0.3 acceptance worlds 2000-2019; never tune on them "
+            "(D-090)",
             file=sys.stderr,
         )
     with open(path, "a", encoding="utf-8") as handle:
@@ -410,7 +606,7 @@ def summarize_group(
         any. For the frequency, the text is that of the script before
         ``--target``.
     """
-    models = TARGET_MODELS[target]
+    models = row_models(rows[0])
     frequency = target == "frequency"
     by_size: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
@@ -437,7 +633,7 @@ def summarize_group(
     for n_policies in sorted(by_size):
         group = by_size[n_policies]
         cells = [f"{n_policies:,}", str(len(group))]
-        cells += [f"{statistics.median(row[name] for row in group):.4f}" for name in models]
+        cells += [_median_cell(row[name] for row in group) for name in models]
         if frequency:
             cells += [
                 f"{statistics.median(row['linear_ceiling'] for row in group):.4f}",
@@ -456,13 +652,150 @@ def summarize_group(
         for name in models:
             warned = sum(row[f"{name}_warnings"] > 0 for row in group)
             if warned:
+                # Lines written before v0.3 have no texts: their note is unchanged.
+                d045 = sum(warning_kinds(row, name)[0] for row in group)
+                texts = any(f"{name}_warning_texts" in row for row in group)
                 notes.append(
                     f"- {name} at {n_policies:,} policies: warnings in {warned} of "
-                    f"{len(group)} worlds"
+                    f"{len(group)} worlds" + (f" (D-045 in {d045})" if texts else "")
                 )
+            refused = [row for row in group if f"{name}_error" in row]
+            if refused:
+                notes.append(
+                    f"- {name} at {n_policies:,} policies: refused (Score NaN) in "
+                    f"{len(refused)} of {len(group)} worlds; first: {refused[0][f'{name}_error']}"
+                )
+    if frequency and "PoissonGLMM" in models:
+        lines += ["", *glmm_lines(by_size, models)]
     if notes:
         lines += ["", *notes]
     return "\n".join(lines)
+
+
+def _median_cell(values: Iterable[float]) -> str:
+    """Return the median of the values that are not NaN (refused fits), or ``n/a``.
+
+    Four decimals, as before v0.3; a median of absolute value 1e6 or more (a GLM
+    with one free coefficient per hc label on a few hundred claims) in ``g``
+    format, three significant digits.
+    """
+    finite = [value for value in values if not math.isnan(value)]
+    if not finite:
+        return "n/a"
+    median = statistics.median(finite)
+    return f"{median:.4f}" if abs(median) < 1e6 else f"{median:.3g}"
+
+
+def warning_kinds(row: dict[str, Any], name: str) -> tuple[bool, bool]:
+    """Return whether the fit of `name` in `row` raised a D-045 warning and another warning.
+
+    Parameters
+    ----------
+    row : dict
+        An output line of ``run``.
+    name : str
+        A model of the line.
+
+    Returns
+    -------
+    tuple of bool
+        ``(d045, other)``: a ``RuntimeWarning`` matching `D045_WARNING` among
+        ``<name>_warning_texts``, and any other warning (for example a
+        `PoissonGLMM` that did not converge). A line written before v0.3 has
+        the count but not the texts; its warnings count as other.
+    """
+    if not row[f"{name}_warnings"]:
+        return False, False
+    texts = row.get(f"{name}_warning_texts")
+    if not texts:
+        return False, True
+    d045 = [
+        text.startswith("RuntimeWarning: ") and D045_WARNING.search(text) is not None
+        for text in texts
+    ]
+    return any(d045), not all(d045)
+
+
+def comparison_cell(group: list[dict[str, Any]], better: str, other: str) -> str:
+    """Return in how many worlds of `group` model `better` scores higher than `other`.
+
+    Parameters
+    ----------
+    group : list of dict
+        Output lines of one size.
+    better, other : str
+        Model names.
+
+    Returns
+    -------
+    str
+        ``"k of m"`` over the worlds where neither fit was refused or warned;
+        then, if any, ``"; D-045 k' of m'"`` over the worlds where both fits
+        succeeded and the only warnings were the D-045 warnings (columns
+        without training claims, an estimate that may not exist), ``"; other
+        warnings k'' of m''"`` over those where one of them raised another
+        warning (a `PoissonGLMM` that did not converge, `warning_kinds`), and
+        ``"; refused r"`` for the worlds where one of them was refused (no
+        comparison). Spec §12.12 counts the D-045 fits separately.
+    """
+    counts = {"clean": [0, 0], "d045": [0, 0], "other": [0, 0]}
+    refused = 0
+    for row in group:
+        if math.isnan(row[better]) or math.isnan(row[other]):
+            refused += 1
+            continue
+        wins = row[better] > row[other]
+        kinds = [warning_kinds(row, name) for name in (better, other)]
+        if any(other_warning for _, other_warning in kinds):
+            bucket = "other"
+        elif any(d045 for d045, _ in kinds):
+            bucket = "d045"
+        else:
+            bucket = "clean"
+        counts[bucket][0] += wins
+        counts[bucket][1] += 1
+    text = "{} of {}".format(*counts["clean"])
+    if counts["d045"][1]:
+        text += "; D-045 {} of {}".format(*counts["d045"])
+    if counts["other"][1]:
+        text += "; other warnings {} of {}".format(*counts["other"])
+    if refused:
+        text += f"; refused {refused}"
+    return text
+
+
+def glmm_lines(by_size: dict[int, list[dict[str, Any]]], models: Sequence[str]) -> list[str]:
+    """Return the table of the worlds in which `PoissonGLMM` beats each GLM, by size.
+
+    Parameters
+    ----------
+    by_size : dict
+        Output lines of one level, sample seeds and overrides, by number of policies.
+    models : sequence of str
+        The models of the lines; the rivals of `GLMM_RIVALS` among them are compared.
+
+    Returns
+    -------
+    list of str
+        A sentence and a Markdown table with one row per size (`comparison_cell`).
+    """
+    rivals = [name for name in GLMM_RIVALS if name in models]
+    lines = [
+        "Worlds in which PoissonGLMM (spatial) has a higher Score than each model: "
+        "k of m over the worlds where neither fit warned, then (D-045) over those where the "
+        "only warnings were D-045 warnings (columns without training claims, an estimate "
+        "that may not exist), then (other warnings) over those where one fit raised another "
+        "warning (for example no convergence); worlds with a refused fit are not compared.",
+        "",
+        "| n_policies | worlds | " + " | ".join(f"> {name}" for name in rivals) + " |",
+        "| ---: | ---: | " + " | ".join("---:" for _ in rivals) + " |",
+    ]
+    for n_policies in sorted(by_size):
+        group = by_size[n_policies]
+        cells = [f"{n_policies:,}", str(len(group))]
+        cells += [comparison_cell(group, "PoissonGLMM", name) for name in rivals]
+        lines.append("| " + " | ".join(cells) + " |")
+    return lines
 
 
 def summary(path: str) -> str:
@@ -565,21 +898,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns
     -------
     int
-        Exit status, 0.
+        Exit status: 0, or 2 if the run is refused (`check_sample_seed`).
     """
     args = parse_args(argv)
     if args.command == "run":
         start = time.perf_counter()
-        count = run(
-            args.path,
-            args.levels,
-            range(args.first, args.last + 1),
-            sorted(set(args.n_policies)),
-            args.overrides or None,
-            args.workers,
-            seed=args.seed,
-            target=args.target,
-        )
+        try:
+            count = run(
+                args.path,
+                args.levels,
+                range(args.first, args.last + 1),
+                sorted(set(args.n_policies)),
+                args.overrides or None,
+                args.workers,
+                seed=args.seed,
+                target=args.target,
+            )
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
         print(f"scored {count} jobs into {args.path} in {time.perf_counter() - start:.1f} s")
     else:
         print(summary(args.path))
