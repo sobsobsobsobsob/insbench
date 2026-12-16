@@ -46,6 +46,18 @@ uniform per policy from the sub-stream ``vehicle_model`` of the factory:
 ``features/vehicle_model`` for a portfolio and ``ref/vehicle_model`` for the
 reference sample, with the factories shown above. `vehicle_model_codes`
 validates a ``vehicle_model`` column against a catalogue.
+
+High-cardinality columns and covariate drift (spec §12.3, §12.5, §12.8)
+-----------------------------------------------------------------------
+`sample_features` adds the column ``vehicle_model`` (``n_vehicle_models > 0``,
+drawn within the brand) and the column ``postcode`` (``n_postcodes > 0``,
+drawn by `insbench.geography.sample_postcodes` from the actual region and the
+latent normal of the density draw, with the sixth coupling), after the ten
+base features. With ``covariate_drift > 0`` it maps the draws of
+``driver_age``, ``vehicle_age``, ``fuel`` and ``density``, and of every ghost
+parent built from them, through the transports of `insbench.timeline` with
+each policy's own start time; no stream gains or loses a draw. At the
+defaults (no hc column, no drift) the v0.2 code path runs unchanged.
 """
 
 import functools
@@ -58,6 +70,9 @@ from typing import Any, Final, TypeAlias
 import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike, NDArray
+
+from insbench import geography, timeline
+from insbench.config import Knobs
 
 __all__ = [
     "CATEGORICAL_FEATURES",
@@ -362,6 +377,50 @@ def _check_dependence(value: object) -> float:
     return d
 
 
+def _check_optional_count(value: object, name: str, low: int, high: int) -> int:
+    """Validate a count that is 0 (off) or an integer from `low` to `high`."""
+    if isinstance(value, bool | np.bool_) or not isinstance(value, int | np.integer):
+        raise TypeError(f"{name} must be an int, got {type(value).__name__}")
+    number = int(value)
+    if number != 0 and not low <= number <= high:
+        raise ValueError(f"{name} must be 0 or an integer from {low} to {high}, got {number}")
+    return number
+
+
+def _check_covariate_drift(value: object) -> float:
+    xi = _check_real(value, "covariate_drift")
+    if not 0.0 <= xi <= 1.0:
+        raise ValueError(f"covariate_drift must be in [0, 1], got {value!r}")
+    return xi
+
+
+def _check_start_days(values: object, n: int) -> IntArray:
+    """Validate the start days ``k_i``: int64-compatible, shape ``(n,)``, in ``0 .. K - 1``."""
+    array = np.asarray(values)
+    if array.dtype.kind not in "iu":
+        raise TypeError(f"start_days must be an array of integers, got dtype {array.dtype}")
+    if array.shape != (n,):
+        raise ValueError(f"start_days must have shape ({n},), one per policy, got {array.shape}")
+    last = timeline.N_START_DAYS - 1
+    if n and not (int(array.min()) >= 0 and int(array.max()) <= last):
+        raise ValueError(f"start_days must be days from 0 to {last} since timeline.ORIGIN")
+    return np.asarray(array, dtype=np.int64)
+
+
+@dataclass(frozen=True, eq=False)
+class _Transport:
+    """Covariate drift of one sample: ``xi > 0`` and the start time ``tau_i`` of every policy.
+
+    Every draw of ``driver_age``, ``vehicle_age``, ``fuel`` and ``density``
+    (actual or ghost) goes through the transport of `insbench.timeline` with
+    the policy's own ``tau_i`` (spec §12.8). A sample without drift has no
+    transport (``None``), and the v0.2 maps run.
+    """
+
+    xi: float
+    tau: FloatArray
+
+
 def _draw(values: Any, n: int, name: str) -> Any:
     """Check that a stream delivered one draw of length n."""
     if np.shape(values) != (n,):
@@ -466,8 +525,14 @@ def _categorical(codes: IntArray, name: str) -> Any:
 # --- parents: actual and ghost -------------------------------------------------------
 
 
-def _age(beta: FloatArray) -> IntArray:
-    """Driver age ``min(90, 18 + floor(73 B))`` of a Beta(2.0, 3.2) variate ``B``."""
+def _age(beta: FloatArray, transport: _Transport | None = None) -> IntArray:
+    """Driver age ``min(90, 18 + floor(73 B))`` of a Beta(2.0, 3.2) variate ``B``.
+
+    With a `transport`, ``B`` is first raised to ``exp(-0.03 xi tau_i)``
+    (`insbench.timeline.drift_driver_age`).
+    """
+    if transport is not None:
+        return timeline.drift_driver_age(beta, transport.tau, transport.xi)
     span = _AGE_MAX - _AGE_MIN + 1
     return np.minimum(_AGE_MAX, _AGE_MIN + np.floor(span * beta).astype(np.int64))
 
@@ -477,9 +542,29 @@ def _licence(age: IntArray, delay: FloatArray) -> IntArray:
     return np.maximum(0, age - _AGE_MIN - np.floor(delay).astype(np.int64))
 
 
-def _vehicle_age(gamma: FloatArray) -> IntArray:
-    """Vehicle age ``min(30, floor(G))`` of a Gamma(1.6, scale 4.5) variate ``G``."""
+def _vehicle_age(gamma: FloatArray, transport: _Transport | None = None) -> IntArray:
+    """Vehicle age ``min(30, floor(G))`` of a Gamma(1.6, scale 4.5) variate ``G``.
+
+    With a `transport`, ``G`` is first scaled by ``exp(0.04 xi tau_i)``
+    (`insbench.timeline.drift_vehicle_age`).
+    """
+    if transport is not None:
+        return timeline.drift_vehicle_age(gamma, transport.tau, transport.xi)
     return np.minimum(_VEHICLE_AGE_MAX, np.floor(gamma).astype(np.int64))
+
+
+def _fuel(uniform: FloatArray, vehicle_age: IntArray, transport: _Transport | None) -> IntArray:
+    """Fuel codes by inverse CDF given the vehicle age used (spec §4; §12.8 under drift)."""
+    if transport is not None:
+        return timeline.drift_fuel(uniform, vehicle_age, transport.tau, transport.xi)
+    return _inverse_cdf_rows(uniform, vehicle_age, _fuel_cdf())
+
+
+def _density(log_density: FloatArray, transport: _Transport | None) -> FloatArray:
+    """``clip(exp(log D), 1, 30000)``; under drift ``log D`` is shifted by ``0.04 xi tau_i``."""
+    if transport is not None:
+        return timeline.drift_density(log_density, transport.tau, transport.xi)
+    return np.asarray(np.clip(np.exp(log_density), _DENSITY_MIN, _DENSITY_MAX), dtype=np.float64)
 
 
 def _power(generator: np.random.Generator, age: IntArray, n: int, name: str) -> IntArray:
@@ -494,41 +579,57 @@ def _region(uniform: FloatArray) -> IntArray:
     return np.searchsorted(_region_cdf(), uniform, side="right").astype(np.int64)
 
 
-def _ghost(stream: StreamFactory, parent: str, n: int) -> IntArray:
+def _ghost(
+    stream: StreamFactory, parent: str, n: int, transport: _Transport | None = None
+) -> IntArray:
     """Draw a ghost `parent` for every policy from the parent's own marginal.
 
     A ghost parent is the parent feature of an independent policy, drawn from
     the stream ``ghost_<parent>``. A ghost that needs two draws spawns two child
     generators from its stream and makes one draw with each, first then second,
-    so that the sample stays prefix-stable in `n`.
+    so that the sample stays prefix-stable in `n`. Under covariate drift every
+    ghost age and ghost vehicle age gets the transport of the actual one, with
+    the policy's own start time (spec §12.8), so that a ghost has the
+    conditional law of the actual parent at that time; the ghost region is not
+    transported.
     """
     name = f"ghost_{parent}"
     if parent == "licence_years":  # a driver age (first), then the licence delay (second)
         first, second = stream(name).spawn(2)
-        age = _age(_draw(first.beta(*_AGE_BETA, n), n, name))
+        age = _age(_draw(first.beta(*_AGE_BETA, n), n, name), transport)
         return _licence(age, _draw(second.exponential(_LICENCE_DELAY_MEAN, n), n, name))
     if parent == "driver_age":
-        return _age(_draw(stream(name).beta(*_AGE_BETA, n), n, name))
+        return _age(_draw(stream(name).beta(*_AGE_BETA, n), n, name), transport)
     if parent == "vehicle_power":  # a driver age (first), then the power at full coupling
         first, second = stream(name).spawn(2)
-        return _power(second, _age(_draw(first.beta(*_AGE_BETA, n), n, name)), n, name)
+        age = _age(_draw(first.beta(*_AGE_BETA, n), n, name), transport)
+        return _power(second, age, n, name)
     if parent == "vehicle_age":
-        return _vehicle_age(_draw(stream(name).gamma(*_VEHICLE_AGE_GAMMA, n), n, name))
+        gamma = _draw(stream(name).gamma(*_VEHICLE_AGE_GAMMA, n), n, name)
+        return _vehicle_age(gamma, transport)
     if parent == "region":
         return _region(_draw(stream(name).random(n), n, name))
     raise AssertionError(f"no ghost for {parent!r}")  # pragma: no cover
 
 
-def _parent_used(stream: StreamFactory, child: str, actual: IntArray, n: int, d: float) -> IntArray:
+def _parent_used(
+    stream: StreamFactory,
+    child: str,
+    actual: IntArray,
+    n: int,
+    d: float,
+    transport: _Transport | None = None,
+) -> IntArray:
     """Return the parent value that `child` uses: the actual one if coupled, else a ghost.
 
     Policy ``i`` is coupled if ``u_i < d``, ``u_i`` from stream ``couple_<child>``.
     With ``d = 1`` every policy is coupled and neither the coupling stream nor the
     ghost stream is used; with ``d = 0`` none is and the coupling stream is not used.
+    The ghost gets the covariate-drift `transport` (`_ghost`).
     """
     if d == 1.0:
         return actual
-    ghost = _ghost(stream, _COUPLINGS[child], n)
+    ghost = _ghost(stream, _COUPLINGS[child], n, transport)
     if d == 0.0:
         return ghost
     name = f"couple_{child}"
@@ -539,8 +640,17 @@ def _parent_used(stream: StreamFactory, child: str, actual: IntArray, n: int, d:
 # --- samplers ------------------------------------------------------------------------
 
 
-def sample_features(stream: StreamFactory, n: int, *, dependence_strength: float) -> pd.DataFrame:
-    """Draw the ten features of ``n`` policies along the DAG of spec §4.
+def sample_features(
+    stream: StreamFactory,
+    n: int,
+    *,
+    dependence_strength: float,
+    n_vehicle_models: int = 0,
+    n_postcodes: int = 0,
+    covariate_drift: float = 0.0,
+    start_days: ArrayLike | None = None,
+) -> pd.DataFrame:
+    """Draw the features of ``n`` policies along the DAG of spec §4 and §12.
 
     Five features are *coupled* to a parent: ``bonus_malus`` to
     ``licence_years``, ``vehicle_power`` to ``driver_age``, ``vehicle_brand``
@@ -554,6 +664,30 @@ def sample_features(stream: StreamFactory, n: int, *, dependence_strength: float
     depend on ``d``, and for each edge ``Cov(g(child), h(parent))`` is ``d``
     times its value at ``d = 1`` for any functions ``g`` and ``h``.
 
+    Two optional high-cardinality columns follow the ten base features (spec
+    §12.3): ``vehicle_model`` (spec §12.4), drawn within the brand the policy
+    actually has (`sample_vehicle_models`), and ``postcode`` (spec §12.5),
+    drawn within the policy's actual region by the copula of
+    `insbench.geography.sample_postcodes` from the latent standard normal
+    ``Z`` of its density draw (the sixth coupling: a ghost ``Z'`` with
+    probability ``1 - d``). Nesting is a logical constraint, not a coupling:
+    the model always lies in the brand and the postcode in the region, at
+    every ``d``.
+
+    With ``covariate_drift`` ``xi > 0`` (spec §12.8), the draws of
+    ``driver_age``, ``vehicle_age``, ``fuel`` and ``density`` are transported
+    by each policy's start time ``tau_i = k_i / 365`` (`insbench.timeline`):
+    the ages through the transports of `insbench.timeline.drift_driver_age`
+    and `insbench.timeline.drift_vehicle_age`, the fuel through the drifted
+    logits of `insbench.timeline.drift_fuel`, and the log density by the shift
+    of `insbench.timeline.drift_density`. Every ghost age and ghost vehicle
+    age gets the same transport with the policy's own ``tau_i``, so the
+    marginals still do not depend on ``d`` at any ``tau``. ``licence_years``,
+    ``bonus_malus``, ``vehicle_power``, ``vehicle_brand``, ``area`` and
+    ``vehicle_model`` follow through the DAG. ``region``, the ghost region and
+    the latent ``Z`` (hence the postcode given the region) do not drift. No
+    stream gains or loses a draw.
+
     Parameters
     ----------
     stream : StreamFactory
@@ -565,7 +699,10 @@ def sample_features(stream: StreamFactory, n: int, *, dependence_strength: float
         ``ghost_licence_years``, ``ghost_driver_age``, ``ghost_vehicle_power``,
         ``ghost_vehicle_age`` and ``ghost_region``; if ``0 < d < 1``, also once
         for each coupling stream ``couple_<child>`` of the five coupled
-        features. Each generator makes one draw of length `n`, except
+        features. With ``n_vehicle_models > 0``, once for ``vehicle_model``;
+        with ``n_postcodes > 0``, once for ``postcode``, and also for
+        ``ghost_density`` if ``d < 1`` and ``couple_postcode`` if ``0 < d <
+        1``. Each generator makes one draw of length `n`, except
         ``ghost_licence_years`` and ``ghost_vehicle_power``, which spawn two
         child generators that make one draw each.
     n : int
@@ -586,22 +723,46 @@ def sample_features(stream: StreamFactory, n: int, *, dependence_strength: float
         18th birthday and the licence, are not couplings: they hold at every
         ``d``, so ``corr(driver_age, licence_years)`` (0.98) does not depend on
         the knob.
+    n_vehicle_models : int, default 0
+        0 (no ``vehicle_model`` column) or the size of the catalogue, 24 to
+        2000 (`vehicle_model_catalogue`).
+    n_postcodes : int, default 0
+        0 (no ``postcode`` column) or the number of postcodes, 200 to 5000
+        (`insbench.geography.geometry`).
+    covariate_drift : float, default 0.0
+        The knob ``xi`` in ``[0, 1]``. At 0 the v0.2 maps run, whatever
+        `start_days` is, and no transport is called.
+    start_days : array-like of int, optional
+        The start day ``k_i`` (days since `insbench.timeline.ORIGIN`, ``0 ..
+        1825``) of every policy, shape ``(n,)``, as drawn by
+        `insbench.timeline.sample_start_days`. Required iff ``covariate_drift
+        > 0``; validated whenever it is given.
 
     Returns
     -------
     pandas.DataFrame
-        Columns `FEATURES` in order, with a ``RangeIndex``: ``driver_age``,
+        With a ``RangeIndex``, the columns `FEATURES` in order: ``driver_age``,
         ``licence_years``, ``bonus_malus``, ``vehicle_age`` and
         ``vehicle_power`` are int64; ``density`` is float64; ``vehicle_brand``,
         ``fuel`` and ``region`` are categorical with the lists of `CATEGORIES`;
-        ``area`` is an ordered categorical.
+        ``area`` is an ordered categorical. Then ``vehicle_model`` iff
+        ``n_vehicle_models > 0`` (unordered categorical, the labels of
+        `vehicle_model_catalogue`) and ``postcode`` iff ``n_postcodes > 0``
+        (unordered categorical, the labels of
+        `insbench.geography.postcode_table`). The ten base columns do not
+        depend on `n_vehicle_models` or `n_postcodes`, bit for bit.
 
     Raises
     ------
     TypeError
-        If `n` is not an integer or `dependence_strength` is not a real number.
+        If `n`, `n_vehicle_models` or `n_postcodes` is not an integer,
+        `dependence_strength` or `covariate_drift` is not a real number, or
+        `start_days` is not an array of integers.
     ValueError
-        If ``n < 1``, or `dependence_strength` is not in ``[0, 1]``.
+        If ``n < 1``, `dependence_strength` or `covariate_drift` is not in
+        ``[0, 1]``, a count is neither 0 nor in its range, `start_days` is
+        missing while ``covariate_drift > 0``, or it has the wrong shape or a
+        day outside ``0 .. 1825``.
 
     See Also
     --------
@@ -611,21 +772,56 @@ def sample_features(stream: StreamFactory, n: int, *, dependence_strength: float
     --------
     >>> from insbench.portfolio import sample_features
     >>> from insbench.rng import sample_stream
-    >>> X = sample_features(
-    ...     lambda name: sample_stream(0, "features", name), 1000, dependence_strength=1.0
-    ... )
+    >>> stream = lambda name: sample_stream(0, "features", name)
+    >>> X = sample_features(stream, 1000, dependence_strength=1.0)
     >>> X.shape
     (1000, 10)
     >>> bool((X["licence_years"] <= X["driver_age"] - 18).all())
     True
     >>> list(X["area"].cat.categories)
     ['A', 'B', 'C', 'D', 'E', 'F']
+
+    The high-cardinality columns come after the base features, which they
+    leave unchanged:
+
+    >>> wide = sample_features(
+    ...     stream, 1000, dependence_strength=1.0, n_vehicle_models=400, n_postcodes=2000
+    ... )
+    >>> list(wide.columns[9:])
+    ['area', 'vehicle_model', 'postcode']
+    >>> wide.iloc[:, :10].equals(X)
+    True
+
+    Covariate drift ages the portfolio with the start day:
+
+    >>> import numpy as np
+    >>> late = sample_features(
+    ...     stream, 1000, dependence_strength=1.0, covariate_drift=1.0,
+    ...     start_days=np.full(1000, 1825),
+    ... )
+    >>> bool((late["driver_age"] >= X["driver_age"]).all())
+    True
     """
     n = _check_count(n, "n", 1)
     d = _check_dependence(dependence_strength)
+    low, high = VEHICLE_MODEL_RANGE
+    n_models = _check_optional_count(n_vehicle_models, "n_vehicle_models", low, high)
+    n_codes = _check_optional_count(
+        n_postcodes, "n_postcodes", geography.MIN_POSTCODES, geography.MAX_POSTCODES
+    )
+    xi = _check_covariate_drift(covariate_drift)
+    days = None if start_days is None else _check_start_days(start_days, n)
+    transport: _Transport | None = None
+    if xi > 0.0:
+        if days is None:
+            raise ValueError(
+                "covariate_drift > 0 needs start_days, the start day of every policy "
+                "(insbench.timeline.sample_start_days)"
+            )
+        transport = _Transport(xi=xi, tau=timeline.years(days))
 
-    # driver_age: A = min(90, 18 + floor(73 B)), B ~ Beta(2.0, 3.2).
-    age = _age(_draw(stream("driver_age").beta(*_AGE_BETA, n), n, "driver_age"))
+    # driver_age: A = min(90, 18 + floor(73 B)), B ~ Beta(2.0, 3.2) (B transported by drift).
+    age = _age(_draw(stream("driver_age").beta(*_AGE_BETA, n), n, "driver_age"), transport)
 
     # licence_years: L = max(0, A - 18 - floor(E)), E ~ Exp(mean 3).
     delay = _draw(stream("licence_years").exponential(_LICENCE_DELAY_MEAN, n), n, "licence_years")
@@ -633,7 +829,7 @@ def sample_features(stream: StreamFactory, n: int, *, dependence_strength: float
 
     # bonus_malus: T[min(13, L'), K], K = min(8, Poisson(0.20 + 0.15 1[L' < 3])), where L'
     # is the licence_years used (actual or ghost). T[l] = T[13] for l >= 13.
-    licence_used = _parent_used(stream, "bonus_malus", licence, n, d)
+    licence_used = _parent_used(stream, "bonus_malus", licence, n, d, transport)
     rate = np.where(
         licence_used < _BM_NOVICE_YEARS, _BM_CLAIM_RATE + _BM_NOVICE_EXTRA_RATE, _BM_CLAIM_RATE
     )
@@ -643,48 +839,54 @@ def sample_features(stream: StreamFactory, n: int, *, dependence_strength: float
     bonus_years = np.minimum(licence_used, _BM_BONUS_YEARS)
     bonus_malus = _bonus_malus_table()[bonus_years, claims]
 
-    # vehicle_age: V = min(30, floor(G)), G ~ Gamma(1.6, scale 4.5).
+    # vehicle_age: V = min(30, floor(G)), G ~ Gamma(1.6, scale 4.5) (G transported by drift).
     vehicle_age = _vehicle_age(
-        _draw(stream("vehicle_age").gamma(*_VEHICLE_AGE_GAMMA, n), n, "vehicle_age")
+        _draw(stream("vehicle_age").gamma(*_VEHICLE_AGE_GAMMA, n), n, "vehicle_age"), transport
     )
 
     # vehicle_power: P = 4 + Binomial(11, p), logit p = logit 0.22 + 0.25 (A' - 45) / 14.
-    age_used = _parent_used(stream, "vehicle_power", age, n, d)
+    age_used = _parent_used(stream, "vehicle_power", age, n, d, transport)
     power = _power(stream("vehicle_power"), age_used, n, "vehicle_power")
 
     # vehicle_brand, fuel, region: inverse CDF with one uniform per policy.
-    power_used = _parent_used(stream, "vehicle_brand", power, n, d)
+    power_used = _parent_used(stream, "vehicle_brand", power, n, d, transport)
     brand = _inverse_cdf_rows(
         _draw(stream("vehicle_brand").random(n), n, "vehicle_brand"),
         power_used - _POWER_MIN,
         _brand_cdf(),
     )
-    vehicle_age_used = _parent_used(stream, "fuel", vehicle_age, n, d)
-    fuel = _inverse_cdf_rows(
-        _draw(stream("fuel").random(n), n, "fuel"), vehicle_age_used, _fuel_cdf()
-    )
+    vehicle_age_used = _parent_used(stream, "fuel", vehicle_age, n, d, transport)
+    fuel = _fuel(_draw(stream("fuel").random(n), n, "fuel"), vehicle_age_used, transport)
     region = _region(_draw(stream("region").random(n), n, "region"))
 
-    # density: log D = m_r' + 1.1 Z, clipped to [1, 30000], r' the region used.
+    # density: log D = m_r' + 1.1 Z (+ 0.04 xi tau under drift), clipped to [1, 30000],
+    # r' the region used. Neither the region nor Z is transported.
     region_used = _parent_used(stream, "density", region, n, d)
     normal = _draw(stream("density").standard_normal(n), n, "density")
     log_density = _region_log_density()[region_used] + _DENSITY_LOG_SD * normal
-    density = np.clip(np.exp(log_density), _DENSITY_MIN, _DENSITY_MAX)
+    density = _density(log_density, transport)
 
-    return pd.DataFrame(
-        {
-            "driver_age": age,
-            "licence_years": licence,
-            "bonus_malus": bonus_malus,
-            "vehicle_age": vehicle_age,
-            "vehicle_power": power,
-            "vehicle_brand": _categorical(brand, "vehicle_brand"),
-            "fuel": _categorical(fuel, "fuel"),
-            "region": _categorical(region, "region"),
-            "density": np.asarray(density, dtype=np.float64),
-            "area": _categorical(_area_codes(density), "area"),
-        }
-    )
+    columns: dict[str, Any] = {
+        "driver_age": age,
+        "licence_years": licence,
+        "bonus_malus": bonus_malus,
+        "vehicle_age": vehicle_age,
+        "vehicle_power": power,
+        "vehicle_brand": _categorical(brand, "vehicle_brand"),
+        "fuel": _categorical(fuel, "fuel"),
+        "region": _categorical(region, "region"),
+        "density": density,
+        "area": _categorical(_area_codes(density), "area"),
+    }
+    # vehicle_model: within the brand actually drawn (spec §12.4).
+    if n_models > 0:
+        columns["vehicle_model"] = sample_vehicle_models(stream, columns["vehicle_brand"], n_models)
+    # postcode: within the actual region, from the untransported latent normal Z of the
+    # density draw (or a ghost Z' for an uncoupled policy; spec §12.5).
+    if n_codes > 0:
+        codes = geography.sample_postcodes(stream, region, normal, n_codes, dependence_strength=d)
+        columns["postcode"] = geography.postcode_categorical(codes, n_codes)
+    return pd.DataFrame(columns)
 
 
 def noise_columns(k: int) -> tuple[str, ...]:
@@ -838,6 +1040,17 @@ def sample_exposure(stream: StreamFactory, n: int, *, full_year_share: float) ->
     >>> e.shape, bool((e > 0).all()), bool((e <= 1).all())
     ((1000,), True, True)
     """
+    days = _exposure_days(stream, n, full_year_share=full_year_share)
+    return np.asarray(days / float(_DAYS_PER_YEAR), dtype=np.float64)
+
+
+def _exposure_days(stream: StreamFactory, n: int, *, full_year_share: float) -> IntArray:
+    """Draw the integer days at risk ``D_i`` of `sample_exposure` (spec §4.5, §12.8).
+
+    `sample_exposure` returns ``D_i / 365``; the integer day count also fixes
+    the policy's period at risk, the days ``k_i .. k_i + D_i - 1``. Same
+    arguments, validation and draws as `sample_exposure`.
+    """
     n = _check_count(n, "n", 1)
     share = _check_real(full_year_share, "full_year_share")
     if not 0.0 <= share <= 1.0:
@@ -846,8 +1059,7 @@ def sample_exposure(stream: StreamFactory, n: int, *, full_year_share: float) ->
     beta = _draw(stream("partial").beta(*_EXPOSURE_BETA, n), n, "partial")
     partial_span = _DAYS_PER_YEAR - 1
     partial = 1 + np.minimum(partial_span - 1, np.floor(partial_span * beta).astype(np.int64))
-    days = np.where(uniform < share, _DAYS_PER_YEAR, partial)
-    return np.asarray(days / float(_DAYS_PER_YEAR), dtype=np.float64)
+    return np.asarray(np.where(uniform < share, _DAYS_PER_YEAR, partial), dtype=np.int64)
 
 
 # --- vehicle models (spec §12.4) -----------------------------------------------------
@@ -1434,8 +1646,17 @@ def linear_predictor(X: pd.DataFrame, coef: ArrayLike) -> FloatArray:  # noqa: N
 # --- description for the world card --------------------------------------------------
 
 
-def feature_dag() -> dict[str, Any]:
+def feature_dag(knobs: Knobs | None = None) -> dict[str, Any]:
     """Describe the feature DAG and its parameters for the world card.
+
+    Parameters
+    ----------
+    knobs : Knobs, optional
+        The task's resolved knobs (`insbench.config.resolve_knobs`); ``None``
+        stands for the defaults. Only ``n_vehicle_models`` and ``n_postcodes``
+        change the description (which columns exist, and their categories and
+        parameters). The drift rules are recorded at every knob value; the
+        value of ``covariate_drift`` itself is in the card's knobs.
 
     Returns
     -------
@@ -1444,17 +1665,28 @@ def feature_dag() -> dict[str, Any]:
         ``bool`` and ``None``); a new object on every call. Keys:
 
         * ``"dependence_strength"``: how the knob ``d`` enters;
-        * ``"columns"``: `FEATURES`;
-        * ``"features"``: for each feature its ``dtype``, ``parents``,
-          ``definition`` (formula as text, in terms of the parent value the
-          policy uses), ``parameters``, ``coupling``, ``stream`` (the name of
-          its sub-stream, or ``None``), and ``range`` or ``categories``.
-          ``coupling`` is ``None`` for a feature that is not coupled, otherwise
-          a dict with the ``parent``, the ``indicator_stream``
-          (``couple_<feature>``), the ``ghost_stream`` (``ghost_<parent>``) and
-          the definition of the ``ghost`` parent;
+        * ``"columns"``: the columns of ``X`` before the noise features, in
+          order: `FEATURES`, then ``vehicle_model`` and ``postcode`` when
+          present;
+        * ``"features"``: for each column of ``"columns"``, then for
+          ``start_date`` (which is not a column of ``X``), its ``dtype``,
+          ``parents``, ``definition`` (formula as text, in terms of the parent
+          value the policy uses), ``parameters``, ``coupling``, ``stream`` (the
+          name of its sub-stream, or ``None``), and ``range`` or
+          ``categories``. ``coupling`` is ``None`` for a feature that is not
+          coupled, otherwise a dict with the ``parent``, the
+          ``indicator_stream`` (``couple_<feature>``), the ``ghost_stream``
+          and the definition of the ``ghost`` parent. ``driver_age``,
+          ``vehicle_age``, ``density`` and ``fuel`` also have a ``drift``
+          entry: the ``rule`` under covariate drift, its ``rates`` and how
+          the ``ghosts`` are transported;
         * ``"noise_features"`` and ``"exposure"``: the same for the ``aux_*``
           columns and for the exposure.
+
+    Raises
+    ------
+    TypeError
+        If `knobs` is neither a `Knobs` nor ``None``.
 
     Examples
     --------
@@ -1466,7 +1698,23 @@ def feature_dag() -> dict[str, Any]:
     'ghost_driver_age'
     >>> dag["features"]["fuel"]["categories"]
     ['petrol', 'diesel', 'hybrid']
+    >>> dag["features"]["start_date"]["stream"]
+    'timeline/start'
+
+    With the knobs of a task that has vehicle models and postcodes:
+
+    >>> import dataclasses
+    >>> from insbench.config import resolve_knobs
+    >>> knobs = dataclasses.replace(resolve_knobs(2), n_vehicle_models=400, n_postcodes=2000)
+    >>> feature_dag(knobs)["columns"][-3:]
+    ['area', 'vehicle_model', 'postcode']
+    >>> feature_dag(knobs)["features"]["vehicle_model"]["parameters"]["models_per_brand"][:3]
+    [69, 57, 51]
     """
+    if knobs is not None and not isinstance(knobs, Knobs):
+        raise TypeError(f"knobs must be a Knobs or None, got {type(knobs).__name__}")
+    n_models = 0 if knobs is None else knobs.n_vehicle_models
+    n_codes = 0 if knobs is None else knobs.n_postcodes
 
     def numeric(name: str, dtype: str) -> dict[str, Any]:
         low, high = FEATURE_RANGE[name]
@@ -1628,6 +1876,77 @@ def feature_dag() -> dict[str, Any]:
             "stream": None,
         },
     }
+    ghosts = "Ghost parents get the same transport with the policy's own tau"
+    drift: dict[str, dict[str, Any]] = {
+        "driver_age": {
+            "rates": {"rate": timeline.DRIVER_AGE_DRIFT},
+            "ghosts": (
+                f"{ghosts}: the ghost ages inside ghost_driver_age, ghost_licence_years and "
+                "ghost_vehicle_power use B' ** exp(-0.03 * xi * tau)"
+            ),
+        },
+        "vehicle_age": {
+            "rates": {"rate": timeline.VEHICLE_AGE_DRIFT},
+            "ghosts": f"{ghosts}: the ghost vehicle age uses G' * exp(0.04 * xi * tau)",
+        },
+        "density": {
+            "rates": {"rate": timeline.DENSITY_DRIFT},
+            "ghosts": (
+                f"{ghosts}; m_r is that of the region the density uses (actual or ghost). "
+                "Neither the region (actual or ghost) nor Z is transported"
+            ),
+        },
+        "fuel": {
+            "rates": {
+                "diesel_rate": timeline.DIESEL_DRIFT,
+                "hybrid_rate": timeline.HYBRID_DRIFT,
+                "hybrid_age_scale": timeline.HYBRID_DRIFT_SCALE,
+            },
+            "ghosts": (
+                f"{ghosts}: V is the vehicle age used (actual or ghost, both transported), "
+                "so an uncoupled policy uses V' and its own tau"
+            ),
+        },
+    }
+    for name, entry in drift.items():
+        features[name]["drift"] = {"rule": timeline.COVARIATE_DRIFT_RULES[name], **entry}
+    columns = list(FEATURES)
+    if n_models > 0:
+        catalogue = vehicle_model_catalogue(n_models)
+        columns.append("vehicle_model")
+        features["vehicle_model"] = {
+            "dtype": "categorical",
+            "categories": list(catalogue.labels),
+            "parents": ["vehicle_brand"],
+            "definition": (
+                "within the policy's brand b: Pr(rank k | b) = (1/k) / H(m_b), k = 1..m_b; "
+                "label '<brand>-<kkk>'"
+            ),
+            "parameters": {
+                "n_vehicle_models": catalogue.n_vehicle_models,
+                "models_per_brand": list(catalogue.models_per_brand),
+                "zipf_exponent": MODEL_ZIPF_EXPONENT,
+                "allocation": (
+                    f"Webster (Sainte-Lague), at least {MIN_MODELS_PER_BRAND} per brand, "
+                    "by the brand shares pi_b"
+                ),
+            },
+            "coupling": None,
+            "stream": "vehicle_model",
+        }
+    if n_codes > 0:
+        columns.append("postcode")
+        features["postcode"] = geography.postcode_dag_entry(n_codes)
+    first, last = timeline.ORIGIN, timeline.ORIGIN + np.timedelta64(timeline.N_START_DAYS - 1, "D")
+    features["start_date"] = {
+        "dtype": "datetime64[D]",
+        "range": [str(first), str(last)],
+        "parents": [],
+        "definition": "ORIGIN + min(K - 1, floor(K * u)) days, u ~ U(0, 1)",
+        "parameters": {"origin": str(first), "start_days": timeline.N_START_DAYS},
+        "coupling": None,
+        "stream": "timeline/start",
+    }
     return {
         "dependence_strength": (
             "d in [0, 1] is the share of policies whose coupled features follow their "
@@ -1641,7 +1960,7 @@ def feature_dag() -> dict[str, Any]:
             "area derived from density) and the delay between the 18th birthday and the "
             "licence are not couplings: corr(driver_age, licence_years) = 0.98 at every d."
         ),
-        "columns": list(FEATURES),
+        "columns": columns,
         "features": features,
         "noise_features": {
             "dtype": "float64",
