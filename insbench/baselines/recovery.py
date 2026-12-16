@@ -104,7 +104,8 @@ def coefficient_recovery(
     ----------
     task : insbench.Task
         A task with a log-linear truth: the weight of the linear component
-        must be 1, as at level 0.
+        must be 1, as at level 0, and the weights of the vehicle-model and
+        postcode components 0.
     model : PoissonGLM or GammaGLM, optional
         A GLM fitted on data of `task`: a `PoissonGLM` for the frequency, a
         `GammaGLM` for the severity. By default a new one is fitted on the
@@ -129,9 +130,13 @@ def coefficient_recovery(
         not a `PoissonGLM` (frequency) or a `GammaGLM` (severity).
     ValueError
         If `target` is not ``"frequency"`` or ``"severity"``, the truth of
-        `task` is not log-linear, the claim amounts of `task` have infinite
+        `task` is not log-linear (a linear weight below 1, or a positive
+        ``vehicle_model_weight`` or ``postcode_weight``), the claim amounts
+        of `task` have infinite
         variance (``target="severity"`` with ``tail_prob > 0`` and
-        ``tail_alpha <= 2``), or the covariance of the model is not
+        ``tail_alpha <= 2``), the truth depends on the date
+        (``target="frequency"`` with ``concept_drift > 0``,
+        ``target="severity"`` with ``inflation > 0``), or the covariance of the model is not
         available (a rank-deficient design). The task is checked before a
         model is fitted, so these errors need no statsmodels.
     RuntimeError
@@ -154,7 +159,30 @@ def coefficient_recovery(
     interaction parts that a GLM cannot represent, so the GLM coefficients
     converge to a projection of the truth, not to the coefficients of the
     linear component that the card records (the smooth part has a linear part
-    of its own), and a comparison would always fail.
+    of its own), and a comparison would always fail. So is a task with a
+    positive ``vehicle_model_weight`` or ``postcode_weight`` (spec §12.6):
+    both truths then carry vehicle-model or postcode effects outside the 39
+    columns of the card's coefficients.
+
+    Columns ``vehicle_model`` and ``postcode`` at weight 0 are redundant
+    features: the default `PoissonGLM` is then the flat GLM (one indicator
+    per level except one reference per brand or region), whose indicator
+    columns have the true coefficient 0 and take part in the test like the
+    noise features; the indicators that the flat GLM drops (for example
+    levels without training claims) are unidentified and left out. `GammaGLM`
+    ignores both columns, so the severity test runs as without them.
+
+    Drift (spec §12.8): under ``concept_drift > 0`` the true frequency is the
+    average of the rate over the policy's period, which depends on the start
+    date and on the features through the slope of the log rate, so the
+    frequency is refused; under ``inflation > 0`` the true severity carries
+    the price index over the period, so the severity is refused.
+    ``covariate_drift`` is accepted for both targets: the truth and the GLM's
+    specification are unchanged, only the distribution of the design moves.
+    So is the severity under ``concept_drift > 0`` at ``inflation`` 0:
+    ``mu_true`` is then unchanged and the amounts of a policy follow the law
+    of spec §10.4, so the estimating equations of `GammaGLM` stay unbiased at
+    the true coefficients; only the claim weights move.
 
     Coefficients that the training data do not identify (NaN in the
     covariance of the model: a categorical level without training policies,
@@ -223,6 +251,37 @@ def coefficient_recovery(
             "coefficient recovery needs a log-linear truth (weights = (1, 0, 0), as at level "
             f"0), but this task has weights = {tuple(weights)}: the truth then has terms "
             "outside the linear design, so a GLM's coefficients have no true values to compare"
+        )
+    # Spec §12.6: positive vehicle-model or postcode effects are outside the 39 columns of the
+    # card's coefficients, for the frequency and for the severity (they share the weights).
+    positive = [
+        f"{name} = {float(task.knobs[name])!r}"
+        for name in ("vehicle_model_weight", "postcode_weight")
+        if float(task.knobs[name]) > 0.0
+    ]
+    if positive:
+        raise ValueError(
+            "coefficient recovery needs a log-linear truth without vehicle-model and postcode "
+            f"effects (vehicle_model_weight = postcode_weight = 0), but this task has "
+            f"{' and '.join(positive)}: the truth of the {target} then has terms outside the "
+            "linear design, so a GLM's coefficients have no true values to compare"
+        )
+    # Spec §12.8: under concept drift the frequency truth is a period average, and under
+    # inflation mu_true carries the period factor F_i; both depend on the date. Covariate drift
+    # is accepted for both targets, and concept drift for the severity at inflation 0.
+    concept_drift, inflation = float(task.knobs["concept_drift"]), float(task.knobs["inflation"])
+    if target == "frequency" and concept_drift > 0.0:
+        raise ValueError(
+            "coefficient recovery of the frequency needs a truth that is log-linear in the "
+            f"design (concept_drift = 0), but this task has concept_drift = {concept_drift!r}: "
+            "the period-average frequency then depends on the start date and, through the "
+            "slope of the log rate, on the features outside the linear design"
+        )
+    if target == "severity" and inflation > 0.0:
+        raise ValueError(
+            "coefficient recovery of the severity needs a mean claim amount that does not "
+            f"depend on the date (inflation = 0), but this task has inflation = {inflation!r}: "
+            "mu_true then carries the price index over the policy's period"
         )
     tail_prob, tail_alpha = float(task.knobs["tail_prob"]), float(task.knobs["tail_alpha"])
     if target == "severity" and tail_prob > 0.0 and tail_alpha <= 2.0:

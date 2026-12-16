@@ -1,0 +1,8 @@
+{
+ "format_version": 1,
+ "meta": {"insbench": "0.2.0.dev0", "numpy": "2.5.3"},
+ "columns": {
+  "labels": {"kind":"exact","n":24,"sha256":"cdf39afb0eb8d36c19a9f542d2e09d00e4f7ac225d59aea8673465b3daeba2c2","head":["B01-001","B01-002","B02-001","B02-002","B03-001"]},
+  "models_per_brand": {"kind":"exact","n":12,"sha256":"105c0cdc988cda41ca9e67af5ea1a8d90f88ea3db1b6300eda3f830b870083f4","head":[2,2,2,2,2]}
+ }
+}

@@ -1569,8 +1569,15 @@ def test_feature_dag_is_json_ready():
     dag = feature_dag()
     assert json.loads(json.dumps(dag)) == dag
     assert dag["columns"] == list(FEATURES)
-    assert list(dag["features"]) == list(FEATURES)
-    assert set(dag) == {"dependence_strength", "columns", "features", "noise_features", "exposure"}
+    # start_date is described at every knob value (spec §12.9) but is not a column of X.
+    assert list(dag["features"]) == [*FEATURES, "start_date"]
+    assert list(dag) == [
+        "dependence_strength",
+        "columns",
+        "features",
+        "noise_features",
+        "exposure",
+    ]
     # A new object on every call.
     dag["features"]["fuel"]["categories"].append("electric")
     dag["columns"].clear()
@@ -1579,7 +1586,7 @@ def test_feature_dag_is_json_ready():
 
 
 def test_feature_dag_structure():
-    features = feature_dag()["features"]
+    features = {name: node for name, node in feature_dag()["features"].items() if name in FEATURES}
     seen = []
     for name, node in features.items():
         assert set(node) >= {"dtype", "parents", "definition", "parameters", "coupling", "stream"}

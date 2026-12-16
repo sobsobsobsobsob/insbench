@@ -31,7 +31,7 @@ from insbench.portfolio import (
 )
 from insbench.rng import sample_stream, world_stream
 from insbench.severity import CONSTANT_RTOL, MIN_MU, SeverityWorld, build_severity
-from insbench.world import COMPONENTS, LOG_CLIP, World, build_world
+from insbench.world import COMBINE_ORDER, COMPONENTS, LOG_CLIP, World, build_world
 
 DGP_SEED = 7
 TOLERANCE = 1e-9  # moments and inner products on R, as in test_world; rounding leaves ~1e-13
@@ -745,11 +745,14 @@ def test_severity_description_follows_the_card_layout(rich: Case) -> None:
         "linear_coefficients",
         "reference",
     ]
-    assert list(description["components"]) == list(COMPONENTS)
+    assert list(description["components"]) == list(COMBINE_ORDER)
     for name in COMPONENTS:
         assert description["components"][name]["target"] == "severity"
         # The frequency components keep their v0.1 layout, without a target.
         assert "target" not in rich.world.to_dict()["components"][name]
+    # Without vehicle-model and postcode weights the two blocks are None (spec §12.11).
+    assert description["components"]["vehicle_model"] is None
+    assert description["components"]["postcode"] is None
     assert description["log_clip"] == LOG_CLIP
     assert description["tail_threshold"] == claims.tail_threshold("lognormal", 0.05)
     assert description["dependence_factor"] == 1.0 + 0.6 * 0.8
@@ -781,6 +784,8 @@ def test_reference_summary_of_the_severity(cases: dict[int, Case], level: int) -
     assert summary["min_mu"] <= quantiles["0.01"] <= quantiles["0.5"] <= quantiles["0.99"]
     assert quantiles["0.99"] <= summary["max_mu"]
     shares = summary["shares"]
+    assert list(shares) == ["linear", "nonlinear", "vehicle_model", "postcode", "interaction"]
+    assert (shares["vehicle_model"], shares["postcode"]) == (0.0, 0.0)
     assert sum(shares.values()) == pytest.approx(1.0, abs=1e-12)
     assert all(-1e-9 <= value <= 1.0 + 1e-9 for value in shares.values())
     if level == 0:

@@ -8,12 +8,20 @@ Two commands::
     insbench levels
 
 ``generate`` calls `make_task` and writes four files to ``DIR``:
-``policies.<ext>`` (``Dataset.to_frame()`` of all policies), ``claims.<ext>``
-(``Dataset.claims``), ``truth.<ext>`` (``Task.truth`` of all policies) and
-``card.json`` (``Card.to_json()``). ``levels`` prints `list_levels`, one
-block per level: its number and name, then one line per column, long text
-wrapped. ``insbench --version`` prints the version. ``python -m insbench`` is
-the same program. The parser is the standard library's `argparse` (D-070).
+``policies.<ext>`` (``Dataset.to_frame()`` of all policies: ``policy_id``,
+the columns of ``X``, with ``vehicle_model`` and ``postcode`` before the
+noise features when present, ``exposure``, ``claim_count`` and
+``start_date``), ``claims.<ext>`` (``Dataset.claims``: ``policy_id``,
+``claim_id``, ``amount`` and ``claim_date``), ``truth.<ext>``
+(``Task.truth`` of all policies) and ``card.json`` (``Card.to_json()``);
+and, when the knob ``n_postcodes`` is positive (whatever
+``postcode_weight`` is), a fifth file ``postcodes.<ext>``
+(`insbench.postcode_table` of ``n_postcodes``: the labels, regions and
+coordinates of the postcodes, which the card does not hold; spec §12.11).
+``levels`` prints `list_levels`, one block per level: its number and name,
+then one line per column, long text wrapped. ``insbench --version`` prints
+the version. ``python -m insbench`` is the same program. The parser is the
+standard library's `argparse` (D-070).
 
 Files
 -----
@@ -25,21 +33,31 @@ float_precision="round_trip")`` before. The default CSV float parser of pandas
 before 3.1 is faster but does not round correctly: for numbers of magnitude
 below 0.1 written without an exponent it can be off by about 1e-12 relative,
 thousands of units in the last place, still far inside the ``rtol`` 1e-10 of
-invariant 1. Categorical columns are written as their labels. Parquet (the
-``parquet`` extra, pyarrow) keeps the dtypes, categories included.
+invariant 1. Categorical columns are written as their labels, and the dates
+``start_date`` and ``claim_date`` as ISO dates ``YYYY-MM-DD`` (every value is
+a midnight; the format is fixed, so it does not depend on the pandas
+version). Parquet (the ``parquet`` extra, pyarrow) keeps the dtypes,
+categories included; the dates are time-zone-naive timestamp columns, which
+a reader may return in another ``datetime64`` unit. ``Dataset`` accepts the
+dates in either form once parsed: ``Dataset(..., claims=claims,
+start_date=policies["start_date"])`` with ``pandas.read_csv(...,
+parse_dates=["start_date"])`` and ``parse_dates=["claim_date"]`` (spec
+§12.9).
 
-Existing files are not replaced without ``--overwrite``; all four targets are
-checked before anything is generated. ``card.json`` is shared by the two
-formats: tables of the other format in ``DIR`` are left in place, and after
-every successful run a warning on standard error names them, since the new
-``card.json`` does not describe them. The files are first written under
-hidden temporary names in ``DIR`` (``.<name>.<random>.tmp``) and renamed into
-place only when all four are complete; with ``--overwrite`` the old files are
-moved aside first and moved back if a rename fails. So a run that fails
-(invalid knobs, an error while generating or writing, Ctrl-C) leaves ``DIR``
-as it was, without a partial set; directories the run created are removed
-again. Only a hard kill between the four renames can leave a mixed set, or a
-stray temporary file.
+Existing files are not replaced without ``--overwrite``; all targets (four,
+or five with the postcodes) are checked before anything is generated.
+``card.json`` is shared by the two formats: tables of the other format in
+``DIR`` are left in place, and after every successful run a warning on
+standard error names them, since the new ``card.json`` does not describe
+them; so is a ``postcodes.<ext>`` left from an earlier run when the new task
+has no postcodes. Such files are never deleted. The files are first written
+under hidden temporary names in ``DIR`` (``.<name>.<random>.tmp``) and
+renamed into place only when all are complete; with ``--overwrite`` the old
+files are moved aside first and moved back if a rename fails. So a run that
+fails (invalid knobs, an error while generating or writing, Ctrl-C) leaves
+``DIR`` as it was, without a partial set; directories the run created are
+removed again. Only a hard kill between the renames can leave a mixed set,
+or a stray temporary file.
 
 Exit status
 -----------
@@ -69,6 +87,7 @@ import pandas as pd
 
 from insbench import __version__
 from insbench.config import check_n_policies, list_levels, resolve_knobs
+from insbench.geography import postcode_table
 from insbench.rng import check_seed
 from insbench.task import make_task
 
@@ -83,11 +102,17 @@ FORMATS: Final = ("csv", "parquet")
 TABLES: Final = ("policies", "claims", "truth")
 """Table files of ``generate``, in the order they are written."""
 
+POSTCODES: Final = "postcodes"
+"""Name of the postcode table of ``generate``, written when ``n_postcodes`` is positive."""
+
 CARD_FILE: Final = "card.json"
 """Name of the card file of ``generate``."""
 
 PARQUET_EXTRA: Final = "insbench[parquet]"
 """The optional extra that provides pyarrow."""
+
+CSV_DATE_FORMAT: Final = "%Y-%m-%d"
+"""Form of the dates in CSV: ISO ``YYYY-MM-DD`` (spec §12.9); every date is a midnight."""
 
 LEVELS_WIDTH: Final = 88
 """Line width to which ``insbench levels`` wraps long values."""
@@ -148,12 +173,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="generate a task and write it to files",
         description=(
             "Generate a task with make_task and write DIR/policies.<ext>, DIR/claims.<ext>, "
-            "DIR/truth.<ext> and DIR/card.json. Tables of the other format in DIR are left "
-            "in place, with a warning, since the new card.json does not describe them."
+            "DIR/truth.<ext> and DIR/card.json, and DIR/postcodes.<ext> (postcode_table) when "
+            "the knob n_postcodes is positive. Tables of the other format in DIR, and a "
+            "postcodes.<ext> of an earlier run when the task has no postcodes, are left in "
+            "place, with a warning, since the new card.json does not describe them."
         ),
         epilog=(
             "Example: insbench generate --out data --level 2 --dgp-seed 7 --seed 42 "
-            "--set severity_family=lognormal --set tail_prob=0.05. "
+            "--set severity_family=lognormal --set tail_prob=0.05; or --level 3, or "
+            "--set n_postcodes=2000 postcode_weight=0.15. "
             "pandas.read_csv reads CSV floats exactly from pandas 3.1 on; before 3.1, pass "
             "float_precision='round_trip'."
         ),
@@ -438,7 +466,13 @@ def _write_files(
 def _table_writer(frame: Any, file_format: str, prog: str) -> Callable[[Path], None]:
     def write(path: Path) -> None:
         if file_format == "csv":
-            frame.to_csv(path, index=False, lineterminator="\n", encoding="utf-8")
+            frame.to_csv(
+                path,
+                index=False,
+                lineterminator="\n",
+                encoding="utf-8",
+                date_format=CSV_DATE_FORMAT,
+            )
             return
         try:
             frame.to_parquet(path, engine="pyarrow", index=False)
@@ -469,7 +503,7 @@ def _generate(args: argparse.Namespace) -> int:
     overrides = _parse_overrides(args.overrides, prog)
     # The validation of make_task, before the output is checked and anything is generated.
     try:
-        resolve_knobs(args.level, overrides)
+        knobs = resolve_knobs(args.level, overrides)
         check_n_policies(args.n_policies)
         check_seed(args.dgp_seed, "dgp_seed")
         check_seed(args.seed, "seed")
@@ -480,18 +514,23 @@ def _generate(args: argparse.Namespace) -> int:
 
     out = Path(args.out)
     table_targets = [out / f"{name}.{args.file_format}" for name in TABLES]
+    postcode_target = out / f"{POSTCODES}.{args.file_format}" if knobs.n_postcodes > 0 else None
     targets = [*table_targets, out / CARD_FILE]
+    if postcode_target is not None:
+        targets.append(postcode_target)
     _check_output(out, targets, overwrite=args.overwrite, prog=prog)
 
     try:
-        n_policies, n_claims = _write_task(args, overrides, out, table_targets, prog)
+        n_policies, n_claims = _write_task(
+            args, overrides, out, table_targets, postcode_target, prog
+        )
     except MemoryError as error:  # also pyarrow's ArrowMemoryError, a subclass
         policies = _count(args.n_policies, "policy", "policies")
         raise _OutputError(f"{prog}: error: not enough memory for {policies}") from error
     names = ", ".join(target.name for target in targets)
     counts = f"{_count(n_policies, 'policy', 'policies')}, {_count(n_claims, 'claim', 'claims')}"
     print(f"wrote {names} to {out} ({counts})")
-    others = _other_tables(out, args.file_format)
+    others = _other_tables(out, args.file_format, postcodes=postcode_target is not None)
     if others:
         print(
             f"{prog}: warning: {out} also holds {', '.join(path.name for path in others)}, "
@@ -506,12 +545,14 @@ def _write_task(
     overrides: dict[str, object],
     out: Path,
     table_targets: Sequence[Path],
+    postcode_target: Path | None,
     prog: str,
 ) -> tuple[int, int]:
     """Generate the task, write its files and return the numbers of policies and claims.
 
-    A failure leaves ``DIR`` as it was (`_write_files`); a `MemoryError`
-    from any step propagates to the caller.
+    `postcode_target` is the path of the postcode table, or ``None`` when
+    the task has no postcodes. A failure leaves ``DIR`` as it was
+    (`_write_files`); a `MemoryError` from any step propagates to the caller.
     """
     try:
         task = make_task(
@@ -530,6 +571,9 @@ def _write_task(
         for target, frame in zip(table_targets, tables, strict=True)
     ]
     writers.append((out / CARD_FILE, _text_writer(task.card().to_json() + "\n")))
+    if postcode_target is not None:
+        table = postcode_table(task.knobs["n_postcodes"])
+        writers.append((postcode_target, _table_writer(table, args.file_format, prog)))
 
     try:
         _write_files(out, writers, overwrite=args.overwrite)
@@ -541,9 +585,21 @@ def _write_task(
     return len(data), int(data.claim_count.sum())
 
 
-def _other_tables(out: Path, file_format: str) -> list[Path]:
-    """Return the tables of the other formats that `out` holds."""
-    others = [out / f"{name}.{ext}" for ext in FORMATS if ext != file_format for name in TABLES]
+def _other_tables(out: Path, file_format: str, *, postcodes: bool) -> list[Path]:
+    """Return the tables in `out` that the new card does not describe.
+
+    These are the tables of the other formats, postcode tables included, and,
+    when the run wrote no postcode table (`postcodes` false), a postcode table
+    of `file_format` left by an earlier run.
+    """
+    others = [
+        out / f"{name}.{ext}"
+        for ext in FORMATS
+        if ext != file_format
+        for name in (*TABLES, POSTCODES)
+    ]
+    if not postcodes:
+        others.append(out / f"{POSTCODES}.{file_format}")
     return [path for path in others if os.path.lexists(path)]
 
 

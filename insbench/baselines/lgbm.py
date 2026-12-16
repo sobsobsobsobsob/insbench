@@ -26,7 +26,12 @@ from insbench.baselines._base import (
     require_columns,
     training_arrays,
 )
-from insbench.portfolio import CATEGORIES, ORDERED_FEATURES, category_codes
+from insbench.portfolio import (
+    CATEGORIES,
+    HIGH_CARDINALITY_FEATURES,
+    ORDERED_FEATURES,
+    category_codes,
+)
 from insbench.task import Dataset
 
 __all__ = ["DEFAULT_PARAMS", "TWEEDIE_VARIANCE_POWER", "LightGBMPoisson", "LightGBMTweedie"]
@@ -121,12 +126,52 @@ def _check_param(name: str, value: object) -> int | float:
 @dataclass(frozen=True)
 class _Column:
     name: str
-    kind: str  # "numeric", "ordinal" or "categorical"
+    kind: str  # "numeric", "ordinal", "categorical" or "code"
     categories: tuple[Any, ...] | None
 
 
+def _sorted_labels(series: pd.Series) -> tuple[str, ...]:
+    """Return the distinct labels of a string or object column, as strings, sorted."""
+    return tuple(sorted({str(value) for value in series.dropna().unique()}))
+
+
+def _label_positions(series: pd.Series, categories: tuple[Any, ...]) -> FloatArray:
+    """Return the position of each value in `categories`; NaN if missing or unknown.
+
+    A categorical is matched by its labels, any other column by its values as
+    strings (the encoder's v0.2 rule).
+    """
+    values = series.astype(object)
+    if not isinstance(series.dtype, pd.CategoricalDtype):
+        values = values.where(series.isna(), series.astype(str))
+    codes = pd.Index(list(categories), dtype=object).get_indexer(values)
+    return np.where(codes < 0, np.nan, codes)
+
+
+def _high_cardinality_codes(series: pd.Series, categories: tuple[Any, ...]) -> FloatArray:
+    """Return the integer codes of an hc column (D-101): positions in its category list.
+
+    A categorical with exactly the fitted categories is read through its
+    codes; anything else by its labels (`_label_positions`), which gives the
+    same numbers.
+    """
+    data = series.array
+    if isinstance(data, pd.Categorical) and tuple(data.categories) == categories:
+        codes = np.asarray(data.codes, dtype=np.float64)
+        codes[codes < 0] = np.nan
+        return codes
+    return _label_positions(series, categories)
+
+
 class _Encoder:
-    """Turns the features into the float64 matrix LightGBM is trained on."""
+    """Turns the features into the float64 matrix LightGBM is trained on.
+
+    The hc columns ``vehicle_model`` and ``postcode`` (and only these) become
+    integer codes, numeric for LightGBM (spec §12.10, D-101): a categorical
+    by its category list, a string or object column by its sorted distinct
+    training labels. Their category lists are brand-major and region-major,
+    so contiguous code ranges are brands and regions.
+    """
 
     def __init__(self, X: pd.DataFrame, model: str = "LightGBMPoisson") -> None:  # noqa: N803
         self.model = model
@@ -136,6 +181,12 @@ class _Encoder:
             if name in CATEGORIES:
                 kind = "ordinal" if name in ORDERED_FEATURES else "categorical"
                 columns.append(_Column(name, kind, None))
+            elif name in HIGH_CARDINALITY_FEATURES and isinstance(dtype, pd.CategoricalDtype):
+                columns.append(_Column(name, "code", tuple(dtype.categories)))
+            elif name in HIGH_CARDINALITY_FEATURES and (
+                types.is_string_dtype(dtype) or types.is_object_dtype(dtype)
+            ):
+                columns.append(_Column(name, "code", _sorted_labels(X[name])))
             elif isinstance(dtype, pd.CategoricalDtype):
                 kind = "ordinal" if dtype.ordered else "categorical"
                 columns.append(_Column(name, kind, tuple(dtype.categories)))
@@ -146,8 +197,7 @@ class _Encoder:
             ):
                 columns.append(_Column(name, "numeric", None))
             elif types.is_string_dtype(dtype) or types.is_object_dtype(dtype):
-                labels = sorted({str(value) for value in X[name].dropna().unique()})
-                columns.append(_Column(name, "categorical", tuple(labels)))
+                columns.append(_Column(name, "categorical", _sorted_labels(X[name])))
             else:
                 raise TypeError(f"column {name!r} of X has dtype {dtype}, which {model} cannot use")
         self.columns = tuple(columns)
@@ -169,12 +219,10 @@ class _Encoder:
                 matrix[:, index] = series.to_numpy(dtype=np.float64, na_value=np.nan)
             elif column.categories is None:
                 matrix[:, index] = category_codes(column.name, series)
+            elif column.kind == "code":
+                matrix[:, index] = _high_cardinality_codes(series, column.categories)
             else:
-                values = series.astype(object)
-                if not isinstance(series.dtype, pd.CategoricalDtype):
-                    values = values.where(series.isna(), series.astype(str))
-                codes = pd.Index(list(column.categories), dtype=object).get_indexer(values)
-                matrix[:, index] = np.where(codes < 0, np.nan, codes)
+                matrix[:, index] = _label_positions(series, column.categories)
         return matrix
 
 
@@ -270,6 +318,16 @@ class LightGBMPoisson(_LightGBMModel):
     categorical features; ``area`` (and any other ordered categorical) enters
     by its rank; numeric columns enter as they are, and missing numeric values
     are left to LightGBM.
+
+    The high-cardinality columns ``vehicle_model`` and ``postcode``, and only
+    these, enter as integer codes, as numeric features (spec §12.10, D-101):
+    the position of the value in the column's category list, or for a string
+    column in its sorted distinct training labels; a missing value, or one
+    not seen when fitting, is NaN. Their category lists are brand-major and
+    region-major, so a range of codes is a group of brands or regions.
+    LightGBM's documentation advises treating a high-cardinality categorical
+    as numeric, and native categoricals with these hyperparameters overfit
+    badly at such cardinalities.
 
     The hyperparameters are fixed (D-044): the defaults are `DEFAULT_PARAMS`,
     the only place where they are set, and they are not tuned to a task. The

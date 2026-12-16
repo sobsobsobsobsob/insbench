@@ -111,8 +111,8 @@ def test_claims_table_layout(task2):
     claims = _claims(data)
     n_claims = int(data.claim_count.sum())
     assert n_claims > 100
-    assert list(claims.columns) == ["policy_id", "claim_id", "amount"]
-    assert list(claims.dtypes) == [np.int64, np.int64, np.float64]
+    assert list(claims.columns) == ["policy_id", "claim_id", "amount", "claim_date"]
+    assert list(claims.dtypes) == [np.int64, np.int64, np.float64, np.dtype("datetime64[s]")]
     assert claims.index.equals(pd.RangeIndex(n_claims))
     # One row per claim, in policy order, numbered 1..M across the task (spec §10.4).
     expected_owner = np.repeat(data.policy_id, data.claim_count)
@@ -166,8 +166,16 @@ def test_truth_never_reaches_the_data(task2):
 
 def test_to_frame_is_the_policies_table(task0):
     frame = task0.data.to_frame()
-    assert list(frame.columns) == ["policy_id", *FEATURES, "exposure", "claim_count"]
+    assert list(frame.columns) == [
+        "policy_id",
+        *FEATURES,
+        "exposure",
+        "claim_count",
+        "start_date",
+    ]
     assert frame["policy_id"].tolist() == list(range(1, N + 1))
+    assert frame["start_date"].dtype == np.dtype("datetime64[s]")
+    assert np.array_equal(frame["start_date"].to_numpy(), task0.data.start_date)
 
 
 def test_repr(task2):
@@ -190,7 +198,14 @@ def test_task_survives_pickle_and_copy(task2):
     for clone in (pickle.loads(pickle.dumps(task2)), copy.deepcopy(task2), copy.copy(task2)):
         _assert_same_task(clone, task2)
         assert not clone.data.exposure.flags.writeable
-        for name in ("_lambda_true", "_mu_true", "_claim_amount", "_claim_start"):
+        for name in (
+            "_lambda_true",
+            "_mu_true",
+            "_claim_amount",
+            "_claim_start",
+            "_start_day",
+            "_claim_offset",
+        ):
             assert not getattr(clone, name).flags.writeable, name
         assert clone.evaluate_severity(pred, on=test) == task2.evaluate_severity(pred, on=test)
         assert clone.evaluate_pure_premium(pred / 10, on=test) == task2.evaluate_pure_premium(
@@ -204,6 +219,8 @@ def _constructor_arguments(task: Task) -> dict[str, Any]:
     plain = Dataset(
         policy_id=data.policy_id, X=data.X, exposure=data.exposure, claim_count=data.claim_count
     )
+    assert data.start_date is not None
+    claim_start = np.repeat(data.start_date, data.claim_count)
     return {
         "level": 0,
         "seed": 0,
@@ -214,6 +231,10 @@ def _constructor_arguments(task: Task) -> dict[str, Any]:
         "mu_true": truth["mu_true"].to_numpy().copy(),
         "claim_policy": _claims(data)["policy_id"].to_numpy() - 1,
         "claim_amount": _claims(data)["amount"].to_numpy().copy(),
+        "start_day": (data.start_date - np.datetime64("2021-01-01")).astype(np.int64),
+        "claim_offset": (
+            _claims(data)["claim_date"].to_numpy().astype("datetime64[D]") - claim_start
+        ).astype(np.int64),
     }
 
 
@@ -226,6 +247,8 @@ def test_constructor_builds_an_equal_task(task0):
         ("lambda_true", rebuilt._lambda_true),
         ("mu_true", rebuilt._mu_true),
         ("claim_amount", rebuilt._claim_amount),
+        ("start_day", rebuilt._start_day),
+        ("claim_offset", rebuilt._claim_offset),
     ):
         assert arguments[name].flags.writeable, name
         assert not mine.flags.writeable, name
@@ -247,6 +270,14 @@ def test_constructor_builds_an_equal_task(task0):
         ({"claim_policy": "policy[::-1]"}, ValueError, "claim_policy must list the position"),
         ({"claim_policy": "policy[1:]"}, ValueError, "claim_policy must list the position"),
         ({"claim_policy": "policy * 1.0"}, TypeError, "claim_policy must be an array of int"),
+        ({"start_day": "start * 1.0"}, TypeError, "start_day must be an array of integers"),
+        ({"start_day": "start[1:]"}, ValueError, r"start_day has shape \(2999,\), expected"),
+        ({"start_day": "start - start.min() - 1"}, ValueError, "start_day must be integers from"),
+        ({"start_day": "start * 0 + 1826"}, ValueError, "integers from 0 to 1825"),
+        ({"claim_offset": "offset[1:]"}, ValueError, "claim_offset has shape"),
+        ({"claim_offset": "offset * 0 - 1"}, ValueError, "claim_offset must be integers from 0"),
+        ({"claim_offset": "offset + 365"}, ValueError, "claim_offset must be integers from 0 to"),
+        ({"claim_offset": "offset.astype(str)"}, TypeError, "claim_offset must be an array of"),
     ],
 )
 def test_constructor_checks_its_arguments(task0, change, error, message):
@@ -256,6 +287,8 @@ def test_constructor_checks_its_arguments(task0, change, error, message):
         "mu": arguments["mu_true"],
         "amount": arguments["claim_amount"],
         "policy": arguments["claim_policy"],
+        "start": arguments["start_day"],
+        "offset": arguments["claim_offset"],
     }
     for key, value in change.items():
         arguments[key] = eval(value, {}, names) if isinstance(value, str) else value
@@ -406,7 +439,10 @@ def test_joining_the_noise_features_does_not_copy_them(task2):
     ("kwargs", "error", "message"),
     [
         ({"level": 5}, ValueError, "level must be an int from 0 to 4"),
-        ({"level": 3}, NotImplementedError, "arrives in insbench 0.3"),
+        ({"overrides": {"inflation": 1.5}}, ValueError, "inflation must be in"),
+        ({"overrides": {"concept_drift": True}}, TypeError, "concept_drift must be"),
+        ({"overrides": {"postcode_weight": 0.1}}, ValueError, "requires n_postcodes > 0"),
+        ({"overrides": {"n_vehicle_models": 23}}, ValueError, "n_vehicle_models must be 0 or"),
         ({"level": 4}, NotImplementedError, "arrives in insbench 0.4"),
         ({"level": "0"}, TypeError, "level must be an int"),
         ({"level": True}, TypeError, "level must be an int"),
@@ -432,7 +468,6 @@ def test_joining_the_noise_features_does_not_copy_them(task2):
             ValueError,
             "freq_sev_dependence must be >",
         ),
-        ({"overrides": {"inflation": 0.0}}, NotImplementedError, "arrives in insbench 0.3"),
         ({"overrides": {"missing_rate": 0.0}}, NotImplementedError, "arrives in insbench 0.4"),
         ({"overrides": {"frailty_var": -1}}, ValueError, "frailty_var must be in"),
         ({"overrides": {"n_noise_features": 201}}, ValueError, "n_noise_features must be an"),
@@ -490,7 +525,7 @@ def test_split_parts_carry_their_claims(task2):
     for part in parts:
         claims = _claims(part)
         assert claims.index.equals(pd.RangeIndex(len(claims)))
-        assert list(claims.dtypes) == [np.int64, np.int64, np.float64]
+        assert list(claims.dtypes) == [np.int64, np.int64, np.float64, np.dtype("datetime64[s]")]
         # In the order of the part's policies, then claim_id; the task-wide claim_id.
         assert np.array_equal(
             claims["policy_id"].to_numpy(), np.repeat(part.policy_id, part.claim_count)
@@ -651,10 +686,11 @@ def test_editing_the_truth_table_or_the_policies_table_does_not_change_the_task(
 
 
 def test_split_rejects_bad_arguments(task0):
-    with pytest.raises(NotImplementedError, match=r"'out_of_time' arrives in insbench 0\.3"):
-        task0.split("out_of_time")
+    assert task_module.SPLIT_KINDS == ("random", "out_of_time")
+    assert dict(task_module._FUTURE_SPLIT_KINDS) == {}
     with pytest.raises(
-        ValueError, match="unknown split kind 'stratified'; available now: 'random'"
+        ValueError,
+        match="unknown split kind 'stratified'; available now: 'random', 'out_of_time'",
     ):
         task0.split("stratified")
     with pytest.raises(TypeError, match="kind must be a str"):
@@ -771,8 +807,8 @@ def test_dataset_rejects_claims_when_policies_repeat():
         (
             _claim_frame(amount=None),
             ValueError,
-            r"claims must have exactly the columns policy_id, claim_id and amount, got "
-            r"\['policy_id', 'claim_id'\]",
+            r"claims must have exactly the columns policy_id, claim_id and amount, and "
+            r"optionally claim_date, got \['policy_id', 'claim_id'\]",
         ),
         (
             _claim_frame(extra=[1, 2, 3]),

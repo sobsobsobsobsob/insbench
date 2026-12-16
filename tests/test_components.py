@@ -26,10 +26,16 @@ from insbench.components import (
 )
 from insbench.components._features import design_dot, spline_basis
 from insbench.components._numerics import (
+    COMBINE_ORDER,
+    COMPONENT_TARGETS,
+    DRIFT_COMPONENTS,
+    DRIFT_TARGET,
     MAX_CONDITION,
     SATURATION,
     TARGETS,
     check_target,
+    combine,
+    combine_weights,
     moments,
     residual_scale,
     saturate,
@@ -75,7 +81,7 @@ from insbench.components.nonlin import (
     step_thresholds,
     valley_minimum,
 )
-from insbench.config import MAX_INTERACTIONS
+from insbench.config import MAX_INTERACTIONS, resolve_knobs
 from insbench.portfolio import (
     CATEGORICAL_FEATURES,
     CATEGORIES,
@@ -87,7 +93,7 @@ from insbench.portfolio import (
     TRANSFORM_RANGE,
     linear_design,
 )
-from insbench.rng import world_stream
+from insbench.rng import STREAMS, Domain, world_stream
 from insbench.world import reference_sample
 
 TOLERANCE = 1e-9
@@ -108,6 +114,29 @@ def _sd(values: np.ndarray) -> float:
 
 
 # --- numerics -----------------------------------------------------------------------------
+
+
+def test_combine_adds_the_parts_in_combine_order() -> None:
+    # Spec §12.6: lin, nonlin, inter, vehicle_model, postcode; the high-cardinality parts
+    # are added last, so without them the sum is that of v0.2, bit for bit.
+    assert COMBINE_ORDER == ("lin", "nonlin", "inter", "vehicle_model", "postcode")
+    weights = combine_weights(resolve_knobs(2))
+    assert list(weights) == list(COMBINE_ORDER)
+    assert list(weights.values()) == [0.3, 0.3, 0.4, 0.0, 0.0]
+    hc = dataclasses.replace(resolve_knobs(2), n_vehicle_models=24, vehicle_model_weight=0.25)
+    assert combine_weights(hc)["vehicle_model"] == 0.25
+    grid = np.arange(50.0)
+    parts = {name: np.cos(grid * (k + 1.3)) for k, name in enumerate(("lin", "nonlin", "inter"))}
+    expected = (math.sqrt(0.3) * parts["lin"] + math.sqrt(0.3) * parts["nonlin"]) + math.sqrt(
+        0.4
+    ) * parts["inter"]
+    assert np.array_equal(combine(parts, weights), expected)
+    extra = parts | {"vehicle_model": np.sin(grid)}
+    np.testing.assert_array_equal(
+        combine(extra, combine_weights(hc)), expected + 0.5 * extra["vehicle_model"]
+    )
+    with pytest.raises(ValueError, match="at least one component"):
+        combine({}, weights)
 
 
 def test_saturate_is_odd_increasing_bounded_and_close_to_the_identity() -> None:
@@ -259,6 +288,17 @@ def test_reference_refuses_a_sample_without_every_level() -> None:
         Reference(frame, exposure)
     with pytest.raises(ValueError, match="one value per reference policy"):
         Reference(frame, exposure[:10])
+
+
+def test_reference_allows_high_cardinality_levels_absent_from_the_sample() -> None:
+    # Spec §12.3: the check that every level occurs in R applies to the base features only.
+    # 1,000 policies cannot hold all 2000 models or 5000 postcodes.
+    frame, exposure = reference_sample(3, n_ref=1_000, n_vehicle_models=2000, n_postcodes=5000)
+    reference = Reference(frame, exposure)
+    for name, size in (("vehicle_model", 2000), ("postcode", 5000)):
+        assert len(frame[name].cat.categories) == size
+        assert frame[name].nunique() < size
+    assert reference.n == 1_000
 
 
 # --- lin ----------------------------------------------------------------------------------
@@ -883,23 +923,52 @@ def test_inter_term_validates_sign_and_youth(reference: Reference) -> None:
 
 def test_targets_and_stream_roots() -> None:
     assert TARGETS == ("frequency", "severity")
-    assert [stream_root(name, "severity") for name in ("lin", "nonlin", "inter")] == [
+    roots = ("lin", "nonlin", "inter", "highcard", "spatial")
+    assert [stream_root(name, "severity") for name in roots] == [
         "sev_lin",
         "sev_nonlin",
         "sev_inter",
+        "sev_highcard",
+        "sev_spatial",
     ]
-    assert stream_root("inter", "frequency") == "inter"
+    assert [stream_root(name, "frequency") for name in roots] == list(roots)
+    # Every root of a component is a registered world stream (spec §12.2).
+    for name in (*roots, *(f"sev_{name}" for name in roots)):
+        assert STREAMS[name] is Domain.WORLD, name
     with pytest.raises(TypeError, match="target must be a str"):
         check_target(None)
     with pytest.raises(ValueError, match="'frequency' or 'severity'"):
         check_target("pure_premium")
-    with pytest.raises(ValueError, match="'frequency' or 'severity'"):
+    with pytest.raises(ValueError, match="'frequency', 'severity' or 'drift'"):
         build_lin(5, _reference(2_000), target="claims")
+    # The drift world (spec §12.8): roots for lin, nonlin and inter only; the high-cardinality
+    # components are shared and accept no drift target.
+    assert COMPONENT_TARGETS == ("frequency", "severity", "drift") == (*TARGETS, DRIFT_TARGET)
+    assert [stream_root(name, "drift") for name in DRIFT_COMPONENTS] == [
+        "drift_lin",
+        "drift_nonlin",
+        "drift_inter",
+    ]
+    for name in DRIFT_COMPONENTS:
+        assert STREAMS[f"drift_{name}"] is Domain.WORLD, name
+    for name in ("highcard", "spatial"):
+        with pytest.raises(ValueError, match="shared"):
+            stream_root(name, "drift")
+    assert check_target("drift", drift=True) == "drift"
+    with pytest.raises(ValueError, match="'frequency' or 'severity', got 'drift'"):
+        check_target("drift")
+    with pytest.raises(ValueError, match="'frequency', 'severity' or 'drift'"):
+        check_target("claims", drift=True)
 
 
 def test_severity_directions_differ_from_the_frequency_only_for_density() -> None:
-    assert LINEAR_SIGNS == {"frequency": LINEAR_SIGN, "severity": SEVERITY_LINEAR_SIGN}
-    assert TARGET_SHAPES == {"frequency": SHAPES, "severity": SEVERITY_SHAPES}
+    # The drift world has the frequency's directions (spec §12.8).
+    assert LINEAR_SIGNS == {
+        "frequency": LINEAR_SIGN,
+        "severity": SEVERITY_LINEAR_SIGN,
+        "drift": LINEAR_SIGN,
+    }
+    assert TARGET_SHAPES == {"frequency": SHAPES, "severity": SEVERITY_SHAPES, "drift": SHAPES}
     assert {name for name in LINEAR_SIGN if LINEAR_SIGN[name] != SEVERITY_LINEAR_SIGN[name]} == {
         "density"
     }

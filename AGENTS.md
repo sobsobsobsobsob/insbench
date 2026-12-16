@@ -18,17 +18,29 @@ invariants → the rest of the overview → decisions recorded in
 pip install -e ".[dev,baselines,parquet]"   # on macOS, LightGBM also needs: brew install libomp
 ruff check . && ruff format --check . && mypy
 pytest --cov                # fast suite
-pytest --runslow            # with statistical tests and the acceptance protocol (about 6 min; acceptance about 75 s)
-pytest --update-golden      # only for intended data changes; record them in CHANGELOG
-python benchmarks/generation.py                         # time and memory budget, before a release
+pytest --runslow            # with statistical tests and the acceptance protocols of v0.1 and v0.2 (not yet
+                            # measured for v0.3; acceptance about 75 s in v0.2); skips every v0.3 acceptance test
+pytest --runslow --runv03   # also the v0.3 acceptance on worlds 2000-2019 except drift (acceptance module 4.5 min)
+pytest --runslow --runv03 --rundrift -m drift   # the v0.3 drift criterion alone (about 30 min, 5 GB)
+pytest 'tests/golden/test_golden_<module>.py::<test>[<case>]' --update-golden   # only for intended data
+# changes and only on the affected cases (node id or -k): it rewrites every file it covers, meta line with the
+# insbench version included, even within one module (CONTRIBUTING.md); record the change in CHANGELOG
+python benchmarks/generation.py                         # time and memory budget (levels 0-3), before a release
 python benchmarks/score_table.py run tuning.jsonl --levels 0 1 2 --first 0 --last 99 --seed 0 --ceilings-only
-# tune presets against the ceiling criteria on dgp_seed 0-99 only (--ceilings-only fits no model);
-# acceptance worlds 1000-1019 are never used for tuning (D-023)
+python benchmarks/score_table.py run tuning3.jsonl --levels 3 --first 0 --last 99 --seed 0 --ceilings-only
+# tune presets against the ceiling and share criteria on dgp_seed 0-99 only (--ceilings-only fits no model);
+# acceptance worlds 1000-1019 (D-023) and 2000-2019 (D-090) are never used for tuning
 python benchmarks/score_table.py run scores.jsonl --levels 0 1 2 --first 0 --last 19 \
     --targets frequency severity pure_premium                       # Scores for reports
+python benchmarks/score_table.py run models3.jsonl --levels 3 --first 0 --last 19 --seed 0 \
+    --workers 2                                                     # level 3: PoissonGLMM against the GLMs
 python benchmarks/learning_curves.py run curves.jsonl --levels 1 2   # Scores against n_policies (--target)
 python benchmarks/realism.py run realism.jsonl                       # generated portfolios against calibration.md
-insbench generate --out data --level 2                               # the command line (also python -m insbench)
+python benchmarks/drift_table.py run screen.jsonl --levels 0 1 2 3 --first 0 --last 99 --seed 0 \
+    --setting F --proxies-only --workers 4                          # drift tuning screen (fits only Null)
+python benchmarks/drift_table.py run drift.jsonl --first 0 --last 19 --seed 0 --workers 3   # Scores out of time
+python benchmarks/drift_table.py summary drift.jsonl                # against random, per level, model, world
+insbench generate --out data --level 3                               # the command line (also python -m insbench)
 ```
 
 ## Rules

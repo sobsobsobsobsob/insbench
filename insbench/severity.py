@@ -1,15 +1,19 @@
-r"""The true severity: the mean claim amount as a function of the features (spec §10.3).
+r"""The true severity: the mean claim amount as a function of the features (spec §10.3, §12.6).
 
 The severity part of a world is built like the frequency part
 (`insbench.world`), on the same reference sample ``R``, with its own world
-streams (``sev_lin``, ``sev_nonlin``, ``sev_inter``) and the severity
-directions: those of the frequency except ``density``, which lowers the
-severity (D-065). The level's ``weights``, ``step_share``,
-``n_interactions`` and ``interaction_order`` apply to both parts.
+streams (``sev_lin``, ``sev_nonlin``, ``sev_inter``, ``sev_highcard``,
+``sev_spatial``) and the severity directions: those of the frequency except
+``density``, which lowers the severity (D-065). The level's ``weights``,
+``step_share``, ``n_interactions`` and ``interaction_order`` apply to both
+parts, and so do ``vehicle_model_weight`` and ``postcode_weight`` (D-108): the
+severity's vehicle-model effects and postcode field are drawn independently of
+the frequency's and built the same way, without a direction, so they add no
+correlation between :math:`\log\lambda` and :math:`\log\mu`.
 
 .. math::
 
-    \eta^\text{sev} = \sum_{k:\, w_k > 0} \sqrt{w_k}\, z^\text{sev}_k,
+    \eta^\text{sev} = \sum_{k \in \mathcal C:\, w_k > 0} \sqrt{w_k}\, z^\text{sev}_k,
     \qquad
     \tilde\eta^\text{sev} = \eta^\text{sev} / \operatorname{sd}_R(\eta^\text{sev}),
     \qquad
@@ -59,7 +63,7 @@ distribution that the severity part records (`insbench.claims`).
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, TypeAlias
 
 import numpy as np
 import pandas as pd
@@ -77,17 +81,19 @@ from insbench.components import (
 )
 from insbench.components._features import (
     QUANTILE_LEVELS,
-    additive_share,
     check_main_effect_values,
     evaluate_components,
-    linear_share,
     main_effect_summary,
+    variance_shares,
 )
 from insbench.components._numerics import (
+    COMBINE_ORDER,
+    HIGH_CARDINALITY_COMPONENTS,
     LOG_CLIP,
     MIN_NORMAL,
     FloatArray,
     combine,
+    combine_weights,
     freeze,
     guarded_exp,
     log_mean_exp,
@@ -95,6 +101,8 @@ from insbench.components._numerics import (
     plain,
     spread,
 )
+from insbench.components.highcard import VehicleModelComponent, build_vehicle_model
+from insbench.components.spatial import PostcodeComponent, build_postcode
 from insbench.config import Knobs
 from insbench.portfolio import DESIGN_COLUMNS, DESIGN_SLICES, transform
 from insbench.rng import check_seed
@@ -120,8 +128,11 @@ computed where they are drawn. ``dependence_factor`` (:math:`1 + \rho\varphi`,
 IEEE arithmetic) and the body constants must match exactly.
 """
 
-_COMPONENTS: Final[tuple[str, str, str]] = ("lin", "nonlin", "inter")
 _TARGET: Final[str] = "severity"
+
+_Component: TypeAlias = (
+    LinComponent | NonlinComponent | InterComponent | VehicleModelComponent | PostcodeComponent
+)
 
 
 def _check_knobs(knobs: object) -> Knobs:
@@ -131,6 +142,75 @@ def _check_knobs(knobs: object) -> Knobs:
             f"got {type(knobs).__name__}"
         )
     return knobs
+
+
+def _check_parts(
+    knobs: Knobs, components: Mapping[str, _Component | None], *, target: str, owner: str
+) -> None:
+    """Check that the components of a frequency or severity part match the knobs (spec §12.6).
+
+    `components` has the five names of `COMBINE_ORDER`. A component is present iff its
+    weight is positive, has the `target`, and a high-cardinality component has the size
+    (and the range) of the knobs. Shared by `insbench.world.World` (``owner`` "a world")
+    and `SeverityWorld` (``owner`` "the severity").
+    """
+    weights = combine_weights(knobs)
+    present = {name: components[name] is not None for name in COMBINE_ORDER}
+    if any(present[name] != (weights[name] > 0.0) for name in COMBINE_ORDER):
+        raise ValueError(
+            f"{owner} has exactly the components with a positive weight; weights {weights} "
+            f"do not match the components present {present}"
+        )
+    classes = (VehicleModelComponent, PostcodeComponent)
+    for name, kind in zip(HIGH_CARDINALITY_COMPONENTS, classes, strict=True):
+        component = components[name]
+        if component is not None and not isinstance(component, kind):
+            raise TypeError(
+                f"the {name} component must be a {kind.__module__}.{kind.__name__}, "
+                f"got {type(component).__name__}"
+            )
+    for name, part in components.items():
+        if part is not None and part.target != target:
+            raise ValueError(
+                f"the {target} needs {target} components; its {name} component is for the "
+                f"{part.target}"
+            )
+    vehicle_model, postcode = components["vehicle_model"], components["postcode"]
+    if (
+        isinstance(vehicle_model, VehicleModelComponent)
+        and vehicle_model.n_vehicle_models != knobs.n_vehicle_models
+    ):
+        raise ValueError(
+            f"the vehicle_model component has {vehicle_model.n_vehicle_models} models, the "
+            f"knob n_vehicle_models is {knobs.n_vehicle_models}"
+        )
+    if isinstance(postcode, PostcodeComponent) and (
+        postcode.n_postcodes,
+        postcode.spatial_range,
+    ) != (knobs.n_postcodes, knobs.spatial_range):
+        raise ValueError(
+            f"the postcode component has n_postcodes = {postcode.n_postcodes} and "
+            f"spatial_range = {postcode.spatial_range!r}, the knobs "
+            f"{knobs.n_postcodes} and {knobs.spatial_range!r}"
+        )
+
+
+def _high_cardinality_from_dict(
+    vehicle_model: Any, postcode: Any, knobs: Knobs
+) -> tuple[VehicleModelComponent | None, PostcodeComponent | None]:
+    """Rebuild the high-cardinality blocks of a description against the knobs (no draws)."""
+    return (
+        None
+        if vehicle_model is None
+        else VehicleModelComponent.from_dict(
+            vehicle_model, n_vehicle_models=knobs.n_vehicle_models
+        ),
+        None
+        if postcode is None
+        else PostcodeComponent.from_dict(
+            postcode, n_postcodes=knobs.n_postcodes, spatial_range=knobs.spatial_range
+        ),
+    )
 
 
 def _main_effect(
@@ -172,6 +252,13 @@ class SeverityWorld:
     lin, nonlin, inter : component or None
         The severity components (target ``"severity"``); ``None`` for a
         component with zero weight.
+    vehicle_model : insbench.components.highcard.VehicleModelComponent or None
+        The severity's vehicle-model component (target ``"severity"``, draws
+        from ``sev_highcard``, independent of the frequency's); ``None`` when
+        ``vehicle_model_weight`` is 0.
+    postcode : insbench.components.spatial.PostcodeComponent or None
+        The severity's postcode component (an independent field from
+        ``sev_spatial``); ``None`` when ``postcode_weight`` is 0.
     sd_eta : float
         :math:`\operatorname{sd}_R(\eta^\text{sev})`.
     gamma_0 : float
@@ -203,9 +290,10 @@ class SeverityWorld:
         of ``pp_true``, equal to ``target_freq * target_sev``),
         ``corr_log_lambda_log_mu`` (Pearson correlation of :math:`\log\lambda`
         and :math:`\log\mu` over ``R``; 0.0 when either is constant on ``R``),
-        ``shares`` and ``main_effects`` (as
-        for the frequency, for :math:`\log\mu` and with the severity
-        directions) and ``n_clipped``.
+        ``shares`` (the five keys of the frequency, for :math:`\eta^\text{sev}`
+        with :math:`z^\text{sev}_\text{vm}` and :math:`z^\text{sev}_\text{pc}`)
+        and ``main_effects`` (as for the frequency, for :math:`\log\mu` and
+        with the severity directions) and ``n_clipped``.
 
     Raises
     ------
@@ -237,6 +325,8 @@ class SeverityWorld:
     lin: LinComponent | None
     nonlin: NonlinComponent | None
     inter: InterComponent | None
+    vehicle_model: VehicleModelComponent | None
+    postcode: PostcodeComponent | None
     sd_eta: float
     gamma_0: float
     gamma_shape: float
@@ -250,20 +340,7 @@ class SeverityWorld:
     def __post_init__(self) -> None:
         put = object.__setattr__
         knobs = _check_knobs(self.knobs)
-        present = (self.lin is not None, self.nonlin is not None, self.inter is not None)
-        expected = tuple(weight > 0.0 for weight in knobs.weights)
-        if present != expected:
-            raise ValueError(
-                f"the severity has exactly the components with a positive weight; weights "
-                f"{knobs.weights} do not match the components present "
-                f"{dict(zip(_COMPONENTS, present, strict=True))}"
-            )
-        for name, component in zip(_COMPONENTS, (self.lin, self.nonlin, self.inter), strict=True):
-            if component is not None and component.target != _TARGET:
-                raise ValueError(
-                    f"the severity needs severity components; its {name} component is for the "
-                    f"{component.target}"
-                )
+        _check_parts(knobs, self._components(), target=_TARGET, owner="the severity")
         if self.nonlin is not None and self.nonlin.step_share != knobs.step_share:
             raise ValueError("the severity's nonlin component does not match the knob step_share")
         if self.inter is not None and (self.inter.order, len(self.inter.terms)) != (
@@ -352,13 +429,21 @@ class SeverityWorld:
 
     # --- evaluation ------------------------------------------------------------------
 
+    def _components(self) -> dict[str, _Component | None]:
+        """Return the five components in `COMBINE_ORDER`, ``None`` for an absent one."""
+        return {
+            "lin": self.lin,
+            "nonlin": self.nonlin,
+            "inter": self.inter,
+            "vehicle_model": self.vehicle_model,
+            "postcode": self.postcode,
+        }
+
     def _parts(self, view: FeatureView) -> dict[str, FloatArray]:
-        components = {"lin": self.lin, "nonlin": self.nonlin, "inter": self.inter}
-        return evaluate_components(view, components)
+        return evaluate_components(view, self._components())
 
     def _eta(self, view: FeatureView) -> FloatArray:
-        weights = dict(zip(_COMPONENTS, self.knobs.weights, strict=True))
-        return combine(self._parts(view), weights) / self.sd_eta
+        return combine(self._parts(view), combine_weights(self.knobs)) / self.sd_eta
 
     def _mu0(self, view: FeatureView) -> FloatArray:
         return guarded_exp(self.gamma_0, self.knobs.sev_signal_strength * self._eta(view))
@@ -378,11 +463,12 @@ class SeverityWorld:
         Returns
         -------
         dict of str to numpy.ndarray
-            :math:`z^\text{sev}_\text{lin}`, :math:`z^\text{sev}_\text{nonlin}`
-            and :math:`z^\text{sev}_\text{inter}` under the keys ``"lin"``,
-            ``"nonlin"`` and ``"inter"``; a component with zero weight has no
-            entry. On the reference sample each has mean 0 and standard
-            deviation 1.
+            :math:`z^\text{sev}_\text{lin}`, :math:`z^\text{sev}_\text{nonlin}`,
+            :math:`z^\text{sev}_\text{inter}`, :math:`z^\text{sev}_\text{vm}`
+            and :math:`z^\text{sev}_\text{pc}` under the keys ``"lin"``,
+            ``"nonlin"``, ``"inter"``, ``"vehicle_model"`` and ``"postcode"``,
+            in this order; a component with zero weight has no entry. On the
+            reference sample each has mean 0 and standard deviation 1.
 
         Examples
         --------
@@ -407,9 +493,10 @@ class SeverityWorld:
         Returns
         -------
         numpy.ndarray
-            :math:`\sum_k \sqrt{w_k} z^\text{sev}_k / \operatorname{sd}_R(\eta^\text{sev})`,
-            one float64 value per policy; standard deviation 1 on the
-            reference sample.
+            :math:`\sum_k \sqrt{w_k} z^\text{sev}_k / \operatorname{sd}_R(\eta^\text{sev})`
+            over the components present, with the weights of the frequency
+            (D-108), one float64 value per policy; standard deviation 1 on
+            the reference sample.
 
         Examples
         --------
@@ -468,7 +555,10 @@ class SeverityWorld:
             :math:`\mu^0 (1 + \rho\varphi)`, one float64 value per policy,
             finite and strictly positive: the expected amount per expected
             claim, what a severity model fitted on claims estimates. The value
-            of a policy depends only on its own features.
+            of a policy depends only on its own features. It is in money of
+            2021-01-01: with ``inflation`` :math:`r > 0` the truth of a policy
+            period is `insbench.world.World.mu_period`, this value times the
+            mean price index over the claim times of the period (spec §12.8).
 
         Raises
         ------
@@ -500,17 +590,17 @@ class SeverityWorld:
 
                 \log\texttt{mu\_true} = X_\text{lin}(x)\, c
                     + \frac{s_\text{sev}}{\operatorname{sd}_R \eta^\text{sev}}
-                    \big(\sqrt{w_\text{nonlin}}\, z^\text{sev}_\text{nonlin}(x)
-                    + \sqrt{w_\text{inter}}\, z^\text{sev}_\text{inter}(x)\big),
+                    \sum_{k \ne \text{lin}} \sqrt{w_k}\, z^\text{sev}_k(x),
 
-            with the intercept :math:`\gamma_0 + \log(1 + \rho\varphi)` plus
-            the intercept of the scaled ``lin`` part. With ``w_lin = 1`` this
-            is the whole truth: ``log(mu_true) = linear_design(X)[0] @
-            coefficients``, the values a correctly specified gamma GLM with a
-            log link estimates. Otherwise the slopes and level effects are
-            those of the severity's ``lin`` component alone, scaled by
-            :math:`s_\text{sev}\sqrt{w_\text{lin}} / \operatorname{sd}_R
-            \eta^\text{sev}` (zero when ``w_lin = 0``).
+            the sum over ``nonlin``, ``inter``, ``vehicle_model`` and
+            ``postcode``, with the intercept :math:`\gamma_0 + \log(1 +
+            \rho\varphi)` plus the intercept of the scaled ``lin`` part. With
+            ``w_lin = 1`` and no high-cardinality component this is the whole
+            truth: ``log(mu_true) = linear_design(X)[0] @ coefficients``, the
+            values a correctly specified gamma GLM with a log link estimates.
+            Otherwise the slopes and level effects are those of the severity's
+            ``lin`` component alone, scaled by :math:`s_\text{sev}\sqrt{w_\text{lin}}
+            / \operatorname{sd}_R \eta^\text{sev}` (zero when ``w_lin = 0``).
 
         Examples
         --------
@@ -592,9 +682,12 @@ class SeverityWorld:
             Plain ``dict``, ``list``, ``str``, ``int``, ``float`` and ``None``
             (spec §10.6):
 
-            * ``components``: ``lin``, ``nonlin`` and ``inter``, each ``None``
+            * ``components``: ``lin``, ``nonlin``, ``inter``,
+              ``vehicle_model`` and ``postcode``, in this order, each ``None``
               for a zero weight or the severity component's ``to_dict()``
-              (with ``"target": "severity"``);
+              (with ``"target": "severity"``; the blocks of spec §12.4 and
+              §12.5 for the two high-cardinality components, with their draws
+              and field values);
             * ``sd_eta``, ``gamma_0``, ``log_clip``;
             * ``gamma_shape``, ``lognormal_sigma``, ``tail_threshold``
               (``None`` without tail), ``tail_normaliser``, ``theta_moment``,
@@ -618,9 +711,8 @@ class SeverityWorld:
         """
         return {
             "components": {
-                "lin": None if self.lin is None else self.lin.to_dict(),
-                "nonlin": None if self.nonlin is None else self.nonlin.to_dict(),
-                "inter": None if self.inter is None else self.inter.to_dict(),
+                name: None if component is None else component.to_dict()
+                for name, component in self._components().items()
             },
             "sd_eta": self.sd_eta,
             "gamma_0": self.gamma_0,
@@ -661,7 +753,9 @@ class SeverityWorld:
         ValueError
             If a key is missing, a component is not a severity component, a
             value is invalid or inconsistent with the knobs, or the
-            description was written with another overflow guard.
+            description was written with another overflow guard. The
+            high-cardinality blocks are rebuilt from their stored draws and
+            field values; nothing is drawn.
 
         Examples
         --------
@@ -683,8 +777,8 @@ class SeverityWorld:
                     f"version of insbench uses {LOG_CLIP!r}"
                 )
             parts = data["components"]
-            lin, nonlin, inter = (parts[name] for name in _COMPONENTS)
-            for name, part in zip(_COMPONENTS, (lin, nonlin, inter), strict=True):
+            lin, nonlin, inter, vm, pc = (parts[name] for name in COMBINE_ORDER)
+            for name, part in zip(COMBINE_ORDER, (lin, nonlin, inter, vm, pc), strict=True):
                 if part is not None and (
                     not isinstance(part, Mapping) or part.get("target") != _TARGET
                 ):
@@ -692,11 +786,14 @@ class SeverityWorld:
                         f"the severity description's {name} component is not marked "
                         f"'target': 'severity'"
                     )
+            vehicle_model, postcode = _high_cardinality_from_dict(vm, pc, knobs)
             return cls(
                 knobs=knobs,
                 lin=None if lin is None else LinComponent.from_dict(lin),
                 nonlin=None if nonlin is None else NonlinComponent.from_dict(nonlin),
                 inter=None if inter is None else InterComponent.from_dict(inter),
+                vehicle_model=vehicle_model,
+                postcode=postcode,
                 sd_eta=data["sd_eta"],
                 gamma_0=data["gamma_0"],
                 gamma_shape=data["gamma_shape"],
@@ -727,7 +824,7 @@ def _correlation(x: FloatArray, y: FloatArray) -> float:
 def build_severity(
     knobs: Knobs, dgp_seed: int, reference: Reference, lambda_ref: Any
 ) -> SeverityWorld:
-    r"""Build the severity part of a world on its reference sample (spec §10.3).
+    r"""Build the severity part of a world on its reference sample (spec §10.3, §12.6).
 
     Parameters
     ----------
@@ -735,10 +832,12 @@ def build_severity(
         Resolved knobs, from `insbench.config.resolve_knobs`.
     dgp_seed : int
         World seed, in ``[0, 2**128)``; the streams ``sev_lin``,
-        ``sev_nonlin`` and ``sev_inter`` of the components with a positive
-        weight are used.
+        ``sev_nonlin``, ``sev_inter``, ``sev_highcard`` and ``sev_spatial``
+        of the components with a positive weight are used, in this order.
     reference : insbench.components.Reference
-        The reference sample of the world (`insbench.world.reference_sample`).
+        The reference sample of the world (`insbench.world.reference_sample`),
+        with the high-cardinality columns of the components with a positive
+        weight.
     lambda_ref : array-like
         The true frequency :math:`\lambda` of the reference policies (the
         frequency part of the same world), finite and strictly positive. With
@@ -757,8 +856,10 @@ def build_severity(
         If `knobs` is not a `Knobs`, `dgp_seed` is not an integer, or
         `reference` is not a `Reference`.
     ValueError
-        If `dgp_seed` is out of range or `lambda_ref` does not hold one finite
-        positive value per reference policy.
+        If `dgp_seed` is out of range, `lambda_ref` does not hold one finite
+        positive value per reference policy, or the reference sample lacks a
+        high-cardinality column that a component with a positive weight
+        reads.
     insbench.components.WorldError
         If the reference sample cannot define the severity (an internal
         error, as for the frequency).
@@ -804,8 +905,33 @@ def build_severity(
         if w_inter > 0.0
         else None
     )
-    parts = evaluate_components(view, {"lin": lin, "nonlin": nonlin, "inter": inter})
-    eta = combine(parts, dict(zip(_COMPONENTS, knobs.weights, strict=True)))
+    # The high-cardinality components: the same construction as the frequency's, with draws
+    # from sev_highcard and sev_spatial, independent of the frequency (D-108).
+    vehicle_model = (
+        build_vehicle_model(seed, reference, knobs.n_vehicle_models, target=_TARGET)
+        if knobs.vehicle_model_weight > 0.0
+        else None
+    )
+    postcode = (
+        build_postcode(
+            seed,
+            reference,
+            n_postcodes=knobs.n_postcodes,
+            spatial_range=knobs.spatial_range,
+            target=_TARGET,
+        )
+        if knobs.postcode_weight > 0.0
+        else None
+    )
+    components = {
+        "lin": lin,
+        "nonlin": nonlin,
+        "inter": inter,
+        "vehicle_model": vehicle_model,
+        "postcode": postcode,
+    }
+    parts = evaluate_components(view, components)
+    eta = combine(parts, combine_weights(knobs))
     _, sd_eta = spread(eta, scale=1.0, what="the severity predictor")
     unclipped = knobs.sev_signal_strength * (eta / sd_eta)
     scaled = np.clip(unclipped, -LOG_CLIP, LOG_CLIP)
@@ -822,9 +948,16 @@ def build_severity(
         pp = rate * mu
         log_mu = np.log(mu)
         log_lambda = np.log(rate)
-        linear = linear_share(reference, eta)
-        # Without inter the truth is additive by construction (as for the frequency).
-        additive = additive_share(reference, eta) if inter is not None else 1.0
+        # Without inter and the high-cardinality components the truth is additive by
+        # construction, as for the frequency (spec §12.6).
+        shares = variance_shares(
+            reference,
+            eta,
+            interaction=inter is not None,
+            high_cardinality={
+                name: parts[name] for name in HIGH_CARDINALITY_COMPONENTS if name in parts
+            },
+        )
 
         def curve(feature: str, raw: FloatArray) -> FloatArray:
             return _main_effect(knobs, lin, nonlin, sd_eta, feature, raw)
@@ -843,11 +976,7 @@ def build_severity(
             },
             "mean_pp_weighted": float(np.sum(exposure * pp)) / float(exposure.sum()),
             "corr_log_lambda_log_mu": _correlation(log_lambda, log_mu),
-            "shares": {
-                "linear": linear,
-                "nonlinear": additive - linear,
-                "interaction": 1.0 - additive,
-            },
+            "shares": shares,
             "main_effects": main_effect_summary(reference, curve),
             "n_clipped": int(np.count_nonzero(np.abs(unclipped) > LOG_CLIP)),
         }
@@ -857,6 +986,8 @@ def build_severity(
         lin=lin,
         nonlin=nonlin,
         inter=inter,
+        vehicle_model=vehicle_model,
+        postcode=postcode,
         sd_eta=sd_eta,
         gamma_0=gamma_0,
         gamma_shape=claims.GAMMA_SHAPE,

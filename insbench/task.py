@@ -13,7 +13,7 @@ with the task, is looked up by ``policy_id`` when predictions are evaluated,
 and is handed out only by `Task.truth`.
 """
 
-import math
+import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from typing import Any, Final
@@ -36,16 +36,30 @@ from insbench.portfolio import (
     sample_noise_features,
 )
 from insbench.rng import check_seed, sample_stream
+from insbench.timeline import (
+    N_START_DAYS,
+    ORIGIN,
+    as_day_dates,
+    dates_from_days,
+    days_at_risk,
+    inflate_amounts,
+    n_test_policies,
+    out_of_time_split,
+    sample_claim_timing,
+    sample_start_days,
+    years,
+)
 from insbench.world import World, build_world
 
 __all__ = ["Dataset", "Task", "make_task"]
 
 FloatArray = npt.NDArray[np.float64]
 
-SPLIT_KINDS: Final[tuple[str, ...]] = ("random",)
+SPLIT_KINDS: Final[tuple[str, ...]] = ("random", "out_of_time")
 """Split kinds available in this version."""
 
-_FUTURE_SPLIT_KINDS: Final[Mapping[str, str]] = {"out_of_time": "0.3"}
+# Split kinds of later versions, by the version that brings them (none at the moment).
+_FUTURE_SPLIT_KINDS: Final[Mapping[str, str]] = {}
 
 # pandas < 3 copies the blocks in concat unless told otherwise; pandas >= 3 never copies
 # (copy-on-write) and deprecates the keyword. Under copy-on-write a shallow copy of a frame
@@ -60,10 +74,22 @@ _RESERVED_COLUMNS: Final[tuple[str, ...]] = (
     "lambda_true",
     "mu_true",
     "pp_true",
+    "start_date",
 )
 
-CLAIM_COLUMNS: Final[tuple[str, str, str]] = ("policy_id", "claim_id", "amount")
-"""The columns of `Dataset.claims`, in their order."""
+CLAIM_COLUMNS: Final[tuple[str, ...]] = ("policy_id", "claim_id", "amount", "claim_date")
+"""The columns of `Dataset.claims`, in their order; ``claim_date`` is optional (spec §12.9)."""
+
+# The columns that every claims table has; claim_date may follow them.
+_REQUIRED_CLAIM_COLUMNS: Final[tuple[str, ...]] = CLAIM_COLUMNS[:3]
+
+# The start years of the calendar, 2021 ... 2025 (spec §12.9: calibration["achieved"]).
+_START_YEARS: Final[tuple[int, ...]] = tuple(
+    range(int(str(ORIGIN)[:4]), int(str(ORIGIN + np.timedelta64(N_START_DAYS - 1, "D"))[:4]) + 1)
+)
+
+# The unit of the dates in the frames: pandas holds no datetime64[D] (spec §12.9).
+_FRAME_DATE_UNIT: Final[str] = "datetime64[s]"
 
 
 def _vector(name: str, values: object) -> npt.NDArray[Any]:
@@ -140,24 +166,71 @@ def _claim_amounts(column: pd.Series, size: int) -> npt.NDArray[np.float64]:
     return amount
 
 
+def _claim_dates(column: pd.Series, size: int) -> npt.NDArray[np.datetime64]:
+    """Validate the column ``claim_date`` and return it exactly as ``datetime64[D]``."""
+    if size == 0:
+        return np.zeros(0, dtype="datetime64[D]")
+    return as_day_dates(column, "claims['claim_date']")
+
+
+def _check_periods(
+    claim_day: npt.NDArray[np.datetime64],
+    positions: npt.NDArray[np.intp],
+    number: npt.NDArray[np.int64],
+    start_date: npt.NDArray[np.datetime64],
+    exposure: npt.NDArray[np.float64],
+) -> None:
+    """Check that every claim lies in its policy's period (spec §12.9).
+
+    The period of policy ``i`` is ``start_date[i]`` to ``start_date[i] + D_i - 1``
+    with ``D_i = max(1, floor(365 * exposure[i] + 1/2))`` (`days_at_risk`); the
+    offsets are exact integer differences of ``datetime64[D]`` values.
+    """
+    start = start_date[positions]
+    offset = claim_day.view(np.int64) - start.view(np.int64)
+    days = days_at_risk(exposure)[positions]
+    outside = (offset < 0) | (offset > days - 1)
+    if outside.any():
+        first = int(np.argmax(outside))
+        span = int(days[first]) - 1
+        # An absurd exposure gives a period end that datetime64[D] cannot hold.
+        last = start[first] + np.timedelta64(span, "D") if span <= 10**9 else f"+{span:,} days"
+        raise ValueError(
+            "every claim_date must lie in the period of its policy, from start_date to "
+            "start_date + D - 1 days with D = max(1, floor(365 * exposure + 1/2)): "
+            f"{int(np.count_nonzero(outside)):,} of the {claim_day.size:,} claims do not (first "
+            f"at index {first}: claim_id {int(number[first])} on {claim_day[first]}, its policy "
+            f"runs from {start[first]} to {last})"
+        )
+
+
 def _check_claims(
-    claims: object, policy_id: npt.NDArray[np.int64], claim_count: npt.NDArray[np.int64]
+    claims: object,
+    policy_id: npt.NDArray[np.int64],
+    claim_count: npt.NDArray[np.int64],
+    exposure: npt.NDArray[np.float64],
+    start_date: npt.NDArray[np.datetime64] | None,
 ) -> pd.DataFrame:
-    """Validate the claims of a dataset and return them as a new frame (spec §10.5).
+    """Validate the claims of a dataset and return them as a new frame (spec §10.5, §12.9).
 
     Hash lookups and one ``bincount``: O(n + M) for n policies and M claims.
+    `start_date` is the dataset's validated ``datetime64[D]`` array or ``None``.
     """
     if not isinstance(claims, pd.DataFrame):
         raise TypeError(f"claims must be a pandas DataFrame or None, got {type(claims).__name__}")
-    if len(claims.columns) != len(CLAIM_COLUMNS) or set(claims.columns) != set(CLAIM_COLUMNS):
+    names = set(claims.columns)
+    dated = "claim_date" in names
+    expected = CLAIM_COLUMNS if dated else _REQUIRED_CLAIM_COLUMNS
+    if len(claims.columns) != len(expected) or names != set(expected):
         raise ValueError(
-            "claims must have exactly the columns policy_id, claim_id and amount, got "
-            f"{[str(name) for name in claims.columns]}"
+            "claims must have exactly the columns policy_id, claim_id and amount, and "
+            f"optionally claim_date, got {[str(name) for name in claims.columns]}"
         )
     size = len(claims)
     owner = _claim_integers("claims['policy_id']", claims["policy_id"], size)
     number = _claim_integers("claims['claim_id']", claims["claim_id"], size)
     amount = _claim_amounts(claims["amount"], size)
+    claim_day = _claim_dates(claims["claim_date"], size) if dated else None
 
     policies = pd.Index(policy_id)
     if not policies.is_unique:
@@ -192,7 +265,16 @@ def _check_claims(
             f"number of rows (first at index {first}: policy_id {int(policy_id[first])} has "
             f"{int(listed[first])} rows and claim_count {int(claim_count[first])})"
         )
-    return pd.DataFrame({"policy_id": owner, "claim_id": number, "amount": amount}, copy=True)
+    columns: dict[str, npt.NDArray[Any]] = {
+        "policy_id": owner,
+        "claim_id": number,
+        "amount": amount,
+    }
+    if claim_day is not None:
+        if start_date is not None:
+            _check_periods(claim_day, positions, number, start_date, exposure)
+        columns["claim_date"] = claim_day.astype(_FRAME_DATE_UNIT)
+    return pd.DataFrame(columns, copy=True)
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -201,9 +283,9 @@ class Dataset:
 
     `insbench.Task.split` returns two datasets, train and test. All fields
     describe the same policies in the same order: row ``i`` of `X` belongs to
-    ``policy_id[i]``, ``exposure[i]`` and ``claim_count[i]``, and `claims`
-    lists the individual claims of these policies. Predictions are matched to
-    a dataset by position.
+    ``policy_id[i]``, ``exposure[i]``, ``claim_count[i]`` and
+    ``start_date[i]``, and `claims` lists the individual claims of these
+    policies. Predictions are matched to a dataset by position.
 
     Parameters
     ----------
@@ -212,7 +294,8 @@ class Dataset:
     X : pandas.DataFrame
         Features only, one row per policy. The truth is never part of it: the
         columns ``policy_id``, ``exposure``, ``claim_count``, ``lambda_true``,
-        ``mu_true`` and ``pp_true`` are rejected. The index is not used.
+        ``mu_true``, ``pp_true`` and ``start_date`` are rejected. The index is
+        not used.
     exposure : numpy.ndarray
         Time at risk in years, finite and strictly positive, shape ``(n,)``.
         Stored as float64.
@@ -222,44 +305,63 @@ class Dataset:
     claims : pandas.DataFrame or None, default None
         The individual claims of the policies, one row per claim, with exactly
         the columns ``policy_id`` and ``claim_id`` (integers) and ``amount``
-        (real numbers, finite and strictly positive), in any order. Every
-        ``policy_id`` must be one of the dataset's, every policy must have
-        exactly ``claim_count`` rows, and ``claim_id`` must be unique. Claims
-        can be attached only when `policy_id` has no duplicates: a resample
-        that repeats a policy would repeat its claims and their ``claim_id``;
-        pass ``None`` for it (the evaluation methods of `insbench.Task` use
-        the task's own claims anyway). ``None`` means that no claims are
-        given. The datasets of a task always carry their claims.
+        (real numbers, finite and strictly positive), and optionally
+        ``claim_date`` (dates, with the rules of `start_date`), in any order.
+        Every ``policy_id`` must be one of the dataset's, every policy must
+        have exactly ``claim_count`` rows, and ``claim_id`` must be unique.
+        When both ``claim_date`` and `start_date` are given, every claim must
+        lie in its policy's period: ``0 <= claim_date - start_date <= D - 1``
+        days, with ``D = max(1, floor(365 * exposure + 1/2))`` the days at
+        risk. Claims can be attached only when `policy_id` has no duplicates:
+        a resample that repeats a policy would repeat its claims and their
+        ``claim_id``; pass ``None`` for it (the evaluation methods of
+        `insbench.Task` use the task's own claims anyway). ``None`` means that
+        no claims are given. The datasets of a task always carry their
+        claims, with ``claim_date``.
+    start_date : array-like of datetime64 or None, default None
+        The first day at risk of every policy, shape ``(n,)``: a numpy array,
+        pandas ``Series`` or ``Index`` of a time-zone-naive ``datetime64``
+        dtype of any unit (a list or tuple goes through ``numpy.asarray``).
+        Every value must be a whole day (midnight; the units ``W``, ``M`` and
+        ``Y`` stand for their first day), not NaT, and representable in
+        ``datetime64[s]``. The datasets of a task always carry it; a dataset
+        built by hand may omit it. Dates are kept outside `X` (spec §12.9).
 
     Attributes
     ----------
     claims : pandas.DataFrame or None
         A copy of the claims passed in, with the columns ``policy_id``
-        (int64), ``claim_id`` (int64) and ``amount`` (float64) in this order,
-        the rows in the order given and a fresh ``RangeIndex``; or ``None``.
-        The datasets of a task list the claims in the order of the dataset's
-        policies and, within a policy, by ``claim_id``, the task-wide claim
-        number (spec §10.5).
+        (int64), ``claim_id`` (int64), ``amount`` (float64) and, if given,
+        ``claim_date`` (``datetime64[s]``, every value a midnight) in this
+        order, the rows in the order given and a fresh ``RangeIndex``; or
+        ``None``. The datasets of a task list the claims in the order of the
+        dataset's policies and, within a policy, by ``claim_id``, the
+        task-wide claim number (spec §10.5).
+    start_date : numpy.ndarray or None
+        The start dates as ``datetime64[D]``, converted exactly; or ``None``.
 
     Raises
     ------
     TypeError
         If a field has the wrong type: `X` or `claims` is not a DataFrame, an
         array is not numeric, `policy_id` or `claim_count` is not of an
-        integer dtype (float counts usually mean that a rate was passed), or
-        a column of `claims` has the wrong dtype.
+        integer dtype (float counts usually mean that a rate was passed),
+        `start_date` is not of a ``datetime64`` dtype with a unit and without
+        a time zone, or a column of `claims` has the wrong dtype.
     ValueError
         If an array is not one-dimensional, the lengths differ, `X` has
         duplicate or reserved column names, an exposure is not finite and
-        positive, or a claim count is negative; or if `claims` does not have
-        exactly its three columns, has a repeated ``claim_id``, a claim of an
+        positive, a claim count is negative, or a start date is NaT, not a
+        whole day or out of range; or if `claims` does not have exactly its
+        three or four columns, has a repeated ``claim_id``, a claim of an
         unknown policy, a number of rows per policy other than its
-        ``claim_count`` or an amount that is not finite and positive, or is
-        given while `policy_id` has duplicates.
+        ``claim_count``, an amount that is not finite and positive, a claim
+        date that breaks the rules of `start_date` or lies outside its
+        policy's period, or is given while `policy_id` has duplicates.
 
     Notes
     -----
-    The dataset is immutable: fields cannot be reassigned and the three arrays
+    The dataset is immutable: fields cannot be reassigned and the four arrays
     are read-only views (the arrays passed in keep their own flags, and no
     data is copied when they already have the stored dtype). `X` is kept as
     given; do not modify it, or `claims`, in place. The datasets that a task
@@ -271,8 +373,9 @@ class Dataset:
     lookups), about 0.01 s for 1,000,000 policies.
 
     ``len(dataset)`` is the number of policies. Two datasets are equal when
-    all their fields hold the same values, `claims` included; a dataset is
-    not hashable.
+    all their fields hold the same values, `claims` and `start_date`
+    included (a dataset with dates differs from the same one without); a
+    dataset is not hashable.
 
     Examples
     --------
@@ -307,6 +410,23 @@ class Dataset:
     0          2         1  1250.0
     >>> with_claims.claims is claims  # a copy
     False
+
+    With start dates and claim dates (the half-year policy 2 runs 183 days,
+    from 2024-03-01 to 2024-08-30):
+
+    >>> dated = Dataset(
+    ...     policy_id=np.array([1, 2, 3]),
+    ...     X=pd.DataFrame({"driver_age": [23, 41, 67]}),
+    ...     exposure=np.array([1.0, 0.5, 0.25]),
+    ...     claim_count=np.array([0, 1, 0]),
+    ...     claims=claims.assign(claim_date=np.datetime64("2024-05-17")),
+    ...     start_date=np.array(["2023-07-01", "2024-03-01", "2025-12-31"], "datetime64[D]"),
+    ... )
+    >>> dated.start_date
+    array(['2023-07-01', '2024-03-01', '2025-12-31'], dtype='datetime64[D]')
+    >>> dated.claims
+       policy_id  claim_id  amount claim_date
+    0          2         1  1250.0 2024-05-17
     """
 
     policy_id: npt.NDArray[np.int64]
@@ -314,6 +434,7 @@ class Dataset:
     exposure: npt.NDArray[np.float64]
     claim_count: npt.NDArray[np.int64]
     claims: pd.DataFrame | None = None
+    start_date: npt.NDArray[np.datetime64] | None = None
 
     def __post_init__(self) -> None:
         policy_id = _integers("policy_id", self.policy_id)
@@ -356,12 +477,27 @@ class Dataset:
         if negative.any():
             raise ValueError(_first_bad("claim_count", claim_count, negative, "non-negative"))
 
-        claims = None if self.claims is None else _check_claims(self.claims, policy_id, claim_count)
+        start_date = None
+        if self.start_date is not None:
+            start_date = as_day_dates(self.start_date, "start_date")
+            if start_date.size != n:
+                raise ValueError(
+                    f"start_date has length {start_date.size:,} but policy_id has {n:,} entries"
+                )
+
+        claims = (
+            None
+            if self.claims is None
+            else _check_claims(self.claims, policy_id, claim_count, exposure, start_date)
+        )
 
         object.__setattr__(self, "policy_id", _read_only(policy_id))
         object.__setattr__(self, "exposure", _read_only(exposure))
         object.__setattr__(self, "claim_count", _read_only(claim_count))
         object.__setattr__(self, "claims", claims)
+        object.__setattr__(
+            self, "start_date", None if start_date is None else _read_only(start_date)
+        )
 
     def __len__(self) -> int:
         return int(self.policy_id.size)
@@ -381,7 +517,9 @@ class Dataset:
         pandas.DataFrame
             One row per policy, in the order of the dataset, with a fresh
             ``RangeIndex``: ``policy_id`` (int64), the columns of `X`,
-            ``exposure`` (float64) and ``claim_count`` (int64). This is the
+            ``exposure`` (float64), ``claim_count`` (int64) and, when the
+            dataset has dates, ``start_date`` (``datetime64[s]``, pandas
+            holds no ``datetime64[D]``; every value a midnight). This is the
             layout of freMTPL2freq-like data, ready for a formula interface or
             for writing to a file; the individual claims are the separate
             table `claims` (freMTPL2sev-like). The table is an independent
@@ -404,12 +542,20 @@ class Dataset:
         0          1          23      1.00            0
         1          2          41      0.50            1
         2          3          67      0.25            0
+
+        The datasets of a task end with the start dates:
+
+        >>> from insbench import make_task
+        >>> list(make_task(0, n_policies=10).data.to_frame().columns[-3:])
+        ['exposure', 'claim_count', 'start_date']
         """
         frame = self.X.copy()
         frame.index = pd.RangeIndex(len(self))
         frame.insert(0, "policy_id", self.policy_id.copy())
         frame["exposure"] = self.exposure.copy()
         frame["claim_count"] = self.claim_count.copy()
+        if self.start_date is not None:
+            frame["start_date"] = self.start_date.astype(_FRAME_DATE_UNIT)
         return frame
 
     def __eq__(self, other: object) -> bool:
@@ -417,10 +563,13 @@ class Dataset:
             return NotImplemented
         if (self.claims is None) != (other.claims is None):
             return False
+        if (self.start_date is None) != (other.start_date is None):
+            return False
         return bool(
             np.array_equal(self.policy_id, other.policy_id)
             and np.array_equal(self.exposure, other.exposure)
             and np.array_equal(self.claim_count, other.claim_count)
+            and (self.start_date is None or np.array_equal(self.start_date, other.start_date))
             and self.X.equals(other.X)
             and (self.claims is None or self.claims.equals(other.claims))
         )
@@ -432,24 +581,11 @@ class Dataset:
 
 
 def _test_count(test_size: object, n_policies: int) -> int:
-    """Return the number of test policies of a random split, validating `test_size`."""
-    if isinstance(test_size, bool | np.bool_) or not isinstance(
-        test_size, int | float | np.integer | np.floating
-    ):
-        raise TypeError(
-            f"test_size must be a real number in (0, 1), got {type(test_size).__name__}"
-        )
-    share = float(test_size)
-    if not (math.isfinite(share) and 0.0 < share < 1.0):
-        raise ValueError(f"test_size must be a share of the policies in (0, 1), got {test_size!r}")
-    n_test = math.floor(share * n_policies + 0.5)
-    if not 1 <= n_test <= n_policies - 1:
-        empty = "test" if n_test < 1 else "train"
-        raise ValueError(
-            f"test_size={test_size!r} leaves the {empty} part empty for a task of "
-            f"{n_policies:,} policies; both parts need at least one policy"
-        )
-    return n_test
+    """Return the number of test policies of a split, validating `test_size` (spec §3.1).
+
+    The rule of both split kinds, `insbench.timeline.n_test_policies`.
+    """
+    return n_test_policies(test_size, n_policies)
 
 
 def _join_columns(features: pd.DataFrame, noise: pd.DataFrame) -> pd.DataFrame:
@@ -471,6 +607,20 @@ def _positive_copy(name: str, values: object, size: int) -> FloatArray:
         raise ValueError(f"{name} has shape {out.shape}, expected ({size},)")
     if not (np.isfinite(out).all() and (out > 0.0).all()):
         raise ValueError(f"{name} must be finite and strictly positive")
+    out.flags.writeable = False
+    return out
+
+
+def _day_copy(name: str, values: object, size: int) -> npt.NDArray[np.int64]:
+    """Return a read-only int64 copy of the integer array `values` of shape ``(size,)``."""
+    array = np.asarray(values)
+    if array.dtype.kind not in "iu":
+        raise TypeError(f"{name} must be an array of integers, got dtype {array.dtype}")
+    if array.shape != (size,):
+        raise ValueError(f"{name} has shape {array.shape}, expected ({size},)")
+    if array.dtype.kind == "u" and array.size and int(array.max()) > np.iinfo(np.int64).max:
+        raise ValueError(f"{name} has values that do not fit into int64")
+    out = np.array(array, dtype=np.int64)  # always a copy: the caller keeps its array
     out.flags.writeable = False
     return out
 
@@ -523,6 +673,15 @@ class Task:
     claim_amount : numpy.ndarray
         The amount of every claim, in the order of `claim_policy`; claim
         ``m`` (from 0) has ``claim_id`` ``m + 1``.
+    start_day : numpy.ndarray
+        The start day of every policy of `data`: integers from 0 to 1825,
+        days since 2021-01-01 (`insbench.timeline.ORIGIN`). If
+        ``data.start_date`` is not ``None`` it must be these dates.
+    claim_offset : numpy.ndarray
+        The day of every claim within its policy's period, in the order of
+        `claim_policy`: integers from 0 to ``D - 1``, with ``D`` the days at
+        risk of the policy (``exposure * 365``). The claim date is the start
+        date plus the offset (spec §12.8).
 
     Attributes
     ----------
@@ -533,15 +692,15 @@ class Task:
     dgp_seed : int
         The seed of the world.
     seed : int
-        The seed of the sample (features, exposure, claim counts, claim
-        amounts, split).
+        The seed of the sample (start dates, features, exposure, claim
+        counts, claim dates, claim amounts, random split).
     knobs : dict
         All resolved knobs by name: the level preset with the overrides
         applied. A new ``dict`` on every access.
     data : Dataset
         All policies of the task, unsplit, in the order of ``policy_id``
-        (1 to ``n_policies``), with their claims. A new, independent copy on
-        every access.
+        (1 to ``n_policies``), with their start dates and their claims. A
+        new, independent copy on every access.
 
     See Also
     --------
@@ -561,18 +720,22 @@ class Task:
     >>> list(task.truth(test).columns)
     ['policy_id', 'lambda_true', 'mu_true', 'pp_true']
     >>> list(train.claims.columns)  # the individual claims of the training policies
-    ['policy_id', 'claim_id', 'amount']
+    ['policy_id', 'claim_id', 'amount', 'claim_date']
+    >>> str(train.start_date.min()) >= "2021-01-01"  # dates are kept outside X
+    True
     """
 
     __slots__ = (
         "_achieved",
         "_claim_amount",
+        "_claim_offset",
         "_claim_start",
         "_data",
         "_lambda_true",
         "_level",
         "_mu_true",
         "_seed",
+        "_start_day",
         "_world",
     )
 
@@ -587,6 +750,8 @@ class Task:
         mu_true: FloatArray,
         claim_policy: npt.NDArray[np.integer[Any]],
         claim_amount: FloatArray,
+        start_day: npt.NDArray[np.integer[Any]],
+        claim_offset: npt.NDArray[np.integer[Any]],
     ) -> None:
         if not isinstance(world, World):
             raise TypeError(f"world must be a World, got {type(world).__name__}")
@@ -616,12 +781,28 @@ class Task:
         self._lambda_true = _positive_copy("lambda_true", lambda_true, n)
         self._mu_true = _positive_copy("mu_true", mu_true, n)
         self._claim_amount = _positive_copy("claim_amount", claim_amount, policy.size)
+        self._start_day = _day_copy("start_day", start_day, n)
+        if not ((self._start_day >= 0) & (self._start_day < N_START_DAYS)).all():
+            raise ValueError(f"start_day must be integers from 0 to {N_START_DAYS - 1}")
+        if data.start_date is not None and not np.array_equal(
+            data.start_date, dates_from_days(self._start_day)
+        ):
+            raise ValueError("data.start_date must be None or the dates of start_day")
+        self._claim_offset = _day_copy("claim_offset", claim_offset, policy.size)
+        if policy.size and not (
+            (self._claim_offset >= 0).all()
+            and (self._claim_offset < days_at_risk(data.exposure)[policy]).all()
+        ):
+            raise ValueError(
+                "claim_offset must be integers from 0 to D - 1, D the days at risk of the "
+                "claim's policy"
+            )
         # Claims of the policy at position i: rows _claim_start[i] to _claim_start[i + 1] - 1.
         start = np.zeros(n + 1, dtype=np.int64)
         np.cumsum(counts, out=start[1:])
         start.flags.writeable = False
         self._claim_start = start
-        self._achieved: dict[str, float | int | None] | None = None
+        self._achieved: dict[str, Any] | None = None
 
     # --- attributes ------------------------------------------------------------------
 
@@ -642,7 +823,7 @@ class Task:
 
     @property
     def seed(self) -> int:
-        """The seed of the sample: features, exposure, claim counts, claim amounts and split."""
+        """The seed of the sample: start dates, features, exposure, claims and random split."""
         return self._seed
 
     @property
@@ -655,17 +836,18 @@ class Task:
         """All policies of the task, unsplit, in the order of ``policy_id``.
 
         Every access returns a new, independent `Dataset`: its ``X`` is a copy
-        of the task's features, its three arrays are copies of the task's and
-        its ``claims`` is a new table of all claims of the task (``claim_id``
-        1 to the number of claims, in policy order), so nothing done to it
+        of the task's features, its four arrays (``start_date`` included) are
+        copies of the task's and its ``claims`` is a new table of all claims
+        of the task (``claim_id`` 1 to the number of claims, in policy order,
+        with their ``claim_date``), so nothing done to it
         (adding, overwriting or dropping columns of ``X`` or ``claims``,
         writing through ``X[col].to_numpy()``, setting an array writeable
         again) changes the task, its `split` or its evaluation methods.
         Under pandas 3 the copy of ``X`` is lazy (copy-on-write: data is
         copied only when one side writes to it); under pandas 2.2 it is a
         full copy, 126 MB and about 0.02 s for 1,000,000 policies with ten
-        noise features. The three arrays add 24 MB at that size, the claims
-        about 1.3 MB per 56,000 claims, and checking the claims about
+        noise features. The four arrays add 32 MB at that size, the claims
+        about 1.8 MB per 56,000 claims, and checking the claims about
         0.01 s. Keep a reference (``data = task.data``) instead of calling
         it in a loop.
         """
@@ -678,6 +860,7 @@ class Task:
             exposure=data.exposure.copy(),
             claim_count=data.claim_count.copy(),
             claims=self._claims_frame(np.arange(len(data), dtype=np.intp)),
+            start_date=dates_from_days(self._start_day),
         )
 
     # --- splitting -------------------------------------------------------------------
@@ -690,7 +873,9 @@ class Task:
         kind : str, default "random"
             ``"random"``: every policy is equally likely to be a test policy,
             independently of its features, exposure and claims.
-            ``"out_of_time"`` arrives in insbench 0.3.
+            ``"out_of_time"``: the policies that start last are the test
+            part, so every training policy starts on or before every test
+            policy (spec §12.9).
         test_size : float, default 0.2
             Share of the policies in the test part, strictly between 0 and 1.
             The test part has ``floor(test_size * n_policies + 1/2)`` policies
@@ -702,11 +887,11 @@ class Task:
         train, test : Dataset
             Two datasets that together hold every policy exactly once, each in
             increasing order of ``policy_id``, with a fresh ``RangeIndex`` on
-            ``X``. Each carries the claims of its policies (``claims``, in the
-            order of its policies and, within a policy, by ``claim_id``), so
-            the two tables of claims together hold every claim of the task
-            exactly once. They own their data: changing one does not change
-            the task.
+            ``X``. Each carries the start dates and the claims of its policies
+            (``claims``, in the order of its policies and, within a policy, by
+            ``claim_id``), so the two tables of claims together hold every
+            claim of the task exactly once. They own their data: changing one
+            does not change the task.
 
         Raises
         ------
@@ -720,14 +905,29 @@ class Task:
 
         Notes
         -----
-        The split is deterministic: it depends only on ``seed``,
-        ``n_policies`` and `test_size`, so calling it twice gives equal
-        datasets. It uses the sample stream ``split/random``, which no other
-        part of the generator uses: one uniform number per policy is drawn,
-        and the test part consists of the policies with the smallest numbers
-        (ties go to the smaller ``policy_id``). Therefore the test part of a
-        larger `test_size` contains the test part of a smaller one, and the
-        split does not depend on ``dgp_seed`` or the knobs.
+        Both splits are deterministic: they depend only on ``seed``,
+        ``n_policies`` and `test_size`, so calling one twice gives equal
+        datasets, and they do not depend on ``dgp_seed`` or the knobs. The
+        test part of a larger `test_size` contains the test part of a smaller
+        one. Neither is prefix-stable in ``n_policies``.
+
+        The random split uses the sample stream ``split/random``, which no
+        other part of the generator uses: one uniform number per policy is
+        drawn, and the test part consists of the policies with the smallest
+        numbers (ties go to the smaller ``policy_id``).
+
+        The out-of-time split uses no stream (D-106). It orders the policies
+        by start date, latest first, then by ``policy_id``
+        (``numpy.lexsort((policy_id, -start_day))``) and puts the first ones
+        in the test part, so ties on the boundary day go to the smaller
+        ``policy_id``. Policies are split by start date (underwriting
+        cohort): a training policy may still be at risk in the test window,
+        and exposure is never cut. With `test_size` 0.2 the test part holds
+        about the policies that start in 2025. Without drift the start dates
+        are independent of the features, the exposure, the truth and the
+        claims, so the out-of-time split has the distribution of a random
+        split of the same sizes (a placebo): its Scores differ from those of
+        the random split only by sampling noise.
 
         Examples
         --------
@@ -741,6 +941,12 @@ class Task:
         True
         >>> len(train.claims) + len(test.claims) == int(task.data.claim_count.sum())
         True
+
+        Out of time, the test part starts on or after the last training start:
+
+        >>> past, future = task.split("out_of_time")
+        >>> len(past), len(future), bool(past.start_date.max() <= future.start_date.min())
+        (800, 200, True)
         """
         if not isinstance(kind, str):
             raise TypeError(f"kind must be a str, got {type(kind).__name__}")
@@ -753,6 +959,9 @@ class Task:
         if kind not in SPLIT_KINDS:
             raise ValueError(f"unknown split kind {kind!r}; available now: {available}")
         n = self.n_policies
+        if kind == "out_of_time":
+            train, test = out_of_time_split(self._start_day, self._data.policy_id, test_size)
+            return self._part(train), self._part(test)
         n_test = _test_count(test_size, n)
         draws = sample_stream(self._seed, "split", "random").random(n)
         order = np.argsort(draws, kind="stable")
@@ -771,6 +980,7 @@ class Task:
             exposure=data.exposure[positions],
             claim_count=data.claim_count[positions],
             claims=self._claims_frame(positions),
+            start_date=dates_from_days(self._start_day[positions]),
         )
 
     # --- claims ----------------------------------------------------------------------
@@ -792,13 +1002,15 @@ class Task:
     def _claims_frame(self, positions: npt.NDArray[np.integer[Any]]) -> pd.DataFrame:
         """Return the claims table of the policies at `positions`, in new arrays."""
         rows = self._claim_rows(positions)
+        counts = self._data.claim_count[positions]
+        # claim_date = start_date of the policy + the claim's day offset (spec §12.8).
+        claim_day = np.repeat(self._start_day[positions], counts) + self._claim_offset[rows]
         return pd.DataFrame(
             {
-                "policy_id": np.repeat(
-                    self._data.policy_id[positions], self._data.claim_count[positions]
-                ),
+                "policy_id": np.repeat(self._data.policy_id[positions], counts),
                 "claim_id": rows + 1,
                 "amount": self._claim_amount[rows],
+                "claim_date": dates_from_days(claim_day).astype(_FRAME_DATE_UNIT),
             }
         )
 
@@ -836,6 +1048,20 @@ class Task:
                     f"{theirs[first].item()!r}, the task has "
                     f"{mine[positions[first]].item()!r}); pass a dataset of this task, with "
                     "its exposure and claim counts unchanged"
+                )
+        if on.start_date is not None:
+            # D-037 extended to the dates (spec §12.9); a dataset without dates is accepted.
+            start_day = on.start_date.view(np.int64) - np.int64(ORIGIN.astype(np.int64))
+            differs = self._start_day[positions] != start_day
+            if differs.any():
+                first = int(np.argmax(differs))
+                raise ValueError(
+                    f"the dataset does not belong to this task: the start_date of "
+                    f"{int(np.count_nonzero(differs)):,} of its {ids.size:,} policies differs "
+                    f"from the task's (first at index {first}: policy_id {int(ids[first])} has "
+                    f"{on.start_date[first]}, the task has "
+                    f"{dates_from_days(self._start_day[positions[first : first + 1]])[0]}); pass "
+                    "a dataset of this task, with its start dates unchanged"
                 )
         return positions
 
@@ -1079,7 +1305,13 @@ class Task:
               (computed exactly so): the expected total amount is
               ``exposure * pp_true``.
 
-            The table is a copy.
+            All three are given the features, the start date and the exposure
+            of the policy (spec §12.9). Under ``concept_drift`` the rate moves
+            in calendar time and ``lambda_true`` is its average over the
+            policy's period; under ``inflation`` ``mu_true`` is the mean claim
+            amount over the period, weighted by the claim times. Without them
+            (the presets) they depend on the features alone. The table is a
+            copy.
 
         Raises
         ------
@@ -1136,10 +1368,14 @@ class Task:
         -------
         Ceilings
             ``linear``: the class of the ``PoissonGLM`` design (39 columns);
-            ``additive``: any function of each integer feature, a cubic spline
-            of the log density and one-hot categorical features. Both are
-            ``NaN`` when all true frequencies of `on` are equal. ``area`` and
-            the noise features are part of neither class.
+            ``additive``: any function of each integer base feature, a cubic
+            spline of the log density and one-hot categorical base features.
+            Both are ``NaN`` when all true frequencies of `on` are equal.
+            ``area``, the noise features and the high-cardinality columns
+            ``vehicle_model`` and ``postcode`` are part of neither class (spec
+            §12.6, D-097): at level 3, one minus the additive ceiling holds
+            the vehicle-model and postcode effects together with the
+            interactions.
 
         Raises
         ------
@@ -1178,7 +1414,7 @@ class Task:
 
     # --- description -----------------------------------------------------------------
 
-    def _statistics(self) -> dict[str, float | int | None]:
+    def _statistics(self) -> dict[str, Any]:
         """Achieved statistics of the portfolio, computed once (spec §6.1, §10.6)."""
         if self._achieved is None:
             exposure = self._data.exposure
@@ -1210,8 +1446,79 @@ class Task:
                 "expected_pure_premium": float((exposure * pp).sum()) / total,
                 "sd_log_mu": float(np.std(np.log(mu))),
                 "largest_claim_share": float(np.max(amount)) / total_amount if n_claims else None,
+                # v0.3 (spec §12.11): the high-cardinality columns, None without the column.
+                **self._level_counts("vehicle_model", "vehicle_models"),
+                **self._level_counts("postcode", "postcodes"),
+                # v0.3 (spec §12.9): the dates.
+                **self._date_statistics(),
             }
-        return dict(self._achieved)
+        return copy.deepcopy(self._achieved)
+
+    def _date_statistics(self) -> dict[str, Any]:
+        """Compute the date statistics of ``calibration["achieved"]`` (spec §12.9).
+
+        ``first_start_date`` and ``last_start_date`` (ISO strings), then
+        ``by_start_year``: one entry per start year 2021 ... 2025 with the
+        frequency and severity statistics of the policies that start in it,
+        computed like the portfolio-wide ones; ``None`` ratios for a year
+        without policies (``observed_severity`` also for a year without
+        claims).
+        """
+        start = dates_from_days(self._start_day)
+        year = start.astype("datetime64[Y]").astype(np.int64) + 1970
+        claim_year = np.repeat(year, self._data.claim_count)
+        exposure = self._data.exposure
+        counts = self._data.claim_count
+        expected = exposure * self._lambda_true
+        expected_amount = expected * self._mu_true
+        rows: list[dict[str, Any]] = []
+        for label in _START_YEARS:
+            chosen = year == label
+            n_policies = int(np.count_nonzero(chosen))
+            total = float(exposure[chosen].sum())
+            n_claims = int(counts[chosen].sum())
+            row: dict[str, Any] = {
+                "year": label,
+                "n_policies": n_policies,
+                "total_exposure": total,
+                "n_claims": n_claims,
+                "observed_frequency": None,
+                "expected_frequency": None,
+                "observed_severity": None,
+                "expected_severity": None,
+            }
+            if n_policies:
+                total_expected = float(expected[chosen].sum())
+                amount = float(self._claim_amount[claim_year == label].sum())
+                row["observed_frequency"] = n_claims / total
+                row["expected_frequency"] = total_expected / total
+                row["observed_severity"] = amount / n_claims if n_claims else None
+                row["expected_severity"] = float(expected_amount[chosen].sum()) / total_expected
+            rows.append(row)
+        return {
+            "first_start_date": str(dates_from_days(np.min(self._start_day, keepdims=True))[0]),
+            "last_start_date": str(dates_from_days(np.max(self._start_day, keepdims=True))[0]),
+            "by_start_year": rows,
+        }
+
+    def _level_counts(self, column: str, prefix: str) -> dict[str, int | None]:
+        """Count the labels of a high-cardinality column with a policy and with a claim.
+
+        Returns ``<prefix>_with_policies`` and ``<prefix>_with_claims`` (spec
+        §12.11): the number of categories of ``X[column]`` held by at least one
+        policy, and by at least one policy with a claim; both ``None`` when
+        ``X`` has no such column.
+        """
+        X = self._data.X  # noqa: N806
+        if column not in X.columns:
+            return {f"{prefix}_with_policies": None, f"{prefix}_with_claims": None}
+        size = len(X[column].cat.categories)
+        codes = X[column].cat.codes.to_numpy(dtype=np.intp)
+        claimed = codes[self._data.claim_count > 0]
+        return {
+            f"{prefix}_with_policies": int(np.count_nonzero(np.bincount(codes, minlength=size))),
+            f"{prefix}_with_claims": int(np.count_nonzero(np.bincount(claimed, minlength=size))),
+        }
 
     def card(self) -> Card:
         """Describe the task and its world.
@@ -1222,9 +1529,10 @@ class Task:
             Versions, level, knobs, seeds, the feature DAG, the complete world
             (enough to evaluate the true frequency and severity again),
             calibration targets and the statistics achieved on this portfolio,
-            claims included, the data licence and the disclaimer (card schema
-            version 2, spec §10.6). A new, independent card on every call;
-            equal tasks give equal cards and byte-identical JSON.
+            claims and high-cardinality columns included, the data licence and
+            the disclaimer (card schema version 3, spec §12.11). A new,
+            independent card on every call; equal tasks give equal cards and
+            byte-identical JSON.
 
         Examples
         --------
@@ -1245,7 +1553,7 @@ class Task:
             dgp_seed=self.dgp_seed,
             seed=self._seed,
             knobs=knobs.to_dict(),
-            feature_dag=feature_dag(),
+            feature_dag=feature_dag(knobs),
             world=self._world.to_dict(),
             calibration={
                 "targets": {
@@ -1305,6 +1613,8 @@ class Task:
                 self._lambda_true,
                 self._mu_true,
                 self._claim_amount,
+                self._start_day,
+                self._claim_offset,
             ),
         )
 
@@ -1317,6 +1627,8 @@ def _restore_task(
     lambda_true: FloatArray,
     mu_true: FloatArray,
     claim_amount: FloatArray,
+    start_day: npt.NDArray[np.int64],
+    claim_offset: npt.NDArray[np.int64],
 ) -> Task:
     """Rebuild a pickled or copied task."""
     return Task(
@@ -1328,6 +1640,8 @@ def _restore_task(
         mu_true=mu_true,
         claim_policy=np.repeat(np.arange(len(data), dtype=np.int64), data.claim_count),
         claim_amount=claim_amount,
+        start_day=start_day,
+        claim_offset=claim_offset,
     )
 
 
@@ -1345,16 +1659,16 @@ def make_task(
     ----------
     level : int, default 0
         Difficulty level, a named preset of the knobs; `insbench.list_levels`
-        shows them. Levels 0 to 2 are available.
+        shows them. Levels 0 to 3 are available.
     n_policies : int, default 100,000
         Number of policies, at least 1.
     dgp_seed : int, default 0
         Chooses the world: the coefficients, shapes and interactions of the
         true frequency and of the true severity. In ``[0, 2**128)``.
     seed : int, default 0
-        Chooses the sample drawn in that world: the features, the exposure,
-        the claim counts, the claim amounts and the split. In
-        ``[0, 2**128)``.
+        Chooses the sample drawn in that world: the start dates, the
+        features, the exposure, the claim counts, the claim dates, the claim
+        amounts and the splits. In ``[0, 2**128)``.
     overrides : mapping, optional
         Knob values that replace those of the level, by knob name, for example
         ``{"n_noise_features": 20, "frailty_var": 0.5}`` or
@@ -1364,9 +1678,14 @@ def make_task(
     -------
     Task
         The task. Its policies have ``policy_id`` 1 to `n_policies`; ``X``
-        holds the ten features followed by the noise features ``aux_01``,
-        ``aux_02``, ...; ``task.data.claims`` lists the claims with
-        ``claim_id`` 1 to the number of claims, in policy order (spec §10.4).
+        holds the ten features, then the categorical columns
+        ``vehicle_model`` (when the knob ``n_vehicle_models`` is positive)
+        and ``postcode`` (when ``n_postcodes`` is positive), then the noise
+        features ``aux_01``, ``aux_02``, ... (spec §12.3);
+        ``task.data.start_date`` holds the start dates,
+        outside ``X``; ``task.data.claims`` lists the claims with
+        ``claim_id`` 1 to the number of claims, in policy order (spec §10.4),
+        and their ``claim_date``.
 
     Raises
     ------
@@ -1389,6 +1708,34 @@ def make_task(
     categorical data are identical on every platform and supported numpy
     version, floats agree to a relative tolerance of 1e-10.
 
+    Every policy starts on a day from 2021-01-01 to 2025-12-31, drawn
+    uniformly from the sample stream ``timeline/start``, and runs for its
+    exposure times 365 days; each claim falls on a day of its policy's
+    period, drawn from the stream ``claim_times`` (spec §12.8). These draws
+    change no other value: without drift the start dates are independent of
+    the features, the exposure, the truth and the claims, and the claim days
+    are uniform on the period.
+
+    Three knobs make the portfolio and the truth move in calendar time (spec
+    §12.8), each 0 (off) at every preset:
+
+    * ``covariate_drift`` shifts the mix of the portfolio with the start
+      date: drivers and vehicles get older, diesel gives way to hybrids,
+      density rises. The truth stays the same function of the features.
+    * ``concept_drift`` moves the true frequency from the world's to a
+      second, drift world over the six years of the calendar, with a level
+      trend. ``lambda_true`` is then the average of the rate over the
+      policy's period, so the expected number of claims is still ``exposure
+      * lambda_true``, and the claim days follow the rate within the period.
+    * ``inflation`` multiplies every claim amount by the price index
+      ``(1 + inflation) ** t`` at its claim time ``t`` (years since
+      2021-01-01, price level 1 there); ``mu_true`` is the mean claim amount
+      over the period, weighted by the claim times.
+
+    Under concept drift or inflation the truth of a policy depends on its
+    period as well as on its features (``task.data.start_date`` and the
+    exposure); `Task.truth` returns these period values.
+
     The six severity knobs (``target_sev``, ``sev_signal_strength``,
     ``severity_family``, ``tail_prob``, ``tail_alpha``,
     ``freq_sev_dependence``) change only ``mu_true``, ``pp_true`` and the
@@ -1397,8 +1744,8 @@ def make_task(
 
     A task with fewer policies is a prefix: the first ``m`` policies of an
     ``n``-policy task are the policies of the ``m``-policy task with the same
-    other arguments (features, exposure, truth, claim counts and claims; not
-    the split).
+    other arguments (start dates, features, exposure, truth, claim counts and
+    claims; not the splits).
 
     Cost: about 2 s and 0.7 GB for 1,000,000 policies at level 2 on one core
     (``benchmarks/generation.py``), of which the true severity and the claim
@@ -1419,7 +1766,30 @@ def make_task(
     True
     >>> claims = task.data.claims
     >>> list(claims.columns), len(claims) == int(task.data.claim_count.sum())
-    (['policy_id', 'claim_id', 'amount'], True)
+    (['policy_id', 'claim_id', 'amount', 'claim_date'], True)
+    >>> task.data.start_date[:3]
+    array(['2025-09-04', '2024-05-31', '2024-09-10'], dtype='datetime64[D]')
+
+    At level 3 the vehicle models and postcodes come before the noise
+    features (``insbench.postcode_table`` gives the postcodes' coordinates):
+
+    >>> geography = make_task(level=3, n_policies=1_000, dgp_seed=7, seed=42)
+    >>> list(geography.data.X.columns[9:13])
+    ['area', 'vehicle_model', 'postcode', 'aux_01']
+    >>> len(geography.data.X["postcode"].cat.categories)  # the knob n_postcodes
+    2000
+
+    With drift the cohorts of later start years differ: here the expected
+    frequency falls (the level trend) and the expected severity rises
+    (inflation) from 2021 to 2025 (spec §12.8, §12.9):
+
+    >>> drift = make_task(level=0, n_policies=1_000, dgp_seed=7, seed=42,
+    ...                   overrides={"covariate_drift": 1, "concept_drift": 1, "inflation": 0.1})
+    >>> by_year = drift.card().calibration["achieved"]["by_start_year"]
+    >>> [round(row["expected_frequency"], 3) for row in by_year]
+    [0.089, 0.07, 0.065, 0.06, 0.046]
+    >>> [round(row["expected_severity"]) for row in by_year]
+    [2163, 2210, 2439, 2807, 2808]
     """
     knobs = resolve_knobs(level, overrides)
     n = check_n_policies(n_policies)
@@ -1427,6 +1797,8 @@ def make_task(
     sample_seed = check_seed(seed, "seed")
 
     world = build_world(knobs, world_seed)
+    # Step 3 of spec §12.3: the start days, a draw of their own that no other draw depends on.
+    start_day = sample_start_days(sample_seed, n)
 
     def feature_stream(name: str) -> np.random.Generator:
         return sample_stream(sample_seed, "features", name)
@@ -1434,7 +1806,17 @@ def make_task(
     def exposure_stream(name: str) -> np.random.Generator:
         return sample_stream(sample_seed, "exposure", name)
 
-    features = sample_features(feature_stream, n, dependence_strength=knobs.dependence_strength)
+    # Step 4 of spec §12.3: the ten base features, then vehicle_model and postcode when their
+    # counts are positive; the noise features follow them in X (_join_columns).
+    features = sample_features(
+        feature_stream,
+        n,
+        dependence_strength=knobs.dependence_strength,
+        n_vehicle_models=knobs.n_vehicle_models,
+        n_postcodes=knobs.n_postcodes,
+        covariate_drift=knobs.covariate_drift,
+        start_days=start_day,
+    )
     noise = sample_noise_features(
         feature_stream,
         features,
@@ -1442,15 +1824,27 @@ def make_task(
         dependence_strength=knobs.dependence_strength,
     )
     exposure = sample_exposure(exposure_stream, n, full_year_share=knobs.full_year_share)
-    lambda_true = world.lambda_true(features)
+    days = days_at_risk(exposure)  # D_i, exactly: exposure is D_i / 365 (spec §12.8)
+    timeline = world.timeline
+    mu0 = world.severity.mu0(features)
+    slope: FloatArray | None = None  # b_i of the log rate; None without concept drift
+    if timeline.concept_drift is None and timeline.inflation == 0.0:
+        # Steps 7 and 9 of spec §12.3 without drift or inflation: the v0.2 truth, bit for bit.
+        lambda_true = world.lambda_true(features)
+        mu_true = mu0 * world.severity.dependence_factor  # what world.mu_true gives, bit for bit
+    else:
+        # The truth of the policy period (spec §12.8, D-086): lambda_period, which is
+        # lambda_true bit for bit at concept_drift 0, and mu_period, with the factor F_i iff
+        # inflation > 0; tau_i = k_i / 365 and e_i = D_i / 365, one IEEE division each.
+        lambda_true, mu_true, b = world.period_truth(features, years(start_day), exposure)
+        if timeline.concept_drift is not None:
+            slope = b
     claim_count = sample_claim_counts(
         sample_seed, lambda_true, exposure, frailty_var=knobs.frailty_var
     )
     # The amounts share the frailty of the counts: the same draw of the stream 'frailty'
     # (spec §10.2), so the counts above do not depend on the severity knobs.
     theta = sample_frailty(sample_seed, n, knobs.frailty_var)
-    mu0 = world.severity.mu0(features)
-    mu_true = mu0 * world.severity.dependence_factor  # what world.mu_true gives, bit for bit
     claim_policy, claim_amount = sample_claim_amounts(
         sample_seed,
         mu0,
@@ -1462,11 +1856,22 @@ def make_task(
         freq_sev_dependence=knobs.freq_sev_dependence,
         frailty_var=knobs.frailty_var,
     )
+    # Step 10 of spec §12.3: one uniform per claim from the stream 'claim_times', in claim
+    # order. Claim times have the density exp(b_i tau) on the policy's period; without concept
+    # drift b_i = 0 and every claim day is uniform on the period.
+    claim_offset, claim_time = sample_claim_timing(
+        sample_seed, claim_policy, start_day, days, slope
+    )
+    # Step 11: the price index exp(iota t_m) at each claim time, one multiplication after the
+    # product of spec §10.4, only when inflation > 0 (the amounts of v0.2 otherwise).
+    if timeline.inflation > 0.0:
+        claim_amount = inflate_amounts(claim_amount, claim_time, timeline.inflation)
     data = Dataset(
         policy_id=np.arange(1, n + 1, dtype=np.int64),
         X=_join_columns(features, noise),
         exposure=exposure,
         claim_count=claim_count,
+        start_date=dates_from_days(start_day),
     )
     return Task(
         level=int(level),
@@ -1477,4 +1882,6 @@ def make_task(
         mu_true=mu_true,
         claim_policy=claim_policy,
         claim_amount=claim_amount,
+        start_day=start_day,
+        claim_offset=claim_offset,
     )

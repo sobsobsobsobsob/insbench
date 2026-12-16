@@ -34,8 +34,10 @@ These are properties of the generator, not facts about real portfolios: no
 number here has been compared with a sourced aggregate yet.
 
 The report informs calibration, so it runs on the tuning worlds only:
-``dgp_seed`` 1000-1019 are the pre-registered acceptance worlds (D-023) and
-are refused. Levels are those that `insbench.list_levels` marks as
+``dgp_seed`` 1000-1019 (v0.1 and v0.2, D-023) and 2000-2019 (v0.3, D-090)
+are the pre-registered acceptance worlds and are refused, and so is their
+use as the sample seed ``--seed`` of other worlds (a portfolio is a function
+of its sample seed, D-058). Levels are those that `insbench.list_levels` marks as
 available. Measured on a laptop in one process at 200,000 policies,
 ``make_task`` takes a median 0.42 s and a mean 0.53 s (about 0.23 s at
 level 0, 0.93 s at level 2) and the statistics about 0.24 s; the default run
@@ -88,7 +90,9 @@ from insbench.rng import check_seed  # noqa: E402
 N_POLICIES = 200_000
 """Policies per task (the protocol size of spec §9)."""
 ACCEPTANCE_WORLDS = range(1000, 1020)
-"""Pre-registered acceptance worlds (spec §9, D-023); refused by ``run``."""
+"""Pre-registered acceptance worlds of v0.1 and v0.2 (spec §9, D-023); refused by ``run``."""
+ACCEPTANCE_WORLDS_V03 = range(2000, 2020)
+"""Pre-registered acceptance worlds of v0.3 (spec §12.12, D-090); refused by ``run``."""
 SETTINGS: dict[str, dict[str, Any]] = {
     "default": {},
     "lognormal_tail": {
@@ -370,7 +374,7 @@ def available_levels() -> list[int]:
     Examples
     --------
     >>> available_levels()
-    [0, 1, 2]
+    [0, 1, 2, 3]
     """
     levels = list_levels()
     return sorted(int(level) for level in levels.loc[levels["available"], "level"])
@@ -767,14 +771,14 @@ def run(
         Keys of `SETTINGS` to run at each level.
     dgp_seeds : iterable of int
         Worlds to run for each level and setting; valid seeds
-        (`insbench.rng.check_seed`), none of 1000-1019.
+        (`insbench.rng.check_seed`), none of 1000-1019 and 2000-2019.
     n_policies : int
         Policies per task, at least 1 (`insbench.config.check_n_policies`).
     workers : int
         Number of worker processes, at least 1; 1 runs in this process.
     seed : int, optional
-        Sample seed of every world (`insbench.rng.check_seed`); by default
-        ``seed = dgp_seed``.
+        Sample seed of every world (`insbench.rng.check_seed`), none of
+        1000-1019 and 2000-2019; by default ``seed = dgp_seed``.
 
     Returns
     -------
@@ -787,7 +791,8 @@ def run(
         If `n_policies`, `workers`, `seed` or a world is not an integer.
     ValueError
         If `n_policies`, `workers`, `seed` or a world is out of range,
-        `dgp_seeds` contains an acceptance world, `levels` a level that this
+        `dgp_seeds` contains an acceptance world or `seed` is one, `levels` a
+        level that this
         version of insbench does not implement or `settings` an unknown name.
     VersionError
         If `path` holds rows of other versions of insbench or numpy than
@@ -822,11 +827,17 @@ def run(
     if seed is not None:
         seed = check_seed(seed, "seed")
     seeds = [check_seed(dgp_seed, "dgp_seed") for dgp_seed in dict.fromkeys(dgp_seeds)]
-    acceptance = sorted(set(seeds) & set(ACCEPTANCE_WORLDS))
+    acceptance = sorted(set(seeds) & (set(ACCEPTANCE_WORLDS) | set(ACCEPTANCE_WORLDS_V03)))
     if acceptance:
         raise ValueError(
-            f"dgp_seed must not be one of the acceptance worlds 1000-1019, got {acceptance}: "
-            "the realism report informs calibration, which uses tuning worlds only (D-023)"
+            "dgp_seed must not be one of the acceptance worlds 1000-1019 and 2000-2019, got "
+            f"{acceptance}: the realism report informs calibration, which uses tuning worlds "
+            "only (D-023, D-090)"
+        )
+    if seed in ACCEPTANCE_WORLDS or seed in ACCEPTANCE_WORLDS_V03:
+        raise ValueError(
+            f"seed must not be the sample seed of an acceptance world, got {seed}: a portfolio "
+            "is a function of its sample seed (D-058, D-090)"
         )
     level_list = list(dict.fromkeys(levels))
     available = available_levels()
@@ -1197,11 +1208,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             run_parser.error(
                 f"--last must not be smaller than --first ({args.first}), got {args.last}"
             )
-        if args.first <= ACCEPTANCE_WORLDS[-1] and args.last >= ACCEPTANCE_WORLDS[0]:
-            run_parser.error(
-                f"--first {args.first} to --last {args.last} includes acceptance worlds "
-                "1000-1019, which are never used for calibration (D-023)"
-            )
+        for worlds, decision in ((ACCEPTANCE_WORLDS, "D-023"), (ACCEPTANCE_WORLDS_V03, "D-090")):
+            if args.first <= worlds[-1] and args.last >= worlds[0]:
+                run_parser.error(
+                    f"--first {args.first} to --last {args.last} includes acceptance worlds "
+                    f"{worlds[0]}-{worlds[-1]}, which are never used for calibration ({decision})"
+                )
+            if args.seed in worlds:
+                run_parser.error(
+                    f"--seed {args.seed} is the sample seed of an acceptance world "
+                    f"{worlds[0]}-{worlds[-1]}, never used for calibration (D-058, {decision})"
+                )
         if args.seed is not None and args.seed < 0:
             run_parser.error(f"--seed must not be negative, got {args.seed}")
         if args.n_policies < 1:

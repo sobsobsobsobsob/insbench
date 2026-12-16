@@ -1,7 +1,9 @@
 """insbench: synthetic insurance datasets with known ground truth.
 
 The public API is `make_task`, `list_levels`, `Task`, `Dataset`, `Report`,
-`Ceilings` and `Card`; the baseline models live in `insbench.baselines`.
+`Ceilings`, `Card` and `postcode_table` (the coordinates of the postcodes of
+a task with a ``postcode`` column); the baseline models live in
+`insbench.baselines`.
 Everything else is internal and may change without notice.
 
 Examples
@@ -19,10 +21,11 @@ Examples
 from insbench.card import Card
 from insbench.ceilings import Ceilings
 from insbench.config import list_levels
+from insbench.geography import postcode_table
 from insbench.metrics import Report
 from insbench.task import Dataset, Task, make_task
 
-__version__ = "0.2.0.dev0"
+__version__ = "0.3.0.dev0"
 
 __all__ = [
     "Card",
@@ -33,4 +36,5 @@ __all__ = [
     "__version__",
     "list_levels",
     "make_task",
+    "postcode_table",
 ]

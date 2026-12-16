@@ -15,7 +15,9 @@ Guarantees
   even when ``dgp_seed == seed``.
 * **Isolation.** A stream depends only on its seed, domain and names, not on
   which other streams exist or the order in which they are created. Adding a
-  component therefore never changes the output of existing components.
+  component therefore never changes the output of existing components: the
+  roots of v0.2 and v0.3 were appended without changing a draw of v0.1 or
+  v0.2.
 * **No salted hashing.** Names are keyed with ``zlib.crc32``; the built-in
   ``hash()`` is salted per process and is never used.
 * **Unambiguous seeding.** Seeds are limited to ``[0, 2**128)``. In that range
@@ -90,6 +92,16 @@ STREAMS: Final[Mapping[str, Domain]] = MappingProxyType(
         "sev_nonlin": Domain.WORLD,  # smooth shapes and step functions of the true severity
         "sev_inter": Domain.WORLD,  # interaction terms of the true severity
         "amounts": Domain.SAMPLE,  # claim sizes, one draw per claim
+        # v0.3 (appended; spec §12.2).
+        "highcard": Domain.WORLD,  # vehicle-model draws, one sub-stream per brand
+        "sev_highcard": Domain.WORLD,  # vehicle-model effects of the true severity
+        "spatial": Domain.WORLD,  # random field of the postcode effect
+        "sev_spatial": Domain.WORLD,  # random field of the severity postcode effect
+        "drift_lin": Domain.WORLD,  # concept drift: the drift world's lin component
+        "drift_nonlin": Domain.WORLD,  # concept drift: the drift world's nonlin component
+        "drift_inter": Domain.WORLD,  # concept drift: the drift world's inter terms
+        "timeline": Domain.SAMPLE,  # start days of the policies
+        "claim_times": Domain.SAMPLE,  # claim times, one draw per claim
     }
 )
 """Registry of stream roots and their domains.
@@ -97,10 +109,12 @@ STREAMS: Final[Mapping[str, Domain]] = MappingProxyType(
 Append only: a root's name determines its stream, so never rename a root, move
 it to another domain, or reuse a retired name. New roots go at the end.
 
-World roots: ``lin``, ``nonlin``, ``inter``, ``ref`` (v0.1) and ``sev_lin``,
-``sev_nonlin``, ``sev_inter`` (v0.2). Sample roots: ``features``, ``exposure``,
-``frailty``, ``claims``, ``corruption`` (reserved for v0.4), ``split`` (v0.1) and
-``amounts`` (v0.2).
+World roots: ``lin``, ``nonlin``, ``inter``, ``ref`` (v0.1), ``sev_lin``,
+``sev_nonlin``, ``sev_inter`` (v0.2) and ``highcard``, ``sev_highcard``,
+``spatial``, ``sev_spatial``, ``drift_lin``, ``drift_nonlin``, ``drift_inter``
+(v0.3). Sample roots: ``features``, ``exposure``, ``frailty``, ``claims``,
+``corruption`` (reserved for v0.4), ``split`` (v0.1), ``amounts`` (v0.2) and
+``timeline``, ``claim_times`` (v0.3).
 """
 
 _NAME_RE: Final = re.compile(r"[a-z][a-z0-9_]*")

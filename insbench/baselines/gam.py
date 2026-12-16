@@ -14,6 +14,7 @@ from insbench.baselines._base import (
     optional_import,
     require_columns,
 )
+from insbench.baselines._highcard import FlatDesign
 from insbench.baselines._regression import Design, PoissonRegression
 from insbench.portfolio import (
     CATEGORICAL_FEATURES,
@@ -290,6 +291,13 @@ class PoissonGAM(PoissonRegression):
     claims (a few thousand policies) that warning is common; the predictions
     for the policies it counts are unreliable.
 
+    With a column ``vehicle_model`` or ``postcode`` in ``X`` the design gains
+    the blocks of indicators of the flat `PoissonGLM`, after its own columns
+    and with the same references (one level per brand or region), and the
+    model is fitted by the same sparse Newton engine (spec §12.10, D-099);
+    the columns must satisfy the same rules. Without them the fit is the
+    v0.2 one, with statsmodels.
+
     Examples
     --------
     >>> import numpy as np
@@ -344,6 +352,8 @@ class PoissonGAM(PoissonRegression):
         schema feature (``log(bonus_malus / 100)``, ``log(density)``).
         """
         design = self._fitted()[0]
+        if isinstance(design, FlatDesign):  # the splines are in the v0.2 part
+            design = design.base
         if not isinstance(design, _AdditiveDesign):  # pragma: no cover - set by fit
             raise TypeError("the fitted design is not additive")
         return {

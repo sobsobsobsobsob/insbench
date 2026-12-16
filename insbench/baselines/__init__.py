@@ -6,7 +6,7 @@ another (the `Model` protocol); what it predicts is its target (spec §8.6,
 
 * the annual claim frequency (`FrequencyModel`; scored by
   `insbench.Task.evaluate`): `Null`, `PoissonGLM`, `PoissonGAM`,
-  `LightGBMPoisson`;
+  `PoissonGLMM`, `LightGBMPoisson`;
 * the mean amount of one claim (`insbench.Task.evaluate_severity`):
   `GammaGLM`, ``Null(target="severity")``;
 * the pure premium, the expected claim amount per year
@@ -19,10 +19,11 @@ the upper end of every comparison. `coefficient_recovery` compares a fitted
 GLM with the true coefficients of a log-linear world, for the frequency
 (`PoissonGLM`) or the severity (`GammaGLM`).
 
-Importing this package needs only the core dependencies. `PoissonGLM`,
-`PoissonGAM` and `GammaGLM` need statsmodels (and patsy for `PoissonGAM`),
-`LightGBMPoisson` and `LightGBMTweedie` need lightgbm; they say so when they
-are created: ``pip install 'insbench[baselines]'``.
+Importing this package needs only the core dependencies, and so does
+`PoissonGLMM`. `PoissonGLM`, `PoissonGAM` and `GammaGLM` need statsmodels
+(and patsy for `PoissonGAM`), `LightGBMPoisson` and `LightGBMTweedie` need
+lightgbm; they say so when they are created: ``pip install
+'insbench[baselines]'``.
 
 Examples
 --------
@@ -43,6 +44,7 @@ from insbench.baselines._base import FrequencyModel, Model
 from insbench.baselines.gam import PoissonGAM
 from insbench.baselines.gamma import GammaGLM
 from insbench.baselines.glm import PoissonGLM
+from insbench.baselines.glmm import PoissonGLMM
 from insbench.baselines.lgbm import LightGBMPoisson, LightGBMTweedie
 from insbench.baselines.null import Null
 from insbench.baselines.oracle import Oracle
@@ -59,5 +61,6 @@ __all__ = [
     "Oracle",
     "PoissonGAM",
     "PoissonGLM",
+    "PoissonGLMM",
     "coefficient_recovery",
 ]

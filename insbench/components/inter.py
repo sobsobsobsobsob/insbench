@@ -126,10 +126,18 @@ with the same whitelists, prior, saturation and residualisation, from the
 streams ``sev_inter/pairs`` or ``sev_inter/triples`` and ``sev_inter/term_<kk>``
 with the same draws. Its terms, weights, signs and scores are therefore drawn
 independently of those of the frequency.
+
+The concept-drift world (spec §12.8, D-104) builds its ``inter`` with the
+target ``"drift"`` and reuses the base world's selected terms (`build_inter`
+with ``positions``): it draws no selection (there is no ``drift_inter/pairs``
+or ``drift_inter/triples`` stream), and term ``kk`` draws its weight, scores
+and sign from ``drift_inter/term_<kk>`` in the order of ``inter/term_<kk>``.
+The additive basis is the base world's, since the features and the reference
+sample are the same, so a feature in no term is in no term of either world.
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Final
@@ -145,6 +153,7 @@ from insbench.components._features import (
     spline_basis,
 )
 from insbench.components._numerics import (
+    DRIFT_TARGET,
     FloatArray,
     IntArray,
     check_target,
@@ -236,7 +245,8 @@ def select_terms(
     n_terms : int
         Number of terms, from 0 to the size of the whitelist.
     target : str, default "frequency"
-        ``"frequency"`` or ``"severity"``: the stream root.
+        ``"frequency"`` or ``"severity"``: the stream root. The drift world
+        selects nothing: it reuses the terms of the base world (spec §12.8).
 
     Returns
     -------
@@ -253,6 +263,12 @@ def select_terms(
     >>> sorted(select_terms(7, 3, 4))
     [0, 1, 2, 3]
     """
+    if target == DRIFT_TARGET:
+        raise ValueError(
+            "the drift world selects no interaction terms: it reuses the base world's "
+            "(build_inter with positions; spec §12.8)"
+        )
+    target = check_target(target)
     if order not in WHITELISTS:
         raise ValueError(f"interaction_order must be 2 or 3, got {order!r}")
     size = len(WHITELISTS[order])
@@ -456,8 +472,9 @@ class InterComponent:
         Condition number of the additive design on the reference sample
         (diagnostic).
     target : str, default "frequency"
-        ``"frequency"`` or ``"severity"``; the construction is the same for
-        both, only the streams differ.
+        ``"frequency"``, ``"severity"`` or ``"drift"`` (the concept-drift
+        world, spec §12.8); the construction is the same for all three, only
+        the streams differ.
 
     Raises
     ------
@@ -497,7 +514,7 @@ class InterComponent:
 
     def __post_init__(self) -> None:
         put = object.__setattr__
-        put(self, "target", check_target(self.target))
+        put(self, "target", check_target(self.target, drift=True))
         if self.order not in WHITELISTS:
             raise ValueError(f"inter: order must be 2 or 3, got {self.order!r}")
         put(self, "terms", tuple(self.terms))
@@ -548,6 +565,15 @@ class InterComponent:
             )
         if not (math.isfinite(self.mean) and math.isfinite(self.sd) and self.sd > 0.0):
             raise ValueError("inter: mean must be finite and sd positive")
+
+    @property
+    def positions(self) -> tuple[int, ...]:
+        """Zero-based whitelist positions of the terms, in order of selection (`select_terms`).
+
+        The drift world's ``inter`` has the positions of the base world's
+        (spec §12.8); `build_inter` takes them as ``positions``.
+        """
+        return tuple(term.index - 1 for term in self.terms)
 
     @property
     def features(self) -> tuple[str, ...]:
@@ -628,11 +654,11 @@ class InterComponent:
         Returns
         -------
         dict
-            ``target`` (only for the severity; a description without it is a
-            frequency component); ``order``; ``terms`` (whitelist position,
-            factors, weight, sign,
-            whether the driver-age factor is reversed, categorical scores,
-            moments of the product); ``numeric`` (centre
+            ``target`` (only for the severity and the drift world; a
+            description without it is a frequency component); ``order``;
+            ``terms`` (whitelist position, factors, weight, sign, whether the
+            driver-age factor is reversed, categorical scores, moments of the
+            product); ``numeric`` (centre
             and scale of every ``t_j``); ``fit`` with ``linear`` (one
             coefficient per design column, zero outside the intercept and the
             level columns of the categorical features of the terms) and
@@ -728,6 +754,29 @@ def _draw_term(
     )
 
 
+def _check_positions(positions: Sequence[int], order: int, n_terms: int) -> tuple[int, ...]:
+    """Validate given whitelist positions of the terms (zero-based, in order of selection)."""
+    if order not in WHITELISTS:
+        raise ValueError(f"interaction_order must be 2 or 3, got {order!r}")
+    size = len(WHITELISTS[order])
+    if isinstance(positions, str | bytes) or not isinstance(positions, Sequence):
+        raise TypeError(f"positions must be a sequence of int, got {type(positions).__name__}")
+    chosen = tuple(positions)
+    if any(isinstance(value, bool) or not isinstance(value, int | np.integer) for value in chosen):
+        raise TypeError(f"positions must be a sequence of int, got {chosen!r}")
+    values = tuple(int(value) for value in chosen)
+    if (
+        len(values) != n_terms
+        or len(set(values)) != len(values)
+        or not all(0 <= value < size for value in values)
+    ):
+        raise ValueError(
+            f"positions must be {n_terms} distinct positions in the order-{order} whitelist "
+            f"(0 to {size - 1}), got {values!r}"
+        )
+    return values
+
+
 def _level_columns(reference: Reference, work: FloatArray, features: tuple[str, ...]) -> list[str]:
     """Write the 0/1 columns of the non-reference levels of `features` into `work`.
 
@@ -744,7 +793,13 @@ def _level_columns(reference: Reference, work: FloatArray, features: tuple[str, 
 
 
 def build_inter(
-    dgp_seed: int, reference: Reference, *, order: int, n_terms: int, target: str = "frequency"
+    dgp_seed: int,
+    reference: Reference,
+    *,
+    order: int,
+    n_terms: int,
+    target: str = "frequency",
+    positions: Sequence[int] | None = None,
 ) -> InterComponent:
     r"""Draw the ``inter`` component of a world and orthogonalise it on the reference sample.
 
@@ -752,7 +807,8 @@ def build_inter(
     ----------
     dgp_seed : int
         World seed; the streams ``inter/pairs`` or ``inter/triples`` and
-        ``inter/term_<kk>`` are used (``sev_inter/...`` for the severity).
+        ``inter/term_<kk>`` are used (``sev_inter/...`` for the severity,
+        ``drift_inter/term_<kk>`` for the drift world).
     reference : Reference
         The reference sample.
     order : int
@@ -760,7 +816,13 @@ def build_inter(
     n_terms : int
         The knob ``n_interactions``, at least 1.
     target : str, default "frequency"
-        ``"frequency"`` or ``"severity"``: the stream root.
+        ``"frequency"``, ``"severity"`` or ``"drift"``: the stream root.
+    positions : sequence of int or None, default None
+        Zero-based whitelist positions of the terms, in order of selection,
+        instead of a selection drawn by `select_terms`; `n_terms` distinct
+        positions. Required for the target ``"drift"``, which reuses the base
+        world's terms (`InterComponent.positions`, spec §12.8) and draws only
+        their weights, scores and signs, from ``drift_inter/term_<kk>``.
 
     Returns
     -------
@@ -774,13 +836,41 @@ def build_inter(
 
     Raises
     ------
+    ValueError
+        If `positions` is invalid, or missing for the target ``"drift"``.
     WorldError
         If a factor or product is (almost) constant, the additive design is
         ill-conditioned, or (almost) nothing of the products is left after the
         additive fit.
+
+    Examples
+    --------
+    The drift world's ``inter`` has the terms of the base world, with new
+    weights, scores and signs:
+
+    >>> from insbench.components import Reference
+    >>> from insbench.components.inter import build_inter
+    >>> from insbench.world import reference_sample
+    >>> reference = Reference(*reference_sample(7, n_ref=2_000))
+    >>> base = build_inter(7, reference, order=2, n_terms=3)
+    >>> drift = build_inter(
+    ...     7, reference, order=2, n_terms=3, target="drift", positions=base.positions
+    ... )
+    >>> drift.positions == base.positions, drift.target
+    (True, 'drift')
+    >>> drift.terms[0].weight == base.terms[0].weight
+    False
     """
-    target = check_target(target)
-    chosen = select_terms(dgp_seed, order, n_terms, target=target)
+    target = check_target(target, drift=True)
+    if positions is None:
+        if target == DRIFT_TARGET:
+            raise ValueError(
+                "the drift inter reuses the base world's terms: pass their whitelist "
+                "positions (spec §12.8)"
+            )
+        chosen = select_terms(dgp_seed, order, n_terms, target=target)
+    else:
+        chosen = _check_positions(positions, order, n_terms)
     if not chosen:
         raise ValueError("the inter component needs at least one term")
     whitelist = WHITELISTS[order]

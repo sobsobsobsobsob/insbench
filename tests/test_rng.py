@@ -11,6 +11,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from insbench import rng
+from insbench.portfolio import FEATURES, noise_columns
 from insbench.rng import (
     MAX_SEED,
     STREAMS,
@@ -165,9 +166,76 @@ def test_registry_is_read_only_and_well_formed():
     assert all(isinstance(domain, Domain) for domain in STREAMS.values())
 
 
+# The sub-names that v0.3 introduces (spec §12.2), written out independently of the code.
+V03_SUB_NAMES = (
+    "vehicle_model",
+    "postcode",
+    "couple_postcode",
+    "ghost_density",
+    *(f"b{brand:02d}" for brand in range(1, 13)),
+    "field",
+    "start",
+)
+
+
+def test_no_crc32_collision_among_roots_and_sub_names():
+    # Spec §12.2: the collision test covers the new roots and every new sub-name. A key
+    # element is compared with the others at its own position only, but one global check
+    # over the roots and the sub-names of every version is simpler and stronger.
+    existing_sub_names = (
+        *FEATURES,
+        *(f"couple_{name}" for name in FEATURES),
+        *(f"ghost_{name}" for name in FEATURES),
+        *(f"steps_{name}" for name in FEATURES),
+        *noise_columns(200),
+        *(f"term_{number:02d}" for number in range(1, 9)),
+        "pairs",
+        "triples",
+        "exposure",
+        "full",
+        "partial",
+        "random",
+    )
+    names = {*STREAMS, *existing_sub_names, *V03_SUB_NAMES}
+    assert len(V03_SUB_NAMES) == 18
+    assert {"b01", "b12"} <= names
+    keys = {name_key(name) for name in names}
+    assert len(keys) == len(names), "CRC-32 collision between stream names"
+
+
+def test_v03_sub_streams_are_distinct():
+    # Every new sub-stream of spec §12.2 is a fresh SeedSequence keyed by its own names.
+    paths = [
+        (Domain.SAMPLE, "features", "vehicle_model"),
+        (Domain.SAMPLE, "features", "postcode"),
+        (Domain.SAMPLE, "features", "couple_postcode"),
+        (Domain.SAMPLE, "features", "ghost_density"),
+        (Domain.WORLD, "ref", "vehicle_model"),
+        (Domain.WORLD, "ref", "postcode"),
+        *((Domain.WORLD, "highcard", "vehicle_model", f"b{b:02d}") for b in range(1, 13)),
+        *((Domain.WORLD, "sev_highcard", "vehicle_model", f"b{b:02d}") for b in range(1, 13)),
+        (Domain.WORLD, "spatial", "field"),
+        (Domain.WORLD, "sev_spatial", "field"),
+        (Domain.SAMPLE, "timeline", "start"),
+        (Domain.SAMPLE, "claim_times"),
+    ]
+    outputs = {raw(domain, 0, name, *path) for domain, name, *path in paths}
+    assert len(outputs) == len(paths)
+
+
+def test_drift_streams_differ_from_their_base_counterparts():
+    # drift_lin/<feature> must not repeat lin/<feature> (and likewise for nonlin, inter).
+    for root in ("lin", "nonlin", "inter"):
+        for path in ((), ("driver_age",), ("steps_density",), ("term_01",)):
+            drift = raw(Domain.WORLD, 0, f"drift_{root}", *path)
+            assert drift != raw(Domain.WORLD, 0, root, *path)
+            assert drift != raw(Domain.WORLD, 0, f"sev_{root}", *path)
+
+
 def test_registry_contents_order_and_domains():
-    # Spec §2 (v0.1 roots) and §10.2 (v0.2 roots), written out independently of the
-    # registry. Append-only: the v0.1 roots keep their order and the v0.2 roots follow.
+    # Spec §2 (v0.1 roots), §10.2 (v0.2 roots) and §12.2 (v0.3 roots), written out
+    # independently of the registry. Append-only: the v0.1 roots keep their order, the
+    # v0.2 roots follow, then the v0.3 roots.
     world, sample = Domain.WORLD, Domain.SAMPLE
     assert list(STREAMS.items()) == [
         ("lin", world),
@@ -184,6 +252,15 @@ def test_registry_contents_order_and_domains():
         ("sev_nonlin", world),
         ("sev_inter", world),
         ("amounts", sample),
+        ("highcard", world),
+        ("sev_highcard", world),
+        ("spatial", world),
+        ("sev_spatial", world),
+        ("drift_lin", world),
+        ("drift_nonlin", world),
+        ("drift_inter", world),
+        ("timeline", sample),
+        ("claim_times", sample),
     ]
 
 
@@ -215,6 +292,15 @@ def test_unknown_stream_without_close_match():
         (sample_stream, "sev_nonlin", "'sev_nonlin' is a world stream"),
         (sample_stream, "sev_inter", "'sev_inter' is a world stream"),
         (world_stream, "amounts", "'amounts' is a sample stream; create it with sample_stream"),
+        (sample_stream, "highcard", "'highcard' is a world stream"),
+        (sample_stream, "sev_highcard", "'sev_highcard' is a world stream"),
+        (sample_stream, "spatial", "'spatial' is a world stream"),
+        (sample_stream, "sev_spatial", "'sev_spatial' is a world stream"),
+        (sample_stream, "drift_lin", "'drift_lin' is a world stream"),
+        (sample_stream, "drift_nonlin", "'drift_nonlin' is a world stream"),
+        (sample_stream, "drift_inter", "'drift_inter' is a world stream"),
+        (world_stream, "timeline", "'timeline' is a sample stream"),
+        (world_stream, "claim_times", "'claim_times' is a sample stream"),
     ],
 )
 def test_wrong_domain_is_rejected(factory, name, message):

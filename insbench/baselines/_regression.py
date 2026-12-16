@@ -7,6 +7,12 @@ data cannot estimate, the detection of fits whose estimate does not exist, and
 the public attributes of a fitted model. `Regression` (prediction and the
 fitted attributes) is shared with `GammaGLM`, which has a fit of its own
 (`insbench.baselines.gamma`).
+
+When the features have a high-cardinality column (``vehicle_model`` or
+``postcode``), the Poisson regressions add one-hot blocks of it to their
+design and fit with the sparse engine instead of statsmodels (spec §12.10,
+D-099; `insbench.baselines._highcard`). Without such a column the v0.2 path
+runs unchanged.
 """
 
 import warnings
@@ -28,6 +34,7 @@ from insbench.baselines._base import (
     rate_from_log,
     training_arrays,
 )
+from insbench.portfolio import HIGH_CARDINALITY_FEATURES
 from insbench.task import Dataset
 
 # White's sandwich estimator, without a small-sample factor. statsmodels returns this
@@ -364,7 +371,9 @@ class Regression(ABC):
         non-negative column whose training policies have no claims (a level
         with policies but without claims); for `GammaGLM`, a column that is
         zero for every training policy with claims. A policy of such a level
-        is predicted like one of the reference level.
+        is predicted like one of the reference level; a level of
+        ``vehicle_model`` or ``postcode`` like the reference level of its
+        brand or region (spec §12.10).
         """
         design, result = self._fitted()
         return pd.Series(result.params.copy(), index=pd.Index(design.columns, dtype=object))
@@ -380,6 +389,9 @@ class Regression(ABC):
         Entries are NaN where the training data do not identify a coefficient:
         the row and column of a column whose coefficient is set to 0 (see
         `params`), and the whole matrix when the design is rank deficient.
+        With a ``vehicle_model`` or ``postcode`` column (the sparse engine)
+        a rank-deficient design has NaN only in the rows and columns of the
+        dependent columns, whose coefficients are 0.
         """
         design, result = self._fitted()
         index = pd.Index(design.columns, dtype=object)
@@ -398,13 +410,19 @@ class Regression(ABC):
         """Whether IRLS converged (change of the deviance below 1e-8) within 100 iterations.
 
         For `GammaGLM` after an IRLS that failed or did not converge: whether
-        the Newton fallback converged.
+        the Newton fallback converged. For a Poisson regression with a
+        ``vehicle_model`` or ``postcode`` column: whether the Newton
+        iterations of the sparse engine converged.
         """
         return self._fitted()[1].converged
 
     @property
     def n_iter(self) -> int:
-        """Number of IRLS iterations used (for a `GammaGLM` fallback: Newton steps taken)."""
+        """Number of IRLS iterations used (for a `GammaGLM` fallback: Newton steps taken).
+
+        For a Poisson regression with a ``vehicle_model`` or ``postcode``
+        column: the Newton iterations of the sparse engine.
+        """
         return self._fitted()[1].n_iter
 
 
@@ -413,6 +431,11 @@ class PoissonRegression(Regression):
 
     def fit(self, data: Dataset) -> Self:
         """Fit the model by maximum likelihood.
+
+        Without a column ``vehicle_model`` or ``postcode`` in ``data.X`` the
+        fit is statsmodels' IRLS (`fit_poisson`), as in v0.2. With one, the
+        design gains one one-hot block per such column and the fit is the
+        sparse Newton engine (spec §12.10; `insbench.baselines._highcard`).
 
         Parameters
         ----------
@@ -427,12 +450,15 @@ class PoissonRegression(Regression):
         Raises
         ------
         TypeError
-            If `data` is not a `Dataset`.
+            If `data` is not a `Dataset`, or a column ``vehicle_model`` or
+            ``postcode`` is not a pandas ``Categorical``.
         ValueError
             If the dataset is empty or has no claims, if it has no more
             policies than estimable coefficients (the maximum-likelihood
-            estimate does not exist then), or if a feature the model uses is
-            missing or has missing, infinite or out-of-domain values.
+            estimate does not exist then), if a feature the model uses is
+            missing or has missing, infinite or out-of-domain values, or if
+            the categories of a column ``vehicle_model`` or ``postcode`` are
+            not the labels of its table.
         RuntimeError
             If the fit fails numerically.
 
@@ -440,18 +466,28 @@ class PoissonRegression(Regression):
         -----
         RuntimeWarning
             If design columns are set to 0 because their training policies
-            have no claims (the warning names them), if the
-            maximum-likelihood estimate may not exist for another reason (a
-            reference level or a spline range without claims), or if the fit
-            did not converge (see `converged`).
+            have no claims (the warning names them; the sparse path names
+            the first 10 and counts the others), if the maximum-likelihood
+            estimate may not exist for another reason (a reference level or
+            a spline range without claims), or if the fit did not converge
+            (see `converged`).
         """
         name = type(self).__name__
         dataset = check_dataset(data, f"{name}.fit")
         counts, exposure = training_arrays(dataset, name)
         check_column_names(dataset.X, name)
         design = self._learn_design(dataset.X)
-        result = fit_poisson(
-            design.matrix(dataset.X), counts, exposure, model=name, columns=design.columns
+        if not any(column in dataset.X.columns for column in HIGH_CARDINALITY_FEATURES):
+            result = fit_poisson(
+                design.matrix(dataset.X), counts, exposure, model=name, columns=design.columns
+            )
+            self._design, self._result = design, result
+            return self
+        # Imported here: the sparse engine imports this module (MIN_RATE_RATIO), so a
+        # module-level import would be circular.
+        from insbench.baselines._highcard import fit_flat_poisson
+
+        self._design, self._result = fit_flat_poisson(
+            design, dataset.X, counts, exposure, model=name
         )
-        self._design, self._result = design, result
         return self
