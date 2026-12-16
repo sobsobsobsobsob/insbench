@@ -36,10 +36,22 @@ Reproducibility
 The module also holds the feature schema used by the truth components and the
 baselines: the fixed transforms ``t_j`` of the numeric features, their logical
 ranges and the layout of the linear design (spec §5.1, D-025).
+
+Vehicle models (spec §12.4)
+---------------------------
+`vehicle_model_catalogue` builds the catalogue of ``n_vehicle_models`` models
+over the twelve brands, the same in every world, and `sample_vehicle_models`
+draws the model of each policy within the brand it actually has, with one
+uniform per policy from the sub-stream ``vehicle_model`` of the factory:
+``features/vehicle_model`` for a portfolio and ``ref/vehicle_model`` for the
+reference sample, with the factories shown above. `vehicle_model_codes`
+validates a ``vehicle_model`` column against a catalogue.
 """
 
+import functools
 import math
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final, TypeAlias
 
@@ -54,13 +66,18 @@ __all__ = [
     "DESIGN_SLICES",
     "FEATURES",
     "FEATURE_RANGE",
+    "HIGH_CARDINALITY_FEATURES",
     "LINEAR_SIGN",
+    "MIN_MODELS_PER_BRAND",
+    "MODEL_ZIPF_EXPONENT",
     "NOISE_BASES",
     "NUMERIC_FEATURES",
     "ORDERED_FEATURES",
     "TRANSFORM_FORMULA",
     "TRANSFORM_RANGE",
+    "VEHICLE_MODEL_RANGE",
     "StreamFactory",
+    "VehicleModelCatalogue",
     "category_codes",
     "feature_dag",
     "linear_design",
@@ -69,7 +86,10 @@ __all__ = [
     "sample_exposure",
     "sample_features",
     "sample_noise_features",
+    "sample_vehicle_models",
     "transform",
+    "vehicle_model_catalogue",
+    "vehicle_model_codes",
 ]
 
 FloatArray: TypeAlias = NDArray[np.float64]
@@ -210,6 +230,17 @@ def _design_slices() -> dict[str, slice]:
 
 DESIGN_SLICES: Final[Mapping[str, slice]] = MappingProxyType(_design_slices())
 """Columns of the linear design that belong to ``"intercept"`` and to each feature."""
+
+HIGH_CARDINALITY_FEATURES: Final[tuple[str, ...]] = ("vehicle_model", "postcode")
+"""The high-cardinality ("hc") columns of ``X``, in the order of ``X`` (spec §12.3).
+
+``vehicle_model`` is present iff ``n_vehicle_models > 0`` and ``postcode`` iff
+``n_postcodes > 0``; they follow the ten columns of `FEATURES` and precede the
+noise features. Both are unordered categoricals whose category lists depend on
+a knob. They are in none of `FEATURES`, `NUMERIC_FEATURES`,
+`CATEGORICAL_FEATURES`, `CATEGORIES` or `DESIGN_COLUMNS`, which stay as in
+v0.2.
+"""
 
 # --- parameters of the DAG (spec §4; all provisional until calibrated) ----------------
 
@@ -817,6 +848,351 @@ def sample_exposure(stream: StreamFactory, n: int, *, full_year_share: float) ->
     partial = 1 + np.minimum(partial_span - 1, np.floor(partial_span * beta).astype(np.int64))
     days = np.where(uniform < share, _DAYS_PER_YEAR, partial)
     return np.asarray(days / float(_DAYS_PER_YEAR), dtype=np.float64)
+
+
+# --- vehicle models (spec §12.4) -----------------------------------------------------
+
+VEHICLE_MODEL_RANGE: Final[tuple[int, int]] = (24, 2000)
+"""Smallest and largest size of a vehicle-model catalogue (the knob ``n_vehicle_models``).
+
+The knob is 0 (no ``vehicle_model`` column) or an integer in this range
+(spec §12.1). With at most 2000 models a brand has at most 343, so three
+digits number the ranks of a brand.
+"""
+
+MIN_MODELS_PER_BRAND: Final[int] = 2
+"""Number of models that every brand has at least (provisional, spec §12.4)."""
+
+MODEL_ZIPF_EXPONENT: Final[float] = 1.0
+r"""Zipf exponent of the popularity of the models within a brand (provisional, spec §12.4).
+
+:math:`p(k \mid b) = (1/k) / H_{m_b}`. The tables are built from ``1.0 / k``
+with one sequential cumulative sum and one division, without ``exp``, ``log``
+or ``pow``, so they are bit-identical on every platform; that construction is
+the one for this exponent.
+"""
+
+# The brand shares of spec §4.2 as integers: the allocation compares them exactly.
+_BRAND_UNITS: Final[tuple[int, ...]] = tuple(int(share) for share in _BRAND_SHARE)
+
+
+@dataclass(frozen=True, eq=False)
+class VehicleModelCatalogue:
+    r"""The vehicle models of one catalogue size (spec §12.4).
+
+    Build one with `vehicle_model_catalogue`, which caches one per size: the
+    catalogue is the same in every world (D-020). Every array is read-only.
+
+    Attributes
+    ----------
+    n_vehicle_models : int
+        Number of models :math:`n`, in `VEHICLE_MODEL_RANGE`.
+    models_per_brand : tuple of int
+        :math:`m_b` for the brands ``B01`` ... ``B12``; they sum to :math:`n`.
+    offsets : tuple of int
+        :math:`o_b = \sum_{c < b} m_c`: the code of the first model of each
+        brand.
+    labels : tuple of str
+        The category list of the ``vehicle_model`` column: ``"<brand>-<kkk>"``
+        with :math:`k = 1..m_b` the popularity rank within the brand, in
+        brand-major order, then by rank. Model :math:`j` (its code) has the
+        label ``labels[j]``, and :math:`j = o_b + k - 1`.
+    brand_codes : numpy.ndarray
+        int64, shape ``(n,)``: the brand :math:`b(j)` of each model, as a code
+        of ``CATEGORIES["vehicle_brand"]``.
+    ranks : numpy.ndarray
+        int64, shape ``(n,)``: the rank :math:`k(j)` of each model, from 1.
+    probabilities : numpy.ndarray
+        float64, shape ``(n,)``: :math:`p(k(j) \mid b(j)) = (1/k) / H_{m_b}`,
+        the share of model :math:`j` among the policies of its brand.
+    cdfs : tuple of numpy.ndarray
+        For each brand, :math:`C_b[k] = (\sum_{l \le k} 1/l) / H_{m_b}` for
+        :math:`k = 1..m_b - 1` (float64, length :math:`m_b - 1`): the
+        thresholds of the inverse CDF of `sample_vehicle_models`.
+
+    Examples
+    --------
+    >>> from insbench.portfolio import vehicle_model_catalogue
+    >>> catalogue = vehicle_model_catalogue(400)
+    >>> catalogue.models_per_brand
+    (69, 57, 51, 46, 40, 34, 29, 23, 17, 17, 11, 6)
+    >>> catalogue.labels[:2], catalogue.labels[-1]
+    (('B01-001', 'B01-002'), 'B12-006')
+    """
+
+    n_vehicle_models: int
+    models_per_brand: tuple[int, ...]
+    offsets: tuple[int, ...]
+    labels: tuple[str, ...]
+    brand_codes: IntArray
+    ranks: IntArray
+    probabilities: FloatArray
+    cdfs: tuple[FloatArray, ...]
+
+
+def _check_vehicle_models(value: object) -> int:
+    if isinstance(value, bool | np.bool_) or not isinstance(value, int | np.integer):
+        raise TypeError(f"n_vehicle_models must be an int, got {type(value).__name__}")
+    number = int(value)
+    low, high = VEHICLE_MODEL_RANGE
+    if not low <= number <= high:
+        raise ValueError(
+            f"a vehicle-model catalogue needs n_vehicle_models from {low} to {high}, got {number}"
+        )
+    return number
+
+
+def _webster(n: int) -> tuple[int, ...]:
+    """Models per brand by Webster's method (Sainte-Laguë) with at least two per brand.
+
+    Every brand starts with `MIN_MODELS_PER_BRAND` models; each remaining model
+    goes to the brand with the largest ``pi_b / (m_b + 1/2)``. Brand ``b`` beats
+    brand ``c`` iff ``pi_b (2 m_c + 1) > pi_c (2 m_b + 1)``, in integers, and a
+    tie goes to the smaller ``b`` (the scan replaces the leader only when it is
+    beaten strictly).
+    """
+    counts = [MIN_MODELS_PER_BRAND] * len(_BRAND_UNITS)
+    for _ in range(n - sum(counts)):  # a loop over models, not over policies
+        best = 0
+        for brand in range(1, len(counts)):
+            if _BRAND_UNITS[brand] * (2 * counts[best] + 1) > _BRAND_UNITS[best] * (
+                2 * counts[brand] + 1
+            ):
+                best = brand
+        counts[best] += 1
+    return tuple(counts)
+
+
+def _zipf_tables(m: int) -> tuple[FloatArray, FloatArray]:
+    """Return ``p(k | b)`` for ``k = 1..m`` and the thresholds ``C_b[k]`` for ``k = 1..m - 1``.
+
+    ``w_l = 1.0 / l`` (correctly rounded), one sequential cumulative sum (numpy's
+    ``cumsum`` adds in order, unlike ``sum``) and one division by the last partial
+    sum: every operation is a correctly rounded IEEE operation, so the tables are
+    the same on every platform.
+    """
+    weights = 1.0 / np.arange(1, m + 1, dtype=np.float64)
+    partial = np.cumsum(weights)
+    total = partial[-1]
+    probabilities = np.asarray(weights / total, dtype=np.float64)
+    cdf = np.asarray(partial[:-1] / total, dtype=np.float64)
+    probabilities.setflags(write=False)
+    cdf.setflags(write=False)
+    return probabilities, cdf
+
+
+@functools.cache
+def _catalogue(n: int) -> VehicleModelCatalogue:
+    counts = _webster(n)
+    offsets = tuple(int(value) for value in np.cumsum((0, *counts[:-1])))
+    brands = CATEGORIES["vehicle_brand"]
+    labels = tuple(
+        f"{brand}-{rank:03d}"
+        for brand, m in zip(brands, counts, strict=True)
+        for rank in range(1, m + 1)  # a loop over models
+    )
+    brand_codes = np.repeat(np.arange(len(brands), dtype=np.int64), counts)
+    ranks = np.concatenate([np.arange(1, m + 1, dtype=np.int64) for m in counts])
+    tables = [_zipf_tables(m) for m in counts]
+    probabilities = np.concatenate([p for p, _ in tables])
+    for array in (brand_codes, ranks, probabilities):
+        array.setflags(write=False)
+    return VehicleModelCatalogue(
+        n_vehicle_models=n,
+        models_per_brand=counts,
+        offsets=offsets,
+        labels=labels,
+        brand_codes=brand_codes,
+        ranks=ranks,
+        probabilities=probabilities,
+        cdfs=tuple(cdf for _, cdf in tables),
+    )
+
+
+def vehicle_model_catalogue(n_vehicle_models: int) -> VehicleModelCatalogue:
+    """Return the catalogue of `n_vehicle_models` vehicle models (spec §12.4).
+
+    The brands share the models by Webster's method (Sainte-Laguë) on the brand
+    shares 12, 10, 9, 8, 7, 6, 5, 4, 3, 3, 2, 1 of spec §4.2, with at least
+    `MIN_MODELS_PER_BRAND` models per brand. The method is house-monotone:
+    one more model adds one model to one brand. Within a brand the models are
+    ranked by popularity, Zipf with exponent `MODEL_ZIPF_EXPONENT`.
+
+    Parameters
+    ----------
+    n_vehicle_models : int
+        Number of models, in `VEHICLE_MODEL_RANGE` (24 to 2000).
+
+    Returns
+    -------
+    VehicleModelCatalogue
+        Frozen, and the same object for every call with the same size.
+
+    Raises
+    ------
+    TypeError
+        If `n_vehicle_models` is not an integer.
+    ValueError
+        If it is outside `VEHICLE_MODEL_RANGE`.
+
+    Examples
+    --------
+    >>> from insbench.portfolio import vehicle_model_catalogue
+    >>> vehicle_model_catalogue(24).models_per_brand
+    (2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2)
+    >>> catalogue = vehicle_model_catalogue(2000)
+    >>> catalogue.models_per_brand[0], catalogue.labels[catalogue.offsets[2] + 16]
+    (343, 'B03-017')
+    >>> vehicle_model_catalogue(2000) is catalogue
+    True
+    """
+    return _catalogue(_check_vehicle_models(n_vehicle_models))
+
+
+def _model_codes(
+    uniform: FloatArray, brand: IntArray, catalogue: VehicleModelCatalogue
+) -> IntArray:
+    """Model codes by inverse CDF within each policy's brand, one uniform per policy.
+
+    The rank of policy ``i`` is ``1 + #{l < m_b : C_b[l] <= u_i}``
+    (``searchsorted(..., side="right")``) and its code ``o_b + rank - 1``. The
+    comparisons are exact, so the codes are the same on every platform.
+    """
+    codes = np.empty(brand.shape, dtype=np.int64)
+    for code, (offset, cdf) in enumerate(zip(catalogue.offsets, catalogue.cdfs, strict=True)):
+        rows = np.flatnonzero(brand == code)  # a loop over brands, not over policies
+        codes[rows] = offset + np.searchsorted(cdf, uniform[rows], side="right")
+    return codes
+
+
+def sample_vehicle_models(stream: StreamFactory, brand: Any, n_vehicle_models: int) -> Any:
+    r"""Draw the vehicle model of every policy within the brand it has (spec §12.4).
+
+    Policy ``i`` of brand :math:`b` gets rank :math:`k` with probability
+    :math:`p(k \mid b) = (1/k) / H_{m_b}`: one uniform :math:`u_i` per policy is
+    compared with the thresholds of its brand
+    (`VehicleModelCatalogue.cdfs`). The model always follows the brand the
+    policy actually has, whatever ``dependence_strength`` is: nesting is a
+    logical constraint, not a coupling, and there is no ghost stream. Given its
+    brand, a policy's model is independent of every other feature.
+
+    Parameters
+    ----------
+    stream : StreamFactory
+        Called once, with ``"vehicle_model"``, for one draw ``random(n)``:
+        ``lambda name: sample_stream(seed, "features", name)`` for a portfolio
+        (``features/vehicle_model``) and ``lambda name: world_stream(dgp_seed,
+        "ref", name)`` for the reference sample (``ref/vehicle_model``).
+    brand : array-like
+        The ``vehicle_brand`` of the ``n`` policies: a pandas categorical
+        (``Series`` or ``Categorical``) or an array of labels, one-dimensional.
+    n_vehicle_models : int
+        Size of the catalogue (`vehicle_model_catalogue`).
+
+    Returns
+    -------
+    pandas.Categorical
+        Unordered, with the categories ``vehicle_model_catalogue(n).labels``,
+        one model per policy. Policy ``i``'s model depends only on
+        :math:`u_i` and its brand, so the column is prefix-stable in ``n``,
+        and the comparisons are exact, so it is bit-identical on every
+        platform given the brands.
+
+    Raises
+    ------
+    TypeError
+        If `n_vehicle_models` is not an integer.
+    ValueError
+        If `n_vehicle_models` is outside `VEHICLE_MODEL_RANGE`, `brand` is not
+        one-dimensional, or a brand is missing or not in its category list.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from insbench.portfolio import sample_features, sample_vehicle_models
+    >>> from insbench.rng import sample_stream
+    >>> stream = lambda name: sample_stream(0, "features", name)
+    >>> X = sample_features(stream, 1000, dependence_strength=1.0)
+    >>> models = sample_vehicle_models(stream, X["vehicle_brand"], 400)
+    >>> len(models), len(models.categories), models.ordered
+    (1000, 400, False)
+    >>> brands = pd.Series(models).str[:3]  # the model's label starts with its brand
+    >>> bool((brands == X["vehicle_brand"].astype(str)).all())
+    True
+    """
+    catalogue = vehicle_model_catalogue(n_vehicle_models)
+    if np.ndim(brand) != 1:
+        raise ValueError(f"brand must be one-dimensional, got {np.ndim(brand)} dimensions")
+    codes = category_codes("vehicle_brand", brand)
+    n = codes.size
+    uniform = _draw(stream("vehicle_model").random(n), n, "vehicle_model")
+    return pd.Categorical.from_codes(
+        _model_codes(uniform, codes, catalogue), categories=list(catalogue.labels)
+    )
+
+
+def vehicle_model_codes(n_vehicle_models: int, values: Any) -> IntArray:
+    """Return the position of each vehicle model in the catalogue of its size.
+
+    The ``vehicle_model`` analogue of `category_codes` (spec §12.4,
+    "Validation"): the truth reads the column through it when the vehicle-model
+    weight is positive.
+
+    Parameters
+    ----------
+    n_vehicle_models : int
+        Size of the catalogue (`vehicle_model_catalogue`).
+    values : array-like
+        A pandas categorical (``Series`` or ``Categorical``) or an array of
+        labels, one-dimensional. A categorical with exactly the catalogue's
+        categories is read through its codes; any other input through its
+        labels.
+
+    Returns
+    -------
+    numpy.ndarray
+        int64 codes, ``0 .. n_vehicle_models - 1``, in the order of
+        `VehicleModelCatalogue.labels`.
+
+    Raises
+    ------
+    TypeError
+        If `n_vehicle_models` is not an integer.
+    ValueError
+        If `n_vehicle_models` is outside `VEHICLE_MODEL_RANGE`, `values` is not
+        one-dimensional, or a value is missing or not a label of the catalogue.
+        Whether a model belongs to the policy's brand is not checked.
+
+    Examples
+    --------
+    >>> from insbench.portfolio import vehicle_model_codes
+    >>> vehicle_model_codes(24, ["B01-001", "B01-002", "B12-002"])
+    array([ 0,  1, 23])
+    """
+    catalogue = vehicle_model_catalogue(n_vehicle_models)
+    labels = catalogue.labels
+    data = values.array if isinstance(values, pd.Series) else values
+    if isinstance(data, pd.Categorical) and tuple(data.categories) == labels:
+        codes = np.asarray(data.codes, dtype=np.int64)
+    else:
+        if np.ndim(data) != 1:
+            raise ValueError(
+                f"vehicle_model must be one-dimensional, got {np.ndim(data)} dimensions"
+            )
+        # The indexer returns -1 for missing values and for labels outside the catalogue.
+        index = pd.Index(list(labels), dtype=object)
+        codes = np.asarray(index.get_indexer(np.asarray(data, dtype=object)), dtype=np.int64)
+    if codes.size and int(codes.min()) < 0:
+        bad = np.asarray(data, dtype=object)[codes < 0][0]
+        if pd.isna(bad):
+            raise ValueError("'vehicle_model' has a missing value")
+        per_brand = ", ".join(str(m) for m in catalogue.models_per_brand)
+        raise ValueError(
+            f"'vehicle_model' has a value outside the catalogue of {catalogue.n_vehicle_models} "
+            f"vehicle models: {bad!r}; expected a label '<brand>-<rank>' such as 'B01-001', "
+            f"with ranks from 001 to the brand's number of models (B01 to B12: {per_brand})"
+        )
+    return codes
 
 
 # --- transforms and the linear design ------------------------------------------------
