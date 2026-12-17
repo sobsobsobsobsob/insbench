@@ -757,9 +757,9 @@ _LEVEL_3_KNOBS: Final[Knobs] = Knobs(
 )
 
 # Level 4 (spec §13.10): level 3's knobs plus a heavy severity tail, moderate drift and the
-# data defects. Every value is provisional (D-132, D-139): missing_rate and error_rate are
-# the start of the tuning rule of D-140, which only raises them and records the tuned values
-# here and in D-139.
+# data defects. Every value is provisional (D-132, D-139). missing_rate and error_rate are
+# the tuned values of the rule of D-140: candidate 7 (0.10 and 0.045), the first of the
+# candidates 0-7 confirmed on the tuning worlds (tuning record in D-139 and D-140).
 _LEVEL_4_KNOBS: Final[Knobs] = Knobs(
     target_freq=0.10,
     signal_strength=0.6,
@@ -785,9 +785,9 @@ _LEVEL_4_KNOBS: Final[Knobs] = Knobs(
     covariate_drift=0.5,
     concept_drift=0.25,
     inflation=0.03,
-    missing_rate=0.03,
+    missing_rate=0.1,
     missing_mechanism="MNAR",
-    error_rate=0.01,
+    error_rate=0.045,
     duplicate_rate=0.01,
     exposure_error_rate=0.0124,
 )

@@ -22,9 +22,14 @@ preset with one defect knob set (D-143; additions only, D-077):
 Positions are 0-based policy positions (policy ``i`` at ``i - 1``). The
 statistics of ``achieved["observed"]`` are stored one column per leaf, named
 by their path, as one-element columns: counts exact, shares and totals as
-floats (rtol 1e-10). The level-4 snapshots (``world_l4``, ``severity_l4``,
-``corruption_l4``) are written after the tuning of the level-4 preset
-(D-139, D-140), through separate ``LEVELS_V04`` tuples.
+floats (rtol 1e-10).
+
+The level-4 snapshots ``corruption_l4_d{0,1,2}.json`` (written after the
+tuning of the level-4 preset, D-139, D-140) use the preset itself on
+``dgp_seed`` 0-2, ``seed`` 0 and 5,000 policies: the observed ``X`` of
+``task.data`` (missing values as null or NaN), the recorded days,
+``policy_id`` and ``achieved["observed"]``. The world and severity files of
+level 4 are in ``test_golden_worlds.py`` and ``test_golden_severity.py``.
 """
 
 from collections.abc import Mapping
@@ -42,6 +47,10 @@ from insbench.rng import sample_stream
 from insbench.timeline import days_at_risk
 
 DGP_SEED = 0
+DGP_SEEDS_V04 = (0, 1, 2)
+"""The worlds of the level-4 snapshots."""
+LEVELS_V04 = (4,)
+"""Levels added in v0.4, as separate snapshots (D-077: additions only)."""
 N_POLICIES = 5_000
 SEED = 0
 MISSING = {"missing_rate": 0.2}
@@ -193,3 +202,23 @@ def test_exposure(golden):
 def _exposure_children() -> list[np.random.Generator]:
     """The select, form and value children of the stream corruption/exposure (spec §13.2)."""
     return sample_stream(SEED, "corruption", "exposure").spawn(3)
+
+
+@pytest.mark.parametrize("level", LEVELS_V04)
+@pytest.mark.parametrize("dgp_seed", DGP_SEEDS_V04)
+def test_corruption_level_4(golden, dgp_seed, level):
+    task = make_task(level, n_policies=N_POLICIES, dgp_seed=dgp_seed, seed=SEED)
+    data = task.data
+    features = data.X
+    assert len(data) > N_POLICIES
+    assert features.isna().any().any()
+    columns: dict[str, Any] = {
+        "data/policy_id": data.policy_id,
+        "data/recorded_days": days_at_risk(data.exposure),
+    }
+    for name, values in features.items():
+        columns[f"data/X/{name}"] = values
+    statistics = task.card().calibration["achieved"]["observed"]
+    assert statistics is not None
+    columns.update(_statistics("observed", statistics))
+    golden(f"corruption_l{level}_d{dgp_seed}", columns)

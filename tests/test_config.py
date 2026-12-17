@@ -1537,7 +1537,8 @@ def test_defect_knobs():
 # --- level 4 (spec §13.10) -------------------------------------------------------------
 
 # Spec §13.10, written out independently of the table in insbench.config: level 3 plus the
-# tail, the drift and the defects, at the provisional values (D-139).
+# tail, the drift and the defects, at the provisional values with the tuned missing_rate and
+# error_rate (D-139, D-140: candidate 7).
 SPEC_LEVEL_4 = {
     **SPEC_LEVEL_3,
     "tail_prob": 0.05,
@@ -1545,9 +1546,9 @@ SPEC_LEVEL_4 = {
     "covariate_drift": 0.5,
     "concept_drift": 0.25,
     "inflation": 0.03,
-    "missing_rate": 0.03,
+    "missing_rate": 0.1,
     "missing_mechanism": "MNAR",
-    "error_rate": 0.01,
+    "error_rate": 0.045,
     "duplicate_rate": 0.01,
     "exposure_error_rate": 0.0124,
 }
