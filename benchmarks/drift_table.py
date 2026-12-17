@@ -72,6 +72,19 @@ setting, the summary of the world group adds the confirmation of step 3, ΔS ≥
 `CONFIRMATION_SDS` sd in every world. The criterion lines are for reading;
 ``tests/test_acceptance_drift.py`` is the check.
 
+**Level 4** (v0.4, spec §13.10): ``--levels 4`` applies each setting's
+overrides on top of the level-4 preset, whose data carry defects (missing
+values, input errors, copies, exposure artefacts). The models are fitted on the
+observed training part and scored on the observed test part (the evaluation
+reads the clean truth and the clean exposure, spec §13.8); `Oracle` predicts
+the clean truth by id and must still score 1. The frozen-time oracle reads the
+clean values: τ̄ is the mean start time of the distinct policies of the
+training part (``task.clean_data(train)``: copies do not count) and each test
+policy is predicted from its clean features and clean exposure
+(``task.clean_data(test)``), as L4.3 (c) of spec §13.12 defines it. Levels 0-3
+are computed as before, bit for bit. The default ``--levels`` stay 0-3, the
+levels of the drift criterion; level 4 is reported, not a criterion.
+
 Worlds (D-090, D-107): the drift settings are tuned on ``dgp_seed`` 0-99 with
 ``seed`` 0, the noise on ``dgp_seed`` 0 with ``seed`` 1-20; the criterion is
 checked on the pre-registered worlds ``dgp_seed`` 2000-2019 with ``seed`` =
@@ -80,7 +93,12 @@ this script runs the protocol only: ``--seed`` other than the ``dgp_seed``,
 ``--seeds``, ``--overrides``, ``--level-trend`` and ``--proxies-only`` are
 refused there. Their sample seeds are refused on every other world (``--seed
 2000`` or ``--seeds 1000-1019`` with tuning worlds), since a portfolio is a
-function of its sample seed (D-058). A fit, prediction or evaluation that
+function of its sample seed (D-058). The v0.4 acceptance worlds 3000-3019
+(D-129) are refused at every level: spec §13.12 defines no drift protocol on
+them (their reported results are those of ``score_table.py`` and
+``learning_curves.py``), and the settings F, S and P would replace the drift
+knobs of the level-4 preset. Their sample seeds are refused on other worlds as
+well. A fit, prediction or evaluation that
 raises is recorded as NaN with its message (``error``) and listed among the
 row's ``failures``; the run goes on.
 
@@ -106,6 +124,8 @@ Usage::
         --seeds 1-20 --workers 3                 # the noise estimate, same file
     python benchmarks/drift_table.py run drift-v03.jsonl --levels 0 1 2 3 --first 2000 \
         --last 2019 --workers 3                  # the acceptance worlds, for the stage report
+    python benchmarks/drift_table.py run drift4.jsonl --levels 4 --first 0 --last 19 --seed 0 \
+        --workers 3                              # level 4: drift on observed data (reported)
     python benchmarks/drift_table.py summary confirm.jsonl
 """
 
@@ -143,7 +163,7 @@ import insbench.baselines  # noqa: E402
 import insbench.timeline  # noqa: E402
 import insbench.world  # noqa: E402
 from insbench import make_task  # noqa: E402
-from insbench.config import resolve_knobs  # noqa: E402
+from insbench.config import DEFECT_KNOBS, resolve_knobs  # noqa: E402
 
 # --- protocol (docs/spec.md §12.12) ----------------------------------------------------
 
@@ -155,8 +175,12 @@ SPLIT_KINDS = ("random", "out_of_time")
 """The two splits; the margin is the Score on the first minus the Score on the second."""
 LEVELS = (0, 1, 2, 3)
 """Levels of the drift criterion (spec §12.12, Scope)."""
+ACCEPTED_LEVELS = (*LEVELS, 4)
+"""Levels ``--levels`` accepts: those of the criterion and level 4 (v0.4, spec §13.10)."""
 ACCEPTANCE_WORLDS = range(2000, 2020)
 """Pre-registered worlds of the v0.3 criteria, drift included (D-090)."""
+ACCEPTANCE_WORLDS_V04 = range(3000, 3020)
+"""Pre-registered worlds of the v0.4 criteria (D-129): level 4 and the protocol only."""
 EARLIER_ACCEPTANCE_WORLDS = range(1000, 1020)
 """Pre-registered worlds of the v0.1 and v0.2 criteria (D-023)."""
 TUNING_WORLDS = range(0, 100)
@@ -499,8 +523,9 @@ def check_protocol(
     level_trend: float | None,
     proxies_only: bool,
     seed_range: bool = False,
+    level: int | None = None,
 ) -> None:
-    """Refuse anything but the protocol on the acceptance worlds and seeds (D-023, D-090).
+    """Refuse anything but the protocol on the acceptance worlds and seeds (D-023, D-090, D-129).
 
     Raises
     ------
@@ -513,16 +538,29 @@ def check_protocol(
         of those ranges and the job uses a sample seed other than `dgp_seed`, a
         seed range, overrides, a level trend or the proxies only: those are
         tuning tools, and the acceptance worlds must not be used to choose the
-        settings.
+        settings. The sample seeds of `ACCEPTANCE_WORLDS_V04` (D-129) are
+        refused in the same way, and their worlds are refused whatever the
+        job: §13.12 defines no drift protocol on them, and a setting's
+        overrides would replace the drift knobs of the level-4 preset.
+        `level` is part of the job's identity; the refusal does not depend on
+        it.
     """
-    acceptance_seed = seed in ACCEPTANCE_WORLDS or seed in EARLIER_ACCEPTANCE_WORLDS
+    acceptance = (ACCEPTANCE_WORLDS, EARLIER_ACCEPTANCE_WORLDS, ACCEPTANCE_WORLDS_V04)
+    acceptance_seed = any(seed in worlds for worlds in acceptance)
     if seed is not None and acceptance_seed and seed != dgp_seed:
         raise ValueError(
             f"seed {seed} is the sample seed of a pre-registered acceptance world (D-023, "
-            f"D-058, D-090): it is used only with dgp_seed {seed}, not with dgp_seed {dgp_seed}; "
-            "tune with seed 0 (noise: seeds 1-20)"
+            f"D-058, D-090, D-129): it is used only with dgp_seed {seed}, not with dgp_seed "
+            f"{dgp_seed}; tune with seed 0 (noise: seeds 1-20)"
         )
-    if dgp_seed not in ACCEPTANCE_WORLDS and dgp_seed not in EARLIER_ACCEPTANCE_WORLDS:
+    if dgp_seed in ACCEPTANCE_WORLDS_V04:
+        at_level = "" if level is None else f" at level {level}"
+        raise ValueError(
+            f"dgp_seed {dgp_seed} is a pre-registered v0.4 acceptance world (D-129): spec "
+            f"§13.12 defines no drift protocol on it, so drift_table does not run it{at_level}; "
+            "its reported results come from score_table.py and learning_curves.py"
+        )
+    if not any(dgp_seed in worlds for worlds in acceptance):
         return
     used = [
         flag
@@ -627,9 +665,16 @@ def _oracle_report(task: Any, target: str, train: Any, test: Any, evaluate: Any)
     return evaluate(oracle.fit(train).predict(test), on=test)
 
 
-def _frozen_report(task: Any, target: str, test: Any, mean_start: float, evaluate: Any) -> Any:
-    """Evaluate the frozen-time oracle at `mean_start` on `test` (proxy ii)."""
-    return evaluate(frozen_time_prediction(task, test, mean_start, target), on=test)
+def _frozen_report(
+    task: Any, target: str, test: Any, mean_start: float, evaluate: Any, clean_test: Any = None
+) -> Any:
+    """Evaluate the frozen-time oracle at `mean_start` on `test` (proxy ii).
+
+    With `clean_test` (``task.clean_data(test)`` of a task with defects, in the
+    order of `test`) the oracle predicts from the clean features and exposure.
+    """
+    source = test if clean_test is None else clean_test
+    return evaluate(frozen_time_prediction(task, source, mean_start, target), on=test)
 
 
 def _scored(compute: Callable[..., Any], *args: Any) -> dict[str, Any]:
@@ -688,7 +733,7 @@ def drift_row(
     Parameters
     ----------
     level : int
-        Level, 0-3.
+        Level, 0-4 (level 4: the data defects of v0.4, spec §13.10).
     dgp_seed : int
         The world.
     setting : str
@@ -753,6 +798,7 @@ def drift_row(
         level_trend=level_trend,
         proxies_only=proxies_only,
         seed_range=sampling == SEED_RANGE,
+        level=level,
     )
     knobs = setting_overrides(setting, overrides)
     check_setting(setting, knobs, level_trend)
@@ -778,6 +824,7 @@ def drift_row(
     if held != row["level_trend"]:
         raise RuntimeError(f"the world holds the level trend {held}, expected {row['level_trend']}")
     evaluate = evaluator(task, target)
+    defects = any(task.knobs[name] > 0.0 for name in DEFECT_KNOBS)
     results: dict[str, dict[str, Any]] = {name: {} for name in models}
     frozen: dict[str, Any] = {}
     oracle: dict[str, dict[str, Any]] = {}
@@ -785,14 +832,17 @@ def drift_row(
     n_test_claims: dict[str, int] = {}
     for kind in SPLIT_KINDS:
         train, test = task.split(kind, test_size=TEST_SIZE)
-        tau_bar = mean_start_time(train)
+        # With defects the frozen-time oracle reads the clean policies (spec §13.12, L4.3 (c)).
+        clean_train = task.clean_data(train) if defects else train
+        clean_test = task.clean_data(test) if defects else None
+        tau_bar = mean_start_time(clean_train)
         mean_start[kind] = {"train": tau_bar, "test": mean_start_time(test)}
         n_test_claims[kind] = int(test.claim_count.sum())
         oracle[kind] = _scored(_oracle_report, task, target, train, test, evaluate)
-        frozen[kind] = _scored(_frozen_report, task, target, test, tau_bar, evaluate)
+        frozen[kind] = _scored(_frozen_report, task, target, test, tau_bar, evaluate, clean_test)
         for name in models:
             results[name][kind] = _scored(_model_report, name, target, train, test, evaluate)
-        del train, test
+        del train, test, clean_train, clean_test
         gc.collect()
     for entry in (*results.values(), frozen):
         entry["margin"] = entry["random"]["score"] - entry["out_of_time"]["score"]
@@ -929,6 +979,7 @@ def run(
                         level_trend=level_trend,
                         proxies_only=proxies_only,
                         seed_range=seed_range,
+                        level=level,
                     )
                     check_setting(setting, setting_overrides(setting, overrides), level_trend)
                     if resume_key(row_identity(**job)) not in done:
@@ -1244,12 +1295,14 @@ def world_section(
         for name in at_level[0]["results"]:
             estimate = estimates.get((setting, overrides, kappa, mode, level, name))
             if estimate is None:
-                missing.append(f"{name} at level {level}")
+                if level in LEVELS:
+                    missing.append(f"{name} at level {level}")
                 continue
             sd, n = estimate
             margins = [row["results"][name]["margin"] for row in at_level]
             passed = sum(margin >= CONFIRMATION_SDS * sd for margin in margins)
-            confirmed.append(passed == len(at_level))
+            if level in LEVELS:  # level 4 is reported, not part of the confirmation
+                confirmed.append(passed == len(at_level))
             ratio = min(margins, key=_ordered) / sd if sd > 0 else math.inf
             parts.append(
                 f"{name} {passed} of {len(at_level)} (sd {sd:.4f} from {n} seeds; "
@@ -1258,6 +1311,29 @@ def world_section(
         if parts:
             lines.append(f"- ΔS ≥ {CONFIRMATION_SDS:g} sd (prov.): " + "; ".join(parts))
     lines.extend(["", "#### All levels", ""])
+    lines.extend(_criterion_lines([row for row in rows if row["level"] in LEVELS], mode))
+    reported = [row for row in rows if row["level"] not in LEVELS]
+    if reported:
+        lines.extend(_reported_lines(reported))
+    if confirmed:
+        verdict = "confirmed" if all(confirmed) and not missing else "not confirmed"
+        lines.append(
+            f"- confirmation (tuning rule step 3: ΔS ≥ {CONFIRMATION_SDS:g} sd (prov.) for every "
+            f"model in every world): {verdict}"
+            + (f"; no noise estimate for {', '.join(missing)}" if missing else "")
+        )
+    return "\n".join(lines)
+
+
+def _criterion_lines(rows: Sequence[Mapping[str, Any]], mode: str) -> list[str]:
+    """Return the criterion and screen lines of a group over its rows at levels 0-3 (§12.12).
+
+    Level 4 is reported, not a criterion (`_reported_lines`); a group without
+    rows at levels 0-3 gets no criterion line.
+    """
+    if not rows:
+        return []
+    lines: list[str] = []
     failures = [
         f"{name} ({row['level']}, {row['dgp_seed']}: ΔS {row['results'][name]['margin']:+.4f})"
         for row in sorted(rows, key=lambda row: (row["level"], row["dgp_seed"]))
@@ -1293,14 +1369,22 @@ def world_section(
     )
     oracle_ok = sum(row["oracle_ok"] for row in rows)
     lines.append(f"- Oracle Score 1 on both splits in {oracle_ok} of {len(rows)} rows")
-    if confirmed:
-        verdict = "confirmed" if all(confirmed) and not missing else "not confirmed"
-        lines.append(
-            f"- confirmation (tuning rule step 3: ΔS ≥ {CONFIRMATION_SDS:g} sd (prov.) for every "
-            f"model in every world): {verdict}"
-            + (f"; no noise estimate for {', '.join(missing)}" if missing else "")
-        )
-    return "\n".join(lines)
+    return lines
+
+
+def _reported_lines(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Return the lines of the rows at level 4: reported, without a criterion (spec §13.10)."""
+    lower = sum(len(row["models"]) - len(row["failures"]) for row in rows)
+    pairs = sum(len(row["models"]) for row in rows)
+    null_min, null_row = _smallest(rows, "Null")
+    frozen_min, frozen_row = _smallest(rows, FROZEN)
+    oracle_ok = sum(row["oracle_ok"] for row in rows)
+    return [
+        f"- level 4 (reported, no criterion; not part of the lines above): Score(out_of_time) < "
+        f"Score(random) in {lower} of {pairs} fits; smallest ΔS of Null {null_min:.4f} "
+        f"({_where(null_row)}), of the {FROZEN} {frozen_min:.4f} ({_where(frozen_row)}); "
+        f"Oracle Score 1 on both splits in {oracle_ok} of {len(rows)} rows"
+    ]
 
 
 def summary(path: str) -> str:
@@ -1411,7 +1495,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True)
     run_parser = commands.add_parser("run", help="score worlds and append them to a file")
     run_parser.add_argument("path", help="output file, JSON lines")
-    run_parser.add_argument("--levels", type=int, nargs="+", default=list(LEVELS))
+    run_parser.add_argument(
+        "--levels",
+        type=int,
+        nargs="+",
+        default=list(LEVELS),
+        help="levels (default: 0 1 2 3, the drift criterion; 4 adds the data defects of v0.4)",
+    )
     run_parser.add_argument("--first", type=int, default=0, help="first dgp_seed")
     run_parser.add_argument("--last", type=int, default=19, help="last dgp_seed, inclusive")
     sampling = run_parser.add_mutually_exclusive_group()
@@ -1464,9 +1554,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error("--last must not be smaller than --first")
         if args.seed is not None and args.seed < 0:
             parser.error("--seed must not be negative")
-        unknown = sorted(set(args.levels) - set(LEVELS))
+        unknown = sorted(set(args.levels) - set(ACCEPTED_LEVELS))
         if unknown:
-            parser.error(f"--levels must be among {LEVELS}, got {unknown}")
+            parser.error(f"--levels must be among {ACCEPTED_LEVELS}, got {unknown}")
         args.levels = sorted(set(args.levels))
         args.setting = [setting for setting in SETTINGS if setting in args.setting]
         if args.overrides is not None:

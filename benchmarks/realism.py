@@ -31,11 +31,32 @@ relativity. It refuses a file whose rows come from more than one version.
 ``run`` prints the same summary of the whole file when it is done.
 
 These are properties of the generator, not facts about real portfolios: no
-number here has been compared with a sourced aggregate yet.
+number here has been compared with a sourced aggregate yet, apart from the
+data defects of level 4 below.
+
+**Level 4** (v0.4, spec §13): the data of a task with defects (``missing_rate``,
+``error_rate``, ``duplicate_rate`` or ``exposure_error_rate`` positive) are
+observed records. The statistics above are computed on the clean policies
+(``task.clean_data(task.data)``, the data of the same task without defects),
+so that they describe the generator as at levels 0-3. A second table reports
+the realised defects of the observed records (`DEFECT_ROWS`) next to their
+knob and, where D-132 gives one, the freMTPL2 aggregate: the share of
+policies with claims that have a zero-claim copy (freMTPL2: at most 1.37 % of
+the rows with claims have a zero-claim twin, `FREMTPL2_CLAIMANT_COPY_BOUND`),
+the share of records with recorded exposure above 1 (freMTPL2 0.181 %,
+`FREMTPL2_EXPOSURE_ABOVE_ONE`; the model's expectation
+``exposure_error_rate`` / 2 times `exposure_above_one`) and the mean excess
+of those records above 1 year (freMTPL2 0.114 years,
+`FREMTPL2_MEAN_EXCESS`; the model's expectation 0.1085 at ``full_year_share``
+0.25, a consistency check, not a target, spec §13.5); then the copies, the
+missing cells and rows, the changed cells, the recorded frequency and the
+recorded total exposure. The freMTPL2 numbers are the aggregates of D-132
+(OpenML 41214), cited as the spec cites them.
 
 The report informs calibration, so it runs on the tuning worlds only:
-``dgp_seed`` 1000-1019 (v0.1 and v0.2, D-023) and 2000-2019 (v0.3, D-090)
-are the pre-registered acceptance worlds and are refused, and so is their
+``dgp_seed`` 1000-1019 (v0.1 and v0.2, D-023), 2000-2019 (v0.3, D-090) and
+3000-3019 (v0.4, D-129) are the pre-registered acceptance worlds and are
+refused, and so is their
 use as the sample seed ``--seed`` of other worlds (a portfolio is a function
 of its sample seed, D-058). Levels are those that `insbench.list_levels` marks as
 available. Measured on a laptop in one process at 200,000 policies,
@@ -51,6 +72,7 @@ Usage::
     python benchmarks/realism.py run realism.jsonl --workers 3
     python benchmarks/realism.py run quick.jsonl --levels 0 --first 0 --last 4 \
         --settings default heavy_tail --n-policies 50000
+    python benchmarks/realism.py run defects.jsonl --levels 4 --settings default --workers 3
     python benchmarks/realism.py summary realism.jsonl
 """
 
@@ -79,11 +101,13 @@ for _name in (
 ):
     os.environ[_name] = "1"
 
+import numpy as np  # noqa: E402
 from scipy.special import betainc  # noqa: E402
 
 import insbench  # noqa: E402
 from insbench import list_levels, make_task  # noqa: E402
-from insbench.config import check_n_policies  # noqa: E402
+from insbench.config import COPY_ID_OFFSET, DEFECT_KNOBS, check_n_policies  # noqa: E402
+from insbench.corruption import error_columns  # noqa: E402
 from insbench.portfolio import feature_dag  # noqa: E402
 from insbench.rng import check_seed  # noqa: E402
 
@@ -93,6 +117,24 @@ ACCEPTANCE_WORLDS = range(1000, 1020)
 """Pre-registered acceptance worlds of v0.1 and v0.2 (spec §9, D-023); refused by ``run``."""
 ACCEPTANCE_WORLDS_V03 = range(2000, 2020)
 """Pre-registered acceptance worlds of v0.3 (spec §12.12, D-090); refused by ``run``."""
+ACCEPTANCE_WORLDS_V04 = range(3000, 3020)
+"""Pre-registered acceptance worlds of v0.4 (spec §13.12, D-129); refused by ``run``."""
+ACCEPTANCE_RANGES = (
+    (ACCEPTANCE_WORLDS, "D-023"),
+    (ACCEPTANCE_WORLDS_V03, "D-090"),
+    (ACCEPTANCE_WORLDS_V04, "D-129"),
+)
+"""Every range of acceptance worlds with the decision that fixes it."""
+FREMTPL2_CLAIMANT_COPY_BOUND = 0.0137
+"""freMTPL2: at most this share of the rows with claims has a zero-claim twin with the same
+features and exposure (D-132, spec §13.7); the bound for ``duplicate_rate``."""
+FREMTPL2_EXPOSURE_ABOVE_ONE = 0.00181
+"""freMTPL2: share of rows with exposure above 1 (D-132, spec §13.5); it sets
+``exposure_error_rate``."""
+FREMTPL2_MEAN_EXCESS = 0.114
+"""freMTPL2: mean excess above 1 year of the rows with exposure above 1, in years (D-132)."""
+OVERLAP_DAYS = 83
+"""An ``overlap`` artefact adds O days, O uniform on 1..83 (spec §13.5, D-131)."""
 SETTINGS: dict[str, dict[str, Any]] = {
     "default": {},
     "lognormal_tail": {
@@ -359,6 +401,47 @@ def expected_mean_exposure(full_year_share: float) -> float:
     return full_year_share + (1.0 - full_year_share) * PARTIAL_YEAR_EXPOSURE
 
 
+def exposure_above_one(full_year_share: float) -> tuple[float, float]:
+    r"""Return :math:`P_{>1}` and the expected mean excess above 1 year (spec §13.5).
+
+    An exposure artefact is an ``overlap`` with probability 1/2, which records
+    :math:`D + O` days, :math:`O` uniform on 1..83 and independent of the
+    clean days :math:`D`; the record exceeds one year iff :math:`D + O \ge
+    366`. :math:`P_{>1}` is that probability for an ``overlap`` record, so
+    the expected share of records with recorded exposure above 1 is
+    ``exposure_error_rate / 2`` times :math:`P_{>1}`.
+
+    Parameters
+    ----------
+    full_year_share : float
+        The knob ``full_year_share``, in ``[0, 1]``.
+
+    Returns
+    -------
+    tuple of float
+        :math:`P_{>1}`, and the expected excess
+        :math:`\mathbb E[(\tilde D - 365)/365 \mid \tilde D > 365]` in years.
+
+    Examples
+    --------
+    >>> p, excess = exposure_above_one(0.25)  # the level-4 preset; spec §13.5
+    >>> round(p, 7), round(excess, 4), round(0.0124 / 2 * p, 7)
+    (0.2919872, 0.1085, 0.0018103)
+    """
+    exposure = feature_dag()["exposure"]
+    a = exposure["parameters"]["a"]
+    b = exposure["parameters"]["b"]
+    days = np.arange(366 - OVERLAP_DAYS, 365)  # partial terms that an overlap can push past 365
+    pmf = betainc(a, b, days / 364) - betainc(a, b, (days - 1) / 364)
+    reach = days - (365 - OVERLAP_DAYS)  # overlaps O >= 366 - d: d - 282 of the 83
+    partial = 1.0 - full_year_share
+    p_above = full_year_share + partial * float(np.sum(pmf * reach)) / OVERLAP_DAYS
+    full_excess = (OVERLAP_DAYS + 1) / 2  # a full year: the excess is O, mean 42 days
+    partial_excess = float(np.sum(pmf * reach * (reach + 1))) / (2 * OVERLAP_DAYS)
+    excess_days = full_year_share * full_excess + partial * partial_excess
+    return p_above, excess_days / (365 * p_above)
+
+
 # --- run -------------------------------------------------------------------------------
 
 
@@ -374,7 +457,7 @@ def available_levels() -> list[int]:
     Examples
     --------
     >>> available_levels()
-    [0, 1, 2, 3]
+    [0, 1, 2, 3, 4]
     """
     levels = list_levels()
     return sorted(int(level) for level in levels.loc[levels["available"], "level"])
@@ -567,6 +650,9 @@ def describe_task(job: tuple[int, str, int, int | None, int]) -> dict[str, Any]:
           about ``(1/phi + 1 + rho) / (1/phi + 1)`` (two claims against one).
 
         Statistics of the amounts are ``None`` for a task without claims.
+        For a task with data defects all of these are computed on the clean
+        policies (``task.clean_data(task.data)``), and the line adds the
+        realised defects of the observed records (`defect_statistics`).
     """
     level, setting, dgp_seed, seed, n_policies = job
     overrides = SETTINGS[setting]
@@ -578,6 +664,9 @@ def describe_task(job: tuple[int, str, int, int | None, int]) -> dict[str, Any]:
     made = time.perf_counter()
     knobs = task.knobs
     data = task.data
+    defects = defect_statistics(task) if has_defects(knobs) else {}
+    if defects:
+        data = task.clean_data(data)  # the generator's policies, as at levels 0-3
     truth = task.truth(data)
     exposure: list[float] = data.exposure.tolist()
     counts: list[int] = data.claim_count.tolist()
@@ -692,9 +781,104 @@ def describe_task(job: tuple[int, str, int, int | None, int]) -> dict[str, Any]:
     else:
         row["n_claiming"] = 0
         row["n_multi_claim"] = 0
+    row.update(defects)
     row["make_task_s"] = round(made - start, 3)
     row["describe_s"] = round(time.perf_counter() - made, 3)
     return row
+
+
+def has_defects(knobs: Any) -> bool:
+    """Return whether resolved `knobs` (a mapping, as ``Task.knobs``) give data defects (§13.3).
+
+    Examples
+    --------
+    >>> from insbench.config import resolve_knobs
+    >>> has_defects(resolve_knobs(3).to_dict()), has_defects(resolve_knobs(4).to_dict())
+    (False, True)
+    """
+    return any(knobs[name] > 0.0 for name in DEFECT_KNOBS)
+
+
+def defect_statistics(task: Any) -> dict[str, Any]:
+    """Return the realised data defects of a task's observed records (spec §13.4-§13.7).
+
+    Parameters
+    ----------
+    task : insbench.Task
+        A task with data defects (at least one defect knob positive; the
+        statistics of a defect whose knob is 0 are ``None``, the recorded
+        total exposure is then summed over the records).
+
+    Returns
+    -------
+    dict
+        The knobs ``missing_rate``, ``error_rate``, ``duplicate_rate``,
+        ``exposure_error_rate``; the model's expectations
+        ``expected_exposure_above_one`` (``exposure_error_rate / 2`` times
+        :math:`P_{>1}`, `exposure_above_one`) and ``expected_mean_excess``;
+        and, over the observed records ``task.data``: ``n_records``;
+        ``copy_share`` (copies over policies); ``claimant_copy_share`` (the
+        share of the policies with claims that have a zero-claim copy, the
+        quantity of freMTPL2's 1.37 % bound); ``missing_cell_share`` and
+        ``missing_row_share`` (of the card, spec §13.11);
+        ``changed_cell_share`` (cells changed by an input error over
+        :math:`n` times the eligible columns; no-ops excluded, so somewhat
+        below ``error_rate``); ``inconsistent_records`` (records with a
+        consistency rule broken, summed over the rules);
+        ``exposure_above_one_share`` (records, copies included, with
+        recorded exposure above 1) and ``mean_excess`` (their mean recorded
+        exposure minus 1, ``None`` without one); ``recorded_frequency``
+        (claims over the recorded exposure) and
+        ``recorded_exposure_ratio`` (recorded over clean total exposure).
+    """
+    knobs = task.knobs
+    observed = task.card().calibration["achieved"]["observed"]
+    records = task.data
+    ids = np.asarray(records.policy_id)
+    is_copy = ids >= COPY_ID_OFFSET
+    copied = ids[is_copy] - COPY_ID_OFFSET
+    claimants = ids[~is_copy & (np.asarray(records.claim_count) > 0)]
+    exposure = np.asarray(records.exposure, dtype=float)
+    above = exposure > 1.0
+    n = task.n_policies
+    cells = n * len(error_columns(records.X.columns))
+    # A block of the card is None when its defect knob is 0 (spec §13.11); so is its statistic.
+    missing, errors = observed["missing"], observed["errors"]
+    changed = (
+        None
+        if errors is None
+        else sum(sum(forms.values()) for forms in errors["changed_cells"].values())
+    )
+    p_above, excess = exposure_above_one(knobs["full_year_share"])
+    clean_total = float(np.sum(task.clean_data(records).exposure))
+    recorded_total = (
+        math.fsum(exposure.tolist())
+        if observed["exposure"] is None
+        else float(observed["exposure"]["recorded_total_exposure"])
+    )
+    return {
+        **{name: knobs[name] for name in DEFECT_KNOBS},
+        "expected_exposure_above_one": knobs["exposure_error_rate"] / 2 * p_above,
+        "expected_mean_excess": excess,
+        "fremtpl2_claimant_copy_bound": FREMTPL2_CLAIMANT_COPY_BOUND,
+        "fremtpl2_exposure_above_one": FREMTPL2_EXPOSURE_ABOVE_ONE,
+        "fremtpl2_mean_excess": FREMTPL2_MEAN_EXCESS,
+        "n_records": int(observed["n_rows"]),
+        "copy_share": int(observed["n_copies"]) / n,
+        "claimant_copy_share": (
+            float(np.isin(claimants, copied).mean()) if claimants.size else None
+        ),
+        "missing_cell_share": None if missing is None else float(missing["cell_share"]),
+        "missing_row_share": None if missing is None else float(missing["row_share"]),
+        "changed_cell_share": changed / cells if changed is not None and cells else None,
+        "inconsistent_records": (
+            None if errors is None else int(sum(errors["inconsistent"].values()))
+        ),
+        "exposure_above_one_share": float(above.mean()),
+        "mean_excess": float(np.mean(exposure[above] - 1.0)) if above.any() else None,
+        "recorded_frequency": float(observed["recorded_frequency"]),
+        "recorded_exposure_ratio": recorded_total / clean_total,
+    }
 
 
 def resume_key(row: dict[str, Any]) -> tuple[Any, ...]:
@@ -771,14 +955,14 @@ def run(
         Keys of `SETTINGS` to run at each level.
     dgp_seeds : iterable of int
         Worlds to run for each level and setting; valid seeds
-        (`insbench.rng.check_seed`), none of 1000-1019 and 2000-2019.
+        (`insbench.rng.check_seed`), none of 1000-1019, 2000-2019 and 3000-3019.
     n_policies : int
         Policies per task, at least 1 (`insbench.config.check_n_policies`).
     workers : int
         Number of worker processes, at least 1; 1 runs in this process.
     seed : int, optional
         Sample seed of every world (`insbench.rng.check_seed`), none of
-        1000-1019 and 2000-2019; by default ``seed = dgp_seed``.
+        1000-1019, 2000-2019 and 3000-3019; by default ``seed = dgp_seed``.
 
     Returns
     -------
@@ -827,17 +1011,19 @@ def run(
     if seed is not None:
         seed = check_seed(seed, "seed")
     seeds = [check_seed(dgp_seed, "dgp_seed") for dgp_seed in dict.fromkeys(dgp_seeds)]
-    acceptance = sorted(set(seeds) & (set(ACCEPTANCE_WORLDS) | set(ACCEPTANCE_WORLDS_V03)))
+    acceptance = sorted(
+        dgp_seed for dgp_seed in seeds if any(dgp_seed in worlds for worlds, _ in ACCEPTANCE_RANGES)
+    )
     if acceptance:
         raise ValueError(
-            "dgp_seed must not be one of the acceptance worlds 1000-1019 and 2000-2019, got "
-            f"{acceptance}: the realism report informs calibration, which uses tuning worlds "
-            "only (D-023, D-090)"
+            "dgp_seed must not be one of the acceptance worlds 1000-1019, 2000-2019 and "
+            f"3000-3019, got {acceptance}: the realism report informs calibration, which uses "
+            "tuning worlds only (D-023, D-090, D-129)"
         )
-    if seed in ACCEPTANCE_WORLDS or seed in ACCEPTANCE_WORLDS_V03:
+    if any(seed in worlds for worlds, _ in ACCEPTANCE_RANGES):
         raise ValueError(
             f"seed must not be the sample seed of an acceptance world, got {seed}: a portfolio "
-            "is a function of its sample seed (D-058, D-090)"
+            "is a function of its sample seed (D-058, D-090, D-129)"
         )
     level_list = list(dict.fromkeys(levels))
     available = available_levels()
@@ -971,6 +1157,45 @@ ROWS: tuple[tuple[str, str, Callable[[float], str], str | None], ...] = (
     ("multi_claim_relativity", "Obs./exp. severity, N ≥ 2 vs N = 1", _fixed(3), None),
 )
 """Rows of the summary table: key of the output line, label, format, key of the target."""
+DEFECT_ROWS: tuple[tuple[str, str, Callable[[float], str], str | None, str | None], ...] = (
+    ("n_records", "Records (policies and copies)", _whole, None, None),
+    ("copy_share", "Copies per policy", _percent, "duplicate_rate", None),
+    (
+        "claimant_copy_share",
+        "Policies with claims that have a zero-claim copy",
+        _percent,
+        "duplicate_rate",
+        "fremtpl2_claimant_copy_bound",
+    ),
+    ("missing_cell_share", "Missing cells (eligible columns)", _percent, "missing_rate", None),
+    ("missing_row_share", "Records with a missing value", _percent, None, None),
+    ("changed_cell_share", "Cells changed by an input error", _percent, "error_rate", None),
+    ("inconsistent_records", "Broken consistency rules (records)", _whole, None, None),
+    (
+        "exposure_above_one_share",
+        "Records with recorded exposure > 1",
+        lambda value: f"{100 * value:.3f} %",
+        "expected_exposure_above_one",
+        "fremtpl2_exposure_above_one",
+    ),
+    (
+        "mean_excess",
+        "Mean excess above 1 year (years)",
+        _fixed(4),
+        "expected_mean_excess",
+        "fremtpl2_mean_excess",
+    ),
+    ("recorded_frequency", "Recorded frequency ΣN / Σ recorded e", _fixed(4), None, None),
+    (
+        "recorded_exposure_ratio",
+        "Recorded / clean total exposure (copies included)",
+        _fixed(4),
+        None,
+        None,
+    ),
+)
+"""Rows of the defect table (level 4): key, label, format, key of the knob or expectation, key
+of the freMTPL2 aggregate (D-132; "≤" for the bound of the claimant copies)."""
 
 
 def _cell(values: list[float], fmt: Callable[[float], str]) -> str:
@@ -1064,6 +1289,9 @@ def summarize_group(
             for level in levels
         ]
         lines.append(f"| {label} | {target} | " + " | ".join(cells) + " |")
+    defect_levels = [level for level in levels if any("n_records" in r for r in by_level[level])]
+    if defect_levels:
+        lines += ["", *defect_table(by_level, defect_levels)]
     relativity = []
     for level in levels:
         values = [
@@ -1088,6 +1316,52 @@ def summarize_group(
         f"(total {math.fsum(seconds):.0f} s for {len(rows)} tasks, summed over processes)."
     )
     return "\n".join(lines)
+
+
+def defect_table(by_level: dict[int, list[dict[str, Any]]], levels: list[int]) -> list[str]:
+    """Format the realised data defects of the levels with defects (`DEFECT_ROWS`) as Markdown.
+
+    Parameters
+    ----------
+    by_level : dict
+        Output lines of one setting, sample seeds and size, by level.
+    levels : list of int
+        The levels whose tasks have data defects.
+
+    Returns
+    -------
+    list of str
+        A sentence and a table with a row per statistic: the knob or the
+        model's expectation, the freMTPL2 aggregate of D-132 where there is
+        one, and per level the median [min, max] over worlds.
+    """
+    with_defects = [row for level in levels for row in by_level[level]]
+    lines = [
+        "Data defects of the observed records (spec §13; the statistics above are computed on "
+        "the clean policies of these levels). freMTPL2: the aggregates of D-132 (OpenML 41214).",
+        "",
+        "| Defect | Knob / expectation | freMTPL2 | "
+        + " | ".join(f"Level {level}" for level in levels)
+        + " |",
+        "| --- | ---: | ---: | " + " | ".join("---:" for _ in levels) + " |",
+    ]
+    for key, label, fmt, knob_key, source_key in DEFECT_ROWS:
+        knobs: set[float] = set()
+        sources: set[float] = set()
+        for row in with_defects:
+            for found, name in ((knobs, knob_key), (sources, source_key)):
+                if name is not None and row.get(name) is not None:
+                    found.add(row[name])
+        knob = fmt(knobs.pop()) if len(knobs) == 1 else ("varies" if knobs else "")
+        source = fmt(sources.pop()) if len(sources) == 1 else ""
+        if source and key == "claimant_copy_share":
+            source = f"≤ {source}"
+        cells = [
+            _cell([row[key] for row in by_level[level] if row.get(key) is not None], fmt)
+            for level in levels
+        ]
+        lines.append(f"| {label} | {knob} | {source} | " + " | ".join(cells) + " |")
+    return lines
 
 
 def summary(path: str) -> str:
@@ -1208,7 +1482,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             run_parser.error(
                 f"--last must not be smaller than --first ({args.first}), got {args.last}"
             )
-        for worlds, decision in ((ACCEPTANCE_WORLDS, "D-023"), (ACCEPTANCE_WORLDS_V03, "D-090")):
+        for worlds, decision in ACCEPTANCE_RANGES:
             if args.first <= worlds[-1] and args.last >= worlds[0]:
                 run_parser.error(
                     f"--first {args.first} to --last {args.last} includes acceptance worlds "
