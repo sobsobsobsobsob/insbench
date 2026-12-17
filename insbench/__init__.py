@@ -25,7 +25,7 @@ from insbench.geography import postcode_table
 from insbench.metrics import Report
 from insbench.task import Dataset, Task, make_task
 
-__version__ = "0.4.0.dev0"
+__version__ = "1.0.0.dev0"
 
 __all__ = [
     "Card",

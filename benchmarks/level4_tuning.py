@@ -148,7 +148,8 @@ NOISE_SEEDS = range(1, 21)
 """Sample seeds of the noise estimate: neither acceptance worlds nor acceptance seeds."""
 ALLOWED_SEEDS = range(0, 100)
 """Every ``dgp_seed`` and ``seed`` of this tool: the tuning range, which contains no
-acceptance world or seed (1000-1019, 2000-2019, 3000-3019; D-023, D-090, D-129)."""
+acceptance world or seed (1000-1019, 2000-2019, 3000-3019; D-023, D-090, D-129) and no reserved
+world of v1.0 (4000-4019, 5000-5019, 10000-10999; D-157)."""
 N_CANDIDATES = 9
 """Candidates j = 0, ..., 8 (spec §13.10)."""
 MISSING_START, MISSING_STEP, MISSING_CAP = 0.03, 0.01, 0.10
@@ -305,8 +306,9 @@ def check_seeds(dgp_seeds: Iterable[int], seeds: Iterable[int]) -> None:
         outside = sorted({value for value in values if value not in ALLOWED_SEEDS})
         if outside:
             raise ValueError(
-                "the level-4 tuning runs on dgp_seed and seed 0-99 only (never the acceptance "
-                "worlds 1000-1019, 2000-2019, 3000-3019 or their seeds), got "
+                "the level-4 tuning runs on dgp_seed and seed 0-99 only (never the reserved "
+                "worlds 1000-1019, 2000-2019, 3000-3019, 4000-4019, 5000-5019, 10000-10999 or "
+                "their seeds), got "
                 f"{name} {outside[:5]}"
             )
 

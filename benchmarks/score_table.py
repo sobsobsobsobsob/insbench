@@ -99,7 +99,9 @@ models of L4.2 (`L42_MODELS`) and the twin are the single source for
 The worlds ``dgp_seed`` 3000-3019 (v0.4, D-129) run only the protocol: level
 4, ``seed = dgp_seed``, no overrides, every model and target; anything else
 there is refused (exit status 2), and so is their sample seed on any other
-world.
+world. The reserved worlds of v1.0, ``dgp_seed`` 4000-4019, 5000-5019 and
+10000-10999 (`RESERVED_WORLDS`, D-157), are refused as worlds and as sample
+seeds (exit status 2).
 
 Usage::
 
@@ -168,6 +170,9 @@ ACCEPTANCE_WORLDS_V03 = range(2000, 2020)
 """Pre-registered acceptance worlds of the v0.3 criteria (spec §12.12, D-090)."""
 ACCEPTANCE_WORLDS_V04 = range(3000, 3020)
 """Pre-registered acceptance worlds of the v0.4 criteria (spec §13.12, D-129): protocol only."""
+RESERVED_WORLDS = (range(4000, 4020), range(5000, 5020), range(10000, 11000))
+"""Reserved worlds of v1.0 (D-157): the wide family (D-174), the D-071 criterion (D-179) and
+the family worlds. No protocol of this tool runs on them: refused as worlds and as seeds."""
 MODELS = ("Null", "PoissonGLM", "PoissonGAM", "LightGBMPoisson")
 """Frequency models fitted at levels 0-2 unless ``--ceilings-only``, by class name."""
 NOHC = "PoissonGLM-nohc"
@@ -1255,6 +1260,31 @@ def target_models(row: dict[str, Any], target: str) -> tuple[str, ...]:
     return tuple(row.get(f"{target}_models", ()))
 
 
+def check_reserved(seed: int | None, dgp_seeds: Iterable[int]) -> None:
+    """Refuse the reserved worlds of v1.0 as worlds and as sample seeds (D-157).
+
+    Parameters
+    ----------
+    seed : int or None
+        The sample seed of every world, or ``None`` for ``seed = dgp_seed``.
+    dgp_seeds : iterable of int
+        The worlds of the run.
+
+    Raises
+    ------
+    ValueError
+        If `seed` or a world of `dgp_seeds` is in `RESERVED_WORLDS`.
+    """
+    values = {*dgp_seeds, *(() if seed is None else (seed,))}
+    reserved = sorted(value for value in values if any(value in r for r in RESERVED_WORLDS))
+    if reserved:
+        shown = ", ".join(map(str, reserved[:5])) + (", ..." if len(reserved) > 5 else "")
+        raise ValueError(
+            f"{shown}: reserved worlds of v1.0 (4000-4019, 5000-5019, 10000-10999; D-157), "
+            "used only by their registered acceptance tests; tune on dgp_seed 0-99"
+        )
+
+
 def check_sample_seed(seed: int | None, dgp_seeds: Iterable[int]) -> None:
     """Refuse the sample seed of an acceptance world on any other world (D-058, D-090).
 
@@ -1465,13 +1495,15 @@ def run(
     Raises
     ------
     ValueError
-        If `seed` is the sample seed of an acceptance world and another world
+        If a world or `seed` is a reserved world of v1.0 (`check_reserved`),
+        `seed` is the sample seed of an acceptance world and another world
         is run with it (`check_sample_seed`), or the run is not the protocol
         on the worlds 3000-3019 (`check_protocol_v04`), before anything is
         computed.
     """
     seeds = list(dgp_seeds)
     levels = list(levels)
+    check_reserved(seed, seeds)
     check_sample_seed(seed, seeds)
     explicit = None if targets is None else canonical_targets(targets)
     check_protocol_v04(

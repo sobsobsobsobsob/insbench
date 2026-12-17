@@ -28,10 +28,11 @@ from insbench.config import (
 from insbench.corruption import MAX_RECORDED_DAYS
 from insbench.missingness import ANCHORS, INTEGER_COLUMNS, missing_blocks, missing_dtypes
 from insbench.portfolio import CATEGORIES, FEATURES, HIGH_CARDINALITY_FEATURES, noise_columns
+from tests._seeds import RESERVED_SEEDS, not_reserved
 
 TRUTH_NAMES = ("lambda_true", "mu_true", "pp_true")
-ACCEPTANCE_SEEDS = (range(1000, 1020), range(2000, 2020), range(3000, 3020))
-"""The pre-registered acceptance worlds (D-023, D-090, D-129): never drawn here."""
+ACCEPTANCE_SEEDS = RESERVED_SEEDS
+"""The reserved acceptance and family worlds (D-023, D-090, D-129, D-157): never drawn here."""
 DEFECT_RANGES = {
     "missing_rate": 0.5,
     "error_rate": 1.0,
@@ -168,11 +169,7 @@ def defects(draw: st.DrawFn) -> dict[str, Any]:
     return knobs
 
 
-def _not_an_acceptance_seed(seed: int) -> bool:
-    return not any(seed in worlds for worlds in ACCEPTANCE_SEEDS)
-
-
-SEEDS = st.integers(0, 2**128 - 1).filter(_not_an_acceptance_seed)
+SEEDS = st.integers(0, 2**128 - 1).filter(not_reserved)
 """dgp_seed and seed over their whole range, without the acceptance worlds."""
 
 

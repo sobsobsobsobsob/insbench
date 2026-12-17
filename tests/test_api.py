@@ -40,7 +40,7 @@ def test_insbench_exports_exactly_the_public_api():
     namespace: dict[str, object] = {}
     exec("from insbench import *", namespace)
     assert set(namespace) - {"__builtins__"} == PUBLIC
-    assert insbench.__version__ == "0.4.0.dev0"
+    assert insbench.__version__ == "1.0.0.dev0"
 
 
 def test_public_objects_are_what_they_claim():

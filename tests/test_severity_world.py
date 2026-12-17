@@ -32,6 +32,7 @@ from insbench.portfolio import (
 from insbench.rng import sample_stream, world_stream
 from insbench.severity import CONSTANT_RTOL, MIN_MU, SeverityWorld, build_severity
 from insbench.world import COMBINE_ORDER, COMPONENTS, LOG_CLIP, World, build_world
+from tests._seeds import DGP_SEEDS
 
 DGP_SEED = 7
 TOLERANCE = 1e-9  # moments and inner products on R, as in test_world; rounding leaves ~1e-13
@@ -891,7 +892,7 @@ def severity_overrides(draw: st.DrawFn) -> dict[str, Any]:
 
 
 @settings(max_examples=25)
-@given(overrides=severity_overrides(), dgp_seed=st.integers(0, 2**128 - 1))
+@given(overrides=severity_overrides(), dgp_seed=DGP_SEEDS)
 def test_mu_true_is_finite_and_positive_for_every_valid_knob_setting(
     overrides: dict[str, Any], dgp_seed: int
 ) -> None:

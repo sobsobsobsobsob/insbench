@@ -55,8 +55,9 @@ recorded total exposure. The freMTPL2 numbers are the aggregates of D-132
 
 The report informs calibration, so it runs on the tuning worlds only:
 ``dgp_seed`` 1000-1019 (v0.1 and v0.2, D-023), 2000-2019 (v0.3, D-090) and
-3000-3019 (v0.4, D-129) are the pre-registered acceptance worlds and are
-refused, and so is their
+3000-3019 (v0.4, D-129) are the pre-registered acceptance worlds, and
+4000-4019, 5000-5019 and 10000-10999 the reserved worlds of v1.0 (D-157); all
+are refused, and so is their
 use as the sample seed ``--seed`` of other worlds (a portfolio is a function
 of its sample seed, D-058). Levels are those that `insbench.list_levels` marks as
 available. Measured on a laptop in one process at 200,000 policies,
@@ -123,8 +124,12 @@ ACCEPTANCE_RANGES = (
     (ACCEPTANCE_WORLDS, "D-023"),
     (ACCEPTANCE_WORLDS_V03, "D-090"),
     (ACCEPTANCE_WORLDS_V04, "D-129"),
+    (range(4000, 4020), "D-157, D-174"),
+    (range(5000, 5020), "D-157, D-179"),
+    (range(10000, 11000), "D-157, D-174"),
 )
-"""Every range of acceptance worlds with the decision that fixes it."""
+"""Every range of reserved worlds with the decision that fixes it: the acceptance worlds of
+v0.1-v0.4 and the reserved worlds of v1.0 (wide family, D-071, family worlds; D-157)."""
 FREMTPL2_CLAIMANT_COPY_BOUND = 0.0137
 """freMTPL2: at most this share of the rows with claims has a zero-claim twin with the same
 features and exposure (D-132, spec §13.7); the bound for ``duplicate_rate``."""
@@ -955,14 +960,16 @@ def run(
         Keys of `SETTINGS` to run at each level.
     dgp_seeds : iterable of int
         Worlds to run for each level and setting; valid seeds
-        (`insbench.rng.check_seed`), none of 1000-1019, 2000-2019 and 3000-3019.
+        (`insbench.rng.check_seed`), none of the reserved ranges of
+        `ACCEPTANCE_RANGES` (1000-1019, 2000-2019, 3000-3019, 4000-4019,
+        5000-5019, 10000-10999).
     n_policies : int
         Policies per task, at least 1 (`insbench.config.check_n_policies`).
     workers : int
         Number of worker processes, at least 1; 1 runs in this process.
     seed : int, optional
-        Sample seed of every world (`insbench.rng.check_seed`), none of
-        1000-1019, 2000-2019 and 3000-3019; by default ``seed = dgp_seed``.
+        Sample seed of every world (`insbench.rng.check_seed`), none of the
+        ranges of `ACCEPTANCE_RANGES`; by default ``seed = dgp_seed``.
 
     Returns
     -------
@@ -1016,14 +1023,14 @@ def run(
     )
     if acceptance:
         raise ValueError(
-            "dgp_seed must not be one of the acceptance worlds 1000-1019, 2000-2019 and "
-            f"3000-3019, got {acceptance}: the realism report informs calibration, which uses "
-            "tuning worlds only (D-023, D-090, D-129)"
+            "dgp_seed must not be one of the reserved worlds 1000-1019, 2000-2019, 3000-3019, "
+            f"4000-4019, 5000-5019 and 10000-10999, got {acceptance}: the realism report "
+            "informs calibration, which uses tuning worlds only (D-023, D-090, D-129, D-157)"
         )
     if any(seed in worlds for worlds, _ in ACCEPTANCE_RANGES):
         raise ValueError(
-            f"seed must not be the sample seed of an acceptance world, got {seed}: a portfolio "
-            "is a function of its sample seed (D-058, D-090, D-129)"
+            f"seed must not be the sample seed of a reserved world, got {seed}: a portfolio "
+            "is a function of its sample seed (D-058, D-090, D-129, D-157)"
         )
     level_list = list(dict.fromkeys(levels))
     available = available_levels()

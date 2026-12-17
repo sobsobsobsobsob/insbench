@@ -98,7 +98,9 @@ function of its sample seed (D-058). The v0.4 acceptance worlds 3000-3019
 them (their reported results are those of ``score_table.py`` and
 ``learning_curves.py``), and the settings F, S and P would replace the drift
 knobs of the level-4 preset. Their sample seeds are refused on other worlds as
-well. A fit, prediction or evaluation that
+well. The reserved worlds of v1.0, ``dgp_seed`` 4000-4019, 5000-5019 and
+10000-10999 (`RESERVED_WORLDS`, D-157), are refused as worlds and as sample
+seeds whatever the job. A fit, prediction or evaluation that
 raises is recorded as NaN with its message (``error``) and listed among the
 row's ``failures``; the run goes on.
 
@@ -183,6 +185,9 @@ ACCEPTANCE_WORLDS_V04 = range(3000, 3020)
 """Pre-registered worlds of the v0.4 criteria (D-129): level 4 and the protocol only."""
 EARLIER_ACCEPTANCE_WORLDS = range(1000, 1020)
 """Pre-registered worlds of the v0.1 and v0.2 criteria (D-023)."""
+RESERVED_WORLDS = (range(4000, 4020), range(5000, 5020), range(10000, 11000))
+"""Reserved worlds of v1.0 (D-157): the wide family (D-174), the D-071 criterion (D-179) and
+the family worlds. No protocol of this tool runs on them: refused as worlds and as seeds."""
 TUNING_WORLDS = range(0, 100)
 """Worlds on which the drift settings are tuned, with ``seed`` 0 (D-107)."""
 NOISE_DGP_SEED = 0
@@ -543,8 +548,15 @@ def check_protocol(
         job: §13.12 defines no drift protocol on them, and a setting's
         overrides would replace the drift knobs of the level-4 preset.
         `level` is part of the job's identity; the refusal does not depend on
-        it.
+        it. The worlds and seeds of `RESERVED_WORLDS` (D-157) are refused
+        whatever the job.
     """
+    for name, value in (("dgp_seed", dgp_seed), ("seed", seed)):
+        if any(value in worlds for worlds in RESERVED_WORLDS):
+            raise ValueError(
+                f"{name} {value} is a reserved world of v1.0 (4000-4019, 5000-5019, "
+                "10000-10999; D-157): no drift_table protocol runs on it; tune on dgp_seed 0-99"
+            )
     acceptance = (ACCEPTANCE_WORLDS, EARLIER_ACCEPTANCE_WORLDS, ACCEPTANCE_WORLDS_V04)
     acceptance_seed = any(seed in worlds for worlds in acceptance)
     if seed is not None and acceptance_seed and seed != dgp_seed:

@@ -25,6 +25,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+# The canonical byte form of an exact column is defined once, in insbench._digest, and shared
+# with the frozen manifest and the suite manifests (D-161, D-177).
+from insbench._digest import canonical_bytes
+from insbench._digest import exact_labels as _labels
+
 FORMAT_VERSION = 1
 RTOL = 1e-10
 DATA_DIR = Path(__file__).parent / "data"
@@ -35,37 +40,6 @@ def _is_float(values: Any) -> bool:
     if isinstance(values, pd.Series | pd.Categorical | pd.Index):
         return pd.api.types.is_float_dtype(values.dtype)
     return np.asarray(values).dtype.kind == "f"
-
-
-def _labels(values: Any) -> list[str | None] | None:
-    """String labels for categorical/string/object data, or None for numeric data."""
-    if isinstance(values, pd.Categorical) or (
-        isinstance(values, pd.Series | pd.Index) and isinstance(values.dtype, pd.CategoricalDtype)
-    ):
-        return [None if pd.isna(v) else str(v) for v in np.asarray(values, dtype=object)]
-    if isinstance(values, pd.Series | pd.Index):
-        if pd.api.types.is_string_dtype(values.dtype) or values.dtype == object:
-            return [None if pd.isna(v) else str(v) for v in values]
-        return None
-    array = np.asarray(values)
-    if array.dtype.kind in "OUS":
-        return [None if v is None else str(v) for v in array.tolist()]
-    return None
-
-
-def canonical_bytes(values: Any) -> bytes:
-    """Return a dtype-independent byte form of an exact column."""
-    labels = _labels(values)
-    if labels is not None:
-        return b"str:" + json.dumps(labels, ensure_ascii=True, separators=(",", ":")).encode()
-    array = np.asarray(values)
-    if array.dtype.kind == "b":
-        array = array.astype(np.int64)
-    if array.dtype.kind == "u" and array.size and int(array.max()) > np.iinfo(np.int64).max:
-        return b"u64:" + np.ascontiguousarray(array, dtype="<u8").tobytes()
-    if array.dtype.kind in "iu":
-        return b"i64:" + np.ascontiguousarray(array, dtype="<i8").tobytes()
-    raise TypeError(f"not an exact column: dtype {array.dtype}")
 
 
 def digest(values: Any) -> str:

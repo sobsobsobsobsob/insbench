@@ -33,3 +33,10 @@ htmlcov/
 
 # OS
 .DS_Store
+
+# Suite keys and truth (D-162, D-165): no key file is ever committed, except the public
+# practice key; scoring tables live only in the runner's temporary directory.
+*.key
+!leaderboard/practice.key
+*.truth.npz
+/suite-out/

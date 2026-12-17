@@ -49,6 +49,7 @@ from insbench.world import (
     build_world,
     reference_sample,
 )
+from tests._seeds import DGP_SEEDS
 
 DGP_SEED = 7
 TOLERANCE = 1e-9  # moments and inner products on R; rounding leaves about 1e-13
@@ -1369,7 +1370,7 @@ def knob_overrides(draw: st.DrawFn) -> dict[str, Any]:
 
 
 @settings(max_examples=60)
-@given(overrides=knob_overrides(), dgp_seed=st.integers(0, 2**128 - 1))
+@given(overrides=knob_overrides(), dgp_seed=DGP_SEEDS)
 def test_lambda_is_finite_and_positive_for_every_valid_knob_setting(
     overrides: dict[str, Any], dgp_seed: int
 ) -> None:
