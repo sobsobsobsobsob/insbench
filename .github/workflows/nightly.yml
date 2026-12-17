@@ -1,7 +1,8 @@
 name: Nightly
 
-# Statistical tests (marked slow), the drift acceptance criterion, and an early warning for
-# upcoming numpy, scipy and pandas releases that could change generated data.
+# Statistical tests (marked slow), the drift acceptance criterion, the v0.4 acceptance criteria,
+# and an early warning for upcoming numpy, scipy and pandas releases that could change generated
+# data.
 
 on:
   schedule:
@@ -23,7 +24,8 @@ jobs:
     # checks) are marked v03_acceptance and run with --runv03, since the level-3 preset (D-098)
     # and the drift settings (D-107, D-125) are fixed and recorded. The whole module took
     # 4.5 min on a 10-core laptop (2.2 GB peak).
-    # The drift criterion is marked drift and runs in the job below.
+    # The drift criterion (marked drift) and the v0.4 criteria (marked v04_acceptance, which need
+    # --runv04) run in the jobs below.
     name: Full suite incl. statistical and acceptance tests
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -58,6 +60,31 @@ jobs:
       - run: uv pip install -e ".[dev,baselines,parquet]"
       - run: python -m pytest --runslow --runv03 --rundrift -m drift
 
+  v04:
+    # The v0.4 acceptance protocol (docs/spec.md section 13.12, tests/test_acceptance_v04.py,
+    # D-129): A2, A3, L4.1-L4.3 and the frequency check at level 4 on the pre-registered worlds
+    # 3000-3019, each world against its twin without defects. Marked v04_acceptance as well as
+    # slow and skipped without --runv04, so the jobs above skip it. It checks the level-4 preset
+    # recorded by the tuning rule (D-139, D-140); the worlds 3000-3019 are never used for tuning.
+    # Runtime: an estimate from the designs, not a measurement: about 70-110 s per world, 25-40
+    # min for the twenty worlds. Memory: the designs estimate a peak of about 3 GB (PoissonGLMM
+    # and the flat PoissonGAM at 160,000 training rows); a level-4 benchmark process that fits
+    # PoissonGAM without the hc columns at 200,000 policies (160,000 training rows), as this
+    # module does, peaked at about 4.2 GB on a tuning world (D-155). The timeout of 120 min
+    # (spec section 13.12) leaves room for a slower 4-vCPU runner. Measured on the worlds
+    # 3000-3019: ACCEPTANCE-PENDING.
+    name: v0.4 acceptance criteria
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          python-version: "3.14"
+          activate-environment: true
+      - run: uv pip install -e ".[dev,baselines,parquet]"
+      - run: python -m pytest --runslow --runv04 -m v04_acceptance
+
   prerelease:
     # Non-blocking: a failure here means an upcoming dependency release changes a
     # golden snapshot or breaks a test, before users see it.
@@ -75,6 +102,6 @@ jobs:
       - name: Versions
         run: python -c "import numpy, scipy, pandas, pyarrow; print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__, 'pyarrow', pyarrow.__version__)"
       # The acceptance protocols run in the jobs above (the drift module is skipped here
-      # without --rundrift); here the question is whether upcoming releases change data or
-      # break tests.
+      # without --rundrift, and the v0.4 module without --runv04); here the question is whether
+      # upcoming releases change data or break tests.
       - run: python -m pytest --runslow --ignore=tests/test_acceptance.py

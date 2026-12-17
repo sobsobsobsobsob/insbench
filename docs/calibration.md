@@ -1,7 +1,10 @@
 # Calibration targets
 
-**No number in this file has a source yet.** Every target below is a
-provisional working value of the generator (see [spec.md](spec.md)), chosen
+**No number in this file has a source yet, except the freMTPL2 aggregates
+of the v0.4 section** (D-132; see
+[v0.4: data defects and level 4](#v04-data-defects-and-level-4)). Every
+target below is a provisional working value of the generator (see
+[spec.md](spec.md)), chosen
 to be plausible for a motor portfolio but not taken from published statistics
 or from real data. Read them as assumptions of the generator, not as facts
 about any real portfolio. Replacing a provisional value with a sourced one,
@@ -19,7 +22,9 @@ source requires the owner's decision), **provisional** (a working value from
 
 The constants of v0.3 (vehicle models, postcodes, calendar time and drift;
 spec §12) are listed in
-[v0.3: vehicle models, postcodes and calendar time](#v03-vehicle-models-postcodes-and-calendar-time).
+[v0.3: vehicle models, postcodes and calendar time](#v03-vehicle-models-postcodes-and-calendar-time),
+and those of v0.4 (data defects, the freMTPL2 aggregates and level 4;
+spec §13) in [v0.4: data defects and level 4](#v04-data-defects-and-level-4).
 
 ## Portfolio-level targets
 
@@ -55,7 +60,9 @@ shape anchors that the severity shares with the frequency.
 Level 3 has level 2's values of these knobs (spec §12.7). Under drift,
 `target_freq`, `signal_strength` and `target_sev` hold on the reference
 sample, which describes the start of the calendar window, not the drifting
-portfolio (spec §11, §12.8); see the v0.3 section below.
+portfolio (spec §11, §12.8); see the v0.3 section below. Level 4 has level
+3's values of these knobs except `tail_prob` 0.05 (spec §13.10); see the
+v0.4 section below.
 
 ## Feature distributions
 
@@ -109,7 +116,8 @@ portfolio, not on the level's other knobs, so the exposure rows are equal
 across the three levels.
 
 The same statistics at level 3 are in "Level 3: tuning record and achieved
-statistics" (v0.3 section below).
+statistics" (v0.3 section below), and those of level 4, over `dgp_seed`
+0–19, in "Level 4: tuning record and achieved statistics" (v0.4 section).
 
 ## Main effects and shares of the truth
 
@@ -685,6 +693,282 @@ with a sourced trend.
 | Screen margin (drift rule, step 2) | 0.02 | `SCREEN_MARGIN` in `benchmarks/drift_table.py` | the margin that both proxies (the target's `Null` and the frozen-time oracle) must reach in every tuning world and at every level | provisional | no candidate source identified: a property of the protocol |
 | Confirmation (drift rule, step 3) | 4 sd of the paired difference | `CONFIRMATION_SDS` = 4.0 in `benchmarks/drift_table.py` | the margin that every fitted model must reach in each of the tuning worlds 0–19 | provisional | no candidate source identified: a property of the protocol |
 
+## v0.4: data defects and level 4
+
+**Only the freMTPL2 aggregates below have a source; the constants set from
+them are listed with them, and every other constant of this section is
+provisional.** By the owner's decision D-132, which extends D-091 to v0.4, the
+freMTPL2 aggregates listed in D-132 are sources, cited below with the OpenML
+id and the exact filter of each; every other new constant is provisional,
+marked *(prov.)* in spec §13 and listed among the v0.4 open items of spec
+§11. Nothing provisional here is calibrated, and replacing a provisional
+value with a sourced one needs the owner's decision, as for the rest of this
+file. The constants are of four kinds:
+
+- **freMTPL2 aggregates** (sourced) and the constants set from them: the
+  sentinel value, the range of the `overlap` artefact and the level-4 values
+  of `exposure_error_rate` and `duplicate_rate`, which as level-4 values are
+  still provisional;
+- **structural constants** of the observation layer (spec §13.4–§13.6):
+  fixed in the code and the same in every task; no tuning rule changes them;
+- **the level-4 preset** (D-139): every value provisional. `missing_rate` and
+  `error_rate` are tuned by the rule of spec §13.10 (D-140) on the tuning
+  worlds `dgp_seed` 0–99 with `seed` 0 (its noise estimate uses `dgp_seed` 0
+  with `seed` 1–20); the other values are fixed before the tuning. Like the
+  presets of levels 0–3, they are properties of the benchmark, not
+  statements about real portfolios. No acceptance world (`dgp_seed`
+  1000–1019, 2000–2019 or 3000–3019) is used;
+- **thresholds of the tuning rule**: properties of the protocol, not of
+  portfolios.
+
+Status values as in the v0.3 section; **provisional, tuned** here means
+chosen by the rule of D-140 on `dgp_seed` 0–99. Paths are relative to the
+repository root. The defects change only the observed records (spec §13.1,
+§13.8): the clean portfolio, the truth and the claims of a task with defects
+are those of the same task with the defect knobs at 0, and every clean
+statistic (the keys of `card.calibration["achieved"]` other than `observed`,
+the tables of `benchmarks/realism.py`) describes them as at levels 0–3.
+
+### freMTPL2 aggregates (sources, D-132)
+
+**Source.** freMTPL2freq, the French motor third-party liability portfolio of
+the R package [CASdatasets](https://github.com/dutangc/CASdatasets) (licence
+GPL (≥ 2)), as published on OpenML as data set
+[41214](https://api.openml.org/d/41214) (licence listed there: CC0). The
+aggregates were computed locally on the OpenML copy with pandas during the
+design of v0.4. Only these derived aggregates are cited; the data are not
+downloaded into or committed to the repository (overview, invariant 5).
+
+**Definitions.** `d` is the freMTPL2freq table with its twelve columns
+`IDpol`, `ClaimNb`, `Exposure`, `Area`, `VehPower`, `VehAge`, `DrivAge`,
+`BonusMalus`, `VehBrand`, `VehGas`, `Density` and `Region`, every row kept.
+The *nine features* are the nine columns other than `IDpol`, `ClaimNb` and
+`Exposure`. A *row with claims* has `ClaimNb` ≥ 1. Two rows are *exact twins*
+if they agree in every column except `IDpol`. Each filter below is a pandas
+expression on `d`; a reader who loads data set 41214 reproduces the value.
+
+| Aggregate | Value | Filter | What it sets or checks |
+| --- | --- | --- | --- |
+| Share of rows with exposure above 1 | 0.181 % | `(d.Exposure > 1).mean()` | `exposure_error_rate` at level 4: the model's expected share of records with recorded exposure above 1 equals it (spec §13.5, D-138) |
+| Mean excess of the rows with exposure above 1 | 0.114 years | `(d.Exposure[d.Exposure > 1] - 1).mean()` | the range 1..83 days of the `overlap` artefact (D-131); the model's mean excess, 0.1085 years at level 4, is a consistency check, not a target (spec §13.5) |
+| Rows with claims that have a zero-claim twin | at most 1.37 % (0.0137) | over the rows with `ClaimNb` ≥ 1, the share for which a row with `ClaimNb` = 0 has the same nine features and the same `Exposure` | the bound of `duplicate_rate` for zero-claim copies (D-130, spec §13.7). A bound, because such a twin may be another policy with the same features |
+| Exact twins, overall and by claim count (the duplicate shares of D-132) | 6.01 % of all rows (40 745 of 678 013) have an exact twin; 6.32 % of the rows with `ClaimNb` 0, 0.21 % of those with 1 and 0.00 % of those with ≥ 2. Equal rows need not be copies of one policy (D-155) | the share of rows that have an exact twin, `d.duplicated([*nine, "Exposure", "ClaimNb"], keep=False)` with `nine` the nine features, over all rows and over the rows with `ClaimNb` 0, 1 and ≥ 2 | the form of a duplicate: a zero-claim copy, not a copy that carries its claims (D-130); twins that match in every observed field are why a copy repeats its original's defects (spec §13.3) |
+| Exact copies with their claims | a copy rate δ of about 0.001 at most (spec §11, D-130) | the exact-twin share is 0.21 % among the rows with one claim and 0.00 % among those with two or more, against 6.32 % among the rows without claims (row above); spec §11 and D-130 state the bound δ ≈ 0.001 without a further derivation | why a copy that carries its claims (the cross-validation leak trap) is only a stress option for a later stage (spec §11) |
+| Sentinel spikes | `DrivAge` and `VehAge` show isolated spikes at 99 and 100 after a smooth tail (spec §13.4): `VehAge` 99 and 100 in 23 and 25 rows, `DrivAge` 99 and 100 in 70 and 3 rows | `(d.DrivAge == v).sum()` and `(d.VehAge == v).sum()` for `v` = 99 and 100, against the counts at the neighbouring values | the sentinel value 99 of `driver_age` and `vehicle_age` (spec §13.4, D-137); 99 alone is used |
+| No out-of-range `BonusMalus` or `VehPower` | none (D-137) | `(~d.BonusMalus.between(50, 230)).sum()` and `(~d.VehPower.between(4, 15)).sum()`, the logical ranges of `bonus_malus` and `vehicle_power` | the validated-entry error forms: substitutions folded back into the range, no gross keying typos (D-137) |
+| `BonusMalus` = 100 | 2.9 % of rows | `(d.BonusMalus == 100).mean()` | bears on the default 100 of `bonus_malus` (spec §13.4), which stays provisional: a new driver and a record defaulted to the entry coefficient both show 100, so the share does not identify the defaulted records |
+| Exposure by vehicle age | mean exposure 0.289 at vehicle age 0, 0.532 at 3–4 years and 0.618 at 21 years and more; full-year share 0.007 at vehicle age 0 against 0.38 at 21 years and more (spec §11) | with `e = d.Exposure.clip(upper=1)`: the mean of `e` and the share of `e == 1` over the rows with `VehAge` 0, with `VehAge` 3–4 and with `VehAge` ≥ 21 | the deferred cancellations (D-128, spec §11): the sign γ_V ≤ 0 of the recorded cancellation design and its inception alternative; no constant of v0.4 |
+
+**Constants set from the aggregates.**
+
+| Constant | Value | In the code | What it controls | Status | Source |
+| --- | --- | --- | --- | --- | --- |
+| Sentinel value | 99 for `driver_age` and `vehicle_age` | `ERROR_SENTINELS` in `insbench/corruption.py` | the value of the error form `sentinel`, outside the logical ranges (90 and 30) | sourced in its value (the spikes, D-132, D-137); how often it occurs follows from `error_rate` and the equal form shares, both provisional | freMTPL2 sentinel spikes (above) |
+| Overlap range | $O$ uniform on 1..83 days | `MAX_OVERLAP_DAYS` = 83 and `overlap_days` in `insbench/corruption.py` | the days that an `overlap` artefact adds to the recorded period: mean 42 days = 0.1151 years for a full-year record; recorded days at most 448, recorded exposure at most 448/365 | set from a sourced aggregate (D-131, D-132): the mean overlap of a full-year record, 42 days = 0.1151 years, is close to freMTPL2's mean excess of 0.114 years; the model's mean excess above 1 is 0.1085 years at level 4, and 85.6 % of those records are full-year policies (spec §13.5) | freMTPL2 mean excess (above) |
+| `exposure_error_rate` at level 4 | 0.0124 | `_LEVEL_4_KNOBS` in `insbench/config.py` | the probability that a policy's recorded exposure is an artefact. $\varepsilon^* = 2 \times 0.00181 / P_{>1}$ with $P_{>1} = 0.2919872$ at `full_year_share` 0.25, so $\varepsilon^* = 0.0123978$; the preset takes three significant digits, whose expected share of records above 1 is 0.18103 % (spec §13.5) | provisional as a level-4 value (D-132, D-139), derived exactly from the sourced share (D-138); not changed by the tuning rule; a test recomputes $P_{>1}$ | freMTPL2 share of exposure above 1 (above) |
+| `duplicate_rate` at level 4 | 0.01 | `_LEVEL_4_KNOBS` in `insbench/config.py` | the probability that a policy has one zero-claim copy; the copy flags do not depend on the claims, so about 1 % of the policies with claims have a copy, and a model fitted on every record underestimates the frequency level by a factor of about $1/(1 + \delta)$ (spec §13.7) | provisional (D-139): chosen below the sourced bound of 1.37 %, not matched to it | freMTPL2 zero-claim twins (above) |
+
+What is matched and what is not: the expected share of records with recorded
+exposure above 1 equals freMTPL2's share at level 4 up to the rounding of
+$\varepsilon$ (0.18103 % against 0.181 %); the mean excess
+of those records (0.1085 against 0.114 years) is a consistency check; the
+excess exposure mass is not matched. `full_term`, which has no source,
+carries most of the recorded excess exposure: at `full_year_share` 0.25 the
+expected excess is $101.85\,\varepsilon$ days per policy against a mean term
+of 203.31 days, so the recorded total exposure is inflated by about
+$0.501\,\varepsilon$ (relative; spec §13.5, §11). `duplicate_rate` stays
+below the zero-claim bound without being matched to it, and `missing_rate`,
+`error_rate` and `missing_mechanism` have no source.
+
+### Missing values
+
+Spec §13.6 (D-136). Missingness comes by source block: the present columns
+of a block are missing together, and the anchors `driver_age` and `region`
+are never missing.
+
+| Constant | Value | In the code | What it controls | Status | Candidate sources |
+| --- | --- | --- | --- | --- | --- |
+| Source blocks and anchors | `licence` (`licence_years`), `history` (`bonus_malus`), `vehicle` (`vehicle_age`, `vehicle_power`, `vehicle_brand`, `fuel`, `vehicle_model`), `location` (`density`, `area`, `postcode`), `auxiliary` (every `aux_*`); anchors `driver_age` and `region` | `BLOCKS`, `BLOCK_COLUMNS` and `ANCHORS` in `insbench/missingness.py` | which columns go missing together, and which never do | provisional (D-132, D-136) | no candidate source identified |
+| The `history` block | kept | `BLOCKS` in `insbench/missingness.py` | whether a bonus-malus can be missing at all; a missing claims history also appears as the error default 100 (spec §13.4) | provisional (D-136); dropping it is an owner option (spec §11) | no candidate source identified |
+| Equal block rates | every block at `missing_rate` $p$ | `missing_probabilities` in `insbench/missingness.py` ($\pi_{ib} = p\,\psi_b(i)$ for every block) | each eligible column is missing with probability exactly $p$ on average over the canonical population (at `covariate_drift` 0) | provisional (D-132); block multipliers are an open item (spec §11) | no candidate source identified: no source gives relative missing rates of motor rating fields (spec §13.6) |
+| MAR weights | 1/3 for each of the three terms | `_MAR_TERMS` = 3.0 in `insbench/missingness.py` | $\psi = 1 + (r_\text{age} + r_\text{reg} + s_\text{start})/3$ under `"MAR"`, the same for every block; $\psi \in (0, 2)$ | provisional (D-132) | no candidate source identified |
+| MAR directions | older drivers, rural regions (the order of decreasing median density) and earlier start days miss more | `_tilts`, `MAR_REGION_ORDER` and `_start_term` in `insbench/missingness.py` | the sign of each MAR term; under `"MAR"` the out-of-time test part (the latest cohort) has fewer gaps than its training part | provisional (D-132) | no candidate source identified |
+| MNAR strength $\kappa_\text{M}$ | 0.8 | `MNAR_WEIGHT` in `insbench/missingness.py` | $\psi = 1 + \kappa_\text{M}\sigma_b r_b$ under `"MNAR"`, in $(0.2, 1.8)$ | provisional (D-132) | no candidate source identified |
+| MNAR drivers and directions $\sigma_b$ | `licence`: `licence_years`, −1; `history`: `bonus_malus`, +1; `vehicle`: `vehicle_age`, −1; `location`: `area`, −1; `auxiliary`: none ($\psi = 1$) | `MNAR_DRIVERS` and `MNAR_DIRECTIONS` in `insbench/missingness.py` | which clean values miss more: novice licences, a malus, new vehicles and rural addresses; a missing licence, record or vehicle signals higher risk, a missing location lower risk | provisional (D-132) | no candidate source identified |
+
+The missing rates are exact in expectation only at `covariate_drift` 0. Under
+drift the drivers move with the cohort while the mid-rank tables stay those
+of the canonical population; a design probe (level 2, 300 000 policies,
+$p = 0.05$) gave relative changes of the block rates of at most +3.4 % (MAR)
+and −6 % (MNAR) at $\xi = 1$, about half that at $\xi = 0.5$, the level-4
+value (spec §13.6). The card reports the achieved shares
+(`calibration["achieved"]["observed"]["missing"]`).
+
+### Input errors
+
+Spec §13.4 (D-137): a validated entry system. Values stay in their logical
+range except the two sentinels (above) and the density unit error, and
+labels stay in their category lists.
+
+| Constant | Value | In the code | What it controls | Status | Candidate sources |
+| --- | --- | --- | --- | --- | --- |
+| Equal shares of the error forms | $1/\lvert\mathcal F_c\rvert$ for each form of column $c$ | `form_index` and `ERROR_FORMS` in `insbench/corruption.py` | which form a selected cell takes: `driver_age` substitution or sentinel (1/2 each), `bonus_malus` substitution or default (1/2 each), `vehicle_age` substitution, default or sentinel (1/3 each); the other columns have one form | provisional (D-132, D-137) | no candidate source identified |
+| Directions of a wrong level | the previous or the next label of the category list, 1/2 each | `shift_level` in `insbench/corruption.py` | the label a categorical error writes (cyclically); for `fuel` uniform over the two other levels | provisional (D-132) | no candidate source identified |
+| Default of `bonus_malus` | 100 | `ERROR_DEFAULTS` in `insbench/corruption.py` | the value of the form `default`: the entry coefficient of the French scale (CRM 1.00), assigned when the previous insurer's record is missing; in range, so not detectable row by row | provisional (D-132) | no candidate source identified for the share of defaulted records; freMTPL2's `BonusMalus` = 100 share (above) counts new drivers and defaulted records together |
+| Default of `vehicle_age` | 0 | `ERROR_DEFAULTS` in `insbench/corruption.py` | the value of the form `default`: a missing first-registration date defaulted to the policy year | provisional (D-132) | no candidate source identified |
+| Density unit factor | 100 | `DENSITY_DIVISOR` = 100.0 in `insbench/corruption.py` | the form `unit`: people per hectare instead of per km², observed values in [0.01, 300] | provisional (D-132) | no candidate source identified |
+
+### Exposure artefacts
+
+Spec §13.5 (D-131, D-138). Artefacts only enlarge the recorded exposure; the
+clean exposure, the claims and the truth keep the clean period.
+
+| Constant | Value | In the code | What it controls | Status | Candidate sources |
+| --- | --- | --- | --- | --- | --- |
+| Equal shares of the two forms | 1/2 each | `form_index` and `EXPOSURE_FORMS` in `insbench/corruption.py` | whether an artefact is `full_term` or `overlap` | provisional (D-132, D-138) | no candidate source identified |
+| The form `full_term` | recorded days 365 | `EXPOSURE_FORMS` and `recorded_days` in `insbench/corruption.py` | a short period recorded with the annual term; a no-op on a full-year policy; it carries most of the recorded excess exposure (above) | provisional; no source (spec §13.5, §11) | no candidate source identified |
+
+### Level 4: the preset
+
+Spec §13.10 (D-139). Level 4 is the level-3 preset plus a heavy severity
+tail, moderate drift and data defects. Every value is provisional (D-132,
+extending D-091). The tuning rule (D-140) changes only `missing_rate` and
+`error_rate`, and only raises them; every other value is fixed before the
+tuning.
+
+| Knob | Level 4 | In the code | What it controls | Status | Candidate sources |
+| --- | --- | --- | --- | --- | --- |
+| frequency, portfolio and hc knobs (`target_freq` … `postcode_weight`) | level 3's values (spec §12.7) | `_LEVEL_4_KNOBS` in `insbench/config.py` | as at level 3 | as in the tables above and the v0.3 section (the hc weights tuned for level 3, D-098) | as for level 3 |
+| severity knobs (`target_sev`, `sev_signal_strength`, `severity_family`, `freq_sev_dependence`) | level 3's values: 2000, 0.3, gamma, 0 | `_LEVEL_4_KNOBS` in `insbench/config.py` | as at level 3 | provisional (portfolio-level table above) | see "Candidate sources: Severity" |
+| `tail_prob` | 0.05 | `_LEVEL_4_KNOBS` in `insbench/config.py` | the probability of the Pareto tail: the setting of the v0.2 acceptance (spec §10.10) | provisional (D-139) | see "Candidate sources: Severity" |
+| `tail_alpha` | 2.5 | `_LEVEL_4_KNOBS` in `insbench/config.py` | the Pareto index: finite variance; $\alpha \le 2$ makes severity Scores unstable (spec §11) | provisional (D-139) | see "Candidate sources: Severity" |
+| `covariate_drift` | 0.5 | `_LEVEL_4_KNOBS` in `insbench/config.py` | half the stress setting F of spec §12.12; the transports of the v0.3 table "Calendar time and drift" at half their rates | provisional (D-139) | as for the transports (v0.3 section) |
+| `concept_drift` | 0.25 | `_LEVEL_4_KNOBS` in `insbench/config.py` | a level trend $\kappa\zeta = -0.03$ per year, with $\kappa = -0.12$ (D-125) | provisional (D-139) | motor claim frequency by year (v0.3 candidate sources) |
+| `inflation` | 0.03 | `_LEVEL_4_KNOBS` in `insbench/config.py` | claims inflation of 3 % a year | provisional (D-139) | price indices for claims inflation (v0.3 candidate sources) |
+| `missing_rate` | 0.10 (candidate 7, at the cap) | `_LEVEL_4_KNOBS` in `insbench/config.py` | $p$, per eligible cell: the expected missing share of every eligible column | provisional, tuned (D-140): the first candidate of `missing_rate`$_j = \min(0.03 + 0.01j,\ 0.10)$ that passes the screen and is confirmed | no candidate source identified |
+| `missing_mechanism` | `"MNAR"` | `_LEVEL_4_KNOBS` in `insbench/config.py` | missingness that depends on the block's own clean value (above) | provisional (D-139) | no candidate source identified |
+| `error_rate` | 0.045 (candidate 7) | `_LEVEL_4_KNOBS` in `insbench/config.py` | $\rho$, per eligible cell: the probability that a cell is selected for an input error | provisional, tuned (D-140): `error_rate`$_j = \min(0.01 + 0.005j,\ 0.05)$ of the same candidate $j$ | no candidate source identified |
+| `duplicate_rate` | 0.01 | `_LEVEL_4_KNOBS` in `insbench/config.py` | see "Constants set from the aggregates" | provisional (D-139), below the sourced bound | freMTPL2 zero-claim twins (above) |
+| `exposure_error_rate` | 0.0124 | `_LEVEL_4_KNOBS` in `insbench/config.py` | see "Constants set from the aggregates" | provisional (D-139), derived from a sourced share (D-138) | freMTPL2 share of exposure above 1 (above) |
+
+`benchmarks/level4_tuning.py` refuses to tune a preset whose fixed values
+differ from these (`FIXED_KNOBS`, checked against level 3's knobs).
+
+### Thresholds of the level-4 tuning rule
+
+Spec §13.10 (D-140), fixed before any run.
+
+| Threshold | Value | In the code | What it controls | Status | Candidate sources |
+| --- | --- | --- | --- | --- | --- |
+| Candidate steps and caps | `missing_rate` from 0.03 in steps of 0.01 up to 0.10; `error_rate` from 0.01 in steps of 0.005 up to 0.05; candidates $j$ = 0, …, 8 as decimal literals | `MISSING_START`, `MISSING_STEP`, `MISSING_CAP`, `ERROR_START`, `ERROR_STEP`, `ERROR_CAP` and `CANDIDATE_LITERALS` in `benchmarks/level4_tuning.py` | the rates that the rule tries, in order; if candidate 8 (0.10, 0.05) fails, the owner is asked and the criterion is not relaxed | provisional (D-140) | no candidate source identified: a property of the protocol |
+| Screen band (step 1) | ±20 % (relative) | `SCREEN_BAND` = 0.20 in `benchmarks/level4_tuning.py` | how far each realised defect share (missing cells, selected error cells, copies, selected artefacts) may lie from its rate in each of the tuning worlds 0–99 | provisional (D-140) | no candidate source identified: a property of the protocol |
+| Confirmation (step 2) | 4 sd of the drop | `CONFIRMATION_SDS` = 4.0 in `benchmarks/level4_tuning.py` | the drop Score(clean) − Score(observed) that every L4.2 model must reach in each of the tuning worlds 0–19, with the sd (ddof 1) over `dgp_seed` 0 and `seed` 1–20; the D-107 rule | provisional (D-140) | no candidate source identified: a property of the protocol |
+
+No input of the observation layer depends on `dgp_seed` (spec §13.2,
+§13.3), and every screen world has `seed` 0. So the four realised defect
+shares of the screen are the same in the 100 worlds, and the band is in
+effect checked on one draw per candidate.
+
+### Level 4: tuning record and achieved statistics
+
+**Tuning record.** The tuning rule of spec §13.10 (D-140) records in D-139
+and D-140 the chosen rates, the screen minima per criterion over the 100
+worlds, the sd of the drop of each L4.2 model, the smallest ratio of drop to
+sd per model, the warnings and the runtime. Result of 2026-12-16: candidate 7,
+`missing_rate` 0.10 and `error_rate` 0.045, the first confirmed; the numbers
+are in D-140 and in the "Tuning result" of spec §13.10.
+
+**Achieved statistics.** Produced by `benchmarks/realism.py` at level 4 on
+the tuning worlds `dgp_seed` 0–19 with `seed` = `dgp_seed`, 200,000
+policies, the severity setting `default` (no override, so level 4's own tail)
+(`python benchmarks/realism.py run realism4.jsonl --levels 4 --settings
+default --first 0 --last 19 --workers 1`), with insbench 0.3.0.dev0 (the
+v0.4 development branch, before the version bump), numpy 2.5.3 and the
+provisional preset of D-139 before the tuning. Cells are the median over the
+20 worlds with the minimum and maximum in brackets; the tables copy rows of
+`realism.py summary`. The run took 52 s of wall time in one process (a
+median 2.60 s per task for generation and description), on a laptop that was
+running the level-4 tuning at the same time. `realism.py` refuses the
+acceptance worlds 3000–3019.
+
+The first table describes the clean policies (`task.clean_data(task.data)`,
+the data of the same task without defects). They do not depend on
+`missing_rate` or `error_rate` (spec §13.1), so the tuning leaves them
+unchanged. The targets hold on the reference sample at the start of the
+calendar window (spec §11, §12.8). The portfolio's period truths include
+level 4's covariate drift, concept drift and inflation over the start years
+2021–2025, so its expected frequency lies below 0.10 and its expected
+severity above 2,000.
+
+| Statistic | Target | Level 4 |
+| --- | ---: | ---: |
+| Claims |  | 9,944 [9,624, 10,064] |
+| Claim frequency ΣN / Σe | 0.1000 | 0.0893 [0.0864, 0.0904] |
+| Expected frequency Σeλ / Σe | 0.1000 | 0.0886 [0.0879, 0.0892] |
+| Share of policies with ≥ 1 claim |  | 4.65 % [4.51 %, 4.70 %] |
+| Mean exposure Σe / n (years) | 0.5570 | 0.5569 [0.5557, 0.5583] |
+| Share of full-year policies | 25.00 % | 24.99 % [24.87 %, 25.17 %] |
+| Observed severity ΣS / ΣN | 2,000 | 2,135 [2,094, 2,200] |
+| Expected severity Σeλ·mu_true / Σeλ | 2,000 | 2,125 [2,112, 2,143] |
+| Observed / expected severity |  | 1.007 [0.987, 1.031] |
+| Median claim amount |  | 1,310 [1,269, 1,361] |
+| 75 % quantile |  | 2,722 [2,663, 2,783] |
+| 90 % quantile |  | 4,792 [4,646, 4,882] |
+| 95 % quantile |  | 6,590 [6,415, 6,834] |
+| 99 % quantile |  | 12,732 [12,198, 13,645] |
+| 99.9 % quantile |  | 30,876 [23,175, 39,575] |
+| CV of claim amounts |  | 1.43 [1.23, 3.00] |
+| Share of total from largest 1 % of claims |  | 9.80 % [8.53 %, 11.99 %] |
+| Share of total from largest 0.1 % of claims |  | 2.39 % [1.61 %, 4.87 %] |
+| Largest claim share |  | 0.47 % [0.19 %, 2.72 %] |
+| Observed pure premium ΣS / Σe | 200.0 | 190.7 [181.2, 197.9] |
+| Expected pure premium Σe·pp_true / Σe | 200.0 | 188.4 [185.7, 190.6] |
+| Observed / expected pure premium |  | 1.014 [0.972, 1.051] |
+| sd of log λ | 0.600 | 0.594 [0.581, 0.613] |
+| sd of log mu_true | 0.300 | 0.299 [0.290, 0.305] |
+| sd of log pp_true |  | 0.771 [0.727, 0.802] |
+| corr(log λ, log mu_true) |  | 0.432 [0.254, 0.509] |
+| Oracle Gini, frequency |  | 0.340 [0.327, 0.363] |
+| Oracle Gini, severity |  | 0.191 [0.179, 0.206] |
+| Oracle Gini, pure premium |  | 0.457 [0.430, 0.487] |
+| corr(N, S/N) |  | 0.027 [0.007, 0.045] |
+| corr(N, S/(N·mu_true)) |  | 0.000 [−0.009, 0.013] |
+| Obs./exp. severity, N ≥ 2 vs N = 1 |  | 1.009 [0.934, 1.076] |
+
+The second table describes the defects of the observed records, next to the
+knob or the model's expectation and, where D-132 gives one, the freMTPL2
+aggregate. Copies and exposure artefacts depend only on `duplicate_rate` and
+`exposure_error_rate`, which the tuning does not change. The rows of missing
+values and input errors depend on the tuned `missing_rate` and `error_rate`;
+they come from a second run of the same command on the same worlds at the
+tuned preset (insbench 0.3.0.dev0, 4 processes, 46 s), whose other rows are
+identical to the first run's. The share of changed cells lies below
+`error_rate` because a selected cell can keep its value (a no-op, spec
+§13.4) and missing cells do not count.
+
+| Defect | Knob / expectation | freMTPL2 | Level 4 |
+| --- | ---: | ---: | ---: |
+| Records (policies and copies) |  |  | 201,993 [201,927, 202,072] |
+| Copies per policy | 1.00 % |  | 1.00 % [0.96 %, 1.04 %] |
+| Policies with claims that have a zero-claim copy | 1.00 % | ≤ 1.37 % | 1.01 % [0.85 %, 1.18 %] |
+| Missing cells (eligible columns) | 10.00 % |  | 9.89 % [9.84 %, 9.96 %] |
+| Records with a missing value |  |  | 40.38 % [40.17 %, 40.52 %] |
+| Cells changed by an input error | 4.50 % |  | 4.13 % [4.10 %, 4.16 %] |
+| Broken consistency rules (records) |  |  | 27,830 [27,531, 28,096] |
+| Records with recorded exposure > 1 | 0.181 % | 0.181 % | 0.184 % [0.170 %, 0.200 %] |
+| Mean excess above 1 year (years) | 0.1085 | 0.114 | 0.1095 [0.1046, 0.1163] |
+| Recorded frequency ΣN / Σ recorded e |  |  | 0.0879 [0.0850, 0.0890] |
+| Recorded / clean total exposure (copies included) |  |  | 1.0163 [1.0159, 1.0167] |
+
+The share of records above 1 and their mean excess scatter around the
+model's expectations (0.181 % and 0.1085 years), which are matched to and
+checked against freMTPL2 by construction (above); they are not independent
+evidence of realism. The recorded total exposure exceeds the clean one by
+about 1.6 %: the copies add about 1 % and the artefacts about
+$0.501\,\varepsilon$, mostly through `full_term`. A model that uses the
+recorded exposure without removing the copies therefore sees a recorded
+frequency below the clean one.
+
 ## Candidate sources (not yet used)
 
 - freMTPL2freq ([OpenML 41214](https://api.openml.org/d/41214),
@@ -692,7 +976,9 @@ with a sourced trend.
   locally, e.g. the claim frequency, exposure distribution and marginal feature
   distributions. The dataset itself must not be committed (overview,
   "Forbidden"). Its license terms for derived aggregates should be confirmed
-  first.
+  first. For the aggregates listed in D-132 the owner has decided (OpenML
+  lists CC0, the CASdatasets original is GPL (≥ 2)): they are cited as
+  sources in "freMTPL2 aggregates (sources, D-132)" (v0.4 section).
 - Published portfolio statistics from insurers' associations or regulators,
   cited with URL and access date.
 

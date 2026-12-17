@@ -17,30 +17,40 @@ invariants → the rest of the overview → decisions recorded in
 ```bash
 pip install -e ".[dev,baselines,parquet]"   # on macOS, LightGBM also needs: brew install libomp
 ruff check . && ruff format --check . && mypy
-pytest --cov                # fast suite
+pytest --cov                # fast suite (about 400 s in one process: 4372 passed, 147 skipped)
 pytest --runslow            # with statistical tests and the acceptance protocols of v0.1 and v0.2 (not yet
-                            # measured for v0.3; acceptance about 75 s in v0.2); skips every v0.3 acceptance test
+                            # measured for v0.3 and v0.4; acceptance about 75 s in v0.2); skips every v0.3 and
+                            # v0.4 acceptance test
 pytest --runslow --runv03   # also the v0.3 acceptance on worlds 2000-2019 except drift (acceptance module 4.5 min)
 pytest --runslow --runv03 --rundrift -m drift   # the v0.3 drift criterion alone (about 30 min, 5 GB)
+pytest --runslow --runv04   # also the v0.4 acceptance on worlds 3000-3019 (acceptance module ACCEPTANCE-PENDING)
+pytest --runslow --runv04 -m v04_acceptance     # the v0.4 acceptance alone (nightly job v04)
 pytest 'tests/golden/test_golden_<module>.py::<test>[<case>]' --update-golden   # only for intended data
 # changes and only on the affected cases (node id or -k): it rewrites every file it covers, meta line with the
 # insbench version included, even within one module (CONTRIBUTING.md); record the change in CHANGELOG
-python benchmarks/generation.py                         # time and memory budget (levels 0-3), before a release
+python benchmarks/generation.py                         # time and memory budget (levels 0-4), before a release
 python benchmarks/score_table.py run tuning.jsonl --levels 0 1 2 --first 0 --last 99 --seed 0 --ceilings-only
 python benchmarks/score_table.py run tuning3.jsonl --levels 3 --first 0 --last 99 --seed 0 --ceilings-only
 # tune presets against the ceiling and share criteria on dgp_seed 0-99 only (--ceilings-only fits no model);
-# acceptance worlds 1000-1019 (D-023) and 2000-2019 (D-090) are never used for tuning
+# acceptance worlds 1000-1019 (D-023), 2000-2019 (D-090) and 3000-3019 (D-129) are never used for tuning
 python benchmarks/score_table.py run scores.jsonl --levels 0 1 2 --first 0 --last 19 \
     --targets frequency severity pure_premium                       # Scores for reports
 python benchmarks/score_table.py run models3.jsonl --levels 3 --first 0 --last 19 --seed 0 \
     --workers 2                                                     # level 3: PoissonGLMM against the GLMs
+python benchmarks/score_table.py run models4.jsonl --levels 4 --first 0 --last 4 --seed 0 \
+    --workers 2                                    # level 4: Scores clean, observed and observed->clean, L4.1-L4.3
+python benchmarks/score_table.py run v04.jsonl --levels 4 --first 3000 --last 3019 \
+    --workers 2                                    # the v0.4 acceptance worlds, protocol only (stage report)
 python benchmarks/learning_curves.py run curves.jsonl --levels 1 2   # Scores against n_policies (--target)
 python benchmarks/realism.py run realism.jsonl                       # generated portfolios against calibration.md
 python benchmarks/drift_table.py run screen.jsonl --levels 0 1 2 3 --first 0 --last 99 --seed 0 \
     --setting F --proxies-only --workers 4                          # drift tuning screen (fits only Null)
 python benchmarks/drift_table.py run drift.jsonl --first 0 --last 19 --seed 0 --workers 3   # Scores out of time
 python benchmarks/drift_table.py summary drift.jsonl                # against random, per level, model, world
-insbench generate --out data --level 3                               # the command line (also python -m insbench)
+python benchmarks/level4_tuning.py screen screen4.jsonl --candidates 0 --workers 4     # level-4 tuning rule
+python benchmarks/level4_tuning.py confirm confirm4.jsonl --candidates 0 --workers 3   # (D-140; seeds 0-99 only)
+python benchmarks/level4_tuning.py summary screen4.jsonl confirm4.jsonl              # verdict and next step
+insbench generate --out data --level 4                               # the command line (also python -m insbench)
 ```
 
 ## Rules

@@ -6,7 +6,7 @@ and overrides the earlier sections where they disagree). v0.3, complex
 features and time, is §12, which extends and overrides the earlier sections
 where they disagree; it was written ahead of its implementation. v0.4, real
 life (data defects, the clean truth kept separately, level 4), is §13, which
-extends and overrides §1–§12 where they disagree; it is written ahead of its
+extends and overrides §1–§12 where they disagree; it was written ahead of its
 implementation, and the earlier sections carry one-line pointers to it where
 it makes an exception. Requirements come from [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md);
 deviations and their reasons are in [decisions.md](decisions.md) (cited as
@@ -5228,7 +5228,11 @@ and $R$, not `World.to_dict()`, which holds the knobs.
   `duplicate_rate`, and gives the value of `n_policies`, for example "n_policies
   must be below 1000000000 when duplicate_rate > 0 (copies get the ids
   1000000000 + policy_id), got 1000000000". `check_n_policies` itself is
-  unchanged.
+  unchanged. The check is the public helper
+  `insbench.config.check_copy_ids(n_policies, knobs)`, next to
+  `check_n_policies`; `make_task` and the pre-validation of `insbench
+  generate` both call it, so the command line reports a violation like any
+  other knob error (exit status 2) before it checks the output directory.
 - **`list_levels()`** gains five columns after `inflation`, in knob order:
   `missing_rate` (float64), `missing_mechanism` (object, a `str`;
   `_OBJECT_KNOBS`), `error_rate`, `duplicate_rate` and
@@ -5325,14 +5329,23 @@ constructed after step 13; step 12 builds the clean `Dataset` exactly as in
 v0.3. New step 13:
 
 ```python
-observed = corruption.observe(X, days, start_day, knobs=knobs, seed=sample_seed)
+observed = (
+    corruption.observe(X, days, start_day, knobs=knobs, seed=sample_seed)
+    if corruption.has_defects(knobs)
+    else None
+)
 ```
 
 with `X` the clean features of steps 4–5 (after any covariate-drift
 transport; hc and noise columns joined), `days` the clean int64 day counts
 $D_i$ of step 6 (`days_at_risk(exposure)`), and `start_day` the start days
-$k_i$ of step 3. The `Task` is built from the clean `Dataset` and `observed`
-(internal keyword `observed=None`, the last one; §13.8).
+$k_i$ of step 3. `make_task` calls `observe` only on a defect task
+(`corruption.has_defects`: a defect knob is positive). Otherwise `observe`
+would return `None` and create no stream, so the outputs are identical
+either way; skipping the call spares its input checks (about 0.12 s per
+1 000 000 policies, measured at level 3). The `Task` is built from the
+clean `Dataset` and `observed` (internal keyword `observed=None`, the last
+one; §13.8).
 
 **`observe`** (`insbench/corruption.py`; the missingness part in
 `insbench/missingness.py`):
@@ -5377,7 +5390,7 @@ record.
 | `days` | int64, $(n,)$ | recorded day counts $\tilde D_i$, $1 \le \tilde D_i \le 448$ (§13.5) |
 | `exposure` | float64, $(n,)$ | recorded exposure $\tilde e_i = \tilde D_i/365$, one IEEE division |
 | `duplicated` | bool, $(n,)$ | copy flags $B_i$ (§13.7) |
-| `statistics` | typed counts | the defect counts that §13.11 lays out in `calibration["achieved"]["observed"]` (every key but `recorded_frequency`), as integers per column and form, plus the number of missing eligible cells; also, for the tuning screen (§13.10) and the rate tests (§13.12) and not in the card: `selected_cells` (eligible column of §13.4 → number of originals with $u^\text{sel}_{ic} < \rho$, no-ops and later-missing cells included; empty at $\rho = 0$) and `selected_artefacts` (number of policies with $u^\text{sel}_i < \varepsilon$, no-ops included; 0 at $\varepsilon = 0$); never Python strings or per-cell logs |
+| `statistics` | typed counts | the defect counts that §13.11 lays out in `calibration["achieved"]["observed"]` (every key but `recorded_frequency`), as integers per column and form, plus the number of missing eligible cells; `recorded_total_exposure` (a float) is kept at the top level on every defect task, also at $\varepsilon = 0$, since copies alone change it and the card needs it for `recorded_frequency` (the card shows it inside `exposure` only); also, for the tuning screen (§13.10) and the rate tests (§13.12) and not in the card: `selected_cells` (eligible column of §13.4 → number of originals with $u^\text{sel}_{ic} < \rho$, no-ops and later-missing cells included; empty at $\rho = 0$) and `selected_artefacts` (number of policies with $u^\text{sel}_i < \varepsilon$, no-ops included; 0 at $\varepsilon = 0$); never Python strings or per-cell logs |
 
 There is no per-cell code matrix and no per-cell log: which cells differ is
 recovered by comparing a dataset with `Task.clean_data` (§13.8). The counts
@@ -5803,10 +5816,12 @@ block's own clean value for MNAR.
   ties); rural regions miss more.
 - $s_\text{start}(k) = 1 - (2k + 1)/1826$, $k$ the start day: minus the
   mid-rank of the uniform start day, so $\sum_{k=0}^{1825} s_\text{start}(k)
-  = 0$ exactly; earlier cohorts miss more (data quality improves over the
-  window). An IEEE expression, identical on every platform. Under MAR the
-  out-of-time test part (the latest cohort) therefore has fewer gaps than
-  its training part, a realistic shift; under MCAR and MNAR at $\xi = 0$
+  = 0$ in exact arithmetic (the `math.fsum` of the 1826 float64 values is
+  $-2.2 \times 10^{-16}$; the test bounds it by $10^{-15}$, as for the
+  mid-rank tables below); earlier cohorts miss more (data quality improves
+  over the window). An IEEE expression, identical on every platform. Under
+  MAR the out-of-time test part (the latest cohort) therefore has fewer gaps
+  than its training part, a realistic shift; under MCAR and MNAR at $\xi = 0$
   the out-of-time split stays a placebo for the masks.
 - $r_b$: the mid-rank of the block's driver; $\sigma_b = -1$ means that low
   values miss more. Directions are mixed on purpose: a missing licence,
@@ -5959,7 +5974,9 @@ claims or any other defect.
 - **Originals** keep their ids $1..n$, their counts and their claims; the
   claims table of a task's data is that of v0.3 (the same rows, ids, amounts
   and dates). `COPY_ID_OFFSET` is the int constant
-  `insbench.corruption.COPY_ID_OFFSET` = $10^9$, documented for users;
+  `insbench.corruption.COPY_ID_OFFSET` = $10^9$, documented for users
+  (defined in `insbench.config`, which the bound of §13.1 reads, and
+  re-exported by `insbench.corruption`);
   $n < 10^9$ (§13.1) keeps every copy id above every original id.
 - **Order.** Records are listed policy by policy, each copy right after its
   original, in `Task.data` and in the training parts (§13.8). Ids stay
@@ -6190,7 +6207,10 @@ without defects print the v0.3 lines.
   which passes it on. An unpickled task equals the original in every output.
   Whether the unchanged columns of $\tilde X$ still share their buffers with
   the clean `X` after unpickling is not specified.
-- `make_task` builds `Observed` in step 13 (§13.3) and passes it.
+- `make_task` builds `Observed` in step 13 (§13.3) and passes it on a
+  defect task; on any other task `observed` is `None`. `Task.__init__`
+  raises `ValueError` unless `observed` is given exactly when a defect knob
+  is positive.
 
 **Unchanged.** `Dataset` (no relaxation of D-078: ids stay unique),
 `metrics`, `World` and the reference sample $R$.
@@ -6218,7 +6238,10 @@ training rows.
    ranges. Errors (§13.4) trigger it through the sentinels and through
    densities divided below 1; in-range substitutions and defaults stay
    valid. An extra numeric column (`aux_*`, a user's column) has no range:
-   there NaN is missing and ±inf still raises `ValueError`, as in v0.3.
+   there NaN is missing, and ±inf still raises `ValueError` in the
+   regressions (`PoissonGLM`, `PoissonGAM`, `PoissonGLMM`, `GammaGLM`), as
+   in v0.3. LightGBM reads such a column as it is, NaN and ±inf included, as
+   in v0.3, where it never raised on it.
 2. **Imputation values**, learned at `fit` on the training rows the model
    fits (every row; for `GammaGLM` its claiming rows), for every column the
    baseline uses and imputes:
@@ -6305,10 +6328,11 @@ training rows.
   values of the variable (missing and invalid cells excluded) and $n$ in
   $\lceil 0.01\,n \rceil$ is their number. Imputed values are then clamped
   like any other value.
-- **LightGBM.** No imputation and no indicators: invalid numeric values
-  become NaN (rule 1), numeric NaN is passed through, and the schema
-  categoricals go through the baseline-local `_codes_or_nan(name, values)`:
-  float64 codes, the position in `CATEGORIES[name]`, NaN for a missing
+- **LightGBM.** No imputation and no indicators: invalid values of the six
+  numeric features become NaN (rule 1), numeric NaN is passed through, an
+  extra numeric column enters as it is (±inf included, rule 1), and the
+  schema categoricals go through the baseline-local
+  `_codes_or_nan(name, values)`: float64 codes, the position in `CATEGORIES[name]`, NaN for a missing
   value, `ValueError` for a label outside the list. LightGBM treats both as
   its missing value. `area` keeps its rank, NaN when missing.
   - `LightGBMPoisson`: `init_score` $= \log\min(\tilde e,1) + \log(\sum N /
@@ -6361,9 +6385,9 @@ knobs at their defaults.
 | `covariate_drift` | 0 | 0.5 | half the stress setting F of §12.12 |
 | `concept_drift` | 0 | 0.25 | level trend $\kappa\zeta = -0.03$ per year ($\kappa = -0.12$, D-125) |
 | `inflation` | 0 | 0.03 | 3 % a year |
-| `missing_rate` | 0 | 0.03 | start of the tuning |
+| `missing_rate` | 0 | 0.10 | tuned (D-139, D-140): candidate 7, at the cap 0.10; the start of the tuning was 0.03 |
 | `missing_mechanism` | "MCAR" | "MNAR" | missingness that depends on the block's own clean value (§13.6) |
-| `error_rate` | 0 | 0.01 | per eligible cell; start of the tuning |
+| `error_rate` | 0 | 0.045 | per eligible cell; tuned (D-139, D-140): candidate 7; the start of the tuning was 0.01 |
 | `duplicate_rate` | 0 | 0.01 | below the freMTPL2 bound 0.0137 for zero-claim copies (D-132) |
 | `exposure_error_rate` | 0 | 0.0124 | expected share of recorded exposure above 1 equal to freMTPL2's 0.181 % (§13.5, D-138) |
 
@@ -6455,6 +6479,49 @@ versions × 20 worlds, and the same for the 20 noise seeds), plus the L4.1
 fits. It runs as a resumable background job (one JSON line per world, model
 and data version, as `benchmarks/score_table.py`).
 
+**Tuning result** (D-139, D-140; tuning worlds only, run of 2026-12-16 with
+`benchmarks/level4_tuning.py`). Candidate 7 (`missing_rate` 0.10,
+`error_rate` 0.045) is the first confirmed; it is the preset.
+
+1. **Screen.** Every candidate 0–7 passes in 100 of 100 worlds. The minima
+   of L4.3 do not depend on the rates: (a) 0.1640 (`dgp_seed` 11), (b)
+   0.2524 (`dgp_seed` 74), (c) 0.0086 (`dgp_seed` 83), (d) on in every
+   world. The realised defect shares of candidate 7 are 0.09885 (missing,
+   −1.2 %), 0.04494 (errors, −0.1 %), 0.00987 (duplicates, −1.3 %) and
+   0.01281 (exposure artefacts, +3.3 %). They are the same in every world:
+   the clean portfolio and the defect draws depend on `seed` only, so with
+   `seed` 0 the ±20 % check is one draw per candidate.
+2. **Confirmation.** The smallest $\Delta S_{m,w}/\operatorname{sd}_m$ over
+   worlds 0–19, with the number of worlds at or above 4 (`sd_m` in
+   brackets):
+
+   | j | `missing_rate`, `error_rate` | `LightGBMPoisson` | `PoissonGLMM` | `PoissonGLM` without hc | `PoissonGAM` without hc | `GammaGLM` | `LightGBMTweedie` | Verdict |
+   | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+   | 0 | 0.03, 0.01 | 4.94, 20 (0.0041) | 11.92, 20 (0.0025) | 11.34, 20 (0.0021) | 4.79, 20 (0.0026) | 2.27, 11 (0.0081) | 3.06, 16 (0.0095) | not confirmed |
+   | 1 | 0.04, 0.015 | 4.34, 20 (0.0064) | 16.22, 20 (0.0026) | 14.69, 20 (0.0023) | 7.29, 20 (0.0024) | 2.60, 6 (0.0105) | 3.72, 17 (0.0103) | not confirmed |
+   | 2 | 0.05, 0.02 | 6.12, 20 (0.0054) | 18.34, 20 (0.0027) | 17.26, 20 (0.0024) | 5.76, 20 (0.0034) | 3.21, 16 (0.0099) | 5.74, 20 (0.0083) | not confirmed |
+   | 3 | 0.06, 0.025 | 6.99, 20 (0.0054) | 20.37, 20 (0.0030) | 17.98, 20 (0.0028) | 7.19, 20 (0.0033) | 3.15, 17 (0.0105) | 4.93, 20 (0.0107) | not confirmed |
+   | 4 | 0.07, 0.03 | 7.41, 20 (0.0058) | 21.73, 20 (0.0032) | 20.00, 20 (0.0029) | 9.70, 20 (0.0029) | 3.71, 18 (0.0113) | 6.34, 20 (0.0094) | not confirmed |
+   | 5 | 0.08, 0.035 | 7.66, 20 (0.0061) | 21.58, 20 (0.0036) | 21.92, 20 (0.0030) | 10.49, 20 (0.0030) | 3.89, 18 (0.0131) | 6.00, 20 (0.0103) | not confirmed |
+   | 6 | 0.09, 0.04 | 8.74, 20 (0.0063) | 21.99, 20 (0.0040) | 21.48, 20 (0.0034) | 10.98, 20 (0.0033) | 3.97, 19 (0.0126) | 6.33, 20 (0.0108) | not confirmed |
+   | 7 | 0.10, 0.045 | 7.25, 20 (0.0082) | 24.57, 20 (0.0039) | 24.45, 20 (0.0033) | 10.32, 20 (0.0036) | 4.02, 20 (0.0142) | 7.37, 20 (0.0100) | confirmed |
+
+   `GammaGLM` (severity) decides the rule: its drop and its noise sd grow
+   together with the rates, and candidate 7 passes with 4.02 in its worst
+   world (`dgp_seed` 14). Every drop of every candidate is positive in 20 of
+   20 worlds. L4.1 holds in 20 of 20 worlds for every candidate, with no
+   warning other than the expected D-045 warnings of the flat `PoissonGLM`
+   and `PoissonGAM` (40 each per candidate).
+3. **Size of the defects at the preset** (`dgp_seed` 0, `seed` 0, 200 000
+   policies): 9.9 % of the eligible cells and 40.5 % of the records have a
+   missing value; 1 974 copies (0.99 % of the records); 998 `full_term` and
+   1 231 `overlap` artefacts.
+4. **Runtime.** On one 10-core laptop, from 21:49 to 23:53 (2 h 4 min) for
+   candidates 0–7: a screen takes about 1 min with 4 processes, a
+   confirmation 10–16 min with 2 processes (17 min for candidate 0, which
+   also fits the twins that every candidate shares). The largest peak RSS of
+   a process is 5.4 GB.
+
 ### 13.11 Card (schema 4), command line and golden snapshots
 
 Decisions: D-126 (owner: `Card.corruption`, card schema 4,
@@ -6490,7 +6557,8 @@ D-143 (goldens), D-060, D-077.
     eligible columns of §13.4 in `X` order), `forms` (column → list of the
     form names of §13.4 in form order), `shares` ("equal"), `defaults`
     (`bonus_malus` 100, `vehicle_age` 0), `sentinels` (`driver_age` 99,
-    `vehicle_age` 99), `density_divisor` 100, `definition` (the substitution
+    `vehicle_age` 99), `density_divisor` (the float 100.0 that the code
+    divides by, `100.0` in the JSON), `definition` (the substitution
     and wrong-level rules of §13.4 as text), `streams`
     (`corruption/errors/<column>` per column);
   - `exposure`: `rate`, `forms` (`["full_term", "overlap"]`), `shares`
@@ -6541,7 +6609,8 @@ D-143 (goldens), D-060, D-077.
     next to the clean `observed_frequency`.
 - `Card.__str__` prints `observed` as one indented line per key, the
   nested mappings on one line, and one line per non-`None` sub-block of
-  `corruption` with its rate.
+  `corruption` with its rate. Without defects it prints `observed = n/a`
+  (the existing rendering of `None`) and no `corruption` section.
 - Size: at the level-4 preset `corruption` and `observed` add a few kB (an
   estimate, not measured).
 
@@ -6612,7 +6681,7 @@ world: `dgp_seed` 0, `seed` 0, 5 000 policies, in the new module
 The level-4 files are written after the tuning (D-139, D-140), through
 separate `LEVELS_V04 = (4,)` tuples in `test_golden_worlds.py` and
 `test_golden_severity.py` and in `test_golden_corruption.py`, like the
-level-3 files (§12.11).
+level-3 files (§12.11). Level-4 files written: `world_l4_d{0,1,2}.json`, `severity_l4_d{0,1,2}.json` and `corruption_l4_d{0,1,2}.json` (D-153).
 
 ### 13.12 Acceptance protocol for v0.4
 
@@ -6640,8 +6709,15 @@ checked on fresh worlds.
     noise estimate uses `dgp_seed` 0 with `seed` 1–20 (§13.10).
   - The benchmark tools refuse `dgp_seed` and `seed` in 3000–3019 outside
     protocol mode (the D-090 implementation, extended in
-    `benchmarks/score_table.py`, `learning_curves.py`, `drift_table.py` and
-    `realism.py`).
+    `benchmarks/score_table.py` and `learning_curves.py`). There the
+    protocol is level 4 with `seed` = `dgp_seed`, no overrides (refused,
+    not warned as on 1000–1019 and 2000–2019), every model and target
+    (`score_table.py`) or sizes among the defaults (`learning_curves.py`);
+    anything else exits with status 2, and the sample seeds 3000–3019 are
+    refused on every other world. `drift_table.py` and `realism.py`, which have no
+    v0.4 protocol, refuse these worlds entirely and their sample seeds on
+    other worlds; `benchmarks/level4_tuning.py` accepts `dgp_seed` and
+    `seed` in 0–99 only.
 
 **A1. Corruption off = v0.3, bit for bit** (fast suite).
 
@@ -6762,7 +6838,12 @@ since `X` has hc columns), `LightGBMPoisson()`, `PoissonGLMM()`,
 predicts the observed test part without an exception, and every prediction
 is finite and > 0. Warnings are recorded and printed with the table. The
 D-045 warnings of the flat `PoissonGLM` and `PoissonGAM` are expected; no
-warning may come from the defect rules (D-141).
+warning may come from the defect rules (D-141). A warning cannot be traced
+to the defect rules (the baselines warn at the caller's level), so
+`tests/test_acceptance_v04.py` fails on any other warning, as at level 3
+(§12.12); `benchmarks/score_table.py` and `benchmarks/level4_tuning.py`
+fail L4.1 only on an exception or a prediction that is not finite and > 0,
+and list every other warning for review.
 
 **L4.2. Defects bite** (random split). For each model below,
 $\text{Score}_\text{obs} < \text{Score}_\text{clean}$ (strict) in at least
@@ -6872,6 +6953,6 @@ dominated by the flat GAM (3–8 s) and `PoissonGLMM` (3–8 s) three times
 each: about 70–110 s. So about 25–40 min for the 20 worlds, A2 about 1–2
 min, the frequency check about 5 s; peak about 3 GB (`PoissonGLMM` and the
 flat GAM at 160 000 training rows). The tuning confirmation is about 30–50
-min per candidate.
+min per candidate. Measured on 3000–3019: ACCEPTANCE-PENDING.
 
-**Results:** to be filled in after the acceptance run.
+**Results:** ACCEPTANCE-PENDING.
