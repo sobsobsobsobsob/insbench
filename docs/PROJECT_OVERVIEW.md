@@ -10,6 +10,8 @@ Oct 8, 2026 · @InsaneDeveloper
 
 > **Revisions of 2026-12-16** (owner decisions for v0.4): data defects are an observation layer after the claims; `Task.data` and both split parts hold the observed records, the split is decided on policies and a test part holds only original records, while `evaluate`, `evaluate_severity`, `evaluate_pure_premium`, `truth` and `ceilings` use the clean exposure, counts and truth by policy; a new public `Task.clean_data(on)`, the command line writes `policies_clean` when a defect knob is positive, and the card gains `corruption` (schema 4) (D-126); the baselines handle missing values, invalid values and a recorded exposure above 1 internally, by rules that act only on a defect, so their results on data without defects stay those of v0.3 (D-127); renewals and cancellations are deferred again, renewals to a post-1.0 experience-rating track (D-128, amending D-087 in timing only); the v0.4 acceptance criteria and fresh acceptance worlds `dgp_seed` 3000–3019 (D-129); duplicates are zero-claim copies with offset ids (D-130); a new knob `exposure_error_rate`, and the recorded exposure of the observed data may exceed 1, up to 448/365, which amends the exposure property while the clean exposure stays in (0, 1\] (D-131); freMTPL2 aggregates computed locally are calibration sources, and every other new constant of v0.4 is provisional (D-132, extending D-091). No hard invariant changes. Reasons are in `docs/decisions.md`, the mathematics in `docs/spec.md`, §13.
 
+> **Revisions of 2026-12-17** (owner decisions for v1.0): the widening of the structural randomisation is a new knob `world_structure`, off by default (`"narrow"`, the family of v0.1–v0.4, so levels 0–4 stay bit-identical); `"wide"` is used only at a level that passes its level criteria on fresh acceptance worlds `dgp_seed` 4000–4019, what the generator family alone predicts is measured on the family worlds 10000–10999, and the leaderboard has blind and open tracks by declaration, with the mark `family-informative` on a cell where knowledge of the family helps (D-170 to D-174); the public interface at 1.0, breaking changes included: `insbench.__all__` gains `evaluate`, `evaluate_severity`, `evaluate_pure_premium`, `Calibration`, `WorldError` and `ReproducibilityWarning`, `Dataset` gains `from_frame` and its `claim_count` may be `None` (an unlabelled part), the prediction is positional-only in `Task.evaluate`, `Task.evaluate_severity` and `Task.evaluate_pure_premium`, `Null.rate` is removed, the LightGBM `params` become `hyperparameters`, the package `insbench.suite` and the command `insbench suite` are provisional, the card has schema 5, and every module other than `insbench` and `insbench.baselines` is internal (D-175); the sample streams of hidden suite tasks are keyed by HMAC-SHA-256, which amends hard invariant 2, and the test part of a hidden world publishes the start date with the features and the exposure (D-160, D-161); the master key from which the hidden seeds derive is an environment secret of GitHub Actions plus one offline copy held by the owner, scoring is unattended in Actions, the ledger is on the branch `leaderboard-data` and the site on GitHub Pages (D-165, D-186); levels 0–4 are frozen as they are: every constant without a source has the status "frozen, no source" in `docs/calibration.md`, and the readings of D-095 and D-107 are confirmed (D-177); the leaderboard rules `2027.1-r1`, with the prediction files licensed by the submitter under CC0-1.0 (D-167); the D-071 criterion "Severity coefficients" runs on 1,000,000 policies, in the worlds 1000–1019 and in twenty fresh pre-registered level-0 worlds `dgp_seed` 5000–5019 (D-179); the owner repairs the billing of CI, and the repository stays private until `1.0.0rc1` and becomes public at rc1 (D-185). Reasons are in `docs/decisions.md`, the mathematics in `docs/spec.md`, §14.
+
 ## How to use this document
 
 This document is the single source of requirements for the insbench project. The agent implements it in stages, following the section "Roadmap and acceptance criteria"; the human makes decisions and accepts stages.
@@ -44,7 +46,7 @@ insbench is a Python library that generates synthetic insurance datasets with a 
 These rules apply at every stage. Any of them can be changed only with the human's explicit consent.
 
 1. **Reproducibility.** Same insbench version + same parameters and seeds + numpy within the supported range = same data. Integer and categorical columns match bit for bit, floating-point columns with `rtol=1e-10`. Checked by golden tests at the ends of the numpy range; the numpy version is recorded in the world card (D-007).
-2. **Named random streams.** Every component (features, heterogeneity, claims, corruption, split) gets its own stream: `SeedSequence(entropy=seed, spawn_key=(domain, crc32(name), crc32(sub), ...))`, where `domain` is 0 for world streams and 1 for sample streams, and `sub` are optional sub-names (for example, a separate stream for each feature). Seeds are integers in [0, 2¹²⁸): for larger values `SeedSequence` encodes the seed and the key ambiguously. The bit generator is `PCG64DXSM`, named explicitly. Python's built-in `hash()` is forbidden because it is randomised. Adding a new component does not change the output of the existing ones at the default knob values (D-008).
+2. **Named random streams.** Every component (features, heterogeneity, claims, corruption, split) gets its own stream: `SeedSequence(entropy=seed, spawn_key=(domain, crc32(name), crc32(sub), ...))`, where `domain` is 0 for world streams and 1 for sample streams, and `sub` are optional sub-names (for example, a separate stream for each feature). Seeds are integers in [0, 2¹²⁸): for larger values `SeedSequence` encodes the seed and the key ambiguously. The bit generator is `PCG64DXSM`, named explicitly. Python's built-in `hash()` is forbidden because it is randomised. Adding a new component does not change the output of the existing ones at the default knob values (D-008). For hidden suite tasks a sample stream may take its entropy from HMAC-SHA-256 of the seed and the stream key instead of the seed itself (D-160); the default path is unchanged, and world streams refuse a keyed seed.
 3. **Two seeds.** `dgp_seed` selects the world (coefficients, functions, interaction pairs, reference sample). `seed` selects the sample from the world. Their streams do not overlap: the domain is part of the stream key, so this holds even when `dgp_seed == seed`.
 4. **Known truth.** For every policy, `lambda_true` (the expected annual frequency given the features) and, from v0.2, `mu_true` (the expected severity of one claim) are stored. From v0.3, under concept drift or inflation, `lambda_true` is the expected annual frequency given the features and the policy's period (its average over the period) and `mu_true` the claim-weighted mean severity over the period; the start and claim dates are always generated and never enter `X` (D-086). The truth is stored separately from the features and never enters `X`.
 5. **No real row-level data.** Calibration uses aggregates only: published ones or ones computed locally on open datasets. The real data themselves are not committed. The source of every number is given in `docs/calibration.md`.
@@ -135,6 +137,7 @@ Difficulty is set by knobs. A level is a named preset of knobs with a defining s
 | `n_vehicle_models`, `vehicle_model_weight`, `n_postcodes`, `spatial_range`, `postcode_weight` | cardinality, geography; the two weights are nominal, on top of `weights` (D-084) | off (counts and weights 0; `spatial_range` 0.15) | 0.3 |
 | `covariate_drift`, `concept_drift`, `inflation` | time | 0 | 0.3 |
 | `missing_rate`, `missing_mechanism`, `error_rate`, `duplicate_rate`, `exposure_error_rate` | data quality (observation knobs: they change only the observed records): `missing_rate` per eligible cell, `missing_mechanism` MCAR, MAR or MNAR, `error_rate` per eligible cell, `duplicate_rate` and `exposure_error_rate` per policy; `exposure_error_rate` added by D-131 | 0, MCAR, 0, 0, 0 | 0.4 |
+| `world_structure` | structure of the generator family: `"narrow"` (the family of v0.1–v0.4) or `"wide"` (a wider structural randomisation per world); `"wide"` only at the levels that passed their criteria (D-171, D-174) | `"narrow"` | 1.0 |
 
 An unknown key in `overrides` raises `ValueError` that suggests the closest name. A knob from a future version raises `NotImplementedError`, even at its default value. The valid ranges of the knobs are in `docs/spec.md`.
 
@@ -216,7 +219,7 @@ All baseline models implement `fit(Dataset) -> self` and `predict(Dataset) -> np
 
 ## Public API
 
-The public API is minimal: `make_task`, `list_levels`, `Task`, `Dataset`, `Report`, `Card`, `Ceilings`, and from v0.3 `postcode_table` (D-088). Everything else is internal and may change without notice. Before 0.1 the signatures may be refined; after 0.1 changes of the public API are agreed with the human.
+The public API is minimal: `make_task`, `list_levels`, `Task`, `Dataset`, `Report`, `Card`, `Ceilings`, from v0.3 `postcode_table` (D-088), and from 1.0 the scorers without a task `evaluate`, `evaluate_severity` and `evaluate_pure_premium`, the type `Calibration` of `Report.calibration`, the exception `WorldError` and the warning `ReproducibilityWarning` (with `__version__`, the 15 entries of `insbench.__all__`), plus the 12 names of `insbench.baselines` (D-175). The package `insbench.suite` (suite definitions, `open_task`, `load_part`, `verify`, the submission files and their scoring) and the command `insbench suite` are provisional: they may change in a minor release. Every other module is internal, whether or not it can be imported, and may change without notice. Before 0.1 the signatures may be refined; after 0.1 changes of the public API are agreed with the human. The interface of 1.0 was agreed on 2026-12-17 (D-175); from 1.0 it follows semantic versioning with a data clause (`docs/stability.md`, D-176).
 
 ```python
 def make_task(level: int = 0, *, n_policies: int = 100_000, dgp_seed: int = 0,
@@ -226,11 +229,22 @@ def list_levels() -> pd.DataFrame: ...   # levels, their knobs and defining stru
 
 def postcode_table(n_postcodes: int) -> pd.DataFrame: ...  # from v0.3: postcode, region, x, y, col, row (D-088)
 
+# from 1.0: scorers without a task; arrays by position, the caller aligns them by policy_id (D-175)
+def evaluate(pred_rate: np.ndarray, /, *, lambda_true: np.ndarray, exposure: np.ndarray,
+             claim_count: np.ndarray) -> Report: ...
+def evaluate_severity(pred_severity: np.ndarray, /, *, mu_true: np.ndarray, lambda_true: np.ndarray,
+                      exposure: np.ndarray, claim_count: np.ndarray, claim_policy: np.ndarray,
+                      claim_amount: np.ndarray) -> Report: ...
+def evaluate_pure_premium(pred_premium: np.ndarray, /, *, pp_true: np.ndarray, exposure: np.ndarray,
+                          claim_count: np.ndarray, total_amount: np.ndarray,
+                          power: float = 1.5) -> Report: ...
+
 class Task:
     def split(self, kind: str = "random", test_size: float = 0.2) -> tuple[Dataset, Dataset]: ...
-    def evaluate(self, pred_rate: np.ndarray, *, on: Dataset) -> Report: ...
-    def evaluate_severity(self, pred_severity: np.ndarray, *, on: Dataset) -> Report: ...  # from v0.2
-    def evaluate_pure_premium(self, pred_premium: np.ndarray, *, on: Dataset,
+    # from 1.0 the prediction is positional-only in the three evaluate methods (D-175)
+    def evaluate(self, pred_rate: np.ndarray, /, *, on: Dataset) -> Report: ...
+    def evaluate_severity(self, pred_severity: np.ndarray, /, *, on: Dataset) -> Report: ...  # from v0.2
+    def evaluate_pure_premium(self, pred_premium: np.ndarray, /, *, on: Dataset,
                               power: float = 1.5) -> Report: ...  # from v0.2
     def ceilings(self, *, on: Dataset) -> Ceilings: ...  # class ceilings on the dataset
     def truth(self, on: Dataset) -> pd.DataFrame: ...   # policy_id, lambda_true (+ mu_true, pp_true)
@@ -242,9 +256,13 @@ class Dataset:
     policy_id: np.ndarray
     X: pd.DataFrame                  # features only, without the truth
     exposure: np.ndarray
-    claim_count: np.ndarray
+    claim_count: np.ndarray | None   # from 1.0: None in an unlabelled part (D-175)
     claims: pd.DataFrame | None      # from v0.2: policy_id, claim_id, amount (+ claim_date from v0.3)
     start_date: np.ndarray | None    # from v0.3: datetime64[D], outside X (D-086)
+
+    @classmethod
+    def from_frame(cls, frame: pd.DataFrame, *, claims: pd.DataFrame | None = None,
+                   feature_dag: dict | None = None) -> Dataset: ...  # from 1.0: the inverse of to_frame()
 
 @dataclass(frozen=True)
 class Ceilings:
@@ -254,6 +272,9 @@ class Ceilings:
     linear_excess: float             # smallest Excess in the linear class
     additive_excess: float           # smallest Excess in the additive class
     n_policies: int
+
+class WorldError(RuntimeError): ...             # from 1.0: make_task cannot build the world
+class ReproducibilityWarning(UserWarning): ...  # from 1.0: make_task on a numpy release not verified (D-176)
 ```
 
 **Usage example:**
@@ -273,10 +294,13 @@ print(task.evaluate(model.predict(test), on=test))
 
 - `split(kind=...)`: `"random"` from v0.1, `"out_of_time"` from v0.3. The random split is deterministic through the stream `split`; the out-of-time split uses no stream: the policies that start last form the test part (D-106).
 - `evaluate` checks the length and the positivity of the prediction and gives a clear error on a mismatch.
+- From 1.0 a dataset may be unlabelled: `claim_count` and `claims` are `None`, as in the test part of a hidden task loaded by `insbench.suite.load_part`. `predict` of every baseline, `truth` and `clean_data` work on it; every `fit`, `Task.evaluate`, `Task.evaluate_severity`, `Task.evaluate_pure_premium`, `Task.ceilings` and `coefficient_recovery` raise `ValueError`. `to_frame()` then omits `claim_count`; `Dataset.from_frame` is the inverse of `to_frame()` (D-175).
+- The top-level `evaluate`, `evaluate_severity` and `evaluate_pure_premium` take the truth, the clean exposure and the claims as required keywords; on the test part of a task they give the `Report` of the `Task` method (D-175).
+- From 1.0 `Null.rate` is removed (use `Null.constant`), and the constructor argument and attribute `params` of `LightGBMPoisson` and `LightGBMTweedie` are named `hyperparameters` (D-175).
 - From v0.4, on a task with a defect knob positive, the task's data and the parts of `split` hold the observed records; the split is decided on policies, a training part holds every record of its policies (copies included) and a test part only the original record of each of its policies. `evaluate`, `evaluate_severity`, `evaluate_pure_premium`, `truth` and `ceilings` read the clean exposure, counts and truth by policy, and `clean_data(on)` returns the clean records of the policies of `on`. With every defect knob at 0 nothing changes (D-126).
 - The truth is available through `truth()` on purpose: these are synthetic data for research. Hidden worlds keep the leaderboard honest.
 - `Report` prints as a compact table and has `to_dict()`; `Ceilings` has a readable repr and `to_dict()`.
-- `Card` contains the versions of insbench and numpy, the level, all knobs, both seeds, the feature DAG, the weights and coefficients of the components and their measured shares, the spline knots and coefficients, the interaction pairs and their signs, β₀, the calibration targets and the achieved statistics (mean frequency, share of policies with claims, Gini of the oracle). The card and the same version of the package rebuild the world completely. From v0.4 the card also describes the data defects (`corruption`, `None` without defects) and their realised statistics, card schema 4 (D-126).
+- `Card` contains the versions of insbench and numpy, the level, all knobs, both seeds, the feature DAG, the weights and coefficients of the components and their measured shares, the spline knots and coefficients, the interaction pairs and their signs, β₀, the calibration targets and the achieved statistics (mean frequency, share of policies with claims, Gini of the oracle). The card and the same version of the package rebuild the world completely. From v0.4 the card also describes the data defects (`corruption`, `None` without defects) and their realised statistics, card schema 4 (D-126). From 1.0 card schema 5 adds the knob `world_structure`, and cards of schema 4 are read and upgraded (D-175, D-178).
 - CLI from v0.2: `insbench generate --level 2 --dgp-seed 7 --seed 42 --out data/` writes `policies`, `claims` and `truth` to Parquet or CSV plus `card.json`; from v0.3 also `postcodes` (`postcode_table`) when `n_postcodes` > 0 (D-088); from v0.4 also `policies_clean` when a defect knob is positive (D-126).
 
 ## Architecture and standards
@@ -418,13 +442,17 @@ Stages are carried out strictly in order. The next one starts only after the hum
 
 ### v1.0 -- Frozen benchmark (4–6 weeks)
 
-- [ ] Task suite `suite-2027.1`: levels × worlds (for example 5 × 20), part of the worlds hidden.
-- [ ] Hidden worlds are unpublished `dgp_seed` values kept in CI secrets; only the features and the exposure of the test part are published. Hidden seeds must be random 128-bit numbers: the code is open, the training part with claims is published, and a small seed space could be searched by likelihood. The sample seed of a hidden world is secret too, so the claims of the test part cannot be regenerated.
-- [ ] Hidden seeds hide the world, not the generator family: before v1.0, widen the structural randomisation per world (interaction pairs from all feature pairs, shapes from a larger library, random subsets of active features) or run separate open and blind tracks.
-- [ ] Leaderboard: predictions are submitted by pull request, scored in GitHub Actions, and shown in a table on GitHub Pages.
-- [ ] Published results of the baseline models.
-- [ ] Draft preprint with the methodology; the human publishes it.
-- [ ] API stabilisation and the switch to semantic versioning.
+- [ ] Task suite `suite-2027.1`: levels × worlds (for example 5 × 20), part of the worlds hidden. Plan of the stage: six cells × 20 worlds (levels 0–4 on the random split, level 4 also out of time), 48 open and 72 hidden tasks of 200,000 policies (D-158); the definition, the open half with its manifest, the practice suites `suite-practice` and `suite-tiny`, and the provisional `insbench.suite` and `insbench suite` (D-161, D-164, D-175).
+- [ ] The hidden half of `suite-2027.1`, by the human: the master key, the hidden build from the release commit, the complete manifest and the publication of the suite release (D-164, D-186).
+- [ ] Hidden worlds are unpublished `dgp_seed` values kept in CI secrets; only the features, the exposure and the start date of the test part are published (D-160, D-161). Hidden seeds must be random 128-bit numbers: the code is open, the training part with claims is published, and a small seed space could be searched by likelihood. The sample seed of a hidden world is secret too, so the claims of the test part cannot be regenerated. Plan of the stage: every hidden seed derives by HMAC-SHA-256 from one 256-bit master key, the secret of a GitHub Actions environment (D-159, D-186); the sample streams of hidden tasks are keyed (D-160); the published files, the manifest, and a truth that is never stored but regenerated and checked against the manifest before scoring (D-161, D-162).
+- [ ] Hidden seeds hide the world, not the generator family: before v1.0, widen the structural randomisation per world (interaction pairs from all feature pairs, shapes from a larger library, random subsets of active features) or run separate open and blind tracks. Plan of the stage: the knob `world_structure`, off by default, with `"wide"` at the levels that pass their criteria on the worlds 4000–4019 (D-171 to D-174), and blind and open tracks by declaration with the mark `family-informative` (D-170, D-173).
+- [ ] Leaderboard: predictions are submitted by pull request, scored in GitHub Actions, and shown in a table on GitHub Pages. Plan of the stage: the submission format, the rules `2027.1-r1` with submissions under CC0-1.0, unattended scoring, the ledger and the site, rehearsed locally with the public practice key (D-166 to D-169, D-186).
+- [ ] The public leaderboard, by the human after the release: the environments, the key and the switch `LEADERBOARD_ENABLED` (D-167, D-186).
+- [ ] Published results of the baseline models: seven reference rows on the 48 open tasks, with the class ceilings (D-170, D-182); their hidden cells are scored when the leaderboard opens.
+- [ ] Draft preprint with the methodology, in `docs/paper/` (D-180).
+- [ ] The human publishes the preprint.
+- [ ] API stabilisation: the public interface at 1.0 and card schema 5 (D-175, D-178), the stability contract with a data clause (`docs/stability.md`, D-176), levels 0–4 frozen for major 1 (D-177).
+- [ ] The switch to semantic versioning with the release 1.0.0: merged, tagged and uploaded to PyPI by the human (D-164, D-181).
 
 **Acceptance:** an external participant submits a result without help from a maintainer; generation of the whole suite is reproduced in CI.
 
@@ -437,9 +465,12 @@ Tests check three things: that the code is correct, that the data are reproducib
 | Unit tests | components have mean 0 and sd 1 on the reference sample; `inter` depends only on the features of its terms and is orthogonal to their additive functions; main effects have their guaranteed directions, and so does λ itself in every feature outside the interaction terms; β₀ gives `target_freq`; Excess(oracle) = 0, Excess ≥ 0, Score(c\*) = 0; ceilings: the linear ceiling is 1 at level 0, additive ≥ linear | every PR |
 | Property tests (hypothesis) | for any valid `overrides`: clean exposure ∈ (0, 1\] and, from v0.4, recorded exposure ∈ (0, 448/365\] (D-131), counts ≥ 0, λ > 0, no NaN with corruption switched off | every PR |
 | Golden tests | hashes of integer and categorical columns, floating-point columns with `rtol=1e-10`; 3 worlds × 3 levels × 5,000 policies | every PR, the whole OS and numpy matrix |
+| Frozen manifest (from v1.0) | per golden cell, the column digests of the data and the truth and the card without its version fields equal those of v0.4 (`tests/golden/frozen_major_1.json`, `tests/test_frozen.py`), so the default path stays frozen for major 1 (D-177) | every PR, the whole OS and numpy matrix |
 | Monte Carlo check of the metric | the mean difference between the observed deviances of a model and of the oracle over 1,000 simulations of N converges to the analytical Excess | every PR, small sample |
 | Statistical (`@pytest.mark.slow`) | mean frequency, coefficient recovery at level 0, class ceilings per level; from v0.2 mean severity and severity coefficient recovery at level 0 | nightly CI and before a release |
 | Performance | time and memory for 1 M policies | before a release, `benchmarks/` |
+| Suite (from v1.0, `tests/suite/`) | test vectors of the derivation of hidden seeds and of the keyed streams; the suite files built, verified and read back, an open task equal to `make_task`, a task rebuilt from another world refused; submission files, error codes and scoring (D-159 to D-162, D-166, D-167) | every PR (`suite-tiny`); the slow suite (`suite-practice`); the open tasks of a published suite by the workflow "Suite (open)" (spec §14.9) |
+| Leaderboard (from v1.0, `tests/leaderboard/`, `tests/test_workflows.py`) | every event of the scoring pipeline with `LocalForge` and the public practice key; quotas, the MAC of the ledger, hostile pull requests and comment texts, the escaped site; the workflows: actions pinned by SHA, the key in one step of one job (D-168, D-169, D-183) | every PR; the full rehearsal `python -m leaderboard.rehearsal` before a release |
 
 Statistical tests use fixed seeds, so they are deterministic and do not flake. Thresholds come from the acceptance criteria and are not relaxed after the fact: if a test fails, the generator or the level preset is fixed.
 
@@ -503,15 +534,15 @@ What was done; what deviates from the specification and why; a table of the Scor
 - [ ] Final name (insbench is a working name; it is free on PyPI, and on GitHub there is only the unrelated, inactive `chasercodeio/INSBench`, checked on 2026-10-08).
 - [x] Code licence: MIT (D-002).
 - [x] Language of the code, docstrings, README and documentation: English (D-003). This overview is in English too, by the owner's instruction of 2026-12-12.
-- [ ] Calibration targets (mean frequency, share of policies with claims, feature distributions) and their sources.
+- [x] Calibration targets (mean frequency, share of policies with claims, feature distributions) and their sources. Frozen by the owner's decision of 2026-12-17: every constant without a source has the status "frozen, no source" in `docs/calibration.md` (D-177).
 - [ ] Whether to contact the author of insurance-datasets before the start.
-- [ ] Where to keep the hidden seeds and host the leaderboard.
-- [ ] v0.2: keep the acceptance criterion "Severity coefficients" at 200,000 policies, where it fails in acceptance world 1015 and has a measured size of 0.33 % per world, or run it on 1,000,000 policies, where the measured size is nominal (D-071, spec §11).
-- [ ] v0.2: sources for the mean severity (`target_sev` 2,000 is provisional) and the claim-size distribution (calibration.md).
-- [ ] v0.3: the postcode is drawn by a Gaussian copula construction on the latent density (D-095). Confirm the reading that it is a fixed conditional distribution in the DAG, so that the sentence "without copulas" in "Features and exposure" stands, or amend that sentence (spec §11).
-- [ ] v0.3: confirm the noise estimate of the drift tuning rule on `dgp_seed` 0 with `seed` 1–20, which are neither acceptance worlds nor acceptance seeds, as a reading of D-090 (D-107, spec §11).
-- [ ] v0.3: sources for the provisional constants of D-091 (calibration.md), and the other owner choices listed in spec §11 (entries marked v0.3).
-- [ ] v0.4: sources for the provisional constants of D-132 (calibration.md), and the other owner choices listed in spec §11 (entries marked v0.4).
+- [x] Where to keep the hidden seeds and host the leaderboard. Answered on 2026-12-17: in this repository; the hidden seeds derive from one master key, an environment secret of GitHub Actions plus one offline copy held by the owner; scoring unattended in Actions, the ledger on the branch `leaderboard-data`, the site on GitHub Pages (D-186).
+- [x] v0.2: keep the acceptance criterion "Severity coefficients" at 200,000 policies, where it fails in acceptance world 1015 and has a measured size of 0.33 % per world, or run it on 1,000,000 policies, where the measured size is nominal (D-071, spec §11). Answered on 2026-12-17: 1,000,000 policies, in the worlds 1000–1019 and in fresh worlds `dgp_seed` 5000–5019 (D-179).
+- [x] v0.2: sources for the mean severity (`target_sev` 2,000 is provisional) and the claim-size distribution (calibration.md). Frozen by the owner's decision of 2026-12-17 (D-177).
+- [x] v0.3: the postcode is drawn by a Gaussian copula construction on the latent density (D-095). Confirm the reading that it is a fixed conditional distribution in the DAG, so that the sentence "without copulas" in "Features and exposure" stands, or amend that sentence (spec §11). The reading is confirmed by the owner's freeze decision of 2026-12-17 (D-177).
+- [x] v0.3: confirm the noise estimate of the drift tuning rule on `dgp_seed` 0 with `seed` 1–20, which are neither acceptance worlds nor acceptance seeds, as a reading of D-090 (D-107, spec §11). Confirmed by the owner's freeze decision of 2026-12-17 (D-177).
+- [x] v0.3: sources for the provisional constants of D-091 (calibration.md), and the other owner choices listed in spec §11 (entries marked v0.3). Frozen by the owner's decision of 2026-12-17 (D-177; the status of each entry is in spec §14.12).
+- [x] v0.4: sources for the provisional constants of D-132 (calibration.md), and the other owner choices listed in spec §11 (entries marked v0.4). Frozen by the owner's decision of 2026-12-17 (D-177; the status of each entry is in spec §14.12).
 
 ### Glossary
 
