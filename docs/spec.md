@@ -6953,6 +6953,57 @@ dominated by the flat GAM (3–8 s) and `PoissonGLMM` (3–8 s) three times
 each: about 70–110 s. So about 25–40 min for the 20 worlds, A2 about 1–2
 min, the frequency check about 5 s; peak about 3 GB (`PoissonGLMM` and the
 flat GAM at 160 000 training rows). The tuning confirmation is about 30–50
-min per candidate. Measured on 3000–3019: ACCEPTANCE-PENDING.
+min per candidate. Measured on 3000–3019 (2026-12-17, one process on a
+10-core laptop with 16 GB, `/usr/bin/time -l`): the module took 978.7 s
+(16 min 19 s), of which 959.7 s for the table of the twenty worlds (about
+48 s per world), 16.3 s for A2 in its seven settings and 2.4 s for the
+frequency check; peak resident set 6.06 GB, about twice the designs'
+estimate.
 
-**Results:** ACCEPTANCE-PENDING.
+**Results** (acceptance run of v0.4, 2026-12-17, commit 188c55d; all 22
+tests of `tests/test_acceptance_v04.py` pass):
+
+Twenty acceptance worlds (`dgp_seed` 3000–3019, `seed` = `dgp_seed`, 200 000
+policies, Scores on the 40 000-policy test part of the random split); median
+over the worlds, and the smallest drop with its world:
+
+| Model | Score observed | Score clean (twin) | Drop, median [min] | Worlds with drop > 0 |
+|---|---|---|---|---|
+| `LightGBMPoisson` | 0.657 | 0.743 | 0.085 [0.054, 3002] | 20 / 20 |
+| `PoissonGLMM` | 0.559 | 0.670 | 0.119 [0.096, 3019] | 20 / 20 |
+| `PoissonGLM` without hc | 0.507 | 0.594 | 0.096 [0.077, 3006] | 20 / 20 |
+| `PoissonGAM` without hc | 0.546 | 0.600 | 0.057 [0.033, 3011] | 20 / 20 |
+| `GammaGLM` (severity) | 0.424 | 0.525 | 0.096 [0.070, 3015] | 20 / 20 |
+| `LightGBMTweedie` (pure premium) | 0.480 | 0.592 | 0.104 [0.076, 3005] | 20 / 20 |
+| flat `PoissonGLM` (reported) | 0.004 | 0.084 | 0.084 [0.055, 3000] | 20 / 20 |
+| flat `PoissonGAM` (reported) | 0.045 | 0.075 | 0.045 [0.003, 3000] | 20 / 20 |
+
+- **A3:** `Oracle` scores exactly 1 for frequency, severity and pure premium
+  on every observed part, both splits, in every world; the recomputed
+  Excess agrees for every L4.1 fit. No failure.
+- **L4.1:** every fit in every world and both splits returned a finite
+  positive prediction. The only warnings were the 120 expected D-045
+  warnings of the flat `PoissonGLM` and `PoissonGAM` (six per world: random,
+  out of time and twin); none unexpected.
+- **L4.2:** 20 of 20 worlds for each of the six models (table above; the
+  criterion needs 18).
+- **L4.3:** (a) `vehicle_model` + `postcode` share median 0.174, smallest
+  0.160 (3010); (b) 1 − additive ceiling median 0.338, smallest 0.268
+  (3002); (c) frozen-time oracle margin $S_\text{random} -
+  S_\text{out\_of\_time}$ median 0.0132, smallest 0.0098 (3018); (d) the
+  tail is on in 20 of 20 worlds.
+- **A2:** holds in all seven settings on `dgp_seed` 3000 (level 3 with
+  missing values MCAR, MAR and MNAR, input errors, duplicates and exposure
+  artefacts each alone, and the level-4 preset).
+- **Frequency** on 1 000 000 policies (`dgp_seed` 3000, `seed` 3000): $\sum
+  N/\sum e$ = 0.08745 against $\sum e\lambda/\sum e$ = 0.08837, −1.04 %
+  (about 2.3 sd), within ±2 %.
+- Realised defects per world (200 000 policies): 1 927–2 055 copies,
+  9.82–9.95 % of eligible cells missing, 90 461–91 576 cells changed by
+  input errors, 2 083–2 242 exposure artefacts.
+
+The criteria of v0.1–v0.3 were re-run on the same commit: `pytest --runslow
+--runv03` gives 4493 passed and 1 failed, the known severity Wald criterion
+in world 1015 (D-071, unchanged from v0.2 and not relaxed); the drift
+criterion (`--rundrift -m drift`) gives 12 of 12 in 25.6 min with a peak of
+5.2 GB.

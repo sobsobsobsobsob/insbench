@@ -17,13 +17,14 @@ invariants → the rest of the overview → decisions recorded in
 ```bash
 pip install -e ".[dev,baselines,parquet]"   # on macOS, LightGBM also needs: brew install libomp
 ruff check . && ruff format --check . && mypy
-pytest --cov                # fast suite (about 400 s in one process: 4372 passed, 147 skipped)
+pytest --cov                # fast suite (about 400 s in one process: 4381 passed, 147 skipped)
 pytest --runslow            # with statistical tests and the acceptance protocols of v0.1 and v0.2 (not yet
                             # measured for v0.3 and v0.4; acceptance about 75 s in v0.2); skips every v0.3 and
                             # v0.4 acceptance test
-pytest --runslow --runv03   # also the v0.3 acceptance on worlds 2000-2019 except drift (acceptance module 4.5 min)
-pytest --runslow --runv03 --rundrift -m drift   # the v0.3 drift criterion alone (about 30 min, 5 GB)
-pytest --runslow --runv04   # also the v0.4 acceptance on worlds 3000-3019 (acceptance module ACCEPTANCE-PENDING)
+pytest --runslow --runv03   # also the v0.3 acceptance on worlds 2000-2019 except drift (acceptance module 4.5 min;
+                            # the whole run 16 min and 4.6 GB on a 10-core laptop)
+pytest --runslow --runv03 --rundrift -m drift   # the v0.3 drift criterion alone (about 26 min, 5.2 GB)
+pytest --runslow --runv04   # also the v0.4 acceptance on worlds 3000-3019 (acceptance module 16 min, 6.1 GB)
 pytest --runslow --runv04 -m v04_acceptance     # the v0.4 acceptance alone (nightly job v04)
 pytest 'tests/golden/test_golden_<module>.py::<test>[<case>]' --update-golden   # only for intended data
 # changes and only on the affected cases (node id or -k): it rewrites every file it covers, meta line with the

@@ -371,7 +371,11 @@ change within a major version.
     3000–3019 with `seed` = `dgp_seed` (owner decision, D-129), in
     `tests/test_acceptance_v04.py`: A2, A3, L4.1–L4.3 and the frequency
     check at level 4, marked `slow` and `v04_acceptance` and run only with
-    `pytest --runslow --runv04`. Results: ACCEPTANCE-PENDING.
+    `pytest --runslow --runv04`. Results (2026-12-17): all 22 tests pass;
+    L4.2 holds in 20 of 20 worlds for each of the six models (smallest drop
+    0.033, `PoissonGAM` without hc), L4.3 in every world, no unexpected
+    warning; 16 min 19 s and a peak of 6.1 GB on a 10-core laptop (spec
+    §13.12).
   - Benchmarks: level 4 in `generation.py` (with the time of the
     observation layer; 2.65 s and 1,171 MB at 1,000,000 policies on a
     loaded laptop), in `score_table.py` (each world and its twin, three

@@ -5612,9 +5612,15 @@ Amends D-060 (schema 4).
   `Oracle`, L4.1 or A3 failure, no unexpected warning and a largest
   relative Excess error of 4.1e-16; A2 held in all seven settings on
   `dgp_seed` 7 at 20 000 policies; the frequency check on `dgp_seed` 5 at
-  100 000 policies gave 0.088572 against 0.088854, inside ±2 %. The module
-  has not run on 3000–3019 nor at 200 000 policies. Runtime, peak memory
-  and results of the acceptance run: ACCEPTANCE-PENDING.
+  100 000 policies gave 0.088572 against 0.088854, inside ±2 %. Before the
+  acceptance run the module had not run on 3000–3019 nor at 200 000
+  policies. Runtime, peak memory and results of the acceptance run
+  (2026-12-17, commit 188c55d, one process on a 10-core laptop with 16 GB):
+  978.7 s for the module, of which
+  959.7 s for the table of the twenty worlds (about 48 s per world), with a
+  peak resident set of 6.06 GB, about twice the designs' 3 GB; all 22
+  tests pass, L4.2 in 20 of 20 worlds for each model, no unexpected
+  warning (spec §13.12, Results).
 - **Open:** the docstring of `_recomputed_excess` calls the log1p form "the
   form of §8.1 that keeps its accuracy for mu near y"; §8.1 uses a series
   there, and the log1p form cancels as $\hat\lambda \to \lambda$.

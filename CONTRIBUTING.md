@@ -38,8 +38,9 @@ pytest --runslow --runv04  # also the v0.4 acceptance on worlds 3000-3019
 pytest --runslow --runv04 -m v04_acceptance     # the v0.4 acceptance alone
 ```
 
-The fast suite takes about 400 s in one process in v0.4 (4372 passed, 147
-skipped in 384 s with `pytest -q -p no:randomly`, D-153). The tests of v0.4
+The fast suite takes about 400 s in one process in v0.4 (4381 passed, 147
+skipped with `pytest -q`; 4372 passed in 384 s before the level-4 golden
+snapshots, D-153). The tests of v0.4
 add about 90-100 s to it, mostly in the property and stream-spy tests, whose
 cost is building the worlds.
 
@@ -102,7 +103,8 @@ policies, 25-40 min for the 20 worlds and a peak of about 3 GB (spec §13.12);
 a level-4 benchmark process that fits `PoissonGAM` without the hc columns at
 200,000 policies (160,000 training rows), as the module does, peaked at about
 4.2 GB on a tuning world (D-155). On the worlds 3000-3019 the module took
-ACCEPTANCE-PENDING. The nightly CI runs it in its own job, `v04`.
+16 min 19 s on a 10-core laptop (959.7 s for the table of the twenty worlds,
+about 48 s per world), with a peak of 6.1 GB (2026-12-17, D-154). The nightly CI runs it in its own job, `v04`.
 
 Set `HYPOTHESIS_PROFILE=ci` to run property tests derandomized, as CI does.
 

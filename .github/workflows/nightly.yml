@@ -72,7 +72,8 @@ jobs:
     # PoissonGAM without the hc columns at 200,000 policies (160,000 training rows), as this
     # module does, peaked at about 4.2 GB on a tuning world (D-155). The timeout of 120 min
     # (spec section 13.12) leaves room for a slower 4-vCPU runner. Measured on the worlds
-    # 3000-3019: ACCEPTANCE-PENDING.
+    # 3000-3019 (2026-12-17, D-154): 16 min 19 s on a 10-core laptop, about 48 s per world,
+    # with a peak of 6.1 GB (resident set).
     name: v0.4 acceptance criteria
     runs-on: ubuntu-latest
     timeout-minutes: 120
