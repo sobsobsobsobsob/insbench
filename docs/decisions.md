@@ -6669,7 +6669,12 @@ Answers D-071; amends spec §10.10 (criterion "Severity coefficients") and
   about 0.003, one of 20 with about 6.5 %; at 1 000 000 the clustered test
   has nominal size on the tuning worlds (D-071). The fresh worlds add
   evidence untouched by the failure for about 2 min of compute *(prov.)*.
-- **Result:** recorded here after the one run (step 3).
+- **Result** (the one run, 2026-12-17, commit `895f76a`, macOS arm64, numpy
+  2.5.3): both tests pass. Worlds 1000–1019: p ≥ 0.001 in 20 of 20, the
+  smallest p 0.0453 (world 1001), world 1015 p = 0.331. Worlds 5000–5019:
+  20 of 20, the smallest p 0.0645 (world 5003). 38 s and 1.36 GB peak for
+  both tests. The per-world table was read by recomputing the same
+  deterministic table after the run (spec §10.10).
 
 ## D-180 · 2026-12-17 · Documentation site and preprint
 

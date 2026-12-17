@@ -531,7 +531,9 @@ change within a major version.
   criteria of §9 and §10.10 keep 200,000 policies. The owner decided this on
   2026-12-17 after world 1015 failed at 200,000 policies (p = 1.06e-4), on
   the size measured on the tuning worlds alone (D-071). The threshold, the
-  size and the world lists do not change again.
+  size and the world lists do not change again. Its one run (2026-12-17)
+  passed in all 40 worlds: the smallest p is 0.045 in 1000-1019 and 0.064 in
+  5000-5019, and world 1015 has p = 0.331 (spec §10.10).
 - `tests/golden/_golden.py` takes the canonical byte form of exact columns
   from `insbench._digest`; the bytes are identical and no golden file
   changes.

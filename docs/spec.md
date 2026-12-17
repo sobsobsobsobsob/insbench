@@ -2028,10 +2028,16 @@ policies takes about 1.2 s and 0.97 GiB peak resident memory (tuning worlds
 0 and 1, measured in the design review of 2026-12-17). The benchmark tools refuse the reserved worlds 4000–4019,
 5000–5019 and 10000–10999 as worlds and as sample seeds (D-157).
 
-Result at 1 000 000 policies (D-179): not yet run (2026-12-17). The one
-run of D-179 writes here, as measured, its date and commit, the number of
-the 20 acceptance worlds with p ≥ 0.001 with the smallest p and its world,
-the p of world 1015, and the same for the 20 fresh worlds.
+Result at 1 000 000 policies (D-179), the one run of 2026-12-17 at commit
+`895f76a` (`pytest --runslow tests/test_acceptance.py -k severity_wald`, macOS
+arm64, Python 3.12.15, numpy 2.5.3; 38 s and 1.36 GB peak resident memory
+for both tests): both tests pass. In the acceptance worlds 1000–1019,
+p ≥ 0.001 in 20 of 20; the smallest p is 0.0453 (world 1001); world 1015
+has p = 0.331 (W = 42.29 on 39 df, 44 487 training claims). In the fresh
+worlds 5000–5019, p ≥ 0.001 in 20 of 20; the smallest p is 0.0645 (world
+5003). One p of the 40 is below 0.05, as expected under the null (about 2
+of 40). Each world has 800 000 training policies and 43 987 to 45 049
+claims; 0.9–1.0 s per world.
 
 ## 11. Open items
 
