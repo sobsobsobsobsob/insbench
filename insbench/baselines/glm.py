@@ -1,5 +1,7 @@
 """Poisson GLM on the linear design of the truth."""
 
+from collections.abc import Mapping
+
 import numpy as np
 import pandas as pd
 
@@ -9,7 +11,7 @@ from insbench.baselines._base import (
     numeric_values,
     require_columns,
 )
-from insbench.baselines._regression import Design, PoissonRegression
+from insbench.baselines._regression import BoolArray, Design, PoissonRegression
 from insbench.portfolio import DESIGN_COLUMNS, linear_design, linear_predictor
 
 __all__ = ["PoissonGLM"]
@@ -83,8 +85,26 @@ class PoissonGLM(PoissonRegression):
     level without training policies. The column must be a pandas
     ``Categorical`` whose categories are exactly the labels of
     `insbench.portfolio.vehicle_model_catalogue` or
-    `insbench.geography.postcode_table` for their number, without missing
-    values, and at predict exactly the categories seen at fit.
+    `insbench.geography.postcode_table` for their number, and at predict
+    exactly the categories seen at fit. A missing value takes its parent's
+    effect (its row of the block is zero).
+
+    **Data defects** (spec §13.9, D-127). Missing and invalid values and
+    recorded exposures above 1 are handled internally, by rules that act
+    only on a cell or row with a defect, so on data without defects the fit
+    is that of v0.3. A numeric feature outside its logical range
+    (`insbench.portfolio.FEATURE_RANGE`, such as a sentinel age of 99) is
+    treated as missing. Every missing value of a numeric column is imputed
+    with the lower median of its valid training values, and every missing
+    ``vehicle_brand``, ``fuel`` or ``region`` with its training mode
+    weighted by ``min(exposure, 1)``. For each column with missing training
+    values the design gains, at its end (before the blocks of
+    ``vehicle_model`` and ``postcode``), an indicator column
+    ``missing[<column>]``, 1 where the value is missing; columns missing on
+    the same training policies share one indicator, named after the first,
+    and an indicator whose policies have no claim is left out. The offset is
+    ``log(min(exposure, 1))``. A label outside its category list still
+    raises ``ValueError``, and the rules never warn.
 
     At level 0 the truth is log-linear in this design, so the GLM is correctly
     specified and its coefficients estimate the true ones (spec §8.4).
@@ -94,8 +114,9 @@ class PoissonGLM(PoissonRegression):
     unobserved heterogeneity, which makes model-based standard errors too
     small.
 
-    The exposure is the offset ``log(exposure)`` when fitting; `predict`
-    returns annual frequencies and does not use the exposure.
+    The exposure is the offset ``log(exposure)`` when fitting (capped at 1,
+    see above); `predict` returns annual frequencies and does not use the
+    exposure.
 
     Needs the ``baselines`` extra (statsmodels).
 
@@ -172,5 +193,5 @@ class PoissonGLM(PoissonRegression):
     def __repr__(self) -> str:
         return "PoissonGLM()"
 
-    def _learn_design(self, X: pd.DataFrame) -> Design:  # noqa: N803
+    def _learn_design(self, X: pd.DataFrame, imputed: Mapping[str, BoolArray]) -> Design:  # noqa: N803
         return _LinearDesign(extra_numeric_columns(X))

@@ -31,6 +31,14 @@ with ``S`` the precision of the random effects, ``S_j`` its derivative in
 for the spatial block, the eigenvalues of ``L_G`` (computed once per number
 of postcodes and cached). The update is deterministic: no cross-validation
 and no random numbers.
+
+Data defects (spec §13.9, D-127, D-141): the fixed part follows the rules of
+`PoissonGLM` (`insbench.baselines._defects`, wrapped by
+`insbench.baselines._regression.DefectDesign`: invalid values made missing,
+imputation, missing indicators), a policy whose ``vehicle_model`` or
+``postcode`` is missing gets ``b = 0`` in that block (`_random_effect_block`),
+and the offset is ``log(min(exposure, 1))``. On data without defects the fit
+is that of v0.3, bit for bit.
 """
 
 import functools
@@ -54,7 +62,9 @@ from insbench.baselines._base import (
     rate_from_log,
     training_arrays,
 )
+from insbench.baselines._defects import learn_rules
 from insbench.baselines._highcard import HighCardinalityColumn, learn_columns
+from insbench.baselines._regression import DefectDesign
 from insbench.baselines._sparse import (
     OneHotBlock,
     SparseFit,
@@ -77,6 +87,9 @@ __all__ = [
 ]
 
 IntArray = npt.NDArray[np.intp]
+
+_MISSING_LABEL: Final = "<missing>"
+"""Label of the extra level without a column that a missing hc value is given at fit."""
 
 MAX_UPDATES: Final = 200
 """Penalty updates allowed before `PoissonGLMM.fit` stops without converging."""
@@ -202,6 +215,61 @@ class _RandomEffect:
         return sparse.csr_array(self.grid.laplacian * penalties[0] + identity * penalties[1])
 
 
+def _random_effect_block(
+    column: HighCardinalityColumn, codes: npt.ArrayLike
+) -> tuple[OneHotBlock, IntArray]:
+    """Return the penalised block of an hc column and the codes the engine reads at fit.
+
+    Every level of the category list has a column (no reference level). A
+    policy whose level is missing (code -1, rule 3 of spec §13.9) gets
+    ``b = 0``, so that its brand's or region's fixed effect remains: the
+    block gains one more level, ``_MISSING_LABEL``, which is a reference
+    without a column, and the policy gets its code ``column.n_levels``, so
+    that its row of the block is zero. The columns, the penalty and the
+    effects of the levels are unchanged. Without a missing value the block
+    and the codes are those of v0.3.
+
+    Parameters
+    ----------
+    column : HighCardinalityColumn
+        The hc column.
+    codes : array_like
+        Its training codes (`HighCardinalityColumn.codes` with
+        ``missing=True``): from 0 to ``column.n_levels - 1``, -1 if missing.
+
+    Returns
+    -------
+    block : OneHotBlock
+        The penalised block, ``column.n_levels`` columns.
+    codes : numpy.ndarray
+        The codes for `insbench.baselines._sparse.prepare_problem`.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from insbench.baselines._highcard import high_cardinality_column
+    >>> from insbench.baselines.glmm import _random_effect_block
+    >>> column = high_cardinality_column("vehicle_model", 24)
+    >>> block, codes = _random_effect_block(column, np.array([3, -1, 23]))
+    >>> block.width, block.references, codes.tolist()
+    (24, (24,), [3, 24, 23])
+    >>> _random_effect_block(column, np.array([3, 0]))[0].references
+    ()
+    """
+    levels = np.asarray(codes, dtype=np.intp)
+    missing = levels < 0
+    if not bool(missing.any()):
+        return OneHotBlock(column.name, column.labels, penalised=True), levels
+    n_levels = column.n_levels
+    block = OneHotBlock(
+        column.name,
+        (*column.labels, _MISSING_LABEL),
+        references=(n_levels,),
+        penalised=True,
+    )
+    return block, np.where(missing, n_levels, levels)
+
+
 def _updated(
     value: float, numerator: float, denominator: float, bounds: tuple[float, float]
 ) -> float:
@@ -275,11 +343,51 @@ def _matrices(effects: Sequence[_RandomEffect], penalties: Sequence[float]) -> l
 # --- the fit ---------------------------------------------------------------------------
 
 
+def _fixed_design(
+    X: pd.DataFrame,  # noqa: N803
+    counts: FloatArray,
+    exposure: FloatArray,
+    model: str,
+) -> DefectDesign:
+    """Return the fixed part: `PoissonGLM`'s v0.2 design under the defect rules (spec §13.9).
+
+    The rules are learned on every training policy
+    (`insbench.baselines._defects.learn_rules`): imputation values for the
+    numeric features (invalid values made missing), the extra numeric
+    columns and ``vehicle_brand``, ``fuel`` and ``region``, and the kept
+    missing indicators, those of ``vehicle_model`` and ``postcode``
+    included. The design is ``_LinearDesign`` on the imputed features
+    followed by the indicators (`insbench.baselines._regression.DefectDesign`).
+    On data without defects it equals ``_LinearDesign`` of v0.3 in columns
+    and values.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        The training features, with string column names.
+    counts : numpy.ndarray
+        Their claim counts.
+    exposure : numpy.ndarray
+        Their exposures, capped at 1.
+    model : str
+        Name of the model, for messages.
+
+    Returns
+    -------
+    insbench.baselines._regression.DefectDesign
+    """
+    rules = learn_rules(X, counts, exposure, model=model)
+    features, _ = rules.impute(X)
+    return DefectDesign(_LinearDesign(extra_numeric_columns(features), model=model), rules)
+
+
 @dataclass(frozen=True, eq=False)
 class _GlmmFit:
     """The fitted state of a `PoissonGLMM`."""
 
-    design: _LinearDesign
+    design: DefectDesign
+    """The fixed part: the v0.2 design under the defect rules, then the kept indicators."""
+
     effects: tuple[_RandomEffect, ...]
     params: FloatArray
     """Coefficients of the fixed part, in the order of ``design.columns``."""
@@ -404,9 +512,27 @@ class PoissonGLMM:
     Without a column ``vehicle_model`` or ``postcode`` it fits the fixed part
     alone, by maximum likelihood, and agrees with `PoissonGLM` to rounding.
 
-    The exposure is the offset ``log(exposure)`` when fitting; `predict`
-    returns annual frequencies and does not use the exposure. The model needs
-    only the core dependencies (numpy, scipy, pandas). It predicts the claim
+    *Data defects* (spec §13.9, D-127). Missing and invalid values and
+    recorded exposures above 1 are handled as in `PoissonGLM`, by rules that
+    act only on a cell or row with a defect, so on data without defects the
+    fit is that of v0.3. In the fixed part, a numeric feature outside its
+    logical range (`insbench.portfolio.FEATURE_RANGE`) is treated as
+    missing; a missing numeric value is imputed with the lower median of the
+    valid training values, a missing ``vehicle_brand``, ``fuel`` or
+    ``region`` with its training mode weighted by ``min(exposure, 1)``; and
+    the fixed part gains, at its end, an indicator column
+    ``missing[<column>]`` for each column with missing training values
+    (columns missing on the same policies share one, named after the first;
+    one whose policies have no claim is left out). A missing
+    ``vehicle_model`` or ``postcode`` is not imputed: the policy gets no
+    random effect in that block (``b = 0``), so its brand's or region's
+    fixed effect remains, at fit and at predict. The rules never warn, and a
+    label outside its category list still raises ``ValueError``.
+
+    The exposure is the offset ``log(min(exposure, 1))`` when fitting: a
+    recorded exposure above 1 is read as 1. `predict` returns annual
+    frequencies and does not use the exposure. The model needs only the
+    core dependencies (numpy, scipy, pandas). It predicts the claim
     frequency only.
 
     Parameters
@@ -433,8 +559,8 @@ class PoissonGLMM:
     of `insbench.portfolio.vehicle_model_catalogue` or
     `insbench.geography.postcode_table` for their number (task data always
     qualify); the brand of a model, the region and the neighbours of a
-    postcode come from these tables. A missing value raises ``ValueError`` at
-    fit and at predict, and at predict a column must have exactly the
+    postcode come from these tables. A missing value takes its parent's
+    effect (see above), and at predict a column must have exactly the
     categories seen at fit.
 
     Each penalty update solves for the inverse of the penalised Hessian, about
@@ -500,6 +626,18 @@ class PoissonGLMM:
     >>> prediction = model.predict(data)
     >>> prediction.shape, bool((prediction > 0).all())
     ((20000,), True)
+
+    A policy whose vehicle model is missing has no vehicle-model effect: its
+    brand's fixed effect remains.
+
+    >>> row = X.iloc[[0]].reset_index(drop=True)
+    >>> unknown = row.copy()
+    >>> unknown.loc[0, "vehicle_model"] = np.nan
+    >>> one = lambda frame: Dataset(np.array([1]), frame, np.ones(1), np.zeros(1, dtype=int))
+    >>> effect = model.random_effects["vehicle_model"][row.loc[0, "vehicle_model"]]
+    >>> shift = np.log(model.predict(one(row)) / model.predict(one(unknown)))[0]
+    >>> bool(abs(shift - effect) < 1e-12)
+    True
     """
 
     def __init__(self, *, spatial: bool = True) -> None:
@@ -522,7 +660,8 @@ class PoissonGLMM:
         Parameters
         ----------
         data : Dataset
-            Training data. The exposure enters as the offset ``log(exposure)``.
+            Training data. The exposure enters as the offset
+            ``log(min(exposure, 1))``.
 
         Returns
         -------
@@ -539,10 +678,12 @@ class PoissonGLMM:
             If the dataset is empty or has no claims, if it has no more
             policies than estimable coefficients of the fixed part (the
             maximum-likelihood estimate does not exist then), if a feature
-            the model uses is missing or has missing, infinite or
-            out-of-domain values, or if the categories of a column
+            the model uses is absent or has no valid training value, if a
+            label is not in its category list, if an extra numeric column
+            has an infinite value, or if the categories of a column
             ``vehicle_model`` or ``postcode`` are not the labels of its
-            table.
+            table. Missing and out-of-range values are handled by the
+            defect rules (see the class docstring).
         RuntimeError
             If the fit fails numerically.
 
@@ -558,12 +699,11 @@ class PoissonGLMM:
         """
         name = type(self).__name__
         dataset = check_dataset(data, f"{name}.fit")
-        counts, exposure = training_arrays(dataset, name)
+        counts, exposure = training_arrays(dataset, name)  # the exposure capped at 1 (rule 5)
         X = dataset.X  # noqa: N806
         check_column_names(X, name)
-        design = _LinearDesign(extra_numeric_columns(X), model=name)
+        design = _fixed_design(X, counts, exposure, name)
         columns = learn_columns(X, name)
-        codes = [column.codes(X, name) for column in columns]
         effects = tuple(
             _RandomEffect(
                 column,
@@ -571,7 +711,13 @@ class PoissonGLMM:
             )
             for column in columns
         )
-        blocks = [OneHotBlock(column.name, column.labels, penalised=True) for column in columns]
+        # A missing level gets b = 0 (rule 3 of spec §13.9): see _random_effect_block.
+        blocks: list[OneHotBlock] = []
+        codes: list[IntArray] = []
+        for column in columns:  # a loop over at most two columns
+            block, level = _random_effect_block(column, column.codes(X, name, missing=True))
+            blocks.append(block)
+            codes.append(level)
         problem = prepare_problem(
             design.matrix(X),
             codes,
@@ -610,7 +756,10 @@ class PoissonGLMM:
         data : Dataset
             Policies to predict for. Only ``data.X`` is read: the prediction is
             a rate per unit of exposure and does not depend on the exposure or
-            the claim counts of `data`.
+            the claim counts of `data`. Missing and out-of-range values are
+            imputed with the values learned at fit, and a missing
+            ``vehicle_model`` or ``postcode`` has no random effect (the
+            defect rules of the class docstring).
 
         Returns
         -------
@@ -626,18 +775,20 @@ class PoissonGLMM:
             If `data` is not a `Dataset`, or a column ``vehicle_model`` or
             ``postcode`` that the model uses is not a pandas ``Categorical``.
         ValueError
-            If a feature the model uses is missing or has missing, infinite or
-            out-of-domain values, or if a column ``vehicle_model`` or
-            ``postcode`` does not have exactly the categories seen at fit.
+            If a feature the model uses is absent, a label is not in its
+            category list, an extra numeric column has an infinite value, or
+            a column ``vehicle_model`` or ``postcode`` does not have exactly
+            the categories seen at fit.
         """
         name = type(self).__name__
         result = self._fitted()
         dataset = check_dataset(data, f"{name}.predict")
         X = dataset.X  # noqa: N806
-        codes = [effect.column.codes(X, name) for effect in result.effects]
+        codes = [effect.column.codes(X, name, missing=True) for effect in result.effects]
         eta = result.design.linear_predictor(X, result.params)
         for effect, level in zip(result.random_effects, codes, strict=True):
-            eta += effect[level]
+            # One more effect, 0, for the code -1 of a missing level (rule 3 of spec §13.9).
+            eta += np.append(effect, 0.0)[level]
         return rate_from_log(eta)
 
     def _fitted(self) -> _GlmmFit:
@@ -646,8 +797,22 @@ class PoissonGLMM:
         return self._result
 
     @property
+    def _imputed(self) -> dict[str, float | str]:
+        """The imputation value of every column the fixed part imputes (spec §13.9; private)."""
+        return dict(self._fitted().design.rules.imputed)
+
+    @property
+    def _missing_columns(self) -> dict[str, tuple[str, ...]]:
+        """The kept missing indicators with their merged columns (spec §13.9; private)."""
+        return self._fitted().design.rules.missing_columns
+
+    @property
     def columns(self) -> tuple[str, ...]:
-        """Names of the columns of the fixed part, in the order of `params`."""
+        """Names of the columns of the fixed part, in the order of `params`.
+
+        With missing training values, the kept indicators ``missing[<column>]``
+        of the defect rules come last (spec §13.9).
+        """
         return self._fitted().design.columns
 
     @property

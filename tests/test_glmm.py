@@ -703,10 +703,15 @@ def test_predict_checks_the_hc_columns(small_fit: PoissonGLMM, small: Simulation
         ValueError, match="fitted with 48 categories of 'vehicle_model', but X has 47"
     ):
         small_fit.predict(replace_x(data, fewer))
+    # Spec §13.9, rule 3 (D-127): a missing postcode no longer raises; the policy has no
+    # postcode effect (b = 0), so only its prediction changes, by exactly that effect.
     missing = X.copy()
     missing.loc[3, "postcode"] = np.nan
-    with pytest.raises(ValueError, match="1 missing values"):
-        small_fit.predict(replace_x(data, missing))
+    predicted, plain = small_fit.predict(replace_x(data, missing)), small_fit.predict(data)
+    np.testing.assert_array_equal(np.delete(predicted, 3), np.delete(plain, 3))
+    effect = small_fit.random_effects["postcode"][X.loc[3, "postcode"]]
+    # One exp and one log of rates near 0.2: a few units in the last place (1e-16).
+    assert abs(np.log(plain[3] / predicted[3]) - effect) < 1e-12
     with pytest.raises(ValueError, match="lacks the columns \\['postcode'\\]"):
         small_fit.predict(replace_x(data, X.drop(columns="postcode")))
     as_text = X.assign(postcode=X["postcode"].astype(str))
@@ -732,10 +737,12 @@ def test_fit_checks_its_data(small: Simulation) -> None:
     as_text = X.assign(vehicle_model=X["vehicle_model"].astype(str))
     with pytest.raises(TypeError, match="as a pandas Categorical"):
         PoissonGLMM().fit(replace_x(data, as_text))
+    # Spec §13.9, rule 3 (D-127): a missing vehicle model no longer raises at fit; the policy
+    # has no vehicle-model effect (tests/test_baselines_defects_lgbm_glmm.py checks the fit).
     missing = X.copy()
     missing.loc[0, "vehicle_model"] = np.nan
-    with pytest.raises(ValueError, match="missing values \\(first at row 0\\)"):
-        PoissonGLMM().fit(replace_x(data, missing))
+    model = PoissonGLMM().fit(replace_x(data, missing))
+    assert bool((model.predict(replace_x(data, missing)) > 0.0).all())
     with pytest.raises(TypeError, match="string column names"):
         PoissonGLMM().fit(replace_x(data, X.rename(columns={"aux_01": 1})))
 

@@ -637,14 +637,6 @@ def test_flat_glm_at_the_size_of_the_level_3_preset() -> None:
             ValueError,
             "199 categories",
         ),
-        (
-            # The first labels of a table are the labels of a smaller one: the column is
-            # read as 399 postcodes, and the policies of the last one lose their level.
-            "postcode",
-            lambda s: s.cat.set_categories(list(s.cat.categories[:-1])),
-            ValueError,
-            "'postcode' of X has [0-9]+ missing values",
-        ),
     ],
     ids=[
         "model-str",
@@ -654,7 +646,6 @@ def test_flat_glm_at_the_size_of_the_level_3_preset() -> None:
         "one-more",
         "size",
         "too-few",
-        "prefix",
     ],
 )
 def test_fit_rejects_hc_columns_of_another_kind(
@@ -672,18 +663,45 @@ def test_fit_rejects_hc_columns_of_another_kind(
 
 
 @pytest.mark.parametrize("factory", REGRESSIONS)
-def test_missing_values_are_rejected_at_fit_and_predict(
+def test_a_prefix_of_the_labels_is_a_smaller_table_with_missing_values(
     factory: Any, small: tuple[Dataset, Truth]
 ) -> None:
+    # The first labels of a table are the labels of a smaller one: the column is read as 399
+    # postcodes, and the policies of the last one lose their level. Since v0.4 a missing level
+    # takes its parent's effect (spec §13.9, rule 3) instead of raising.
+    data, _ = small
+    labels = list(data.X["postcode"].cat.categories[:-1])
+    X = data.X.assign(postcode=data.X["postcode"].cat.set_categories(labels))  # noqa: N806
+    assert X["postcode"].isna().any()
+    model = factory()
+    fit_quietly(model, replace_x(data, X))  # D-045 warns: some postcodes have no claims
+    assert sum(column.startswith("postcode[") for column in model.columns) == 399 - 20
+    assert bool((model.predict(replace_x(data, X)) > 0.0).all())
+
+
+@pytest.mark.parametrize("factory", REGRESSIONS)
+def test_a_missing_hc_value_takes_its_parents_effect_at_fit_and_predict(
+    factory: Any, small: tuple[Dataset, Truth]
+) -> None:
+    # Spec §13.9, rule 3 (D-127): a missing vehicle model no longer raises; its row of the
+    # block is zero, which is the prediction at its brand's reference level.
     data, _ = small
     X = data.X.copy()  # noqa: N806
     X.loc[7, "vehicle_model"] = np.nan
-    with pytest.raises(ValueError, match="'vehicle_model' of X has 1 missing values"):
-        fit_quietly(factory(), replace_x(data, X))
+    with_missing = factory()
+    fit_quietly(with_missing, replace_x(data, X))
+    assert bool((with_missing.predict(replace_x(data, X)) > 0.0).all())
     model = factory()
     fit_quietly(model, data)
-    with pytest.raises(ValueError, match=r"missing values \(first at row 7\)"):
-        model.predict(replace_x(data, X))
+    brand = category_codes("vehicle_brand", X["vehicle_brand"].iloc[[7]])[0]
+    catalogue = vehicle_model_catalogue(24)
+    references = references_of(model, "vehicle_model", 24)
+    reference = next(code for code in references if catalogue.brand_codes[code] == brand)
+    at_reference = X.copy()
+    at_reference.loc[7, "vehicle_model"] = catalogue.labels[reference]
+    predicted = model.predict(replace_x(data, X))
+    assert predicted[7] == model.predict(replace_x(data, at_reference))[7]
+    np.testing.assert_array_equal(np.delete(predicted, 7), np.delete(model.predict(data), 7))
 
 
 @needs_statsmodels

@@ -28,6 +28,7 @@ from scipy import stats
 from insbench.baselines._base import check_target
 from insbench.baselines.gamma import GammaGLM
 from insbench.baselines.glm import PoissonGLM
+from insbench.config import DEFECT_KNOBS
 from insbench.portfolio import DESIGN_COLUMNS
 from insbench.task import Task
 
@@ -136,8 +137,10 @@ def coefficient_recovery(
         variance (``target="severity"`` with ``tail_prob > 0`` and
         ``tail_alpha <= 2``), the truth depends on the date
         (``target="frequency"`` with ``concept_drift > 0``,
-        ``target="severity"`` with ``inflation > 0``), or the covariance of the model is not
-        available (a rank-deficient design). The task is checked before a
+        ``target="severity"`` with ``inflation > 0``), the task has data
+        defects (a ``missing_rate``, ``error_rate``, ``duplicate_rate`` or
+        ``exposure_error_rate`` above 0), or the covariance of the model is
+        not available (a rank-deficient design). The task is checked before a
         model is fitted, so these errors need no statsmodels.
     RuntimeError
         If `model` is not fitted.
@@ -183,6 +186,12 @@ def coefficient_recovery(
     ``mu_true`` is then unchanged and the amounts of a policy follow the law
     of spec §10.4, so the estimating equations of `GammaGLM` stay unbiased at
     the true coefficients; only the claim weights move.
+
+    Data defects (spec §13.9): a task with any defect knob above 0 is
+    refused, whatever the target. Its models are fitted on the observed
+    records (imputed values, input errors, copies, recorded exposure), so the
+    observed design is not the design of the true coefficients, and a
+    comparison would measure the defects, not the generator.
 
     Coefficients that the training data do not identify (NaN in the
     covariance of the model: a categorical level without training policies,
@@ -289,6 +298,21 @@ def coefficient_recovery(
             "coefficient recovery of the severity needs claim amounts of finite variance "
             f"(tail_prob = 0 or tail_alpha > 2), but this task has tail_prob = {tail_prob!r} "
             f"and tail_alpha = {tail_alpha!r}: the Wald test then has no chi-squared limit"
+        )
+    # Spec §13.9: the observed records of a task with defects are not the design of the truth.
+    # The knobs are read with a default, so that a task of a version without them qualifies.
+    knobs = task.knobs
+    defects = [
+        f"{name} = {float(knobs.get(name, 0.0))!r}"
+        for name in DEFECT_KNOBS
+        if float(knobs.get(name, 0.0)) > 0.0
+    ]
+    if defects:
+        raise ValueError(
+            "coefficient recovery needs data without defects (missing_rate = error_rate = "
+            "duplicate_rate = exposure_error_rate = 0), but this task has "
+            f"{', '.join(defects)}: the observed design is not the design of the true "
+            "coefficients"
         )
     expected: type[PoissonGLM] | type[GammaGLM] = PoissonGLM if target == "frequency" else GammaGLM
     if model is None:

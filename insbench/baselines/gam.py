@@ -1,6 +1,7 @@
 """Additive Poisson model: the GLM with B-splines of the numeric features."""
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -15,7 +16,7 @@ from insbench.baselines._base import (
     require_columns,
 )
 from insbench.baselines._highcard import FlatDesign
-from insbench.baselines._regression import Design, PoissonRegression
+from insbench.baselines._regression import BoolArray, DefectDesign, Design, PoissonRegression
 from insbench.portfolio import (
     CATEGORICAL_FEATURES,
     CATEGORIES,
@@ -169,9 +170,20 @@ def spline_knots(
 
 
 class _AdditiveDesign(Design):
-    """Intercept, spline blocks of the numeric features, one-hot blocks, extra spline blocks."""
+    """Intercept, spline blocks of the numeric features, one-hot blocks, extra spline blocks.
 
-    def __init__(self, X: pd.DataFrame, n_knots: int) -> None:  # noqa: N803
+    `imputed` maps a column to the mask of its imputed training cells (spec
+    §13.9): the knots of its spline are placed on the other, valid observed
+    values, and ``ceil(0.01 n)`` counts them.
+    """
+
+    def __init__(
+        self,
+        X: pd.DataFrame,  # noqa: N803
+        n_knots: int,
+        imputed: Mapping[str, BoolArray] | None = None,
+    ) -> None:
+        imputed = {} if imputed is None else imputed
         self.extra = extra_numeric_columns(X)
         clash = [name for name in self.extra if name in CATEGORIES or name == "intercept"]
         if clash:
@@ -182,9 +194,10 @@ class _AdditiveDesign(Design):
         self.splines: dict[str, _Spline] = {}
         for name in (*NUMERIC_FEATURES, *self.extra):  # a loop over features
             schema = name in NUMERIC_FEATURES
-            lower, upper, knots, degree = spline_knots(
-                _working_values(X, name, schema), n_knots, TAIL_SHARE
-            )
+            values = _working_values(X, name, schema)
+            if name in imputed:  # the knots read the valid observed values only
+                values = values[~imputed[name]]
+            lower, upper, knots, degree = spline_knots(values, n_knots, TAIL_SHARE)
             self.splines[name] = _Spline(name, schema, lower, upper, knots, degree)
         columns = [DESIGN_COLUMNS[0]]
         self.slices: dict[str, slice] = {}
@@ -254,6 +267,16 @@ class PoissonGAM(PoissonRegression):
     The exposure is the offset ``log(exposure)`` when fitting; `predict`
     returns annual frequencies and does not use the exposure. Standard errors
     are robust (sandwich estimator HC0), as for `PoissonGLM`.
+
+    **Data defects** (spec §13.9, D-127) are handled as in `PoissonGLM`:
+    out-of-range values count as missing, missing values are imputed (the
+    lower median of the valid training values, or the mode of a categorical
+    weighted by ``min(exposure, 1)``), the design gains the missing
+    indicators ``missing[<column>]`` after its own columns, and the offset is
+    ``log(min(exposure, 1))``. The knots of a spline are placed on the valid
+    observed training values only (missing and out-of-range values left
+    out); imputed values are then clamped like any other. On data without
+    defects the fit is that of v0.3.
 
     Needs the ``baselines`` extra (statsmodels and patsy).
 
@@ -340,8 +363,8 @@ class PoissonGAM(PoissonRegression):
     def __repr__(self) -> str:
         return f"PoissonGAM(n_knots={self.n_knots})"
 
-    def _learn_design(self, X: pd.DataFrame) -> Design:  # noqa: N803
-        return _AdditiveDesign(X, self.n_knots)
+    def _learn_design(self, X: pd.DataFrame, imputed: Mapping[str, BoolArray]) -> Design:  # noqa: N803
+        return _AdditiveDesign(X, self.n_knots, imputed)
 
     @property
     def knots(self) -> dict[str, tuple[float, ...]]:
@@ -353,6 +376,8 @@ class PoissonGAM(PoissonRegression):
         """
         design = self._fitted()[0]
         if isinstance(design, FlatDesign):  # the splines are in the v0.2 part
+            design = design.base
+        if isinstance(design, DefectDesign):  # the design before the missing indicators
             design = design.base
         if not isinstance(design, _AdditiveDesign):  # pragma: no cover - set by fit
             raise TypeError("the fitted design is not additive")

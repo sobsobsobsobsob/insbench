@@ -871,14 +871,28 @@ def test_regressions_reject_unusable_features(
     with pytest.raises(ValueError, match="fuel"):
         model.predict(data(small.X.drop(columns="fuel")))
 
+    # Spec §13.9 (D-127): a missing value is imputed, no longer refused. At predict it takes
+    # the lower median of the valid training values, so the row is predicted at that value.
     missing = small.X.assign(aux_01=small.X["aux_01"].where(small.X.index != 3))
-    with pytest.raises(ValueError, match=r"column 'aux_01' of X has 1 missing or infinite"):
-        factory().fit(data(missing))
+    assert (factory().fit(data(missing)).predict(data(missing)) > 0.0).all()
+    median = model._imputed["aux_01"]
+    np.testing.assert_array_equal(
+        model.predict(data(missing)),
+        model.predict(data(missing.assign(aux_01=missing["aux_01"].fillna(median)))),
+    )
+    # An infinite value of an extra numeric column has no range to be invalid in: it still
+    # raises, as in v0.3.
+    infinite = small.X.assign(aux_01=small.X["aux_01"].where(small.X.index != 3, np.inf))
+    with pytest.raises(ValueError, match=r"column 'aux_01' of X has 1 infinite values"):
+        factory().fit(data(infinite))
     with pytest.raises(ValueError, match=r"first at row 3\); " + name):
-        model.predict(data(missing))
+        model.predict(data(infinite))
 
-    with pytest.raises(ValueError, match="density"):
-        model.predict(data(small.X.assign(density=0.0)))
+    # A density of 0 lies outside its logical range: invalid, so imputed (rule 1 of §13.9).
+    np.testing.assert_array_equal(
+        model.predict(data(small.X.assign(density=0.0))),
+        model.predict(data(small.X.assign(density=model._imputed["density"]))),
+    )
     electric = small.X.assign(fuel=["electric"] * len(small))
     with pytest.raises(ValueError, match="'fuel' has a value outside its category list"):
         model.predict(data(electric))
@@ -970,8 +984,10 @@ def test_gam_is_constant_beyond_the_boundary_knots(small: Dataset, fitted: Fitte
     model = fitted(PoissonGAM)
     frame = small.X.iloc[:2].reset_index(drop=True)
     lower, upper = model.knots["driver_age"][0], model.knots["driver_age"][-1]
+    assert upper < 90.0  # so 90 lies beyond the upper boundary knot
     at = model.predict(dataset_of(frame.assign(driver_age=[lower, upper])))
-    beyond = model.predict(dataset_of(frame.assign(driver_age=[18.0, 200.0])))
+    # The ends of the logical range (an age outside it is invalid and imputed, spec §13.9).
+    beyond = model.predict(dataset_of(frame.assign(driver_age=[18.0, 90.0])))
     np.testing.assert_allclose(beyond, at, rtol=1e-12)
 
 
