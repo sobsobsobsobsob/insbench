@@ -70,9 +70,9 @@ change within a major version.
   statistics, numpy version and licence (`CC0-1.0`) as strict, deterministic
   JSON (`to_json`, `from_json`); a card holds everything needed to rebuild
   its world and its task.
-- `Card.schema_version` (1 in v0.1, 2 in v0.2, 3 from v0.3; see Changed), the
-  first key of a card; a card with another
-  version, or without the key, is refused (D-060).
+- `Card.schema_version` (1 in v0.1, 2 in v0.2, 3 in v0.3, 4 from v0.4; see
+  Changed), the first key of a card; a card with another version, or without
+  the key, is refused (D-060).
 - The world summary in the card (`world["reference"]`) has `shares`, the
   linear, non-linear and interaction shares of log λ measured on the
   reference sample (from the R² on the linear design and on the additive
@@ -272,6 +272,118 @@ change within a major version.
     `generation.py`; the new `benchmarks/drift_table.py`, the drift table of
     the stage report and the screen and confirmation of the drift tuning
     rule.
+- Real life (v0.4; spec §13): data defects in the data that models see,
+  while the truth, the claims and the evaluation stay clean, and level 4:
+  - Five knobs, appended after `inflation` and off by default (D-133;
+    `KNOB_NAMES` has 29 names): `missing_rate` ([0, 0.5], per eligible
+    cell), `missing_mechanism` (`"MCAR"`, `"MAR"` or `"MNAR"`,
+    case-sensitive, with a did-you-mean hint; `config.MISSING_MECHANISMS`),
+    `error_rate` ([0, 1], per eligible cell), `duplicate_rate` and
+    `exposure_error_rate` ([0, 1], per policy; owner decision, D-131). They
+    change only the observed records: the world, the clean portfolio, the
+    truth, the claims and the split policies do not depend on them.
+    `config.DEFECT_KNOBS` names the four rates; `config.COPY_ID_OFFSET`
+    (10⁹) and `config.check_copy_ids`: `make_task` refuses `n_policies` ≥
+    10⁹ when `duplicate_rate` > 0 (owner decision, D-130). No new stream
+    root: the defects draw from sub-streams of the sample root
+    `corruption`, each created only when used (D-134).
+  - The observation layer, the internal modules `insbench.corruption`
+    (`observe`, `Observed`) and `insbench.missingness`, which `make_task`
+    runs after the clean dataset only when a rate is positive. It reads the
+    clean features, day counts and start days and nothing of the claims or
+    the truth (D-135). In this order (the first three on the original
+    records):
+    - input errors of a validated entry system on the eligible columns
+      (`driver_age`, `licence_years`, `bonus_malus`, `vehicle_age`,
+      `vehicle_power`, `vehicle_brand`, `fuel`, `region`, `density`, and
+      `vehicle_model` and `postcode` when present): a last-digit
+      substitution kept in the range, the defaults `bonus_malus` 100 and
+      `vehicle_age` 0, the sentinel 99 of `driver_age` and `vehicle_age`,
+      `density` divided by 100, an adjacent level of a categorical (D-137);
+    - exposure artefacts that only enlarge the recorded exposure,
+      `full_term` (365 days) and `overlap` (1–83 days more), so it lies in
+      (0, 448/365] while the clean exposure stays in (0, 1] (owner
+      decision, D-131; D-138);
+    - missing values by source block (`licence`, `history`, `vehicle`,
+      `location`, `auxiliary`), whose present columns are missing together,
+      with `driver_age` and `region` always observed: MCAR, MAR (given the
+      clean driver age, region and start day) or MNAR (on the block's own
+      clean value), each eligible column missing with probability
+      `missing_rate` on average over the canonical population (D-136);
+    - then zero-claim copies of the observed records, with the id
+      `COPY_ID_OFFSET` + `policy_id`, right after their original (owner
+      decision, D-130).
+
+    Every defect is nested across its rate and prefix-stable in
+    `n_policies`, and does not depend on `dgp_seed`.
+  - Tasks with defects (owner decision, D-126): `Task.data` and both parts
+    of `Task.split` hold the observed records. The split is decided on
+    policies with the v0.3 draws: the training part holds every record of
+    its policies, the test part only the original record of each test
+    policy. `evaluate`, `evaluate_severity`, `evaluate_pure_premium`,
+    `truth` and `ceilings` read the clean exposure, claim counts and truth
+    of each row's policy, and the identity check compares `policy_id`,
+    `claim_count` and `start_date`, not the exposure. The four integer
+    columns that can be missing (`licence_years`, `bonus_malus`,
+    `vehicle_age`, `vehicle_power`) are float64 iff `missing_rate` > 0. The
+    new public `Task.clean_data(on)` returns the clean data of the distinct
+    policies of a dataset; the `Task` repr gains a `defects:` line.
+  - Baselines handle the defects internally (owner decision, D-127; the
+    rules of D-141 in the internal module `insbench/baselines/_defects.py`):
+    a numeric value outside `FEATURE_RANGE` counts as missing; the
+    regressions impute the lower median or the exposure-weighted mode of the
+    training rows and append merged indicators `missing[<col>]` that have a
+    training claim; a missing `vehicle_model` or `postcode` takes its
+    parent's effect; LightGBM reads NaN natively; every baseline caps the
+    exposure at 1; unknown labels still raise; the rules never warn. On data
+    without defects every baseline gives its v0.3 results, bit for bit.
+    `coefficient_recovery` refuses a task with any defect knob above 0.
+  - Level 4 (`real_life`) is available (D-139, values provisional, D-132):
+    the level-3 preset plus `tail_prob` 0.05, `tail_alpha` 2.5,
+    `covariate_drift` 0.5, `concept_drift` 0.25 (a level trend of −0.03 per
+    year), `inflation` 0.03, `missing_mechanism` `"MNAR"`, `duplicate_rate`
+    0.01 (below the freMTPL2 bound 0.0137, D-132), `exposure_error_rate`
+    0.0124 (the expected share of recorded exposures above 1 equals
+    freMTPL2's 0.181 %, D-138), and `missing_rate` and `error_rate` chosen
+    by the tuning rule of D-140 on `dgp_seed` 0–99: 0.10 and 0.045 (candidate 7,
+    the first confirmed; `missing_rate` is at its cap).
+  - The card has schema version 4 (D-142): the 29 knobs; the new
+    keyword-only last field `Card.corruption`, `None` without defects,
+    otherwise the order of the defects and, per defect, its rate, columns,
+    forms, blocks and streams, with `missing["dtypes"]` as the schema for
+    `pandas.read_csv`; and the last key `observed` of
+    `calibration["achieved"]` (`n_rows`, `n_copies`, `missing`, `errors`,
+    `exposure`, `recorded_frequency`), `None` without defects. Every other
+    statistic of `achieved` stays one of the clean portfolio.
+  - Command line (D-142): on a task with defects `policies.<ext>` holds the
+    observed records, `truth.<ext>` one row per record, and the new
+    `policies_clean.<ext>` the clean policies (the bytes of the
+    `policies.<ext>` of the task with every defect knob at 0); CSV writes
+    the four integer columns that can be missing as integers, with an empty
+    field for NaN; `--level 4` and the new knobs in `--set`; `insbench
+    levels` prints them.
+  - Tests (D-143): a property test with the defect knobs on (levels 0–4)
+    and the v0.3 property test with them at 0, a stream spy, the AST,
+    signature and structural oracle-safety tests, the forms, masks, rates,
+    nesting and prefix stability of each defect, and golden snapshots of the
+    four mechanisms (see Data changes). Acceptance tests of the v0.4
+    protocol (spec §13.12) on fresh pre-registered worlds, `dgp_seed`
+    3000–3019 with `seed` = `dgp_seed` (owner decision, D-129), in
+    `tests/test_acceptance_v04.py`: A2, A3, L4.1–L4.3 and the frequency
+    check at level 4, marked `slow` and `v04_acceptance` and run only with
+    `pytest --runslow --runv04`. Results (2026-12-17): all 22 tests pass;
+    L4.2 holds in 20 of 20 worlds for each of the six models (smallest drop
+    0.033, `PoissonGAM` without hc), L4.3 in every world, no unexpected
+    warning; 16 min 19 s and a peak of 6.1 GB on a 10-core laptop (spec
+    §13.12).
+  - Benchmarks: level 4 in `generation.py` (with the time of the
+    observation layer; 2.65 s and 1,171 MB at 1,000,000 policies on a
+    loaded laptop), in `score_table.py` (each world and its twin, three
+    Scores per model, the L4.1–L4.3 lines), in `learning_curves.py` and in
+    `realism.py` (a table of the realised defects against their knobs), and
+    `--levels 4` in `drift_table.py` (reported only); the new
+    `benchmarks/level4_tuning.py` (`candidates`, `screen`, `confirm`,
+    `summary`), the tuning rule of the level-4 preset (D-140).
 
 ### Changed
 
@@ -316,7 +428,8 @@ change within a major version.
   the additive class design. The card's `inter` section no longer has
   `on_nonlin` and `nonlin_share`; `schema_version` stays 1 (D-063).
 - Version `0.1.0.dev0`; `0.2.0.dev0` for the development of v0.2;
-  `0.3.0.dev0` for the development of v0.3.
+  `0.3.0.dev0` for the development of v0.3; `0.4.0.dev0` for the
+  development of v0.4.
 - Doctests of the baseline models are skipped, not failed, when the
   `baselines` extra is not installed (a `conftest.py` at the repository root).
 - v0.2: `Card.schema_version` is 2; cards of schema version 1 are refused
@@ -356,6 +469,33 @@ change within a major version.
   `drift` (timeout 240 min) for the drift criterion. Both nightly jobs pass
   `--runv03`, since the settings are fixed and recorded (D-098, D-107,
   D-125).
+- Owner decisions of 2026-12-16 for v0.4 (D-126 to D-132): the data model
+  and public API of tasks with defects, the baselines that handle defects,
+  renewals and cancellations deferred again (amends D-087 in timing only;
+  their designs are recorded in spec §11), the acceptance worlds 3000–3019,
+  duplicates as zero-claim copies, the knob `exposure_error_rate` with a
+  recorded exposure above 1 (amends the overview's exposure property: the
+  clean exposure lies in (0, 1], the recorded exposure in (0, 448/365]),
+  and freMTPL2 aggregates as calibration sources.
+- v0.4: `Card.schema_version` is 4; cards of schema 1–3 are refused with
+  the message that says how to regenerate them. `FUTURE_KNOBS` is empty (its
+  mechanism stays), so the four data-quality knobs no longer raise
+  `NotImplementedError`. `list_levels()` gains the five knob columns, and
+  its row 4 is available. A task pickled by insbench 0.3 does not load in
+  0.4: its knobs lack the five new ones.
+- v0.4 baselines (owner decision, D-127; amends spec §8.6, §10.8 and
+  §12.10): a missing value no longer raises `ValueError` but is handled by
+  the defect rules; the Poisson offsets, the LightGBM `init_score`, label and
+  weights, and `Null` use the exposure capped at 1; the GAM knots read the
+  valid training values. On data without defects nothing changes.
+- v0.4 benchmarks and CI: on the worlds 3000–3019 `score_table.py` and
+  `learning_curves.py` run only the v0.4 protocol (level 4, `seed` =
+  `dgp_seed`, no overrides), `drift_table.py` and `realism.py` refuse them,
+  and every tool refuses their sample seeds on other worlds;
+  `level4_tuning.py` refuses every seed outside 0–99. `generation.py`
+  measures levels 0–4 by default. pytest has the option `--runv04` and the
+  marker `v04_acceptance`; the nightly workflow has a job `v04` for the v0.4
+  acceptance tests.
 
 ### Fixed
 
@@ -365,6 +505,9 @@ change within a major version.
   the rounding floor, so a converged projection could raise `RuntimeError`
   (found on a 26-policy level-2 dataset; whether it did depended on the
   numpy/scipy version).
+- README: the drift example prints the Scores that the code gives (0.901 at
+  random and 0.683 out of time under drift); the text showed 0.944 and
+  0.867, which neither the v0.3 nor the v0.4 code reproduces.
 
 ### Data changes
 
@@ -438,3 +581,34 @@ change within a major version.
     exposure, claim counts, `lambda_true`, `mu_true` and `pp_true`, the
     claims table with `amount` and `claim_date`, and both parts of
     `split("out_of_time", 0.2)`).
+- With the five new knobs at their defaults, as at the presets of levels
+  0–3, v0.4 changes no generated value (spec §13, criterion A1): `X`
+  (values and dtypes), exposure, start dates, `lambda_true`, `mu_true`,
+  `pp_true`, the claim counts, the claims table, both splits, the truth
+  table, the ceilings, every baseline result and the tables written by
+  `insbench generate` are bit-identical to v0.3, and no `corruption/*`
+  stream is created. The card changes its layout (schema 4: five knob keys,
+  `corruption` and `calibration["achieved"]["observed"]` `None`), not its
+  data values. A task with a positive defect knob, level 4 included, is new
+  data.
+- Golden snapshots of v0.4, additions only (D-077), generated with numpy
+  2.5.3: every existing file is byte-identical, `rng_raw_streams.json`
+  included (`git diff --stat` lists only the new files). New files, written
+  by `tests/golden/test_golden_corruption.py` (`dgp_seed` 0, `seed` 0,
+  5,000 policies):
+  - `missing_l3_mcar.json`, `missing_l3_mar.json`, `missing_l3_mnar.json`:
+    the level-3 preset with `missing_rate` 0.2 and each mechanism (the
+    positions of the missing cells of every eligible column and
+    `achieved["observed"]["missing"]`);
+  - `errors_l3.json`: the level-3 preset with `error_rate` 0.3 (the
+    positions and observed values of the changed cells of every eligible
+    column and `achieved["observed"]["errors"]`);
+  - `duplicates_l2.json`: the level-2 preset with `duplicate_rate` 0.3,
+    `error_rate` 0.05 and `missing_rate` 0.1 (the record ids of `task.data`
+    and of both parts of `split("random")`);
+  - `exposure_l2.json`: the level-2 preset with `exposure_error_rate` 0.3
+    (the positions, forms and recorded days of the changed policies and
+    `achieved["observed"]["exposure"]`);
+  - the level-4 snapshots, written after the tuning of the level-4 preset
+    (D-139, D-143): `world_l4_d{0,1,2}.json`, `severity_l4_d{0,1,2}.json` and `corruption_l4_d{0,1,2}.json`; their float NaN is written as null
+    (`tests/golden/_golden.py`, additive: no other file changed).

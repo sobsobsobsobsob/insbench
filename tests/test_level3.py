@@ -1,7 +1,7 @@
 """Level 3 and the high-cardinality columns in tasks, cards and files (spec §12.3, §12.11).
 
 Covers ``make_task`` at level 3 end to end (columns, nesting, truth from the card,
-shares, the baselines that run on it), the hc statistics of card schema 3, the command
+shares, the baselines that run on it), the hc statistics of the card (schema 3), the command
 line at level 3 and the rows 1-5 of the unchanged-data table of spec §12.12 at levels
 0-2. All worlds and samples use small seeds, never the acceptance worlds.
 """
@@ -142,11 +142,11 @@ def test_truth_is_rebuilt_from_the_card_bit_for_bit(task, card):
     assert np.array_equal(world.pp_true(x), truth["pp_true"].to_numpy())
 
 
-def test_card_schema_3_at_level_3(task, card):
-    assert card.schema_version == 3
+def test_card_at_level_3(task, card):
+    assert card.schema_version == 4  # spec §13.11; the hc entries of schema 3 are unchanged
     assert card.level == 3
     assert card.knobs == task.knobs
-    assert len(card.knobs) == 24
+    assert len(card.knobs) == 29  # the 24 knobs of v0.3 and the five of v0.4 (spec §13.1)
     assert card.feature_dag == json.loads(json.dumps(feature_dag(task._world.knobs)))
     assert card.feature_dag["columns"] == [*FEATURES, *HC_COLUMNS]
     features = card.feature_dag["features"]

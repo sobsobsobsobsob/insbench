@@ -10,8 +10,9 @@ region. This module holds what the regressions that read them share:
   categories are exactly, in order, the labels of
   `insbench.portfolio.vehicle_model_catalogue` or of
   `insbench.geography.postcode_table` for ``n`` = the number of categories
-  (``TypeError`` for another dtype, ``ValueError`` for another list or a
-  missing value);
+  (``TypeError`` for another dtype, ``ValueError`` for another list; a
+  missing value raises unless the caller accepts it, as the flat
+  regressions and ``PoissonGLMM`` do, spec §13.9);
 * the parent of every level (`HighCardinalityColumn.parents`), taken from
   those tables and never from the labels' text;
 * the reference level of every parent (`parent_references`, D-099) and the
@@ -19,17 +20,19 @@ region. This module holds what the regressions that read them share:
 * the flat design and fit of `PoissonGLM` and `PoissonGAM` (`FlatDesign`,
   `fit_flat_poisson`): their v0.2 design followed by one unpenalised one-hot
   block per hc column, fitted by the sparse engine
-  (`insbench.baselines._sparse`).
+  (`insbench.baselines._sparse`). A missing level (rule 3 of spec §13.9)
+  takes its parent's effect: its row of the block is zero, as at the
+  parent's reference level, and the references are chosen on the training
+  rows with an observed level.
 
 ``PoissonGLMM`` builds its random-effect blocks on the same validation and
-codes. `GammaGLM` and the LightGBM models do not use this module: the gamma
-GLM ignores the hc columns, and LightGBM takes them as integer codes
-(`insbench.baselines.lgbm`).
+codes; a missing level gets no random effect there (``b = 0``, its parent's
+fixed effect, `insbench.baselines.glmm`). `GammaGLM` and the LightGBM models
+do not use this module: the gamma GLM ignores the hc columns, and LightGBM
+takes them as integer codes (`insbench.baselines.lgbm`).
 """
 
 import functools
-import itertools
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -40,6 +43,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from insbench.baselines._base import FloatArray
+from insbench.baselines._defects import fsum_by_level
 from insbench.baselines._regression import Design, RegressionFit
 from insbench.baselines._sparse import OneHotBlock, design_columns, fit_sparse_poisson
 from insbench.geography import MAX_POSTCODES, MIN_POSTCODES, postcode_table
@@ -121,7 +125,7 @@ class HighCardinalityColumn:
         """Number of levels of the parent feature: 12 brands or 20 regions."""
         return len(CATEGORIES[self.parent])
 
-    def codes(self, X: pd.DataFrame, model: str) -> IntArray:  # noqa: N803
+    def codes(self, X: pd.DataFrame, model: str, *, missing: bool = False) -> IntArray:  # noqa: N803
         """Return the code of every policy's level, checking the column of `X`.
 
         At fit the column was checked against the tables by `learn_columns`;
@@ -133,12 +137,17 @@ class HighCardinalityColumn:
             Features with the column `name`.
         model : str
             Name of the model, for messages.
+        missing : bool, default False
+            Whether a missing value is accepted, with the code -1 (the flat
+            regressions and ``PoissonGLMM``, rule 3 of spec §13.9). The
+            categories are checked either way. Keyword only.
 
         Returns
         -------
         numpy.ndarray
             int64 codes from 0 to ``n_levels - 1``, the positions in `labels`,
-            whatever code dtype pandas chose.
+            whatever code dtype pandas chose; -1 for a missing value when
+            `missing` is true.
 
         Raises
         ------
@@ -147,7 +156,7 @@ class HighCardinalityColumn:
         ValueError
             If `X` lacks the column or has it twice, if its categories are not
             exactly `labels` (the message names both numbers of categories),
-            or if a value is missing.
+            or if a value is missing and `missing` is false.
 
         Examples
         --------
@@ -159,6 +168,9 @@ class HighCardinalityColumn:
         ... )
         >>> column.codes(X, "PoissonGLM")
         array([ 1, 22])
+        >>> X.loc[0, "vehicle_model"] = None
+        >>> column.codes(X, "PoissonGLM", missing=True)
+        array([-1, 22])
         >>> X["vehicle_model"] = X["vehicle_model"].cat.remove_categories(["B12-002"])
         >>> column.codes(X, "PoissonGLM")  # doctest: +ELLIPSIS
         Traceback (most recent call last):
@@ -175,11 +187,11 @@ class HighCardinalityColumn:
                 "seen at fit, in the same order"
             )
         codes = np.asarray(series.array.codes, dtype=np.int64)
-        missing = codes < 0
-        if missing.any():
+        absent = codes < 0
+        if not missing and absent.any():
             raise ValueError(
-                f"column {self.name!r} of X has {int(np.count_nonzero(missing)):,} missing "
-                f"values (first at row {int(np.argmax(missing))}); {model} needs a level for "
+                f"column {self.name!r} of X has {int(np.count_nonzero(absent)):,} missing "
+                f"values (first at row {int(np.argmax(absent))}); {model} needs a level for "
                 "every policy"
             )
         return codes
@@ -288,7 +300,7 @@ def learn_columns(X: pd.DataFrame, model: str) -> tuple[HighCardinalityColumn, .
     pandas ``Categorical`` (ordered or not) whose categories are exactly, in
     order, the labels of ``vehicle_model_catalogue(n)`` or of
     ``postcode_table(n)``, with ``n`` the number of its categories (spec
-    §12.10). Task data always qualify. Missing values are found later, by
+    §12.10). Task data always qualify. Missing values are handled later, by
     `HighCardinalityColumn.codes`.
 
     Parameters
@@ -361,7 +373,8 @@ def level_exposure(codes: npt.ArrayLike, exposure: npt.ArrayLike, n_levels: int)
     """Return the training exposure of every level, each an exactly rounded sum.
 
     The exposure of a level is ``math.fsum`` of its policies' exposures, so it
-    does not depend on the order of the rows (spec §12.10).
+    does not depend on the order of the rows (spec §12.10); it is
+    `insbench.baselines._defects.fsum_by_level`.
 
     Parameters
     ----------
@@ -384,14 +397,7 @@ def level_exposure(codes: npt.ArrayLike, exposure: npt.ArrayLike, n_levels: int)
     >>> level_exposure(np.array([2, 0, 2]), np.array([0.1, 0.5, 0.2]), 4)
     array([0.5, 0. , 0.3, 0. ])
     """
-    levels = np.asarray(codes, dtype=np.intp)
-    order = np.argsort(levels, kind="stable")
-    bounds = np.searchsorted(levels[order], np.arange(n_levels + 1), side="left").tolist()
-    values = np.asarray(exposure, dtype=np.float64)[order].tolist()
-    return np.array(
-        [math.fsum(values[start:stop]) for start, stop in itertools.pairwise(bounds)],
-        dtype=np.float64,
-    )
+    return fsum_by_level(codes, exposure, n_levels)
 
 
 def parent_references(
@@ -517,7 +523,10 @@ class FlatDesign(Design):
     The design of the flat `PoissonGLM` and `PoissonGAM` (spec §12.10): the
     columns of `base`, then the columns of each block (`flat_block`),
     ``vehicle_model`` first. The references of the blocks were chosen on the
-    training data and are fixed with the design.
+    training data and are fixed with the design. A policy whose hc value is
+    missing has a zero row in that block, which is the prediction at its
+    parent's reference level (rule 3 of spec §13.9), as for a level without
+    a column.
 
     Parameters
     ----------
@@ -558,8 +567,8 @@ class FlatDesign(Design):
         self.columns = design_columns(base.columns, self.blocks)
 
     def codes(self, X: pd.DataFrame) -> list[IntArray]:  # noqa: N803
-        """Return the codes of every hc column of `X`, checked against the fit."""
-        return [column.codes(X, self.model) for column in self.high_cardinality]
+        """Return the codes of every hc column of `X`, checked against the fit; -1 if missing."""
+        return [column.codes(X, self.model, missing=True) for column in self.high_cardinality]
 
     def matrix(self, X: pd.DataFrame) -> FloatArray:  # noqa: N803
         """Return the dense design matrix, shape ``(len(X), len(columns))``.
@@ -573,7 +582,8 @@ class FlatDesign(Design):
         start = base.shape[1]
         rows = np.arange(len(X))
         for block, codes in zip(self.blocks, self.codes(X), strict=True):
-            position = np.full(block.n_levels, -1, dtype=np.intp)
+            # One more entry, -1, for the code -1 of a missing value: no column.
+            position = np.full(block.n_levels + 1, -1, dtype=np.intp)
             position[block.levels] = np.arange(start, start + block.width)
             present = position[codes] >= 0
             matrix[rows[present], position[codes][present]] = 1.0
@@ -586,7 +596,9 @@ class FlatDesign(Design):
         start = len(self.base.columns)
         out = self.base.linear_predictor(X, params[:start])
         for block, level in zip(self.blocks, codes, strict=True):
-            out += block.effects(params[start : start + block.width])[level]
+            # One more effect, 0, for the code -1 of a missing value (rule 3 of spec §13.9).
+            effects = np.append(block.effects(params[start : start + block.width]), 0.0)
+            out += effects[level]
             start += block.width
         return out
 
@@ -610,18 +622,27 @@ def fit_flat_poisson(
     NaN covariance in their own rows and columns only. The covariance is
     HC0.
 
+    A missing hc value (rule 3 of spec §13.9) takes its parent's effect: the
+    references of the block are chosen on the training policies with an
+    observed level, and a policy with a missing level has a zero row in the
+    block (it enters the engine with the code of a reference level, which
+    has no column). Without missing values the fit is that of v0.3.
+
     Parameters
     ----------
     base : Design
         The v0.2 design learned from `X` (``PoissonGLM``: the linear design
         and the extra numeric columns; ``PoissonGAM``: its splines and one-hot
-        columns); its first column is the intercept.
+        columns), possibly with the missing indicators of spec §13.9
+        (`insbench.baselines._regression.DefectDesign`); its first column is
+        the intercept.
     X : pandas.DataFrame
         The training features, with at least one hc column.
     counts : numpy.ndarray
         Claim counts as float64.
     exposure : numpy.ndarray
-        Exposures, strictly positive.
+        Exposures, strictly positive; the baselines pass the capped exposure
+        ``min(e, 1)`` (rule 5 of spec §13.9), which the references use too.
     model : str
         Name of the model, for messages.
     stacklevel : int, default 3
@@ -674,15 +695,25 @@ def fit_flat_poisson(
     """
     stacklevel = int(stacklevel)
     columns = learn_columns(X, model)
-    codes = [column.codes(X, model) for column in columns]
-    blocks = [
-        flat_block(column, level, counts, exposure)
-        for column, level in zip(columns, codes, strict=True)
-    ]
+    codes = [column.codes(X, model, missing=True) for column in columns]
+    blocks = []
+    fit_codes = []
+    for column, level in zip(columns, codes, strict=True):  # a loop over at most two columns
+        observed = level >= 0
+        if bool(observed.all()):
+            block = flat_block(column, level, counts, exposure)
+            fit_codes.append(level)
+        else:
+            block = flat_block(column, level[observed], counts[observed], exposure[observed])
+            if not block.references:  # pragma: no cover - every parent has a level
+                raise AssertionError(f"the block of {column.name!r} has no reference level")
+            # Any reference level has no column, so its code gives the zero row of rule 3.
+            fit_codes.append(np.where(observed, level, block.references[0]))
+        blocks.append(block)
     design = FlatDesign(base, columns, blocks, model)
     fit = fit_sparse_poisson(
         base.matrix(X),
-        codes,
+        fit_codes,
         counts,
         exposure,
         dense_names=base.columns,

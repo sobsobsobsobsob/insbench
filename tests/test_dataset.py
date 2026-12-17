@@ -344,3 +344,37 @@ def test_an_empty_dataset_may_have_empty_dates():
     assert data.start_date is not None
     assert data.start_date.dtype == np.dtype("datetime64[D]")
     assert data.to_frame().shape == (0, 4)
+
+
+def test_observed_records_of_a_defect_task_are_valid_datasets():
+    # Spec §13.8: Dataset is unchanged by v0.4. It accepts the records of a defect task: a
+    # recorded exposure above 1 (up to 448 / 365) with a claim in the recorded period, copy
+    # ids above 1,000,000,000 without claim rows, NaN in X and float64 integer columns.
+    claims = pd.DataFrame(
+        {
+            "policy_id": [2],
+            "claim_id": [1],
+            "amount": [800.0],
+            "claim_date": np.array(["2024-12-31"], dtype="datetime64[D]"),
+        }
+    )
+    data = _data(
+        policy_id=np.array([1, 2, 1_000_000_002, 3]),
+        X=pd.DataFrame({"driver_age": [23, 41, 41, 67], "bonus_malus": [50.0, np.nan, np.nan, 90]}),
+        exposure=np.array([1.0, 448 / 365, 448 / 365, 0.25]),
+        claim_count=np.array([0, 1, 0, 0]),
+        claims=claims,
+        start_date=np.array(["2024-01-01", "2024-01-01", "2024-01-01", "2025-03-01"], "M8[D]"),
+    )
+    assert len(data) == 4
+    assert data.X["bonus_malus"].isna().sum() == 2
+    assert data.to_frame()["exposure"].max() == 448 / 365
+    # The claim lies on day 365 of the policy: inside the recorded 448 days, outside 365.
+    with pytest.raises(ValueError, match="every claim_date must lie in the period"):
+        _data(
+            policy_id=np.array([1, 2, 3]),
+            exposure=np.array([1.0, 1.0, 0.25]),
+            claim_count=np.array([0, 1, 0]),
+            claims=claims,
+            start_date=np.array(["2024-01-01", "2024-01-01", "2025-03-01"], "M8[D]"),
+        )

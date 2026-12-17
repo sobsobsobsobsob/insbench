@@ -9,7 +9,9 @@ spliced Pareto tail, the dependence on the frailty (both signs) and the two
 calibration knobs. The frequency side is pinned by ``test_golden_worlds.py``.
 
 The level-3 snapshots (v0.3, spec §12.11) add the claim dates of the claims
-table, as int64 day offsets from ``timeline.ORIGIN``.
+table, as int64 day offsets from ``timeline.ORIGIN``. The level-4 snapshots
+(v0.4, spec §13.11) have the same content, read from the clean data of every
+policy (``task.clean_data(task.data)``), so copies do not repeat rows.
 """
 
 from typing import Any
@@ -21,6 +23,8 @@ from insbench.timeline import days_from_dates
 
 DGP_SEEDS = (0, 1, 2)
 LEVELS = (0, 1, 2)
+LEVELS_V04 = (4,)
+"""Levels added in v0.4, as separate snapshots (D-077: additions only)."""
 N_POLICIES = 5_000
 SEED = 0
 
@@ -87,3 +91,22 @@ def test_severity_level_3(golden, dgp_seed):
 def test_severity_knobs(golden, case):
     level, overrides = KNOB_CASES[case]
     golden(case, _columns(level, 0, overrides))
+
+
+@pytest.mark.parametrize("level", LEVELS_V04)
+@pytest.mark.parametrize("dgp_seed", DGP_SEEDS)
+def test_severity_level_4(golden, dgp_seed, level):
+    task = make_task(level, n_policies=N_POLICIES, dgp_seed=dgp_seed, seed=SEED)
+    clean = task.clean_data(task.data)
+    truth = task.truth(clean)
+    claims = clean.claims
+    assert claims is not None
+    columns = {
+        "data/mu_true": truth["mu_true"].to_numpy(),
+        "data/pp_true": truth["pp_true"].to_numpy(),
+        "claims/policy_id": claims["policy_id"].to_numpy(),
+        "claims/claim_id": claims["claim_id"].to_numpy(),
+        "claims/amount": claims["amount"].to_numpy(),
+        "claims/claim_date": days_from_dates(claims["claim_date"]),
+    }
+    golden(f"severity_l{level}_d{dgp_seed}", columns)

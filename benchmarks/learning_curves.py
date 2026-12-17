@@ -68,11 +68,25 @@ table give, per model and size, the worlds with warnings and, for lines of
 v0.3, how many of them had a D-045 warning. Which model is best at which n is a
 result, not an acceptance criterion.
 
+**Level 4** (spec §13.12, Reported results): each (world, n) is generated
+twice, the level-4 task, whose data carry defects, and its twin with every
+defect knob at 0 (``score_table.TWIN_OVERRIDES``). The six models of L4.2
+(``score_table.L42_MODELS``: `LightGBMPoisson`, `PoissonGLMM`, `PoissonGLM`
+and `PoissonGAM` without the hc columns, `GammaGLM`, `LightGBMTweedie`) are
+fitted on the observed training part and scored on the observed test part
+(the column of the model key), and fitted and scored on the twin (the key with
+`CLEAN_SUFFIX`), each with the evaluation of its target. Such a line has the
+target `LEVEL4_TARGET` (all three targets at once; ``--target`` does not apply
+to level 4), and its summary adds, per n, the number of worlds in which the
+observed Score is lower than the clean one.
+
 Presets are tuned on ``dgp_seed`` 0-99 only; ``dgp_seed`` 1000-1019 (v0.1 and
-v0.2, D-023) and 2000-2019 (v0.3, D-090) are the pre-registered acceptance
-worlds and must not be used to choose knobs. ``--seed`` with the sample seed of
-an acceptance world is refused unless it is the one world run, since a
-portfolio is a function of its sample seed (D-058; exit status 2).
+v0.2, D-023), 2000-2019 (v0.3, D-090) and 3000-3019 (v0.4, D-129) are the
+pre-registered acceptance worlds and must not be used to choose knobs.
+``--seed`` with the sample seed of an acceptance world is refused unless it is
+the one world run, since a portfolio is a function of its sample seed (D-058;
+exit status 2). The worlds 3000-3019 run only the protocol: level 4, ``seed =
+dgp_seed``, no overrides, sizes among the defaults (exit status 2 otherwise).
 
 Usage::
 
@@ -83,6 +97,8 @@ Usage::
     python benchmarks/learning_curves.py run severity.jsonl --levels 0 1 2 --target severity
     python benchmarks/learning_curves.py run curves3.jsonl --levels 3 --first 0 --last 4 \
         --seed 0 --workers 2
+    python benchmarks/learning_curves.py run curves_v04.jsonl --levels 4 --first 3000 \
+        --last 3019 --workers 2                  # reported results of v0.4 (spec §13.12)
     python benchmarks/learning_curves.py summary curves.jsonl
 """
 
@@ -113,6 +129,14 @@ for _name in (
 ):
     os.environ[_name] = "1"
 
+# score_table.py is the single source of the level-4 models and the twin; it sits next
+# to this script.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import score_table  # noqa: E402
+
 import insbench.baselines  # noqa: E402
 from insbench import make_task  # noqa: E402
 from insbench.task import Dataset  # noqa: E402
@@ -127,6 +151,8 @@ ACCEPTANCE_WORLDS = range(1000, 1020)
 """Pre-registered acceptance worlds of v0.1 and v0.2 (spec §9, D-023)."""
 ACCEPTANCE_WORLDS_V03 = range(2000, 2020)
 """Pre-registered acceptance worlds of the v0.3 criteria (spec §12.12, D-090)."""
+ACCEPTANCE_WORLDS_V04 = range(3000, 3020)
+"""Pre-registered acceptance worlds of the v0.4 criteria (spec §13.12, D-129): protocol only."""
 MODELS = ("PoissonGLM", "PoissonGAM", "LightGBMPoisson")
 """Frequency models fitted at every size at levels 0-2, by class name in insbench.baselines."""
 NOHC = "PoissonGLM-nohc"
@@ -160,6 +186,12 @@ policies). The message keeps the exception type, so the two stay apart.
 """
 TARGETS = ("frequency", "severity", "pure_premium")
 """Values of ``--target``."""
+LEVEL4_TARGET = "L4.2"
+"""Target of a level-4 line: the six models of L4.2 of all three targets (spec §13.12)."""
+TARGET_ORDER = (*TARGETS, LEVEL4_TARGET)
+"""Order of the targets in the summary."""
+CLEAN_SUFFIX = "-clean"
+"""Appended to a model key for its Score on the twin (clean→clean) at level 4."""
 PRODUCT = " x "
 """Separator in the name of a product of a frequency and a severity model."""
 TARGET_MODELS = {
@@ -184,8 +216,13 @@ def target_models(level: int, target: str) -> tuple[str, ...]:
     -------
     tuple of str
         `LEVEL3_MODELS` for the frequency from level 3 on, `TARGET_MODELS`
-        otherwise.
+        otherwise; for `LEVEL4_TARGET` each model of ``score_table.L42_MODELS``
+        followed by its clean column (`CLEAN_SUFFIX`).
     """
+    if target == LEVEL4_TARGET:
+        return tuple(
+            name for key in score_table.L42_MODELS for name in (key, f"{key}{CLEAN_SUFFIX}")
+        )
     if target == "frequency" and level >= 3:
         return LEVEL3_MODELS
     return TARGET_MODELS[target]
@@ -263,18 +300,75 @@ def check_sample_seed(seed: int | None, dgp_seeds: Iterable[int]) -> None:
     Raises
     ------
     ValueError
-        If `seed` is in `ACCEPTANCE_WORLDS` or `ACCEPTANCE_WORLDS_V03` and a
-        world of `dgp_seeds` differs from it.
+        If `seed` is in `ACCEPTANCE_WORLDS`, `ACCEPTANCE_WORLDS_V03` or
+        `ACCEPTANCE_WORLDS_V04` and a world of `dgp_seeds` differs from it.
     """
-    if seed is None or (seed not in ACCEPTANCE_WORLDS and seed not in ACCEPTANCE_WORLDS_V03):
+    if seed is None or not any(
+        seed in worlds
+        for worlds in (ACCEPTANCE_WORLDS, ACCEPTANCE_WORLDS_V03, ACCEPTANCE_WORLDS_V04)
+    ):
         return
     others = sorted(set(dgp_seeds) - {seed})
     if others:
         shown = ", ".join(map(str, others[:5])) + (", ..." if len(others) > 5 else "")
         raise ValueError(
             f"seed {seed} is the sample seed of a pre-registered acceptance world (D-023, "
-            f"D-058, D-090): it is used only with dgp_seed {seed}, not with dgp_seed {shown}; "
-            "tune with seed 0"
+            f"D-058, D-090, D-129): it is used only with dgp_seed {seed}, not with dgp_seed "
+            f"{shown}; tune with seed 0"
+        )
+
+
+def check_protocol_v04(
+    levels: Sequence[int],
+    dgp_seeds: Sequence[int],
+    sizes: Sequence[int],
+    *,
+    seed: int | None,
+    overrides: dict[str, Any] | None,
+    target: str | None,
+) -> None:
+    """Refuse anything but the level-4 protocol on the v0.4 acceptance worlds (D-129).
+
+    The worlds ``dgp_seed`` 3000-3019 run only the learning curves of spec
+    §13.12: level 4 (`LEVEL4_TARGET`), ``seed = dgp_seed``, the preset, sizes
+    among `N_POLICIES`.
+
+    Parameters
+    ----------
+    levels, dgp_seeds, sizes : sequence of int
+        Levels, worlds and numbers of policies of the run.
+    seed : int or None
+        The sample seed of every world, or ``None`` for ``seed = dgp_seed``.
+    overrides : dict or None
+        Knob overrides of the run.
+    target : str or None
+        ``--target``, ``None`` if not given.
+
+    Raises
+    ------
+    ValueError
+        If a world is in `ACCEPTANCE_WORLDS_V04` and the run is not the protocol.
+    """
+    worlds = sorted(set(dgp_seeds) & set(ACCEPTANCE_WORLDS_V04))
+    if not worlds:
+        return
+    used = [
+        text
+        for text, on in (
+            ("a level other than 4", any(level != 4 for level in levels)),
+            ("a sample seed other than the dgp_seed", seed is not None and seed not in worlds),
+            ("a sample seed shared by several worlds", seed is not None and len(worlds) > 1),
+            ("overrides", bool(overrides)),
+            ("--target", target is not None),
+            ("sizes outside the defaults", any(n not in N_POLICIES for n in sizes)),
+        )
+        if on
+    ]
+    if used:
+        raise ValueError(
+            f"dgp_seed {', '.join(map(str, worlds[:5]))}{', ...' if len(worlds) > 5 else ''} "
+            "are pre-registered acceptance worlds of v0.4 (D-129): they are run with the level-4 "
+            f"protocol only, not with {', '.join(used)}; tune on dgp_seed 0-99"
         )
 
 
@@ -380,6 +474,8 @@ def score_size(
     """
     level, dgp_seed, n_policies, seed, overrides = job[:5]
     target = job[5] if len(job) > 5 else "frequency"
+    if target == LEVEL4_TARGET:
+        return score_size_v04(job[:5])
     sample_seed = dgp_seed if seed is None else seed
     start = time.perf_counter()
     task = make_task(
@@ -424,6 +520,80 @@ def score_size(
         if error is not None:
             row[f"{name}_error"] = error
     del task, train, test
+    gc.collect()
+    return row
+
+
+def score_size_v04(job: tuple[int, int, int, int | None, dict[str, Any] | None]) -> dict[str, Any]:
+    """Generate one level-4 task of one size and its twin, and score the L4.2 models on both.
+
+    Parameters
+    ----------
+    job : tuple
+        ``(level, dgp_seed, n_policies, seed, overrides)``; ``seed`` ``None``
+        means ``seed = dgp_seed``.
+
+    Returns
+    -------
+    dict
+        One output line with the fields of `score_size` for the target
+        `LEVEL4_TARGET` (``n_train`` counts the training records, copies
+        included; ``n_train_claims`` and ``n_test_claims`` are the clean
+        claims), without ceilings; per model key of ``score_table.L42_MODELS``
+        the observed Score under the key and the twin's under the key with
+        `CLEAN_SUFFIX`, each with ``_s``, ``_warnings``, ``_warning_texts``
+        and ``_error`` as in `score_size` (``score_table.fit_and_score``
+        records every exception, not only `FIT_FAILURES`). Also
+        ``twin_make_task_s``.
+    """
+    level, dgp_seed, n_policies, seed, overrides = job
+    sample_seed = dgp_seed if seed is None else seed
+    start = time.perf_counter()
+    task = make_task(
+        level, n_policies=n_policies, dgp_seed=dgp_seed, seed=sample_seed, overrides=overrides
+    )
+    train, test = task.split(SPLIT_KIND, test_size=TEST_SIZE)
+    row: dict[str, Any] = {
+        "level": level,
+        "dgp_seed": dgp_seed,
+        "n_policies": n_policies,
+        "seed": sample_seed,
+        "sampling": sampling_key(seed),
+        "overrides": overrides_key(overrides),
+        "target": LEVEL4_TARGET,
+        "n_train": len(train),
+        "n_test": len(test),
+        "n_train_claims": int(train.claim_count.sum()),
+        "n_test_claims": int(test.claim_count.sum()),
+        "make_task_s": round(time.perf_counter() - start, 3),
+        "models": list(target_models(level, LEVEL4_TARGET)),
+    }
+    entries = {
+        key: score_table.fit_and_score(key, task, train, test) for key in score_table.L42_MODELS
+    }
+    del task, train, test
+    gc.collect()
+    start = time.perf_counter()
+    twin = make_task(
+        level,
+        n_policies=n_policies,
+        dgp_seed=dgp_seed,
+        seed=sample_seed,
+        overrides={**(overrides or {}), **score_table.TWIN_OVERRIDES},
+    )
+    row["twin_make_task_s"] = round(time.perf_counter() - start, 3)
+    twin_train, twin_test = twin.split(SPLIT_KIND, test_size=TEST_SIZE)
+    for key in score_table.L42_MODELS:
+        clean = score_table.fit_and_score(key, twin, twin_train, twin_test)
+        for name, entry in ((key, entries[key]), (f"{key}{CLEAN_SUFFIX}", clean)):
+            row[name] = entry["score"]
+            row[f"{name}_s"] = entry["seconds"]
+            row[f"{name}_warnings"] = entry["n_warnings"]
+            if entry["warnings"]:
+                row[f"{name}_warning_texts"] = entry["warnings"]
+            if "error" in entry:
+                row[f"{name}_error"] = entry["error"]
+    del twin, twin_train, twin_test
     gc.collect()
     return row
 
@@ -495,7 +665,7 @@ def run(
     workers: int,
     *,
     seed: int | None = None,
-    target: str = "frequency",
+    target: str | None = None,
 ) -> int:
     """Score every missing (level, world, size) and append it to `path`.
 
@@ -515,8 +685,10 @@ def run(
         Number of worker processes; 1 runs in this process.
     seed : int, optional
         Sample seed of every world; by default ``seed = dgp_seed``.
-    target : str, default "frequency"
-        Target whose models are fitted and scored (`TARGET_MODELS`).
+    target : str, optional
+        Target whose models are fitted and scored at levels 0-3
+        (`TARGET_MODELS`); by default the frequency. Level 4 always fits the
+        models of `LEVEL4_TARGET`, so a run with level 4 takes no target.
 
     Returns
     -------
@@ -526,24 +698,33 @@ def run(
     Raises
     ------
     ValueError
-        If `target` is not in `TARGETS`, or `seed` is the sample seed of an
-        acceptance world and another world is run with it
-        (`check_sample_seed`), before anything is computed.
+        If `target` is not in `TARGETS` or is given with level 4, `seed` is the
+        sample seed of an acceptance world and another world is run with it
+        (`check_sample_seed`), or the run is not the protocol on the worlds
+        3000-3019 (`check_protocol_v04`), before anything is computed.
     """
-    if target not in TARGETS:
+    if target is not None and target not in TARGETS:
         raise ValueError(f"target must be one of {TARGETS}, got {target!r}")
+    levels = list(levels)
+    if target is not None and any(level >= 4 for level in levels):
+        raise ValueError(
+            "level 4 fits the six models of L4.2 of all three targets (spec §13.12); run "
+            "--target without level 4"
+        )
     seeds = list(dgp_seeds)
+    sizes = list(sizes)
     check_sample_seed(seed, seeds)
+    check_protocol_v04(levels, seeds, sizes, seed=seed, overrides=overrides, target=target)
     key = overrides_key(overrides)
     sampling = sampling_key(seed)
     done = {resume_key(row) for row in read_rows(path)}
-    sizes = list(sizes)
     jobs = [
-        (level, dgp_seed, n_policies, seed, overrides, target)
+        (level, dgp_seed, n_policies, seed, overrides, chosen)
         for level in levels
+        for chosen in [LEVEL4_TARGET if level >= 4 else target or "frequency"]
         for dgp_seed in seeds
         for n_policies in sizes
-        if (level, dgp_seed, n_policies, sampling, key, target) not in done
+        if (level, dgp_seed, n_policies, sampling, key, chosen) not in done
     ]
     if overrides and set(seeds) & set(ACCEPTANCE_WORLDS):
         print(
@@ -643,6 +824,7 @@ def summarize_group(
             cells.append(f"{statistics.median(row['n_train_claims'] for row in group):,.0f}")
         seconds = [
             row["make_task_s"]
+            + row.get("twin_make_task_s", 0.0)
             + row.get("ceilings_s", 0.0)
             + sum(row[f"{name}_s"] for name in models)
             for row in group
@@ -667,6 +849,8 @@ def summarize_group(
                 )
     if frequency and "PoissonGLMM" in models:
         lines += ["", *glmm_lines(by_size, models)]
+    if target == LEVEL4_TARGET:
+        lines += ["", *defect_lines(by_size)]
     if notes:
         lines += ["", *notes]
     return "\n".join(lines)
@@ -764,6 +948,46 @@ def comparison_cell(group: list[dict[str, Any]], better: str, other: str) -> str
     return text
 
 
+def defect_lines(by_size: dict[int, list[dict[str, Any]]]) -> list[str]:
+    """Return the table of the worlds in which each L4.2 model scores lower on observed data.
+
+    Parameters
+    ----------
+    by_size : dict
+        Level-4 output lines of one sampling and overrides, by number of policies.
+
+    Returns
+    -------
+    list of str
+        A sentence and a Markdown table with one row per size and one column
+        per model of ``score_table.L42_MODELS``: ``"k of m"``, the worlds with
+        Score(observed) < Score(clean) among the m worlds where both fits
+        succeeded, then ``"; refused r"`` for the worlds where one of them was
+        refused (spec §13.12, Reported results).
+    """
+    keys = score_table.L42_MODELS
+    lines = [
+        "Worlds in which the observed Score is lower than the clean one (fitted on the twin, "
+        "every defect knob at 0): k of m over the worlds where both fits succeeded; refused "
+        "fits are not compared.",
+        "",
+        "| n_policies | worlds | " + " | ".join(keys) + " |",
+        "| ---: | ---: | " + " | ".join("---:" for _ in keys) + " |",
+    ]
+    for n_policies in sorted(by_size):
+        group = by_size[n_policies]
+        cells = [f"{n_policies:,}", str(len(group))]
+        for key in keys:
+            pairs = [(row[key], row[f"{key}{CLEAN_SUFFIX}"]) for row in group]
+            compared = [(o, c) for o, c in pairs if not (math.isnan(o) or math.isnan(c))]
+            text = f"{sum(o < c for o, c in compared)} of {len(compared)}"
+            if len(compared) < len(pairs):
+                text += f"; refused {len(pairs) - len(compared)}"
+            cells.append(text)
+        lines.append("| " + " | ".join(cells) + " |")
+    return lines
+
+
 def glmm_lines(by_size: dict[int, list[dict[str, Any]]], models: Sequence[str]) -> list[str]:
     """Return the table of the worlds in which `PoissonGLMM` beats each GLM, by size.
 
@@ -814,10 +1038,10 @@ def summary(path: str) -> str:
     """
     groups: dict[tuple[int, str, str, int], list[dict[str, Any]]] = defaultdict(list)
     for row in read_rows(path):
-        target = TARGETS.index(row_target(row))
+        target = TARGET_ORDER.index(row_target(row))
         groups[row["level"], row["sampling"], row["overrides"], target].append(row)
     return "\n\n".join(
-        summarize_group(*key[:3], groups[key], TARGETS[key[3]]) for key in sorted(groups)
+        summarize_group(*key[:3], groups[key], TARGET_ORDER[key[3]]) for key in sorted(groups)
     )
 
 
@@ -866,8 +1090,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     run_parser.add_argument(
         "--target",
         choices=TARGETS,
-        default="frequency",
-        help="target whose models are fitted and scored (default: frequency)",
+        default=None,
+        help="target whose models are fitted and scored at levels 0-3 (default: frequency); "
+        "level 4 always fits the six L4.2 models of all three targets",
     )
     run_parser.add_argument("--workers", type=int, default=1, help="worker processes")
     summary_parser = commands.add_parser("summary", help="print the Markdown summary of a file")
@@ -898,7 +1123,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns
     -------
     int
-        Exit status: 0, or 2 if the run is refused (`check_sample_seed`).
+        Exit status: 0, or 2 if the run is refused (`check_sample_seed`,
+        `check_protocol_v04`, a target with level 4).
     """
     args = parse_args(argv)
     if args.command == "run":

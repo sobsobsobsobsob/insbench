@@ -3,6 +3,14 @@
 `LightGBMPoisson` and `LightGBMTweedie` share the encoding of the features,
 the hyperparameters (`DEFAULT_PARAMS`, D-044) and the training loop; they
 differ in the objective, the label, the weights and the initial score.
+
+Data defects (spec §13.9, D-127, D-141): LightGBM handles missing values
+natively, so the models neither impute nor add indicators. A value of a
+numeric feature outside its logical range is made missing (rule 1 of
+`insbench.baselines._defects`), a missing category becomes NaN
+(`_codes_or_nan`), and the exposure is read capped at 1 (rule 5). On data
+without defects the encoded matrix, the labels, the weights and the initial
+scores are those of v0.3, bit for bit.
 """
 
 import difflib
@@ -17,6 +25,7 @@ import pandas as pd
 
 from insbench.baselines._base import (
     FloatArray,
+    capped_exposure,
     check_column_names,
     check_dataset,
     claim_totals,
@@ -26,11 +35,12 @@ from insbench.baselines._base import (
     require_columns,
     training_arrays,
 )
+from insbench.baselines._defects import category_codes_or_missing, observed_numeric
 from insbench.portfolio import (
     CATEGORIES,
+    FEATURE_RANGE,
     HIGH_CARDINALITY_FEATURES,
     ORDERED_FEATURES,
-    category_codes,
 )
 from insbench.task import Dataset
 
@@ -130,6 +140,34 @@ class _Column:
     categories: tuple[Any, ...] | None
 
 
+def _codes_or_nan(name: str, values: Any) -> FloatArray:
+    """Return the codes of a schema categorical as float64, NaN for a missing value.
+
+    The code of a value is its position in ``CATEGORIES[name]``
+    (`insbench.baselines._defects.category_codes_or_missing`, which reads
+    `insbench.portfolio.category_codes` on values without missing cells); a
+    missing value (NaN, None, a missing category) is NaN, which LightGBM
+    treats as its missing value (spec §13.9). A label outside the list
+    raises ``ValueError``, as in v0.3 (rule 6). Without missing values the
+    numbers are those of ``category_codes(name, values)``.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> from insbench.baselines.lgbm import _codes_or_nan
+    >>> _codes_or_nan("area", pd.Categorical(["F", None, "A"]))
+    array([ 5., nan,  0.])
+    >>> _codes_or_nan("fuel", ["diesel", "gas"])  # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+    ...
+    ValueError: 'fuel' has a value outside its category list: 'gas'; ...
+    """
+    codes = category_codes_or_missing(name, values)
+    out = np.asarray(codes, dtype=np.float64)
+    out[codes < 0] = np.nan
+    return out
+
+
 def _sorted_labels(series: pd.Series) -> tuple[str, ...]:
     """Return the distinct labels of a string or object column, as strings, sorted."""
     return tuple(sorted({str(value) for value in series.dropna().unique()}))
@@ -171,6 +209,13 @@ class _Encoder:
     by its category list, a string or object column by its sorted distinct
     training labels. Their category lists are brand-major and region-major,
     so contiguous code ranges are brands and regions.
+
+    Defects (spec §13.9): a value of one of the six numeric features outside
+    its `insbench.portfolio.FEATURE_RANGE` (+-inf included) is NaN, like a
+    missing value (rule 1); the schema categoricals ``vehicle_brand``,
+    ``fuel``, ``region`` and ``area`` are coded by `_codes_or_nan`, NaN when
+    missing; an hc column is NaN when missing (v0.3). Every other numeric
+    column enters as it is, NaN and +-inf included, as in v0.3.
     """
 
     def __init__(self, X: pd.DataFrame, model: str = "LightGBMPoisson") -> None:  # noqa: N803
@@ -215,10 +260,12 @@ class _Encoder:
         matrix = np.empty((len(X), len(self.columns)), dtype=np.float64)
         for index, column in enumerate(self.columns):
             series = X[column.name]
-            if column.kind == "numeric":
+            if column.kind == "numeric" and column.name in FEATURE_RANGE:
+                matrix[:, index] = observed_numeric(X, column.name, self.model)  # rule 1
+            elif column.kind == "numeric":
                 matrix[:, index] = series.to_numpy(dtype=np.float64, na_value=np.nan)
             elif column.categories is None:
-                matrix[:, index] = category_codes(column.name, series)
+                matrix[:, index] = _codes_or_nan(column.name, series)
             elif column.kind == "code":
                 matrix[:, index] = _high_cardinality_codes(series, column.categories)
             else:
@@ -309,9 +356,10 @@ class LightGBMPoisson(_LightGBMModel):
 
     The model is ``claim_count ~ Poisson(exposure * exp(F(x)))`` with ``F`` a
     sum of regression trees. The exposure enters as an offset: the booster
-    starts from ``init_score = log(exposure) + log(sum(N) / sum(e))`` and the
-    trees learn the deviation of the log frequency from the overall one.
-    `predict` returns annual frequencies and does not use the exposure.
+    starts from ``init_score = log(e) + log(sum(N) / sum(e))``, with ``e =
+    min(exposure, 1)``, and the trees learn the deviation of the log frequency
+    from the overall one. `predict` returns annual frequencies and does not
+    use the exposure.
 
     All columns of ``X`` are used. ``vehicle_brand``, ``fuel`` and ``region``
     (and any other unordered categorical or string column) are LightGBM
@@ -328,6 +376,17 @@ class LightGBMPoisson(_LightGBMModel):
     LightGBM's documentation advises treating a high-cardinality categorical
     as numeric, and native categoricals with these hyperparameters overfit
     badly at such cardinalities.
+
+    **Data defects** (spec §13.9, D-127). LightGBM handles missing values
+    natively, so nothing is imputed and no indicator is added. A value of a
+    numeric feature outside its logical range
+    (`insbench.portfolio.FEATURE_RANGE`, such as a sentinel age of 99) is
+    treated as missing; a missing ``vehicle_brand``, ``fuel``, ``region`` or
+    ``area`` is passed as LightGBM's missing value, while a label outside its
+    category list still raises ``ValueError``. A recorded exposure above 1 is
+    read as 1 (the cap ``e = min(exposure, 1)`` above). These rules act only
+    on cells and rows with a defect and never warn, so on data without
+    defects the fit is that of v0.3.
 
     The hyperparameters are fixed (D-044): the defaults are `DEFAULT_PARAMS`,
     the only place where they are set, and they are not tuned to a task. The
@@ -402,7 +461,7 @@ class LightGBMPoisson(_LightGBMModel):
         ----------
         data : Dataset
             Training data. The exposure enters through the initial score
-            ``log(exposure)``.
+            ``log(min(exposure, 1))``.
 
         Returns
         -------
@@ -420,7 +479,7 @@ class LightGBMPoisson(_LightGBMModel):
         """
         optional_import("lightgbm", "LightGBMPoisson")
         dataset = check_dataset(data, "LightGBMPoisson.fit")
-        counts, exposure = training_arrays(dataset, "LightGBMPoisson")
+        counts, exposure = training_arrays(dataset, "LightGBMPoisson")  # capped at 1 (rule 5)
         log_base_rate = math.log(float(counts.sum() / exposure.sum()))
         self._train(
             dataset,
@@ -440,7 +499,9 @@ class LightGBMPoisson(_LightGBMModel):
             Policies to predict for. Only ``data.X`` is read: the prediction is
             a rate per unit of exposure and does not depend on the exposure or
             the claim counts of `data`. A categorical value that was not seen
-            when fitting is treated as missing.
+            when fitting is treated as missing, as are a missing value and a
+            value of a numeric feature outside its logical range (the defect
+            rules of the class docstring).
 
         Returns
         -------
@@ -520,6 +581,14 @@ class LightGBMTweedie(_LightGBMModel):
     ``force_row_wise=True`` cannot be changed. With the default single
     thread and seed, two fits on the same data give identical predictions.
 
+    **Data defects** (spec §13.9, D-127): as in `LightGBMPoisson`, missing
+    values and values of a numeric feature outside its logical range are
+    passed to LightGBM as missing, and a label outside its category list
+    raises. Wherever the exposure is read above (the label, the weight, the
+    unit ``c`` and the initial score), it is ``min(exposure, 1)``: a
+    recorded exposure above 1 is read as 1. On data without defects the fit
+    is that of v0.3.
+
     Needs the ``baselines`` extra (lightgbm).
 
     Parameters
@@ -593,7 +662,7 @@ class LightGBMTweedie(_LightGBMModel):
             `insbench.Task.split`. The label of a policy is the total amount
             of its claims divided by its exposure (in the unit severity /
             frequency of `data`, see the class docstring), its weight the
-            exposure.
+            exposure; the exposure is capped at 1 throughout.
 
         Returns
         -------
@@ -622,7 +691,7 @@ class LightGBMTweedie(_LightGBMModel):
                 "dataset have none: the overall pure premium, where the booster starts, would "
                 "be 0"
             )
-        exposure = np.asarray(dataset.exposure, dtype=np.float64)
+        exposure = capped_exposure(dataset.exposure)  # min(e, 1), rule 5 of spec §13.9
         total, years = float(totals.sum()), float(exposure.sum())
         claims = float(np.sum(dataset.claim_count, dtype=np.float64))
         unit = total * years / claims**2  # severity / frequency: see the class docstring
@@ -647,7 +716,9 @@ class LightGBMTweedie(_LightGBMModel):
             is the expected claim amount per year of exposure and does not
             depend on the exposure, the claim counts or the claims of `data`.
             A categorical value that was not seen when fitting is treated as
-            missing.
+            missing, as are a missing value and a value of a numeric feature
+            outside its logical range (the defect rules of the class
+            docstring).
 
         Returns
         -------

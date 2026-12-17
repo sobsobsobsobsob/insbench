@@ -1,4 +1,4 @@
-r"""The ``insbench`` command line (spec §10.9).
+r"""The ``insbench`` command line (spec §10.9, §12.11, §13.11).
 
 Two commands::
 
@@ -8,16 +8,31 @@ Two commands::
     insbench levels
 
 ``generate`` calls `make_task` and writes four files to ``DIR``:
-``policies.<ext>`` (``Dataset.to_frame()`` of all policies: ``policy_id``,
+``policies.<ext>`` (``Dataset.to_frame()`` of ``Task.data``: ``policy_id``,
 the columns of ``X``, with ``vehicle_model`` and ``postcode`` before the
 noise features when present, ``exposure``, ``claim_count`` and
 ``start_date``), ``claims.<ext>`` (``Dataset.claims``: ``policy_id``,
 ``claim_id``, ``amount`` and ``claim_date``), ``truth.<ext>``
-(``Task.truth`` of all policies) and ``card.json`` (``Card.to_json()``);
+(``Task.truth`` of ``Task.data``) and ``card.json`` (``Card.to_json()``);
 and, when the knob ``n_postcodes`` is positive (whatever
-``postcode_weight`` is), a fifth file ``postcodes.<ext>``
+``postcode_weight`` is), the file ``postcodes.<ext>``
 (`insbench.postcode_table` of ``n_postcodes``: the labels, regions and
 coordinates of the postcodes, which the card does not hold; spec §12.11).
+
+When a defect knob (``missing_rate``, ``error_rate``, ``duplicate_rate``,
+``exposure_error_rate``) is positive, the task's data are its observed
+records (spec §13.11): ``policies.<ext>`` holds every record, the zero-claim
+copies (``policy_id`` 1000000000 + i, right after the original record of
+policy i) included, with the observed features and the recorded exposure;
+``claims.<ext>`` the claims of the policies, each once; ``truth.<ext>`` one
+row per record, a copy under its own id with the truth of its policy. One
+more table, ``policies_clean.<ext>``
+(``Task.clean_data(Task.data).to_frame()``), then holds the clean policies,
+the same bytes as the ``policies.<ext>`` of the task with every defect knob
+at 0; comparing the two tables by ``policy_id`` (a copy with the policy
+``policy_id - 1000000000``) shows every defect. The summary line counts the
+rows of ``policies.<ext>``, records then, and the claims.
+
 ``levels`` prints `list_levels`, one block per level: its number and name,
 then one line per column, long text wrapped. ``insbench --version`` prints
 the version. ``python -m insbench`` is the same program. The parser is the
@@ -36,22 +51,30 @@ thousands of units in the last place, still far inside the ``rtol`` 1e-10 of
 invariant 1. Categorical columns are written as their labels, and the dates
 ``start_date`` and ``claim_date`` as ISO dates ``YYYY-MM-DD`` (every value is
 a midnight; the format is fixed, so it does not depend on the pandas
-version). Parquet (the ``parquet`` extra, pyarrow) keeps the dtypes,
-categories included; the dates are time-zone-naive timestamp columns, which
-a reader may return in another ``datetime64`` unit. ``Dataset`` accepts the
-dates in either form once parsed: ``Dataset(..., claims=claims,
-start_date=policies["start_date"])`` with ``pandas.read_csv(...,
-parse_dates=["start_date"])`` and ``parse_dates=["claim_date"]`` (spec
-§12.9).
+version). A missing value is an empty field. When ``missing_rate`` is
+positive, the four integer columns that may be missing (``licence_years``,
+``bonus_malus``, ``vehicle_age`` and ``vehicle_power``, float64 in memory)
+are written as integers, through pandas' nullable ``Int64``; no other column
+changes, so the CSV files of a task without missing values have the bytes
+they would have without this rule. ``pandas.read_csv`` infers the dtypes;
+pass the card's ``corruption["missing"]["dtypes"]`` as ``dtype`` to read
+them back as the task holds them. Parquet (the ``parquet`` extra, pyarrow)
+keeps the dtypes, categories included, and writes NaN as a null; the dates
+are time-zone-naive timestamp columns, which a reader may return in another
+``datetime64`` unit. ``Dataset`` accepts the dates in either form once
+parsed: ``Dataset(..., claims=claims, start_date=policies["start_date"])``
+with ``pandas.read_csv(..., parse_dates=["start_date"])`` and
+``parse_dates=["claim_date"]`` (spec §12.9).
 
 Existing files are not replaced without ``--overwrite``; all targets (four,
-or five with the postcodes) are checked before anything is generated.
-``card.json`` is shared by the two formats: tables of the other format in
-``DIR`` are left in place, and after every successful run a warning on
-standard error names them, since the new ``card.json`` does not describe
-them; so is a ``postcodes.<ext>`` left from an earlier run when the new task
-has no postcodes. Such files are never deleted. The files are first written
-under hidden temporary names in ``DIR`` (``.<name>.<random>.tmp``) and
+or five or six with ``policies_clean.<ext>`` and the postcodes) are checked
+before anything is generated. ``card.json`` is shared by the two formats:
+tables of the other format in ``DIR`` are left in place, and after every
+successful run a warning on standard error names them, since the new
+``card.json`` does not describe them; so are a ``policies_clean.<ext>`` and
+a ``postcodes.<ext>`` left from an earlier run when the new task has no data
+defects or no postcodes. Such files are never deleted. The files are first
+written under hidden temporary names in ``DIR`` (``.<name>.<random>.tmp``) and
 renamed into place only when all are complete; with ``--overwrite`` the old
 files are moved aside first and moved back if a rename fails. So a run that
 fails (invalid knobs, an error while generating or writing, Ctrl-C) leaves
@@ -86,8 +109,10 @@ from typing import Any, Final, NoReturn
 import pandas as pd
 
 from insbench import __version__
-from insbench.config import check_n_policies, list_levels, resolve_knobs
+from insbench.config import check_copy_ids, check_n_policies, list_levels, resolve_knobs
+from insbench.corruption import has_defects
 from insbench.geography import postcode_table
+from insbench.missingness import INTEGER_COLUMNS
 from insbench.rng import check_seed
 from insbench.task import make_task
 
@@ -99,8 +124,11 @@ PROG: Final = "insbench"
 FORMATS: Final = ("csv", "parquet")
 """Table formats of ``generate``; the extension of the table files is the format name."""
 
-TABLES: Final = ("policies", "claims", "truth")
-"""Table files of ``generate``, in the order they are written."""
+TABLES: Final = ("policies", "claims", "truth", "policies_clean")
+"""Table files of ``generate``, in the order they are written; the last only with data defects."""
+
+POLICIES_CLEAN: Final = "policies_clean"
+"""Name of the clean policies of ``generate``, written when a defect knob is positive."""
 
 POSTCODES: Final = "postcodes"
 """Name of the postcode table of ``generate``, written when ``n_postcodes`` is positive."""
@@ -173,15 +201,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help="generate a task and write it to files",
         description=(
             "Generate a task with make_task and write DIR/policies.<ext>, DIR/claims.<ext>, "
-            "DIR/truth.<ext> and DIR/card.json, and DIR/postcodes.<ext> (postcode_table) when "
+            "DIR/truth.<ext> and DIR/card.json, DIR/policies_clean.<ext> (the clean "
+            "policies) when a defect knob (missing_rate, error_rate, duplicate_rate, "
+            "exposure_error_rate) is positive, and DIR/postcodes.<ext> (postcode_table) when "
             "the knob n_postcodes is positive. Tables of the other format in DIR, and a "
-            "postcodes.<ext> of an earlier run when the task has no postcodes, are left in "
-            "place, with a warning, since the new card.json does not describe them."
+            "policies_clean.<ext> or postcodes.<ext> of an earlier run when the task has no "
+            "data defects or no postcodes, are left in place, with a warning, since the new "
+            "card.json does not describe them."
         ),
         epilog=(
             "Example: insbench generate --out data --level 2 --dgp-seed 7 --seed 42 "
             "--set severity_family=lognormal --set tail_prob=0.05; or --level 3, or "
-            "--set n_postcodes=2000 postcode_weight=0.15. "
+            "--set n_postcodes=2000 postcode_weight=0.15; or --level 4, or --set "
+            "missing_rate=0.05 missing_mechanism=MAR. "
             "pandas.read_csv reads CSV floats exactly from pandas 3.1 on; before 3.1, pass "
             "float_precision='round_trip'."
         ),
@@ -224,7 +256,7 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=FORMATS,
         default="csv",
         dest="file_format",
-        help="format of the three tables (default: csv; parquet needs insbench[parquet])",
+        help="format of the tables (default: csv; parquet needs insbench[parquet])",
     )
     generate.add_argument(
         "--overwrite", action="store_true", help="replace the existing files in DIR"
@@ -463,6 +495,17 @@ def _write_files(
         raise
 
 
+def _csv_integers(frame: pd.DataFrame) -> pd.DataFrame:
+    """Return the observed policies with the integer columns that may be missing as ``Int64``.
+
+    At ``missing_rate`` > 0 the four columns of `INTEGER_COLUMNS` are float64
+    holding exact integers and NaN (spec §13.6); as nullable integers, CSV
+    writes them as integers and NaN as an empty field (spec §13.11). The other
+    columns are unchanged.
+    """
+    return frame.astype({name: "Int64" for name in INTEGER_COLUMNS if name in frame.columns})
+
+
 def _table_writer(frame: Any, file_format: str, prog: str) -> Callable[[Path], None]:
     def write(path: Path) -> None:
         if file_format == "csv":
@@ -504,16 +547,20 @@ def _generate(args: argparse.Namespace) -> int:
     # The validation of make_task, before the output is checked and anything is generated.
     try:
         knobs = resolve_knobs(args.level, overrides)
-        check_n_policies(args.n_policies)
+        n_policies = check_n_policies(args.n_policies)
         check_seed(args.dgp_seed, "dgp_seed")
         check_seed(args.seed, "seed")
+        check_copy_ids(n_policies, knobs)
     except (TypeError, ValueError, NotImplementedError) as error:
         raise _UsageError(f"{prog}: error: {_one_line(error)}") from error
     if args.file_format == "parquet":
         _require_pyarrow(prog)
 
     out = Path(args.out)
-    table_targets = [out / f"{name}.{args.file_format}" for name in TABLES]
+    defects = has_defects(knobs)
+    table_targets = [
+        out / f"{name}.{args.file_format}" for name in TABLES if defects or name != POLICIES_CLEAN
+    ]
     postcode_target = out / f"{POSTCODES}.{args.file_format}" if knobs.n_postcodes > 0 else None
     targets = [*table_targets, out / CARD_FILE]
     if postcode_target is not None:
@@ -521,16 +568,19 @@ def _generate(args: argparse.Namespace) -> int:
     _check_output(out, targets, overwrite=args.overwrite, prog=prog)
 
     try:
-        n_policies, n_claims = _write_task(
-            args, overrides, out, table_targets, postcode_target, prog
+        n_rows, n_claims = _write_task(
+            args, overrides, out, table_targets, postcode_target, prog, clean=defects
         )
     except MemoryError as error:  # also pyarrow's ArrowMemoryError, a subclass
         policies = _count(args.n_policies, "policy", "policies")
         raise _OutputError(f"{prog}: error: not enough memory for {policies}") from error
     names = ", ".join(target.name for target in targets)
-    counts = f"{_count(n_policies, 'policy', 'policies')}, {_count(n_claims, 'claim', 'claims')}"
-    print(f"wrote {names} to {out} ({counts})")
-    others = _other_tables(out, args.file_format, postcodes=postcode_target is not None)
+    # The rows of policies.<ext>: the records of a defect task, copies included (spec §13.11).
+    rows = _count(n_rows, "record", "records") if defects else _count(n_rows, "policy", "policies")
+    print(f"wrote {names} to {out} ({rows}, {_count(n_claims, 'claim', 'claims')})")
+    others = _other_tables(
+        out, args.file_format, postcodes=postcode_target is not None, clean=defects
+    )
     if others:
         print(
             f"{prog}: warning: {out} also holds {', '.join(path.name for path in others)}, "
@@ -547,12 +597,18 @@ def _write_task(
     table_targets: Sequence[Path],
     postcode_target: Path | None,
     prog: str,
+    *,
+    clean: bool,
 ) -> tuple[int, int]:
-    """Generate the task, write its files and return the numbers of policies and claims.
+    """Generate the task, write its files and return the numbers of rows and claims.
 
-    `postcode_target` is the path of the postcode table, or ``None`` when
-    the task has no postcodes. A failure leaves ``DIR`` as it was
-    (`_write_files`); a `MemoryError` from any step propagates to the caller.
+    `table_targets` are the paths of the tables of `TABLES` to write, the
+    clean policies last and only when `clean` is true (a task with data
+    defects); `postcode_target` is the path of the postcode table, or
+    ``None`` when the task has no postcodes. The rows are those of
+    ``policies.<ext>``: the policies, or the records of a task with data
+    defects. A failure leaves ``DIR`` as it was (`_write_files`); a
+    `MemoryError` from any step propagates to the caller.
     """
     try:
         task = make_task(
@@ -565,7 +621,12 @@ def _write_task(
     except (TypeError, ValueError, NotImplementedError) as error:
         raise _UsageError(f"{prog}: error: {_one_line(error)}") from error
     data = task.data
-    tables = (data.to_frame(), data.claims, task.truth(data))
+    policies = data.to_frame()
+    if args.file_format == "csv" and task.knobs["missing_rate"] > 0.0:
+        policies = _csv_integers(policies)
+    tables = [policies, data.claims, task.truth(data)]
+    if clean:  # a task with data defects (spec §13.11)
+        tables.append(task.clean_data(data).to_frame())
     writers = [
         (target, _table_writer(frame, args.file_format, prog))
         for target, frame in zip(table_targets, tables, strict=True)
@@ -585,12 +646,14 @@ def _write_task(
     return len(data), int(data.claim_count.sum())
 
 
-def _other_tables(out: Path, file_format: str, *, postcodes: bool) -> list[Path]:
+def _other_tables(out: Path, file_format: str, *, postcodes: bool, clean: bool) -> list[Path]:
     """Return the tables in `out` that the new card does not describe.
 
-    These are the tables of the other formats, postcode tables included, and,
-    when the run wrote no postcode table (`postcodes` false), a postcode table
-    of `file_format` left by an earlier run.
+    These are the tables of the other formats, clean policies and postcode
+    tables included, and, of `file_format`, the clean policies left by an
+    earlier run when the run wrote none (`clean` false, a task without data
+    defects) and a postcode table left by an earlier run when the run wrote
+    none (`postcodes` false).
     """
     others = [
         out / f"{name}.{ext}"
@@ -598,6 +661,8 @@ def _other_tables(out: Path, file_format: str, *, postcodes: bool) -> list[Path]
         if ext != file_format
         for name in (*TABLES, POSTCODES)
     ]
+    if not clean:
+        others.append(out / f"{POLICIES_CLEAN}.{file_format}")
     if not postcodes:
         others.append(out / f"{POSTCODES}.{file_format}")
     return [path for path in others if os.path.lexists(path)]

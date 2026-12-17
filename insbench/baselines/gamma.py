@@ -25,7 +25,7 @@ converges to the same maximum whenever it exists.
 """
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Final, Self
 
 import numpy as np
@@ -42,6 +42,7 @@ from insbench.baselines._base import (
 )
 from insbench.baselines._regression import (
     MAX_ITERATIONS,
+    BoolArray,
     Design,
     Regression,
     RegressionFit,
@@ -488,6 +489,17 @@ class GammaGLM(Regression):
     `predict` returns the mean amount of one claim, ``mu``, for every policy,
     with or without claims; it does not read the claims or the exposure.
 
+    **Data defects** (spec §13.9, D-127) are handled as in `PoissonGLM`,
+    on the policies the model fits, its claiming policies: a numeric
+    feature outside its logical range is treated as missing; a missing
+    value is imputed with the lower median of the valid values (numeric
+    columns) or the mode weighted by ``min(exposure, 1)`` (``vehicle_brand``,
+    ``fuel``, ``region``) of the claiming policies; and a missing indicator
+    ``missing[<column>]`` is appended to the design for each column with
+    missing values among them (columns missing together share one). On data
+    without defects the fit is that of v0.3. A label outside its category
+    list still raises ``ValueError``, and the rules never warn.
+
     Standard errors are robust: the sandwich with one score per policy
     (clustered by policy; `insbench.baselines.gamma.clustered_covariance`).
     The claims of one policy share its frailty ``Theta``, so with
@@ -557,7 +569,7 @@ class GammaGLM(Regression):
     def __repr__(self) -> str:
         return "GammaGLM()"
 
-    def _learn_design(self, X: pd.DataFrame) -> Design:  # noqa: N803
+    def _learn_design(self, X: pd.DataFrame, imputed: Mapping[str, BoolArray]) -> Design:  # noqa: N803
         return _LinearDesign(extra_numeric_columns(X), model=type(self).__name__)
 
     def fit(self, data: Dataset) -> Self:
@@ -583,9 +595,10 @@ class GammaGLM(Regression):
         ValueError
             If the dataset is empty, carries no claims table
             (``claims=None``) or has no claims, if it has no more policies
-            with claims than estimable coefficients, or if a feature the
-            model uses is missing or has missing, infinite or out-of-domain
-            values.
+            with claims than estimable coefficients, if a feature the model
+            uses is absent or has no valid value among the policies with
+            claims, if a label is not in its category list, or if an extra
+            numeric column has an infinite value.
         RuntimeError
             If the fit fails numerically.
 
@@ -608,11 +621,14 @@ class GammaGLM(Regression):
                 "the dataset have none: a severity model is fitted on claim amounts"
             )
         check_column_names(dataset.X, name)
-        design = self._learn_design(dataset.X)
+        # The defect rules learn on the rows the model fits: the policies with claims.
+        design = self._prepared_design(
+            dataset.X, counts, dataset.exposure, rows=counts > 0.0, high_cardinality=False
+        )
         result = fit_gamma(
             design.matrix(dataset.X), counts, totals, model=name, columns=design.columns
         )
-        self._design, self._result = design, result
+        self._design, self._result, self._rules = design, result, design.rules
         return self
 
     def predict(self, data: Dataset) -> FloatArray:
@@ -639,7 +655,8 @@ class GammaGLM(Regression):
         TypeError
             If `data` is not a `Dataset`.
         ValueError
-            If a feature the model uses is missing or has missing, infinite or
-            out-of-domain values.
+            If a feature the model uses is absent, a label is not in its
+            category list, or an extra numeric column has an infinite value.
+            Missing and out-of-range values are imputed (spec §13.9).
         """
         return super().predict(data)

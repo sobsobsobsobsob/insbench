@@ -13,11 +13,17 @@ When the features have a high-cardinality column (``vehicle_model`` or
 design and fit with the sparse engine instead of statsmodels (spec §12.10,
 D-099; `insbench.baselines._highcard`). Without such a column the v0.2 path
 runs unchanged.
+
+Data defects (spec §13.9, D-127, D-141): every regression learns the defect
+rules of `insbench.baselines._defects` on its training rows and wraps its
+v0.3 design in `DefectDesign`, which imputes the missing and invalid cells
+and appends the kept missing indicators. On data without defects the rules
+change nothing, so the results are those of v0.3, bit for bit.
 """
 
 import warnings
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Self
 
@@ -34,6 +40,7 @@ from insbench.baselines._base import (
     rate_from_log,
     training_arrays,
 )
+from insbench.baselines._defects import DefectRules, learn_rules
 from insbench.portfolio import HIGH_CARDINALITY_FEATURES
 from insbench.task import Dataset
 
@@ -73,6 +80,64 @@ class Design(ABC):
     @abstractmethod
     def linear_predictor(self, X: pd.DataFrame, params: FloatArray) -> FloatArray:  # noqa: N803
         """Return ``matrix(X) @ params`` without forming the matrix."""
+
+
+class DefectDesign(Design):
+    """A v0.3 design on imputed features, followed by the kept missing indicators.
+
+    The fixed design of a regression under the defect rules of spec §13.9:
+    `matrix` and `linear_predictor` read the observed features, replace
+    their missing and invalid cells by the imputation values of `rules`
+    (`insbench.baselines._defects.DefectRules.impute`) before passing them to
+    `base`, and append one 0/1 column per kept indicator
+    (`insbench.baselines._defects.DefectRules.indicator_matrix`), after every
+    column of `base`. On features without missing or invalid values and
+    without indicators both methods return exactly what `base` returns.
+
+    In the flat regressions this is the ``base`` of
+    `insbench.baselines._highcard.FlatDesign`, so the indicators come before
+    the hc blocks.
+
+    Parameters
+    ----------
+    base : Design
+        The v0.3 design, learned from the imputed training features.
+    rules : insbench.baselines._defects.DefectRules
+        The fitted rules.
+
+    Raises
+    ------
+    ValueError
+        If the name of an indicator is also a column of `base` (an extra
+        numeric column of ``X`` named ``missing[<col>]``).
+    """
+
+    def __init__(self, base: Design, rules: DefectRules) -> None:
+        self.base = base
+        self.rules = rules
+        clash = [name for name in rules.indicator_names if name in base.columns]
+        if clash:
+            raise ValueError(f"X has the columns {clash}, whose names are taken by the design")
+        self.columns = (*base.columns, *rules.indicator_names)
+
+    def matrix(self, X: pd.DataFrame) -> FloatArray:  # noqa: N803
+        features, _ = self.rules.impute(X)
+        base = self.base.matrix(features)
+        if not self.rules.indicators:
+            return base
+        return np.ascontiguousarray(
+            np.concatenate([base, self.rules.indicator_matrix(X)], axis=1), dtype=np.float64
+        )
+
+    def linear_predictor(self, X: pd.DataFrame, params: FloatArray) -> FloatArray:  # noqa: N803
+        width = len(self.base.columns)
+        features, _ = self.rules.impute(X)
+        out = self.base.linear_predictor(features, params[:width])
+        if self.rules.indicators:
+            indicators = self.rules.indicator_matrix(X)
+            for position, coefficient in enumerate(params[width:]):
+                out += coefficient * indicators[:, position]
+        return out
 
 
 @dataclass(frozen=True)
@@ -305,16 +370,58 @@ class Regression(ABC):
 
     _design: Design | None
     _result: RegressionFit | None
+    _rules: DefectRules | None
 
     def __init__(self) -> None:
         # Fail when the model is created, not after the data has been prepared.
         optional_import("statsmodels.genmod.generalized_linear_model", type(self).__name__)
         self._design = None
         self._result = None
+        self._rules = None
 
     @abstractmethod
-    def _learn_design(self, X: pd.DataFrame) -> Design:  # noqa: N803
-        """Learn the design from the training features."""
+    def _learn_design(self, X: pd.DataFrame, imputed: Mapping[str, BoolArray]) -> Design:  # noqa: N803
+        """Learn the v0.3 design from the imputed training features.
+
+        `imputed` maps every column with an imputed cell to the mask of those
+        cells (empty on data without defects); `PoissonGAM` places its knots
+        on the other values.
+        """
+
+    def _prepared_design(
+        self,
+        X: pd.DataFrame,  # noqa: N803
+        counts: FloatArray,
+        exposure: npt.ArrayLike,
+        *,
+        rows: BoolArray | None = None,
+        high_cardinality: bool = True,
+    ) -> DefectDesign:
+        """Learn the defect rules on the training rows, then the design (spec §13.9).
+
+        Parameters
+        ----------
+        X : pandas.DataFrame
+            The training features.
+        counts : numpy.ndarray
+            Their claim counts.
+        exposure : array_like
+            Their exposures (capped at 1 by the rules).
+        rows : numpy.ndarray of bool, optional
+            The rows the model fits (`GammaGLM`: its claiming rows).
+        high_cardinality : bool, default True
+            Whether the model reads ``vehicle_model`` and ``postcode``.
+        """
+        rules = learn_rules(
+            X,
+            counts,
+            exposure,
+            model=type(self).__name__,
+            rows=rows,
+            high_cardinality=high_cardinality,
+        )
+        features, imputed = rules.impute(X)
+        return DefectDesign(self._learn_design(features, imputed), rules)
 
     @abstractmethod
     def fit(self, data: Dataset) -> Self:
@@ -343,8 +450,9 @@ class Regression(ABC):
         TypeError
             If `data` is not a `Dataset`.
         ValueError
-            If a feature the model uses is missing or has missing, infinite or
-            out-of-domain values.
+            If a feature the model uses is absent, a label is not in its
+            category list, or an extra numeric column has an infinite value.
+            Missing and out-of-range values are imputed (spec §13.9).
         """
         name = type(self).__name__
         design, result = self._fitted()
@@ -355,6 +463,21 @@ class Regression(ABC):
         if self._design is None or self._result is None:
             raise not_fitted(type(self).__name__)
         return self._design, self._result
+
+    def _fitted_rules(self) -> DefectRules:
+        if self._rules is None:
+            raise not_fitted(type(self).__name__)
+        return self._rules
+
+    @property
+    def _imputed(self) -> dict[str, float | str]:
+        """The imputation value of every column the model imputes (spec §13.9; private)."""
+        return dict(self._fitted_rules().imputed)
+
+    @property
+    def _missing_columns(self) -> dict[str, tuple[str, ...]]:
+        """The kept missing indicators with their merged columns (spec §13.9; private)."""
+        return self._fitted_rules().missing_columns
 
     @property
     def columns(self) -> tuple[str, ...]:
@@ -437,10 +560,17 @@ class PoissonRegression(Regression):
         design gains one one-hot block per such column and the fit is the
         sparse Newton engine (spec §12.10; `insbench.baselines._highcard`).
 
+        Missing and invalid values and recorded exposures above 1 are handled
+        by the defect rules of spec §13.9 (`insbench.baselines._defects`):
+        imputation, missing indicators, the parent's effect for a missing
+        ``vehicle_model`` or ``postcode``, and the exposure capped at 1. They
+        never warn, and on data without defects they change nothing.
+
         Parameters
         ----------
         data : Dataset
-            Training data. The exposure enters as the offset ``log(exposure)``.
+            Training data. The exposure enters as the offset
+            ``log(min(exposure, 1))``.
 
         Returns
         -------
@@ -456,9 +586,10 @@ class PoissonRegression(Regression):
             If the dataset is empty or has no claims, if it has no more
             policies than estimable coefficients (the maximum-likelihood
             estimate does not exist then), if a feature the model uses is
-            missing or has missing, infinite or out-of-domain values, or if
-            the categories of a column ``vehicle_model`` or ``postcode`` are
-            not the labels of its table.
+            absent or has no valid training value, if a label is not in its
+            category list, if an extra numeric column has an infinite value,
+            or if the categories of a column ``vehicle_model`` or
+            ``postcode`` are not the labels of its table.
         RuntimeError
             If the fit fails numerically.
 
@@ -474,14 +605,14 @@ class PoissonRegression(Regression):
         """
         name = type(self).__name__
         dataset = check_dataset(data, f"{name}.fit")
-        counts, exposure = training_arrays(dataset, name)
+        counts, exposure = training_arrays(dataset, name)  # the exposure capped at 1
         check_column_names(dataset.X, name)
-        design = self._learn_design(dataset.X)
+        design = self._prepared_design(dataset.X, counts, exposure)
         if not any(column in dataset.X.columns for column in HIGH_CARDINALITY_FEATURES):
             result = fit_poisson(
                 design.matrix(dataset.X), counts, exposure, model=name, columns=design.columns
             )
-            self._design, self._result = design, result
+            self._design, self._result, self._rules = design, result, design.rules
             return self
         # Imported here: the sparse engine imports this module (MIN_RATE_RATIO), so a
         # module-level import would be circular.
@@ -490,4 +621,5 @@ class PoissonRegression(Regression):
         self._design, self._result = fit_flat_poisson(
             design, dataset.X, counts, exposure, model=name
         )
+        self._rules = design.rules
         return self

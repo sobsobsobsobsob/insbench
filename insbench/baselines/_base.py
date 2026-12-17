@@ -16,6 +16,16 @@ FloatArray = npt.NDArray[np.float64]
 
 INSTALL_HINT: Final = "pip install 'insbench[baselines]'"
 
+EXPOSURE_CAP: Final = 1.0
+"""Largest exposure a baseline reads, in years (spec §13.9, rule 5; D-141).
+
+A recorded exposure above one year is an artefact of the observed data (a
+short period recorded with the annual term, or an overlap with an adjacent
+term, spec §13.5): the claims of the record were drawn over at most one year.
+Every baseline therefore reads ``min(exposure, 1)``. Clean exposure is at most
+1, where the cap changes no value.
+"""
+
 # exp() of a float64 is finite and positive for arguments within about +-708. Log rates
 # are clipped to this band so that a prediction is always a positive finite number;
 # no sensible prediction is affected (exp(-700) is about 1e-304 claims per year).
@@ -277,8 +287,41 @@ def check_dataset(data: object, where: str) -> Dataset:
     return data
 
 
+def capped_exposure(exposure: npt.ArrayLike) -> FloatArray:
+    """Return ``min(exposure, 1)``, the exposure every baseline reads (spec §13.9, rule 5).
+
+    A new float64 array. Where every exposure is at most 1 (clean data, and
+    every task without exposure artefacts) its values are those of
+    `exposure`, bit for bit.
+
+    Parameters
+    ----------
+    exposure : array_like
+        Recorded exposures in years, positive.
+
+    Returns
+    -------
+    numpy.ndarray
+        float64 of the same shape.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from insbench.baselines._base import capped_exposure
+    >>> capped_exposure(np.array([0.25, 1.0, 1.1506849315068493]))
+    array([0.25, 1.  , 1.  ])
+    """
+    return np.asarray(
+        np.minimum(np.asarray(exposure, dtype=np.float64), EXPOSURE_CAP), dtype=np.float64
+    )
+
+
 def training_arrays(data: Dataset, model: str) -> tuple[FloatArray, FloatArray]:
-    """Return the claim counts (as float64) and the exposure of a training dataset.
+    """Return the claim counts (as float64) and the capped exposure of a training dataset.
+
+    The exposure is `capped_exposure` of ``data.exposure``, ``min(e, 1)``
+    (spec §13.9, rule 5): equal to ``data.exposure`` on data without
+    exposure artefacts.
 
     Raises
     ------
@@ -296,7 +339,7 @@ def training_arrays(data: Dataset, model: str) -> tuple[FloatArray, FloatArray]:
             "dataset have none: the Poisson maximum-likelihood estimate of a claim "
             "frequency does not exist"
         )
-    return counts, np.asarray(data.exposure, dtype=np.float64)
+    return counts, capped_exposure(data.exposure)
 
 
 def check_column_names(X: pd.DataFrame, model: str) -> None:  # noqa: N803
@@ -342,14 +385,54 @@ def require_columns(X: pd.DataFrame, names: tuple[str, ...], model: str) -> None
         )
 
 
-def numeric_values(X: pd.DataFrame, name: str, model: str) -> FloatArray:  # noqa: N803
-    """Return a numeric column as a float64 array, rejecting missing and infinite values."""
+def numeric_values(
+    X: pd.DataFrame,  # noqa: N803
+    name: str,
+    model: str,
+    *,
+    missing: bool = False,
+) -> FloatArray:
+    """Return a numeric column as a float64 array, rejecting infinite (and missing) values.
+
+    Parameters
+    ----------
+    X : pandas.DataFrame
+        The features.
+    name : str
+        The column.
+    model : str
+        Name of the model, for messages.
+    missing : bool, default False
+        Whether a missing value is accepted; it is returned as NaN. The
+        defect rules of spec §13.9 read the columns they impute this way
+        (`insbench.baselines._defects`). Infinite values raise either way.
+
+    Raises
+    ------
+    ValueError
+        If a value is infinite, or missing while `missing` is false.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from insbench.baselines._base import numeric_values
+    >>> X = pd.DataFrame({"aux_01": [0.5, np.nan, -1.0]})
+    >>> numeric_values(X, "aux_01", "PoissonGLM", missing=True)
+    array([ 0.5,  nan, -1. ])
+    >>> numeric_values(X, "aux_01", "PoissonGLM")  # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+    ...
+    ValueError: column 'aux_01' of X has 1 missing or infinite values (first at row 1); ...
+    """
     values = np.asarray(X[name].to_numpy(dtype=np.float64, na_value=np.nan), dtype=np.float64)
-    bad = ~np.isfinite(values)
+    bad = np.isinf(values) if missing else ~np.isfinite(values)
     if bad.any():
+        what = "infinite" if missing else "missing or infinite"
+        need = "finite numbers or missing values" if missing else "finite numbers"
         raise ValueError(
-            f"column {name!r} of X has {int(np.count_nonzero(bad)):,} missing or infinite "
-            f"values (first at row {int(np.argmax(bad))}); {model} needs finite numbers"
+            f"column {name!r} of X has {int(np.count_nonzero(bad)):,} {what} "
+            f"values (first at row {int(np.argmax(bad))}); {model} needs {need}"
         )
     return values
 

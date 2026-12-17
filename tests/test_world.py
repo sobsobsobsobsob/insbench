@@ -498,6 +498,15 @@ def test_world_ignores_the_knobs_of_the_sample(cases: dict[int, Case], fresh: pd
         {"dependence_strength": 0.0},
         {"dependence_strength": 0.5, "full_year_share": 1.0},
         {"full_year_share": 0.0},
+        # The observation knobs of v0.4 change the observed records only (spec §13.1).
+        {
+            "missing_rate": 0.5,
+            "missing_mechanism": "MNAR",
+            "error_rate": 1.0,
+            "duplicate_rate": 1.0,
+            "exposure_error_rate": 1.0,
+        },
+        {"missing_rate": 0.03, "missing_mechanism": "MAR"},
     ],
 )
 def test_world_does_not_depend_on_the_portfolio_knobs(

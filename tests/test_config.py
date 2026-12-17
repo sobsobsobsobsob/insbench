@@ -1,4 +1,5 @@
 import dataclasses
+import difflib
 import json
 import math
 from types import MappingProxyType
@@ -16,6 +17,7 @@ from insbench.config import (
     LEVELS,
     MAX_INTERACTIONS,
     MAX_NOISE_FEATURES,
+    MISSING_MECHANISMS,
     SEVERITY_FAMILIES,
     Knobs,
     LevelPreset,
@@ -74,6 +76,12 @@ SPEC_ALL_LEVELS = {
     "covariate_drift": 0.0,
     "concept_drift": 0.0,
     "inflation": 0.0,
+    # Spec §13.1: the five observation knobs of v0.4 at the defaults that switch them off.
+    "missing_rate": 0.0,
+    "missing_mechanism": "MCAR",
+    "error_rate": 0.0,
+    "duplicate_rate": 0.0,
+    "exposure_error_rate": 0.0,
 }
 V03_KNOBS = (
     "n_vehicle_models",
@@ -84,6 +92,13 @@ V03_KNOBS = (
     "covariate_drift",
     "concept_drift",
     "inflation",
+)
+V04_KNOBS = (
+    "missing_rate",
+    "missing_mechanism",
+    "error_rate",
+    "duplicate_rate",
+    "exposure_error_rate",
 )
 
 # Spec §5.7 and §10.1: knob -> (low, high, low is excluded).
@@ -109,7 +124,14 @@ SPEC_V03_INTERVALS = {
     "concept_drift": (0.0, 1.0, False),
     "inflation": (0.0, 1.0, False),
 }
-ALL_INTERVALS = SPEC_INTERVALS | SPEC_V03_INTERVALS
+# Spec §13.1: the four rates of v0.4, in knob order, as above.
+SPEC_V04_INTERVALS = {
+    "missing_rate": (0.0, 0.5, False),
+    "error_rate": (0.0, 1.0, False),
+    "duplicate_rate": (0.0, 1.0, False),
+    "exposure_error_rate": (0.0, 1.0, False),
+}
+ALL_INTERVALS = SPEC_INTERVALS | SPEC_V03_INTERVALS | SPEC_V04_INTERVALS
 # Spec §12.1: the two counts, 0 (off) or an integer from low to high.
 SPEC_COUNTS = {"n_vehicle_models": (24, 2000), "n_postcodes": (200, 5000)}
 # A positive weight needs a positive count (spec §12.1): overrides that let a weight be
@@ -131,6 +153,7 @@ REAL_SAMPLES = dict.fromkeys(ALL_INTERVALS, (1, 0.5)) | {
     "tail_prob": (0, 0.25),
     "tail_alpha": (2, 2.5),
     "spatial_range": (None, 0.25),
+    "missing_rate": (0, 0.25),
 }
 SEVERITY_KNOBS = (
     "target_sev",
@@ -161,19 +184,24 @@ SPEC_STRUCTURE = {
         "effects within the brand and within the region, the postcode effect spatially "
         "correlated; level 2's interactions, step functions and noise features stay"
     ),
-    4: "level 3 plus a heavy severity tail, drift and data defects",
+    4: (
+        "real life: level 3's interactions, vehicle models and postcodes, moderate covariate "
+        "and concept drift, claims inflation and a Pareto severity tail; the observed data "
+        "carry defects while the truth and the evaluation stay clean"
+    ),
 }
 
-# Overview knob table: knobs of later versions with their defaults. The four v0.2 knobs
-# of the overview (severity_family, tail_prob, tail_alpha, freq_sev_dependence) are
-# implemented since v0.2 (spec §10.1) and the six v0.3 knobs since v0.3 (spec §12.1), so
-# only the four data-quality knobs of v0.4 are future knobs.
-SPEC_FUTURE = {
-    "missing_rate": ("0.4", 0),
-    "missing_mechanism": ("0.4", "MCAR"),
-    "error_rate": ("0.4", 0),
-    "duplicate_rate": ("0.4", 0),
-}
+# Spec §13.1: FUTURE_KNOBS is empty since v0.4, but its mechanism stays. The tests patch in
+# this made-up knob of a later version, as tests/test_rng.py patches STREAMS.
+PATCHED_FUTURE = {"cancellation_rate": "0.9"}
+
+
+@pytest.fixture
+def future_knob(monkeypatch):
+    """Patch FUTURE_KNOBS with one knob of a later version; return its name and version."""
+    monkeypatch.setattr(config, "FUTURE_KNOBS", MappingProxyType(dict(PATCHED_FUTURE)))
+    ((name, version),) = PATCHED_FUTURE.items()
+    return name, version
 
 
 def base(**changes):
@@ -184,7 +212,7 @@ def base(**changes):
 # --- presets ---------------------------------------------------------------------
 
 
-def test_knob_names_are_the_v01_v02_and_v03_knobs_in_card_order():
+def test_knob_names_are_the_v01_to_v04_knobs_in_card_order():
     assert KNOB_NAMES == (
         "target_freq",
         "signal_strength",
@@ -212,8 +240,16 @@ def test_knob_names_are_the_v01_v02_and_v03_knobs_in_card_order():
         "covariate_drift",
         "concept_drift",
         "inflation",
+        # v0.4, appended (spec §13.1).
+        "missing_rate",
+        "missing_mechanism",
+        "error_rate",
+        "duplicate_rate",
+        "exposure_error_rate",
     )
-    assert KNOB_NAMES[-8:] == V03_KNOBS
+    assert len(KNOB_NAMES) == 29
+    assert KNOB_NAMES[-13:-5] == V03_KNOBS
+    assert KNOB_NAMES[-5:] == V04_KNOBS == config._V04_KNOBS
     assert tuple(f.name for f in dataclasses.fields(Knobs)) == KNOB_NAMES
 
 
@@ -233,7 +269,7 @@ def test_level_table():
     assert list(LEVELS) == [0, 1, 2, 3, 4]
     assert [LEVELS[i].level for i in LEVELS] == [0, 1, 2, 3, 4]
     assert [LEVELS[i].since for i in LEVELS] == ["0.1", "0.1", "0.1", "0.3", "0.4"]
-    assert [LEVELS[i].available for i in LEVELS] == [True, True, True, True, False]
+    assert [LEVELS[i].available for i in LEVELS] == [True, True, True, True, True]
     assert {i: LEVELS[i].structure for i in LEVELS} == SPEC_STRUCTURE
     # Levels name the structure they add, not a model expected to win.
     assert not hasattr(LEVELS[0], "expected_winner")
@@ -242,7 +278,7 @@ def test_level_table():
     assert all(name.isidentifier() and name == name.lower() for name in names)
     assert all(LEVELS[i].description.endswith(".") for i in LEVELS)
     assert LEVELS[3].knobs is config._LEVEL_3_KNOBS
-    assert LEVELS[4].knobs is None
+    assert LEVELS[4].knobs is config._LEVEL_4_KNOBS  # available since v0.4 (spec §13.10)
 
 
 def test_tables_are_read_only():
@@ -256,12 +292,12 @@ def test_tables_are_read_only():
         LEVELS[0].name = "x"  # type: ignore[misc]
 
 
-def test_future_knobs_match_the_overview():
-    assert dict(FUTURE_KNOBS) == {name: version for name, (version, _) in SPEC_FUTURE.items()}
-    assert set(FUTURE_KNOBS).isdisjoint(KNOB_NAMES)
-    assert set(FUTURE_KNOBS).isdisjoint(SEVERITY_KNOBS)
-    assert set(FUTURE_KNOBS.values()) == {"0.4"}
+def test_future_knobs_are_empty_since_v04():
+    # Spec §13.1: the four data-quality knobs of the overview are knobs since v0.4.
+    assert dict(FUTURE_KNOBS) == {}
+    assert isinstance(FUTURE_KNOBS, MappingProxyType)
     assert set(V03_KNOBS) <= set(KNOB_NAMES)
+    assert set(V04_KNOBS) <= set(KNOB_NAMES)
 
 
 def test_whitelist_sizes():
@@ -293,8 +329,23 @@ def test_level_out_of_range(level):
         resolve_knobs(level)
 
 
+def _without_level_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Every level is available since v0.4 (spec §13.10); the mechanism for a level of a later
+    # version stays, so the tests patch level 4 back to the state of v0.3, as they patch
+    # FUTURE_KNOBS.
+    presets = tuple(
+        dataclasses.replace(preset, knobs=None) if preset.level == 4 else preset
+        for preset in config._PRESETS
+    )
+    monkeypatch.setattr(config, "_PRESETS", presets)
+    monkeypatch.setattr(
+        config, "LEVELS", MappingProxyType({preset.level: preset for preset in presets})
+    )
+
+
 @pytest.mark.parametrize(("level", "version"), [(4, "0.4"), (np.int64(4), "0.4")])
-def test_future_levels_name_their_version(level, version):
+def test_future_levels_name_their_version(level, version, monkeypatch):
+    _without_level_4(monkeypatch)
     with pytest.raises(NotImplementedError, match=f"level {int(level)} .* insbench {version}"):
         resolve_knobs(level)
     with pytest.raises(NotImplementedError) as info:
@@ -304,7 +355,10 @@ def test_future_levels_name_their_version(level, version):
     )
 
 
-def test_level_is_checked_before_overrides():
+def test_level_is_checked_before_overrides(monkeypatch):
+    with pytest.raises(ValueError, match="level must be an int from 0 to 4, got 5"):
+        resolve_knobs(5, {"no_such_knob": 1})
+    _without_level_4(monkeypatch)
     with pytest.raises(NotImplementedError, match="level 4"):
         resolve_knobs(4, {"no_such_knob": 1})
     with pytest.raises(TypeError, match="level"):
@@ -372,10 +426,19 @@ def test_make_task_arguments_are_not_knobs(key):
         resolve_knobs(0, {key: 1})
 
 
-def test_typo_of_a_future_knob_names_its_version():
-    with pytest.raises(ValueError, match=r"'missing_rat' \(did you mean 'missing_rate'\?") as e:
+def test_typo_of_a_future_knob_names_its_version(future_knob):
+    name, version = future_knob
+    with pytest.raises(ValueError, match=rf"'{name[:-1]}' \(did you mean '{name}'\?") as e:
+        resolve_knobs(0, {name[:-1]: 0.1})
+    assert f"It arrives in insbench {version})" in str(e.value)
+    # The valid knobs listed are those of KNOB_NAMES only.
+    assert str(e.value).endswith("Valid knobs: " + ", ".join(KNOB_NAMES))
+
+
+def test_without_future_knobs_a_typo_names_no_version():
+    with pytest.raises(ValueError, match=r"'missing_rat' \(did you mean 'missing_rate'\?\)") as e:
         resolve_knobs(0, {"missing_rat": 0.1})
-    assert "It arrives in insbench 0.4)" in str(e.value)
+    assert "arrives in insbench" not in str(e.value)
 
 
 @pytest.mark.parametrize(
@@ -391,9 +454,21 @@ def test_typo_of_a_future_knob_names_its_version():
         ("postcode_wieght", "postcode_weight"),
         ("covariate_drfit", "covariate_drift"),
         ("concept_drfit", "concept_drift"),
+        # v0.4 (spec §13.1).
+        ("missing_rte", "missing_rate"),
+        ("missing_rates", "missing_rate"),
+        ("missing_mechansim", "missing_mechanism"),
+        ("missingness_mechanism", "missing_mechanism"),
+        ("mechanism", "missing_mechanism"),
+        ("eror_rate", "error_rate"),
+        ("errors_rate", "error_rate"),
+        ("duplicates_rate", "duplicate_rate"),
+        ("duplicate_rat", "duplicate_rate"),
+        ("exposure_errors_rate", "exposure_error_rate"),
+        ("exposure_error", "exposure_error_rate"),
     ],
 )
-def test_typo_of_a_v03_knob_suggests_it_without_a_version(typo, name):
+def test_typo_of_a_v03_or_v04_knob_suggests_it_without_a_version(typo, name):
     with pytest.raises(ValueError, match="unknown knob in overrides") as info:
         resolve_knobs(0, {typo: 0.1})
     message = str(info.value)
@@ -431,25 +506,51 @@ def test_all_unknown_keys_are_reported_at_once():
     assert message.count("Valid knobs:") == 1
 
 
-@pytest.mark.parametrize("name", sorted(SPEC_FUTURE))
-def test_future_knob_is_rejected_even_at_its_default(name):
-    version, default = SPEC_FUTURE[name]
-    for value in (default, 1, 0.5, "x"):
-        with pytest.raises(NotImplementedError, match=f"knob '{name}' arrives in insbench") as e:
+def test_future_knob_is_rejected_even_at_its_default(future_knob):
+    # D-024: a knob of a later version raises whenever it is present (spec §13.1).
+    name, version = future_knob
+    for value in (0, 0.0, 1, 0.5, "x", None):
+        with pytest.raises(NotImplementedError) as e:
             resolve_knobs(2, {name: value})
-        assert f"insbench {version}" in str(e.value)
-    # Also together with valid overrides.
-    with pytest.raises(NotImplementedError, match=name):
-        resolve_knobs(0, {"target_freq": 0.2, name: default})
+        assert str(e.value) == f"knob {name!r} arrives in insbench {version} and cannot be set yet"
+    # Also together with valid overrides, at every available level.
+    for level in (0, 1, 2, 3):
+        with pytest.raises(NotImplementedError, match=name):
+            resolve_knobs(level, {"target_freq": 0.2, "missing_rate": 0.1, name: 0})
+    # Without overrides the patched table is never consulted.
+    assert resolve_knobs(2) is LEVELS[2].knobs
 
 
-def test_unknown_key_is_reported_before_future_knob_and_bad_values():
+def test_unknown_key_is_reported_before_future_knob_and_bad_values(future_knob):
+    name, _ = future_knob
     with pytest.raises(ValueError, match="unknown knob in overrides: 'nope'"):
-        resolve_knobs(0, {"missing_rate": 0.0, "nope": 1, "target_freq": -1})
-    with pytest.raises(NotImplementedError, match="missing_rate"):
-        resolve_knobs(0, {"missing_rate": 0.0, "target_freq": -1})
-    with pytest.raises(NotImplementedError, match="missing_rate"):
-        resolve_knobs(0, {"missing_rate": 0.0, "n_postcodes": 1, "postcode_weight": 9})
+        resolve_knobs(0, {name: 0.0, "nope": 1, "target_freq": -1})
+    with pytest.raises(NotImplementedError, match=name):
+        resolve_knobs(0, {name: 0.0, "target_freq": -1})
+    with pytest.raises(NotImplementedError, match=name):
+        resolve_knobs(0, {name: 0.0, "n_postcodes": 1, "postcode_weight": 9})
+    with pytest.raises(NotImplementedError, match=name):
+        resolve_knobs(0, {name: 0.0, "missing_rate": 0.9, "missing_mechanism": "x"})
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("missing_rate", 0.0),
+        ("missing_mechanism", "MCAR"),
+        ("error_rate", 0.0),
+        ("duplicate_rate", 0.0),
+        ("missing_rate", 0.1),
+        ("missing_mechanism", "MNAR"),
+        ("error_rate", 0.1),
+        ("duplicate_rate", 0.1),
+        ("exposure_error_rate", 0.1),
+    ],
+)
+def test_former_future_knobs_of_v04_can_be_set(name, value):
+    # v0.3 raised NotImplementedError for the first four (D-024); v0.4 implements them.
+    for level in (0, 1, 2, 3):
+        assert getattr(resolve_knobs(level, {name: value}), name) == value
 
 
 @pytest.mark.parametrize(
@@ -489,6 +590,7 @@ def test_interval_boundaries(name):
 def test_interval_table_matches_the_spec():
     assert dict(config._INTERVALS) == SPEC_INTERVALS
     assert list(config._V03_INTERVALS.items()) == list(SPEC_V03_INTERVALS.items())
+    assert list(config._V04_INTERVALS.items()) == list(SPEC_V04_INTERVALS.items())
     assert list(config._COUNTS.items()) == list(SPEC_COUNTS.items())
 
 
@@ -753,7 +855,7 @@ def test_to_dict_is_json_ready_and_round_trips(level):
             assert all(type(w) is float for w in value)
         elif name in INTEGER_KNOBS or name in SPEC_COUNTS:
             assert type(value) is int
-        elif name == "severity_family":
+        elif name in ("severity_family", "missing_mechanism"):
             assert type(value) is str
         else:
             assert type(value) is float
@@ -772,8 +874,11 @@ def test_from_dict_requires_exactly_the_knob_keys():
     missing = {k: v for k, v in data.items() if k not in ("weights", "step_share")}
     with pytest.raises(ValueError, match="missing keys: weights, step_share"):
         Knobs.from_dict(missing)
-    with pytest.raises(ValueError, match="unexpected keys: 'missing_rate'"):
-        Knobs.from_dict({**data, "missing_rate": 0})
+    with pytest.raises(ValueError, match="unexpected keys: 'cancellation_rate'"):
+        Knobs.from_dict({**data, "cancellation_rate": 0})
+    v03 = {k: v for k, v in data.items() if k not in V04_KNOBS}
+    with pytest.raises(ValueError, match="missing keys: " + ", ".join(V04_KNOBS) + "$"):
+        Knobs.from_dict(v03)
     v02 = {k: v for k, v in data.items() if k not in V03_KNOBS}
     with pytest.raises(ValueError, match="missing keys: " + ", ".join(V03_KNOBS) + "$"):
         Knobs.from_dict(v02)
@@ -1114,9 +1219,9 @@ def test_level_3_preset_data():
 
 def test_level_3_is_available():
     # Spec §12.1: check_level(3) returns 3, resolve_knobs(3) is the preset of §12.7 and
-    # row 3 of list_levels holds it; level 4 stays unavailable.
-    assert sorted(config._AVAILABLE_LEVELS) == [0, 1, 2, 3]
-    assert {level for level, preset in LEVELS.items() if preset.available} == {0, 1, 2, 3}
+    # row 3 of list_levels holds it; level 4 is available since v0.4 (spec §13.10).
+    assert sorted(config._AVAILABLE_LEVELS) == [0, 1, 2, 3, 4]
+    assert {level for level, preset in LEVELS.items() if preset.available} == {0, 1, 2, 3, 4}
     assert check_level(3) == 3
     knobs = resolve_knobs(3)
     assert knobs is LEVELS[3].knobs is config._LEVEL_3_KNOBS
@@ -1129,7 +1234,7 @@ def test_level_3_is_available():
     assert not levels.loc[3, list(KNOB_NAMES)].isna().any()
     assert levels.loc[3, "n_vehicle_models"] == 400
     assert levels.loc[3, "postcode_weight"] == 0.15
-    assert levels.loc[4, list(KNOB_NAMES)].isna().all()
+    assert not levels.loc[4, list(KNOB_NAMES)].isna().any()
 
 
 @pytest.mark.parametrize(
@@ -1154,6 +1259,374 @@ def test_v03_knobs_are_accepted_at_any_valid_value(name, value):
         assert getattr(knobs, name) == value
         assert Knobs.from_dict(knobs.to_dict()) == knobs
     assert not hasattr(config, "_PENDING_KNOBS")
+
+
+# --- values: knobs of v0.4 (spec §13.1) -----------------------------------------------
+
+
+@pytest.mark.parametrize("level", [0, 1, 2, 3])
+def test_v04_knobs_are_off_at_levels_0_to_3(level):
+    knobs = resolve_knobs(level)
+    assert {name: getattr(knobs, name) for name in V04_KNOBS} == {
+        name: SPEC_ALL_LEVELS[name] for name in V04_KNOBS
+    }
+    assert type(knobs.missing_mechanism) is str
+    assert dict(config._V04_DEFAULTS) == {name: SPEC_ALL_LEVELS[name] for name in V04_KNOBS}
+
+
+# The v0.3 presets of levels 0-3, written out independently of insbench.config (spec §7,
+# §10.1, §12.1, §12.7): v0.4 appends the five defaults and changes nothing else.
+V03_PRESETS = {
+    level: {name: value for name, value in SPEC_ALL_LEVELS.items() if name not in V04_KNOBS}
+    | SPEC_PRESETS[level]
+    for level in (0, 1, 2)
+}
+
+
+@pytest.mark.parametrize("level", [0, 1, 2, 3])
+def test_v04_presets_are_the_v03_presets_plus_the_five_defaults(level):
+    data = resolve_knobs(level).to_dict()
+    if level == 3:
+        v03 = {name: value for name, value in SPEC_LEVEL_3.items() if name not in V04_KNOBS}
+    else:
+        v03 = V03_PRESETS[level]
+    assert list(data)[:24] == [name for name in KNOB_NAMES if name not in V04_KNOBS]
+    assert {name: data[name] for name in list(data)[:24]} == {
+        name: list(value) if name == "weights" else value for name, value in v03.items()
+    }
+    assert {name: data[name] for name in V04_KNOBS} == {
+        "missing_rate": 0.0,
+        "missing_mechanism": "MCAR",
+        "error_rate": 0.0,
+        "duplicate_rate": 0.0,
+        "exposure_error_rate": 0.0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "valid", "invalid"),
+    [
+        ("missing_rate", [0, 0.0, 0.5, 0.25, 1e-12], [0.5000001, 0.7, 1, -1e-12, -0.1]),
+        ("error_rate", [0, 0.0, 1, 1.0, 0.01], [1.0000001, 2, -1e-12]),
+        ("duplicate_rate", [0, 0.0, 1, 1.0, 0.01], [1.0000001, 2, -1e-12]),
+        ("exposure_error_rate", [0, 0.0, 1, 1.0, 0.0124], [1.0000001, 2, -1e-12]),
+    ],
+)
+def test_v04_rate_boundaries(name, valid, invalid):
+    high = SPEC_V04_INTERVALS[name][1]
+    for value in valid:
+        result = getattr(resolve_knobs(2, {name: value}), name)
+        assert type(result) is float
+        assert result == value
+    for value in invalid:
+        with pytest.raises(ValueError, match=f"{name} must be in") as info:
+            resolve_knobs(2, {name: value})
+        assert str(info.value) == f"{name} must be in [0, {high:g}], got {value!r}"
+
+
+def test_v04_rate_messages_of_the_spec():
+    with pytest.raises(ValueError, match="missing_rate") as info:
+        resolve_knobs(0, {"missing_rate": 0.7})
+    assert str(info.value) == "missing_rate must be in [0, 0.5], got 0.7"
+    with pytest.raises(TypeError) as type_info:
+        resolve_knobs(0, {"missing_rate": "0.1"})
+    assert str(type_info.value) == "missing_rate must be a real number, got '0.1' (str)"
+    with pytest.raises(ValueError, match="missing_rate") as nan_info:
+        resolve_knobs(0, {"missing_rate": math.nan})
+    assert str(nan_info.value) == "missing_rate must be a finite number, got nan"
+
+
+@pytest.mark.parametrize("name", sorted(SPEC_V04_INTERVALS))
+@pytest.mark.parametrize(
+    ("value", "error", "message"),
+    [
+        (True, TypeError, "must be a real number, got True (bool)"),
+        (False, TypeError, "must be a real number, got False (bool)"),
+        (np.False_, TypeError, "must be a real number, got np.False_ (bool)"),
+        ("0", TypeError, "must be a real number, got '0' (str)"),
+        (None, TypeError, "must be a real number, got None (NoneType)"),
+        (math.nan, ValueError, "must be a finite number, got nan"),
+        (math.inf, ValueError, "must be a finite number, got inf"),
+        (-math.inf, ValueError, "must be a finite number, got -inf"),
+    ],
+)
+def test_v04_rates_reject_bool_str_nan_and_infinity(name, value, error, message):
+    with pytest.raises(error) as info:
+        resolve_knobs(3, {name: value})
+    assert type(info.value) is error
+    assert str(info.value) == f"{name} {message}"
+
+
+@pytest.mark.parametrize("mechanism", ["MCAR", "MAR", "MNAR", np.str_("MAR"), np.str_("MNAR")])
+def test_missing_mechanism_accepts_the_three_names(mechanism):
+    assert MISSING_MECHANISMS == ("MCAR", "MAR", "MNAR")
+    for rate in (0.0, 0.5):  # no cross-constraint: every mechanism with every rate
+        knobs = resolve_knobs(1, {"missing_mechanism": mechanism, "missing_rate": rate})
+        assert knobs.missing_mechanism == mechanism
+        assert type(knobs.missing_mechanism) is str
+        assert type(knobs.to_dict()["missing_mechanism"]) is str
+
+
+@pytest.mark.parametrize(
+    "mechanism", [3, 0.5, None, True, b"MCAR", ["MCAR"], ("MAR",), np.array("MNAR")]
+)
+def test_missing_mechanism_of_wrong_kind(mechanism):
+    with pytest.raises(TypeError) as info:
+        resolve_knobs(1, {"missing_mechanism": mechanism})
+    assert str(info.value) == (
+        f"missing_mechanism must be a str, 'MCAR', 'MAR' or 'MNAR', "
+        f"got {mechanism!r} ({type(mechanism).__name__})"
+    )
+
+
+def test_missing_mechanism_type_message_of_the_spec():
+    with pytest.raises(TypeError) as info:
+        resolve_knobs(0, {"missing_mechanism": 3})
+    assert str(info.value) == (
+        "missing_mechanism must be a str, 'MCAR', 'MAR' or 'MNAR', got 3 (int)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("mechanism", "closest"),
+    [
+        # Case-sensitive: a wrong case is refused, the hint compares in upper case.
+        ("mnar", "MNAR"),
+        ("mar", "MAR"),
+        ("mcar", "MCAR"),
+        ("Mnar", "MNAR"),
+        ("MaR", "MAR"),
+        (" MCAR", "MCAR"),
+        ("MCAR ", "MCAR"),
+        ("NMAR", "MAR"),  # ratio 6/7 against MAR, 3/4 against MCAR and MNAR
+        ("MNR", "MNAR"),
+        ("CAR", "MCAR"),  # ratio 6/7 against MCAR, 2/3 against MAR
+        ("M", "MAR"),  # ratio 0.4 against MCAR and MNAR and 0.5 against MAR
+        ("", "MCAR"),  # a tie at ratio 0: the first mechanism
+        ("random", "MAR"),  # ratio 2/9 against MAR, 1/5 against MCAR and MNAR
+        ("xyz", "MCAR"),  # a tie at ratio 0: the first mechanism
+        (np.str_("mnar"), "MNAR"),
+    ],
+)
+def test_unknown_missing_mechanism_names_the_closest(mechanism, closest):
+    with pytest.raises(ValueError, match="missing_mechanism must be") as info:
+        resolve_knobs(1, {"missing_mechanism": mechanism})
+    assert str(info.value) == (
+        f"missing_mechanism must be 'MCAR', 'MAR' or 'MNAR', got {mechanism!r} "
+        f"(did you mean {closest!r}?)"
+    )
+
+
+def test_missing_mechanism_hint_maximises_the_ratio_in_upper_case():
+    # The rule of spec §13.1, recomputed: the first mechanism with the largest ratio.
+    for value in ["mnar", "xyz", "M", "AR", "MCA", "mnr", "nar", "Missing at random", "car"]:
+        ratios = [
+            difflib.SequenceMatcher(None, value.upper(), mechanism).ratio()
+            for mechanism in MISSING_MECHANISMS
+        ]
+        expected = MISSING_MECHANISMS[ratios.index(max(ratios))]
+        with pytest.raises(ValueError, match="missing_mechanism must be") as info:
+            resolve_knobs(0, {"missing_mechanism": value})
+        assert str(info.value).endswith(f"(did you mean {expected!r}?)"), value
+
+
+def test_missing_mechanism_is_validated_without_missingness():
+    # Like tail_alpha at tail_prob 0: always validated and recorded (spec §13.1).
+    with pytest.raises(ValueError, match="missing_mechanism must be"):
+        resolve_knobs(0, {"missing_rate": 0.0, "missing_mechanism": "MNAR?"})
+    knobs = resolve_knobs(0, {"missing_rate": 0, "missing_mechanism": "MNAR"})
+    assert (knobs.missing_rate, knobs.missing_mechanism) == (0.0, "MNAR")
+    assert knobs != resolve_knobs(0)
+    assert knobs.to_dict()["missing_mechanism"] == "MNAR"
+
+
+@pytest.mark.parametrize("name", sorted(SPEC_V04_INTERVALS))
+@pytest.mark.parametrize(
+    "value", [np.float64(0.25), np.float32(0.25), np.int64(0), np.uint8(0), np.int8(1)]
+)
+def test_v04_rates_accept_numpy_numbers(name, value):
+    if name == "missing_rate" and value == 1:
+        with pytest.raises(
+            ValueError, match=r"missing_rate must be in \[0, 0\.5\], got np.int8\(1\)"
+        ):
+            resolve_knobs(0, {name: value})
+        return
+    result = getattr(resolve_knobs(0, {name: value}), name)
+    assert type(result) is float
+    assert result == float(value)
+
+
+def test_v04_rates_normalise_negative_zero():
+    knobs = resolve_knobs(0, dict.fromkeys(SPEC_V04_INTERVALS, -0.0))
+    assert all(math.copysign(1.0, getattr(knobs, name)) == 1.0 for name in SPEC_V04_INTERVALS)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error", "message"),
+    [
+        # Every earlier check comes first (steps 1-4 of spec §12.1) ...
+        ({"missing_rate": 0.9, "target_freq": -1}, ValueError, "target_freq must be in"),
+        ({"missing_mechanism": 3, "severity_family": "x"}, ValueError, "severity_family must"),
+        ({"error_rate": "x", "inflation": 2}, ValueError, "inflation must be in"),
+        ({"duplicate_rate": 2, "n_postcodes": 1}, ValueError, "n_postcodes must be 0"),
+        (
+            {"exposure_error_rate": math.nan, "postcode_weight": 0.2},
+            ValueError,
+            "postcode_weight > 0 requires n_postcodes > 0",
+        ),
+        # ... 5. then the five knobs of v0.4, in knob order.
+        ({"exposure_error_rate": 2, "missing_rate": 0.7}, ValueError, "missing_rate must be in"),
+        ({"missing_mechanism": "x", "missing_rate": True}, TypeError, "missing_rate must be a"),
+        ({"error_rate": 2, "missing_mechanism": "x"}, ValueError, "missing_mechanism must be"),
+        ({"error_rate": 2, "missing_mechanism": 3}, TypeError, "missing_mechanism must be a"),
+        ({"duplicate_rate": "x", "error_rate": 2}, ValueError, "error_rate must be in"),
+        ({"exposure_error_rate": 2, "duplicate_rate": -1}, ValueError, "duplicate_rate must"),
+        ({"exposure_error_rate": math.inf}, ValueError, "exposure_error_rate must be a finite"),
+    ],
+)
+def test_order_of_the_v04_checks(overrides, error, message):
+    with pytest.raises(error) as info:
+        resolve_knobs(2, overrides)
+    assert type(info.value) is error
+    assert str(info.value).startswith(message), str(info.value)
+
+
+def test_v04_knobs_have_no_cross_constraint():
+    for mechanism in MISSING_MECHANISMS:
+        for rates in ((0, 0, 0, 0), (0.5, 1, 1, 1), (0, 1, 0, 1), (0.5, 0, 1, 0)):
+            overrides = dict(zip(SPEC_V04_INTERVALS, rates, strict=True))
+            knobs = resolve_knobs(3, {**overrides, "missing_mechanism": mechanism})
+            assert knobs.missing_mechanism == mechanism
+            assert [getattr(knobs, name) for name in SPEC_V04_INTERVALS] == list(rates)
+
+
+def test_v04_knobs_round_trip_through_json():
+    overrides = {
+        "missing_rate": np.float32(0.25),
+        "missing_mechanism": np.str_("MAR"),
+        "error_rate": 1,
+        "duplicate_rate": np.float64(0.01),
+        "exposure_error_rate": 0.0124,
+    }
+    knobs = resolve_knobs(3, overrides)
+    data = knobs.to_dict()
+    assert tuple(data) == KNOB_NAMES
+    assert [data[name] for name in V04_KNOBS] == [0.25, "MAR", 1.0, 0.01, 0.0124]
+    assert [type(data[name]) for name in V04_KNOBS] == [float, str, float, float, float]
+    assert Knobs.from_dict(json.loads(json.dumps(data))) == knobs
+    assert resolve_knobs(0, data) == knobs
+    assert dataclasses.replace(knobs, missing_mechanism="MNAR").missing_mechanism == "MNAR"
+    with pytest.raises(ValueError, match="missing_mechanism must be"):
+        dataclasses.replace(knobs, missing_mechanism="mnar")
+    with pytest.raises(ValueError, match="duplicate_rate must be in"):
+        Knobs.from_dict({**data, "duplicate_rate": 1.5})
+
+
+def test_copy_id_offset():
+    # Spec §13.1 and §13.7: the copy of policy i has the id COPY_ID_OFFSET + i.
+    assert config.COPY_ID_OFFSET == 10**9
+    assert type(config.COPY_ID_OFFSET) is int
+
+
+def test_defect_knobs():
+    # Spec §13.1: the four rates in knob order; missing_mechanism is not a defect knob.
+    rates = tuple(name for name in V04_KNOBS if name != "missing_mechanism")
+    assert rates == tuple(SPEC_V04_INTERVALS) == config.DEFECT_KNOBS
+
+
+# --- level 4 (spec §13.10) -------------------------------------------------------------
+
+# Spec §13.10, written out independently of the table in insbench.config: level 3 plus the
+# tail, the drift and the defects, at the provisional values with the tuned missing_rate and
+# error_rate (D-139, D-140: candidate 7).
+SPEC_LEVEL_4 = {
+    **SPEC_LEVEL_3,
+    "tail_prob": 0.05,
+    "tail_alpha": 2.5,
+    "covariate_drift": 0.5,
+    "concept_drift": 0.25,
+    "inflation": 0.03,
+    "missing_rate": 0.1,
+    "missing_mechanism": "MNAR",
+    "error_rate": 0.045,
+    "duplicate_rate": 0.01,
+    "exposure_error_rate": 0.0124,
+}
+
+
+def test_level_4_preset_data():
+    knobs = config._LEVEL_4_KNOBS
+    assert isinstance(knobs, Knobs)
+    assert set(SPEC_LEVEL_4) == set(KNOB_NAMES)
+    assert knobs.to_dict() == {
+        name: list(value) if name == "weights" else value for name, value in SPEC_LEVEL_4.items()
+    }
+    # Level 3's knobs plus the tail, the drift and the defects: nothing else differs.
+    level_3 = resolve_knobs(3)
+    differs = {name for name in KNOB_NAMES if getattr(knobs, name) != getattr(level_3, name)}
+    assert differs == {
+        "tail_prob",
+        "covariate_drift",
+        "concept_drift",
+        "inflation",
+        "missing_rate",
+        "missing_mechanism",
+        "error_rate",
+        "duplicate_rate",
+        "exposure_error_rate",
+    }
+    # The preset resolves like any other knobs.
+    assert resolve_knobs(3, knobs.to_dict()) == knobs
+    assert Knobs.from_dict(json.loads(json.dumps(knobs.to_dict()))) == knobs
+
+
+def test_level_4_texts():
+    preset = LEVELS[4]
+    assert (preset.level, preset.name, preset.since) == (4, "real_life", "0.4")
+    assert preset.description == (
+        "As in real life: level 3 plus a heavy severity tail, moderate drift and data defects "
+        "(missing values, input errors, duplicates, exposure artefacts)."
+    )
+    assert preset.structure == SPEC_STRUCTURE[4]
+    row = list_levels().loc[4]
+    assert (row["description"], row["structure"]) == (preset.description, preset.structure)
+
+
+def test_level_4_is_available():
+    # Spec §13.1, §13.10: since v0.4 level 4 resolves to its preset everywhere, and row 4 of
+    # list_levels holds it.
+    assert 4 in config._AVAILABLE_LEVELS
+    assert LEVELS[4].available
+    assert check_level(4) == 4
+    knobs = resolve_knobs(4)
+    assert knobs is LEVELS[4].knobs is config._LEVEL_4_KNOBS
+    assert resolve_knobs(4, {"missing_rate": 0.1}).missing_rate == 0.1
+    levels = list_levels()
+    assert levels["available"].tolist() == [True] * 5
+    assert not levels.loc[4, list(KNOB_NAMES)].isna().any()
+    assert levels.loc[4, "missing_mechanism"] == "MNAR"
+    assert levels.loc[4, "exposure_error_rate"] == 0.0124
+    assert str(levels["missing_mechanism"].dtype) == "object"
+    overrides = {name: levels.loc[4, name] for name in KNOB_NAMES}
+    assert resolve_knobs(0, overrides) == knobs
+
+
+def test_level_4_is_available_through_its_preset_knobs(monkeypatch):
+    # _AVAILABLE_LEVELS decides whether a preset has knobs, and the knobs decide availability:
+    # with level 4's knobs removed (what dropping 4 from _AVAILABLE_LEVELS does), level 4
+    # raises as in v0.3 (spec §12.1) and row 4 of list_levels has no knobs.
+    assert 4 in config._AVAILABLE_LEVELS
+    assert config.LEVELS[4].knobs is config._LEVEL_4_KNOBS
+    _without_level_4(monkeypatch)
+    assert not config.LEVELS[4].available
+    with pytest.raises(NotImplementedError, match=r"level 4 \('real_life'\) arrives in insbench"):
+        config.check_level(4)
+    with pytest.raises(NotImplementedError, match=r"insbench 0\.4; available now: 0, 1, 2, 3$"):
+        config.resolve_knobs(4)
+    levels = config.list_levels()
+    assert levels["available"].tolist() == [True, True, True, True, False]
+    assert levels.loc[4, list(KNOB_NAMES)].isna().all()
+    assert levels.loc[4, "missing_mechanism"] is None
 
 
 # --- n_policies ----------------------------------------------------------------------
@@ -1203,9 +1676,9 @@ def test_list_levels_layout():
     ]
     assert levels.shape == (5, 6 + len(KNOB_NAMES))
     # Spec §12.1: the eight v0.3 columns follow freq_sev_dependence, the counts as Int64.
-    v03 = list(levels.columns[-8:])
+    v03 = list(levels.columns[-13:-5])
     assert v03 == list(V03_KNOBS)
-    assert levels.columns[-9] == "freq_sev_dependence"
+    assert levels.columns[-14] == "freq_sev_dependence"
     assert [str(levels[name].dtype) for name in v03] == [
         "Int64",
         "float64",
@@ -1216,14 +1689,24 @@ def test_list_levels_layout():
         "float64",
         "float64",
     ]
+    # Spec §13.1: the five v0.4 columns follow inflation, the mechanism as object.
+    v04 = list(levels.columns[-5:])
+    assert v04 == list(V04_KNOBS)
+    assert [str(levels[name].dtype) for name in v04] == [
+        "float64",
+        "object",
+        "float64",
+        "float64",
+        "float64",
+    ]
     assert list(levels.index) == [0, 1, 2, 3, 4]
     assert levels["level"].dtype == np.int64
     assert levels["level"].tolist() == [0, 1, 2, 3, 4]
     assert levels["available"].dtype == np.bool_
-    assert levels["available"].tolist() == [True, True, True, True, False]
+    assert levels["available"].tolist() == [True, True, True, True, True]
     assert levels["since"].tolist() == ["0.1", "0.1", "0.1", "0.3", "0.4"]
     for name in KNOB_NAMES:
-        if name in ("weights", "severity_family"):
+        if name in ("weights", "severity_family", "missing_mechanism"):
             assert levels[name].dtype == object
         elif name in INTEGER_KNOBS or name in SPEC_COUNTS:
             assert str(levels[name].dtype) == "Int64"
@@ -1245,8 +1728,7 @@ def test_list_levels_content_matches_the_presets():
                 assert pd.isna(row[name]), (level, name)
             else:
                 assert row[name] == getattr(preset.knobs, name), (level, name)
-    assert not levels.loc[[0, 1, 2, 3], list(KNOB_NAMES)].isna().any().any()
-    assert levels.loc[[4], list(KNOB_NAMES)].isna().all().all()
+    assert not levels.loc[[0, 1, 2, 3, 4], list(KNOB_NAMES)].isna().any().any()
 
 
 @pytest.mark.parametrize("level", [0, 1, 2, 3])
@@ -1313,6 +1795,7 @@ def valid_overrides(draw):
         "frailty_var": frailty,
         "freq_sev_dependence": rho,
         "severity_family": draw(st.sampled_from(["gamma", "lognormal"])),
+        "missing_mechanism": draw(st.sampled_from(["MCAR", "MAR", "MNAR"])),
         "weights": weights,
         "interaction_order": order,
         "n_interactions": draw(st.integers(minimum, MAX_INTERACTIONS[order])),

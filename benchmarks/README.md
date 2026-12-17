@@ -2,7 +2,7 @@
 
 Scripts that measure insbench as a whole: generation cost, the class ceilings
 of the levels, the Scores of the baselines and the realism of the generated
-portfolios. They are not part of the test
+portfolios, and the tools of the tuning rules (drift, level 4). They are not part of the test
 suite (pytest collects only `tests/` and `insbench/`) and are not shipped in
 the wheel. They need the package installed (`pip install -e ".[dev,baselines]"`)
 and use only the standard library besides insbench and its core dependencies
@@ -23,15 +23,27 @@ not available on Windows, where only the time is checked). 2 GB is read as
 2,000 MB of 10^6 bytes. The exit status is 1 when a budget is exceeded.
 
 After the table it prints the largest `make_task` time and the largest peak
-resident set size against their budgets. Since v0.3 the default levels are 0-3;
-level 3 (vehicle models and postcodes, spec §12.7) has the same budget, < 10 s
-and < 2 GB at 1,000,000 policies (spec §12.12). Measured on a laptop
-(`dgp_seed` 0, `seed` 0, v0.3 development tree): level 3 takes about 3.2 s and
-peaks at about 720 MB, like level 2.
+resident set size against their budgets. Since v0.4 the default levels are 0-4;
+level 3 (vehicle models and postcodes, spec §12.7) and level 4 (level 3 with
+a severity tail, drift and data defects, spec §13.10) have the same budget,
+< 10 s and < 2 GB at 1,000,000 policies (spec §12.12, §13.12). Measured on a
+laptop (`dgp_seed` 0, `seed` 0, v0.3 development tree): level 3 takes about
+3.2 s and peaks at about 720 MB, like level 2.
+
+At a level with data defects the table has two more columns: the time of the
+observation layer alone (`insbench.corruption.observe`, spec §13.3), measured
+inside `make_task` by wrapping the name `insbench.task` calls, and the number
+of records of `task.data` (policies plus copies); `sum(N)/sum(e)` is then the
+clean frequency of the policies (`task.clean_data(task.data)`), and the peak
+memory is read before the clean data are built. Measured on a laptop under load
+from other jobs (`dgp_seed` 0, `seed` 0, v0.4 development tree): level 4 takes
+2.65 s, of which the observation layer takes 0.31 s, with a peak of 1,171 MB
+and 1,010,037 records (level 3 in the same run: 1.61 s, 731 MB). The designs
+expected about 2.5-3 s and 1.3-1.6 GB (spec §13.12).
 
 ```bash
-python benchmarks/generation.py                    # levels 0-3, 1,000,000 policies
-python benchmarks/generation.py --levels 3
+python benchmarks/generation.py                    # levels 0-4, 1,000,000 policies
+python benchmarks/generation.py --levels 4         # level 4 with the observation layer
 python benchmarks/generation.py --levels 2 --n-policies 2000000
 ```
 
@@ -182,6 +194,65 @@ adds one table per further target (median, minimum, maximum and seconds of each
 model), the severity Wald criterion at level 0 and the ranking of the
 pure-premium models. The ranking is a result, not an acceptance criterion.
 
+**Level 4** (v0.4, spec §13.12, Reported results). `--levels 4` generates
+each world twice: the level-4 task, whose data carry defects (missing values,
+input errors, zero-claim copies, exposure artefacts), and its *twin*, the same
+call with every defect knob at 0, which has the identical clean truth, claims
+and test policies. All three targets run by default at level 4. Each model
+gets three Scores on `split("random", 0.2)`:
+
+- clean→clean: fitted on the twin's training part, scored on its test part;
+- observed→observed: fitted on the observed training part, scored on the
+  observed test part (the evaluation reads the clean truth and exposure);
+- observed→clean: the same fit, predicting `task.clean_data(test)`.
+
+The drop clean→clean minus observed→observed splits into a training side
+(clean→clean minus observed→clean) and a prediction side (observed→clean
+minus observed→observed). The models are the flat `PoissonGLM` and
+`PoissonGAM`, `LightGBMPoisson`, `PoissonGLMM`, `PoissonGLM-nohc` and
+`PoissonGAM-nohc` (both without `vehicle_model` and `postcode`), `GammaGLM`
+and `LightGBMTweedie` (no products at level 4), and the three `Null`s. The
+models of L4.1 are also fitted on the observed parts of
+`split("out_of_time", 0.2)`. A fit that raises is recorded with its message
+and a NaN Score, whatever the exception, as in `drift_table.py`. Each line
+holds the observed→observed Scores under the usual keys (so the generic
+summary works) and the rest under `level4`: per model the three Scores, both
+fits' warnings and errors, and the out-of-time fit. It also holds the L4.3
+quantities (shares, `1 - additive`, the frozen-time oracle on both splits
+with τ̄ from the clean training policies, the tail threshold), the `Oracle`
+check on both observed splits, the card's `achieved["observed"]` and the
+realised defect shares against their rates.
+
+`summary` adds a table with the three Scores, the drop and its two sides per
+model (median over worlds), then these lines:
+
+- L4.1: in how many worlds every fit on both observed splits succeeds with
+  finite predictions > 0;
+- the warnings other than the expected D-045 warnings of the flat GLM and GAM,
+  listed for review: a warning cannot be traced to its source (`stacklevel`),
+  and `insbench/baselines/_defects.py` itself never warns;
+- L4.2: per model of the six, the worlds with observed→observed < clean→clean
+  (the criterion asks for ≥ 18 of the 20 worlds 3000-3019), plus the flat GLM
+  and GAM as reported only;
+- L4.3 (a)-(d), the `Oracle` check, the realised defect shares, the records
+  and the recorded frequency.
+
+`--ceilings-only` at level 4 fits nothing and generates no twin. On the
+v0.4 acceptance worlds 3000-3019 only the protocol runs: level 4,
+`seed = dgp_seed`, no overrides, every model and target. Anything else is
+refused there (exit status 2), and so is their sample seed on any other
+world.
+
+Smoke run (10,000 policies, tuning worlds 0-1, `seed` 0, one process under
+load): 113 s for the two worlds, both of them generated twice and every model
+fitted three times. At 10,000 policies the flat GLM and GAM give huge negative
+Scores with D-045 warnings, and `PoissonGLMM` takes about 5 s. One world at
+200,000 policies needs 31 fits (11 on each random split, 9 out of time) and
+two generations. From the confirm measurement of `level4_tuning.py` below
+(about 25 s for 11 fits), that is about 70 s per world in one process, with
+peaks of about 4 GB (`PoissonGAM-nohc`). The 20 worlds 3000-3019 take about
+25 min in one process, about 10 min with `--workers 3`.
+
 ```bash
 python benchmarks/score_table.py run tuning.jsonl --levels 0 1 2 --first 0 --last 99 --seed 0 \
     --ceilings-only                              # the tuning record of D-053
@@ -194,7 +265,108 @@ python benchmarks/score_table.py run tuning3.jsonl --levels 3 --first 0 --last 9
     --ceilings-only                              # level-3 tuning, step 1: the shares
 python benchmarks/score_table.py run models3.jsonl --levels 3 --first 0 --last 19 --seed 0 \
     --workers 2                                  # level-3 tuning, step 2: the L3.2 gap
+python benchmarks/score_table.py run models4.jsonl --levels 4 --first 0 --last 4 --seed 0 \
+    --workers 2                                  # level 4: three Scores per model, L4.1-L4.3
+python benchmarks/score_table.py run v04.jsonl --levels 4 --first 3000 --last 3019 \
+    --workers 2                                  # the v0.4 acceptance worlds (stage report)
 python benchmarks/score_table.py summary scores.jsonl
+```
+
+## `level4_tuning.py`: the tuning rule of the level-4 preset
+
+The tuning rule of spec §13.10 (D-140), as written. It raises only
+`missing_rate` and `error_rate`, through nine candidates on top of the level-4
+preset. The other values are fixed a priori (`FIXED_KNOBS`: level 3's knobs,
+the tail 0.05 / 2.5, the drift values 0.5 / 0.25 / 0.03, `missing_mechanism`
+MNAR, `duplicate_rate` 0.01, `exposure_error_rate` 0.0124), and the tool
+refuses to run if the preset differs. Candidate j has `missing_rate`
+`min(round(0.03 + 0.01 j, 2), 0.10)` and `error_rate` `min(round(0.01 +
+0.005 j, 3), 0.05)`, the decimal literals of the spec (`python
+benchmarks/level4_tuning.py candidates` prints them):
+
+| j | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `missing_rate` | 0.03 | 0.04 | 0.05 | 0.06 | 0.07 | 0.08 | 0.09 | 0.10 | 0.10 |
+| `error_rate` | 0.01 | 0.015 | 0.02 | 0.025 | 0.03 | 0.035 | 0.04 | 0.045 | 0.05 |
+
+- `screen` (step 1): every tuning world `dgp_seed` 0-99 with `seed` 0 at
+  200,000 policies, `split("random", 0.2)`, no fit beyond `Null` (fitted on
+  both splits, for reading). A world passes if:
+  - L4.3 (a)-(d) hold: share sum ≥ 0.08, `1 - additive` ≥ 0.08, frozen-time
+    oracle margin > 0, tail on;
+  - each realised defect share lies within ±20 % (relative) of its rate: the
+    card's missing cell share; the selected error cells
+    (`Observed.statistics.selected_cells`, no-ops included) over n times the
+    eligible columns; `n_copies` / n; `selected_artefacts` / n.
+
+  One JSON line per (candidate, world). With `seed` 0 every tuning world has
+  the same policies, so the four realised shares are the same in all 100
+  worlds: in effect one draw per candidate.
+- `confirm` (step 2): the worlds `dgp_seed` 0-19 with `seed` 0, and the noise
+  runs `dgp_seed` 0 with `seed` 1-20. Per world it fits the six L4.2 models
+  on the observed random split and on the twin (every defect knob at 0, shared
+  by all candidates). It also fits the L4.1 models on both observed splits,
+  and the six L4.2 models on the observed data and the twin of every noise
+  run. One JSON line per world, sample seed, model, data version (`observed`
+  or `clean`) and split. A job generates one task and fits the missing models
+  of one (world, seed, version, split); its lines are written when it ends.
+- `summary PATH...`: per candidate, the screen's worlds that pass and the
+  smallest and largest value of each criterion, then `sd_m` (sample sd, ddof
+  1, of ΔS = clean − observed over the noise runs). Per L4.2 model it gives
+  the worlds with ΔS ≥ 4 sd_m, the smallest ΔS / sd_m and ΔS, the L4.1
+  failures, the warnings (the expected D-045 ones apart), the runtime and
+  peak memory, and the verdict of each step. The last line gives the result
+  of the rule: the first candidate that passes both steps, the step to run
+  next, or "ask the owner" when candidate 8 fails (step 3). A verdict is
+  given only for a complete step at 200,000 policies; a smaller or partial
+  run is marked "no verdict".
+- Both commands resume: a line already in the file (same stage, world,
+  sample seed, size, data version, split, model and resolved knobs) is
+  skipped. `--workers N` runs jobs in spawned processes, one BLAS thread each,
+  and the results do not depend on N. Every `dgp_seed` and `seed` must be in
+  0-99, so the acceptance worlds and seeds 1000-1019, 2000-2019 and 3000-3019
+  are refused (exit status 2). `--n-policies` exists for smoke tests only.
+
+Smoke runs (candidate 0, laptop under load from other jobs):
+
+- `screen` at 20,000 policies on worlds 0-1: 2.8 s. At 200,000 policies on
+  worlds 0-3 with `--workers 2`: 4.2 s, a median of 1.8 s per world, peak RSS
+  711 MB.
+- `confirm` at 20,000 policies on worlds 0-1 with noise seeds 1-2 and
+  `--workers 3`: 76 lines in 55 s (151 s summed over processes), peak RSS
+  1.3 GB.
+- A rerun of either command computes nothing.
+
+Estimates at the protocol size:
+
+- The screen takes about 100 × 2 s ≈ 3-4 min per candidate in one process,
+  about 1 min with `--workers 4`.
+- The confirmation needs per candidate 40 observed jobs (20 worlds × 2
+  splits: 11 fits on the random split, 9 out of time) and 20 noise jobs (6
+  fits each), plus 40 twin jobs (6 fits each) computed once for all
+  candidates.
+- One world at 200,000 policies (`dgp_seed` 2, candidate 0, `--workers 3`,
+  under load) took 27 s of wall time:
+  - observed random: 1.9 s to generate, 24.7 s of fits (`PoissonGAM-nohc`
+    7.2 s, `PoissonGLMM` 5.5 s, `PoissonGAM` 3.9 s, `LightGBMTweedie` 2.8 s,
+    `LightGBMPoisson` 2.5 s), peak RSS 3.8 GB;
+  - observed out of time: 15.4 s of fits;
+  - twin: 18.4 s of fits, peak RSS 4.2 GB (`PoissonGAM-nohc`).
+- So the first candidate costs about 20 × 64 s + 20 × 38 s ≈ 34 min summed
+  over processes, about 12-15 min with `--workers 3`. Each further candidate
+  reuses the twins: about 21 min summed, 7-10 min with `--workers 3`. Spec
+  §13.10 estimated 30-50 min per candidate.
+- At about 4 GB per process, keep `--workers` at 3 or fewer on a 16 GB
+  machine.
+
+```bash
+python benchmarks/level4_tuning.py candidates
+python benchmarks/level4_tuning.py screen screen4.jsonl --candidates 0 --workers 4
+python benchmarks/level4_tuning.py confirm confirm4.jsonl --candidates 0 --workers 3
+python benchmarks/level4_tuning.py summary screen4.jsonl confirm4.jsonl
+python benchmarks/level4_tuning.py screen smoke.jsonl --first 0 --last 1 --n-policies 20000
+python benchmarks/level4_tuning.py confirm smoke.jsonl --first 0 --last 1 --noise-seeds 1-2 \
+    --n-policies 20000 --workers 3               # a smoke test: no verdict
 ```
 
 ## `learning_curves.py`: Scores against the number of policies
@@ -266,6 +438,20 @@ as `refused` and not compared. The notes under the tables give, per model and
 n, the worlds with warnings and, for lines of v0.3, how many of them had a
 D-045 warning. A Score that is not finite is recorded as a failed fit.
 
+**Level 4** (spec §13.12, Reported results). Each (world, n) is generated
+twice, the level-4 task and its twin with every defect knob at 0, and the six
+models of L4.2 (`LightGBMPoisson`, `PoissonGLMM`, `PoissonGLM-nohc`,
+`PoissonGAM-nohc`, `severity/GammaGLM`, `pure_premium/LightGBMTweedie`, from
+`score_table.py`) are fitted and scored on both. The observed Score is stored
+under the model key, the clean one under `<key>-clean`. Such a line has the
+target `L4.2`, and `--target` is refused with level 4. Every exception of a
+fit is recorded as NaN with its message. The summary adds, per n, the number
+of worlds in which the observed Score is lower than the clean one (`k of m`
+over the worlds where both fits succeeded; refused fits are counted apart).
+The worlds 3000-3019 (D-129) run only the protocol: level 4, `seed =
+dgp_seed`, no overrides, sizes among the defaults. Smoke run (tuning worlds
+0-1, `seed` 0, 5,000 and 10,000 policies, `--workers 2`): 4 jobs in 128 s.
+
 ```bash
 python benchmarks/learning_curves.py run curves.jsonl --levels 1 2 --first 0 --last 9 --workers 2
 python benchmarks/learning_curves.py run small.jsonl --levels 1 --first 0 --last 0 \
@@ -274,6 +460,10 @@ python benchmarks/learning_curves.py run curves-pp.jsonl --levels 0 1 2 --first 
     --target pure_premium --workers 4
 python benchmarks/learning_curves.py run curves_v03.jsonl --levels 3 --first 2000 --last 2019 \
     --workers 2                                  # reported results of v0.3 (spec §12.12)
+python benchmarks/learning_curves.py run curves4.jsonl --levels 4 --first 0 --last 1 --seed 0 \
+    --n-policies 10000 25000 --workers 2         # level 4 on tuning worlds
+python benchmarks/learning_curves.py run curves_v04.jsonl --levels 4 --first 3000 --last 3019 \
+    --workers 2                                  # reported results of v0.4 (spec §13.12)
 python benchmarks/learning_curves.py summary curves.jsonl
 ```
 
@@ -297,8 +487,33 @@ continuous distribution, finite but huge over the key grid, D-067).
 `--n-policies` the protocol, `--workers` the number of processes; repeated
 values run once.
 
+**Level 4** (v0.4): for a task with data defects the statistics above are
+computed on the clean policies (`task.clean_data(task.data)`, the data of the
+same task without defects). A second table gives the realised defects of
+the observed records. Each row shows the knob or the model's expectation and,
+where D-132 gives one, the freMTPL2 aggregate (OpenML 41214):
+
+| Row | Knob / expectation | freMTPL2 |
+| --- | --- | --- |
+| records; copies per policy | `duplicate_rate` | |
+| policies with claims that have a zero-claim copy | `duplicate_rate` | ≤ 1.37 % (rows with claims with a zero-claim twin) |
+| missing cells; records with a missing value | `missing_rate` | |
+| cells changed by an input error (no-ops excluded) | `error_rate` | |
+| broken consistency rules | | |
+| records with recorded exposure > 1 | `exposure_error_rate` / 2 · P>1 = 0.181 % at level 4 | 0.181 % |
+| mean excess above 1 year | 0.1085 years (spec §13.5) | 0.114 years |
+| recorded frequency; recorded / clean total exposure | | |
+
+The mean excess is a consistency check, not a target (spec §13.5).
+Smoke run (`--levels 3 4 --settings default`, worlds 0-1, 20,000
+policies, `--workers 2`): 3 s. At level 4: copies 1.07 %, claimants with a
+copy 1.12 %, missing cells 2.96 %, changed cells 0.95 %, exposure > 1 on
+0.190 % of records with a mean excess of 0.1083 years (medians over the two
+worlds).
+
 The report informs calibration, so it refuses the acceptance worlds
-`dgp_seed` 1000-1019 (D-023) and 2000-2019 (D-090), their use as `--seed`,
+`dgp_seed` 1000-1019 (D-023), 2000-2019 (D-090) and 3000-3019 (D-129), their
+use as `--seed`,
 and levels this version does not implement, before writing anything (exit
 status 2). Each row records the versions of
 insbench and numpy; `run` skips the tasks the file already holds (resume) and
@@ -307,8 +522,8 @@ after an upgrade), and `summary` refuses a file whose rows come from more than
 one version. `summary` prints one Markdown table per setting with the
 calibration target where there is one and the median [min, max] over worlds
 per level, then the mean ± standard error of the multi-claim relativity and
-the seconds per task. Since level 3 is available, the default run has 320
-tasks: the 240 tasks of levels 0-2 took about 3 minutes in one process and
+the seconds per task. Since level 4 is available, the default run has 400
+tasks (it had 320 with levels 0-3): the 240 tasks of levels 0-2 took about 3 minutes in one process and
 75-100 s with `--workers 3` (v0.2), and a level-3 task takes about 2.4 s
 (median on tuning worlds 0-1, all four settings, one process under load from
 other jobs). Results and their reading are in
@@ -316,9 +531,10 @@ docs/calibration.md, "Severity: achieved statistics of generated portfolios";
 they are properties of the generator, not facts about real portfolios.
 
 ```bash
-python benchmarks/realism.py run realism.jsonl --workers 3       # levels 0-3, 320 tasks
+python benchmarks/realism.py run realism.jsonl --workers 3       # levels 0-4, 400 tasks
 python benchmarks/realism.py run quick.jsonl --levels 0 --first 0 --last 4 \
     --settings default heavy_tail --n-policies 50000
+python benchmarks/realism.py run defects.jsonl --levels 4 --settings default --workers 3
 python benchmarks/realism.py summary realism.jsonl
 ```
 
@@ -346,10 +562,13 @@ run.
 | Severity: Σ amount / ΣN within ±5 % of `target_sev` on 1,000,000 policies (`dgp_seed` 1000, `seed` 1000, levels 0-2, three severity settings) | docs/spec.md §10.10, D-071 | `tests/test_acceptance.py` (slow) |
 | Level 0: severity coefficient-recovery Wald p ≥ 0.001 (`GammaGLM`) | docs/spec.md §10.10, D-071 | `tests/test_acceptance.py` (slow; fails in `dgp_seed` 1015, D-071) |
 | The six severity knobs leave the policies, λ, the counts and the split unchanged; v0.1 world snapshots byte-identical | docs/spec.md §10.10 | `tests/test_acceptance.py` (slow), `tests/golden` |
-| 1,000,000 policies in < 10 s on one core and < 2 GB (levels 0-3) | docs/PROJECT_OVERVIEW.md, docs/spec.md §12.12 | `benchmarks/generation.py` |
+| 1,000,000 policies in < 10 s on one core and < 2 GB (levels 0-4) | docs/PROJECT_OVERVIEW.md, docs/spec.md §12.12, §13.12 | `benchmarks/generation.py` |
 | v0.3, L3.1-L3.3 at level 3 (worlds 2000-2019): `PoissonGLMM` beats the flat `PoissonGLM` and `PoissonGLM-nohc` in ≥ 18 of 20 worlds; hc share sum ≥ 0.08 in every world | docs/spec.md §12.12, D-085, D-090 | `tests/test_acceptance.py` (slow, `--runv03`); read in `score_table.py summary` |
 | v0.3, frequency at level 3 (1,000,000 policies, `dgp_seed` = `seed` = 2000) and unchanged data at levels 0-2 (eight override sets, `dgp_seed` = `seed` = 2000) | docs/spec.md §12.12 | `tests/test_acceptance.py` (slow, `--runv03`) |
 | v0.3, drift: every baseline scores lower out of time than at random, levels 0-3, worlds 2000-2019 | docs/spec.md §12.12, D-107 | `tests/test_acceptance_drift.py` (slow, `--rundrift --runv03`); read in `drift_table.py summary` |
+| v0.4, L4.1 at level 4 (worlds 3000-3019): the `Null`s, flat `PoissonGLM` and `PoissonGAM`, `LightGBMPoisson`, `PoissonGLMM`, `GammaGLM` and `LightGBMTweedie` fit on the observed training part of both splits and predict finite values > 0 | docs/spec.md §13.12, D-129 | read in `score_table.py summary` (level 4) |
+| v0.4, L4.2: Score observed < Score clean (twin) in ≥ 18 of 20 worlds for the six models | docs/spec.md §13.12 | read in `score_table.py summary` (level 4) |
+| v0.4, L4.3 (a)-(d): share sum ≥ 0.08, 1 − additive ≥ 0.08, frozen-time oracle lower out of time, tail on, in every world | docs/spec.md §13.12 | read in `score_table.py summary` (level 4) |
 
 The v0.3 tests on the worlds 2000-2019 are marked `v03_acceptance` and skipped
 unless `--runv03` is given (`pytest --runslow --runv03`, plus `--rundrift` for
@@ -387,15 +606,20 @@ check.
 ## Tuning worlds and acceptance worlds
 
 Presets are tuned on `dgp_seed` 0-99 only. `dgp_seed` 1000-1019 are the
-pre-registered acceptance worlds of v0.1 and v0.2 (docs/decisions.md D-023)
-and `dgp_seed` 2000-2019 those of the v0.3 criteria (D-090): run them only to
-check the final presets, never to choose knobs. Each acceptance world draws its
+pre-registered acceptance worlds of v0.1 and v0.2 (docs/decisions.md D-023),
+`dgp_seed` 2000-2019 those of the v0.3 criteria (D-090) and `dgp_seed`
+3000-3019 those of v0.4 (D-129): run them only to check the final presets,
+never to choose knobs. Each acceptance world draws its
 own portfolio (`seed = dgp_seed`), so it shares no policies with the tuning
 worlds or with another acceptance world. `score_table.py run` and
 `learning_curves.py run` warn when overrides are combined with acceptance
 worlds of either set and refuse the sample seed of an acceptance world on any
 other world; `drift_table.py run` refuses its tuning options there;
-`realism.py run` refuses both sets of acceptance worlds and their seeds.
+`realism.py run` refuses every set of acceptance worlds and their seeds. On
+the worlds 3000-3019, `score_table.py`, `learning_curves.py` and
+`drift_table.py` run only the level-4 protocol (`seed = dgp_seed`, no
+overrides or tuning options; level 4 only) and refuse anything else, and
+`level4_tuning.py` refuses every seed outside 0-99.
 
 ## `drift_table.py`: Scores out of time against random under drift
 
@@ -499,9 +723,28 @@ row. In the first confirmation run (κ = -0.06) one `PoissonGLMM` fit (world
 it converges at update 57, which is why the limit is now 200. The per-model
 sds and smallest margins of the chosen settings are in D-107.
 
+**Level 4** (v0.4). `--levels 4` applies the settings to the level-4 preset,
+whose data carry defects: the models are fitted and scored on the observed
+parts (the evaluation reads the clean truth), and the `Oracle` must still
+score 1. The frozen-time oracle reads clean values: τ̄ is the mean start time
+of the distinct training policies (`task.clean_data(train)`, copies not
+counted), and the test policies are predicted from their clean features and
+exposure, as L4.3 (c) defines it. Levels 0-3 are computed as before, and the
+default `--levels` stays 0-3 (the drift criterion). Level 4 is reported only;
+no twin is fitted here, and the summary's criterion, screen and
+confirmation lines read levels 0-3 only (level 4 gets a line of its own). The
+worlds 3000-3019 are refused at every level: spec §13.12 defines no drift
+protocol on them, and the settings would replace the drift knobs of the
+level-4 preset. Smoke run (level 4, tuning worlds 0-1, `seed` 0): `--proxies-only`
+for the three settings took 6 s with `--workers 2`, and setting S with
+`GammaGLM` took 2.2 s for world 0. Every model scored lower out of time, and
+the `Oracle` scored 1.
+
 ```bash
 python benchmarks/drift_table.py run screen-F.jsonl --levels 0 1 2 3 --first 0 --last 99 --seed 0 \
     --setting F --level-trend -0.04 --proxies-only --workers 4
+python benchmarks/drift_table.py run drift4.jsonl --levels 4 --first 0 --last 19 --seed 0 \
+    --workers 3                                  # level 4: drift on observed data (reported)
 python benchmarks/drift_table.py run confirm.jsonl --first 0 --last 19 --seed 0 --workers 3
 python benchmarks/drift_table.py run confirm.jsonl --first 0 --last 0 --seeds 1-20 --workers 3
 python benchmarks/drift_table.py summary confirm.jsonl

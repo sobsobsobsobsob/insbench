@@ -573,9 +573,13 @@ def test_gamma_glm_rejects_unusable_features(train: Dataset, model: Any) -> None
 
     with pytest.raises(ValueError, match=r"X lacks the columns \['aux_02'\] that GammaGLM"):
         model.predict(data(train.X.drop(columns="aux_02")))
+    # Spec §13.9 (D-127): a missing value is imputed, no longer refused; an infinite value of
+    # an extra numeric column still raises, as in v0.3.
     missing = train.X.assign(aux_01=train.X["aux_01"].where(train.X.index != 3))
+    assert (GammaGLM().fit(data(missing)).predict(data(missing)) > 0.0).all()
+    infinite = train.X.assign(aux_01=train.X["aux_01"].where(train.X.index != 3, -np.inf))
     with pytest.raises(ValueError, match=r"first at row 3\); GammaGLM needs finite numbers"):
-        GammaGLM().fit(data(missing))
+        GammaGLM().fit(data(infinite))
     with pytest.raises(ValueError, match=r"\['intercept'\], whose names are taken"):
         GammaGLM().fit(data(train.X.assign(intercept=1.5)))
     with pytest.raises(TypeError, match=r"GammaGLM needs string column names in X, got 3"):

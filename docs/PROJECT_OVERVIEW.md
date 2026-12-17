@@ -8,6 +8,8 @@ Oct 8, 2026 · @InsaneDeveloper
 
 > **Revisions of 2026-12-15** (owner decisions for v0.3): two nominal weight knobs `vehicle_model_weight` and `postcode_weight` next to the unchanged three-entry `weights`, and the reference sample gains the vehicle-model and postcode columns only when their weight is positive (D-084); the level-3 acceptance criteria (D-085); start and claim dates are always generated and kept outside `X`, and under concept drift or inflation the truth is a period average, which amends hard invariant 4 (D-086); renewals and cancellations are deferred (D-087); a public `postcode_table` (D-088); the flat `PoissonGLM`, a new `PoissonGLMM` and an unchanged `GammaGLM` (D-089); fresh acceptance worlds `dgp_seed` 2000–2019 for v0.3 (D-090); constants without a source are provisional (D-091). Reasons are in `docs/decisions.md`, the mathematics in `docs/spec.md`, §12.
 
+> **Revisions of 2026-12-16** (owner decisions for v0.4): data defects are an observation layer after the claims; `Task.data` and both split parts hold the observed records, the split is decided on policies and a test part holds only original records, while `evaluate`, `evaluate_severity`, `evaluate_pure_premium`, `truth` and `ceilings` use the clean exposure, counts and truth by policy; a new public `Task.clean_data(on)`, the command line writes `policies_clean` when a defect knob is positive, and the card gains `corruption` (schema 4) (D-126); the baselines handle missing values, invalid values and a recorded exposure above 1 internally, by rules that act only on a defect, so their results on data without defects stay those of v0.3 (D-127); renewals and cancellations are deferred again, renewals to a post-1.0 experience-rating track (D-128, amending D-087 in timing only); the v0.4 acceptance criteria and fresh acceptance worlds `dgp_seed` 3000–3019 (D-129); duplicates are zero-claim copies with offset ids (D-130); a new knob `exposure_error_rate`, and the recorded exposure of the observed data may exceed 1, up to 448/365, which amends the exposure property while the clean exposure stays in (0, 1\] (D-131); freMTPL2 aggregates computed locally are calibration sources, and every other new constant of v0.4 is provisional (D-132, extending D-091). No hard invariant changes. Reasons are in `docs/decisions.md`, the mathematics in `docs/spec.md`, §13.
+
 ## How to use this document
 
 This document is the single source of requirements for the insbench project. The agent implements it in stages, following the section "Roadmap and acceptance criteria"; the human makes decisions and accepts stages.
@@ -71,7 +73,7 @@ Features are sampled sequentially along a fixed DAG of conditional distributions
 | `region` | category | 20 levels | — |
 | `density` | float | 1–30,000 people/km², lognormal | region |
 | `area` | ordinal | A–F | derived from density |
-| `exposure` | float | (0, 1\] years, a whole number of days / 365 | independent of the features; from v0.3 each policy also has a start date, kept outside `X` (D-086); renewals and cancellations are deferred to v0.4 or later (D-087) |
+| `exposure` | float | clean exposure ∈ (0, 1\] years, a whole number of days / 365; from v0.4 the recorded exposure of the observed data ∈ (0, 448/365\] (D-131) | independent of the features; from v0.3 each policy also has a start date, kept outside `X` (D-086); renewals and cancellations are deferred beyond v0.4, renewals to a post-1.0 experience-rating track (D-087, D-128) |
 
 The share of full years is set by the knob `full_year_share`; the distribution of partial terms is fixed in `docs/spec.md`. Target values are kept in `docs/calibration.md`.
 
@@ -110,6 +112,7 @@ N_i \mid x_i, \Theta_i &\sim \operatorname{Poisson}(e_i \lambda_i \Theta_i), \qq
 - `policies`: policy\_id, features, exposure, claim\_count (as in freMTPL2freq); from v0.3 also start\_date, which is not a feature (D-086).
 - `claims` (from v0.2): policy\_id, claim\_id, amount (as in freMTPL2sev); from v0.3 also claim\_date (D-086).
 - `truth`: policy\_id, lambda\_true, mu\_true, pp\_true; a separate table that never enters the features.
+- From v0.4, when a defect knob is positive, `policies` holds the observed records (with missing values, input errors, recorded exposure and zero-claim copies) and a new table `policies_clean` the clean policies in the same format; `claims` and the truth stay clean (D-126, D-130).
 
 ## Difficulty axes and levels
 
@@ -131,7 +134,7 @@ Difficulty is set by knobs. A level is a named preset of knobs with a defining s
 | `target_sev`, `sev_signal_strength`, `severity_family`, `tail_prob`, `tail_alpha`, `freq_sev_dependence` | severity | 2,000 (provisional, D-064), 0.3, gamma, 0, 2.5, 0 | 0.2 |
 | `n_vehicle_models`, `vehicle_model_weight`, `n_postcodes`, `spatial_range`, `postcode_weight` | cardinality, geography; the two weights are nominal, on top of `weights` (D-084) | off (counts and weights 0; `spatial_range` 0.15) | 0.3 |
 | `covariate_drift`, `concept_drift`, `inflation` | time | 0 | 0.3 |
-| `missing_rate`, `missing_mechanism`, `error_rate`, `duplicate_rate` | data quality | 0, MCAR, 0, 0 | 0.4 |
+| `missing_rate`, `missing_mechanism`, `error_rate`, `duplicate_rate`, `exposure_error_rate` | data quality (observation knobs: they change only the observed records): `missing_rate` per eligible cell, `missing_mechanism` MCAR, MAR or MNAR, `error_rate` per eligible cell, `duplicate_rate` and `exposure_error_rate` per policy; `exposure_error_rate` added by D-131 | 0, MCAR, 0, 0, 0 | 0.4 |
 
 An unknown key in `overrides` raises `ValueError` that suggests the closest name. A knob from a future version raises `NotImplementedError`, even at its default value. The valid ranges of the knobs are in `docs/spec.md`.
 
@@ -143,9 +146,9 @@ An unknown key in `overrides` raises `ValueError` that suggests the closest name
 | 1 | Smooth non-linearities | 0.4 / 0.6 / 0 | φ = 0.3 | monotone and U-shaped main effects that the linear design cannot follow; additive, no interactions | 0.1 |
 | 2 | Interactions | 0.3 / 0.3 / 0.4 | φ = 0.3, 10 noise features | pairwise interactions that no additive model can represent; monotone step functions | 0.1 |
 | 3 | Cardinality and geography | 0.3 / 0.3 / 0.4 | hundreds of vehicle models, postcodes with spatial correlation | high-cardinality hierarchy (brand → model) and spatially correlated risk | 0.3 |
-| 4 | Real life | as level 3 | heavy tail, drift, data defects | no single structure; robustness is checked | 0.4 |
+| 4 | Real life | as level 3 | level 3's knobs; heavy severity tail (`tail_prob` 0.05, `tail_alpha` 2.5); drift (`covariate_drift` 0.5, `concept_drift` 0.25, `inflation` 0.03); data defects: `missing_rate` 0.10 with `missing_mechanism` MNAR, `error_rate` 0.045 (both tuned, D-140), `duplicate_rate` 0.01, `exposure_error_rate` (D-131) 0.0124; all provisional (D-132, D-139) | no single structure: the structures of levels 1–3 and of the time axis at once; robustness: every baseline fits and predicts on the observed data, the evaluation uses the clean truth, and the defects cost the models that read `X` (D-129) | 0.4 |
 
-The weights and φ in the table are initial (the tuned level-1 weights are 0.1 / 0.9 / 0, D-053). In v0.1 the agent tunes the level weights and the signal strength so that the acceptance criteria hold and records the result in the decision log; the tuned presets are in `docs/spec.md`, §7.
+The weights and φ in the table are initial (the tuned level-1 weights are 0.1 / 0.9 / 0, D-053). In v0.1 the agent tunes the level weights and the signal strength so that the acceptance criteria hold and records the result in the decision log; the tuned presets are in `docs/spec.md`, §7 (level 3: §12.7; level 4: §13.10, where only `missing_rate` and `error_rate` are tuned, D-140).
 
 ## Evaluation against the oracle
 
@@ -209,6 +212,7 @@ All baseline models implement `fit(Dataset) -> self` and `predict(Dataset) -> np
 - `LightGBMTweedie` (v0.2): objective `tweedie`, variance power 1.5, the fixed hyperparameters of `LightGBMPoisson`.
 - `PoissonGLMM(spatial=True)` (v0.3): the fixed part of `PoissonGLM` plus random effects, iid for the vehicle models (shrinkage towards the brand) and a proper conditional autoregressive prior on the postcode grid (iid with `spatial=False`), with the penalties chosen by empirical Bayes; core dependencies only (D-089).
 - From v0.2 `Null` and `Oracle` take `target=` (`"frequency"`, `"severity"`, `"pure_premium"`).
+- From v0.4 every baseline handles missing values, invalid values and a recorded exposure above 1 internally, by rules that act only on a cell or row with a defect, so its results on data without defects are those of v0.3 bit for bit; a missing value no longer raises `ValueError`, an unknown label still does (D-127; the rules are in `docs/spec.md`, §13.9).
 
 ## Public API
 
@@ -230,6 +234,7 @@ class Task:
                               power: float = 1.5) -> Report: ...  # from v0.2
     def ceilings(self, *, on: Dataset) -> Ceilings: ...  # class ceilings on the dataset
     def truth(self, on: Dataset) -> pd.DataFrame: ...   # policy_id, lambda_true (+ mu_true, pp_true)
+    def clean_data(self, on: Dataset) -> Dataset: ...   # from v0.4: the clean policies of `on` (D-126)
     def card(self) -> Card: ...                         # description of the world, serialised to JSON
 
 @dataclass(frozen=True)
@@ -268,18 +273,19 @@ print(task.evaluate(model.predict(test), on=test))
 
 - `split(kind=...)`: `"random"` from v0.1, `"out_of_time"` from v0.3. The random split is deterministic through the stream `split`; the out-of-time split uses no stream: the policies that start last form the test part (D-106).
 - `evaluate` checks the length and the positivity of the prediction and gives a clear error on a mismatch.
+- From v0.4, on a task with a defect knob positive, the task's data and the parts of `split` hold the observed records; the split is decided on policies, a training part holds every record of its policies (copies included) and a test part only the original record of each of its policies. `evaluate`, `evaluate_severity`, `evaluate_pure_premium`, `truth` and `ceilings` read the clean exposure, counts and truth by policy, and `clean_data(on)` returns the clean records of the policies of `on`. With every defect knob at 0 nothing changes (D-126).
 - The truth is available through `truth()` on purpose: these are synthetic data for research. Hidden worlds keep the leaderboard honest.
 - `Report` prints as a compact table and has `to_dict()`; `Ceilings` has a readable repr and `to_dict()`.
-- `Card` contains the versions of insbench and numpy, the level, all knobs, both seeds, the feature DAG, the weights and coefficients of the components and their measured shares, the spline knots and coefficients, the interaction pairs and their signs, β₀, the calibration targets and the achieved statistics (mean frequency, share of policies with claims, Gini of the oracle). The card and the same version of the package rebuild the world completely.
-- CLI from v0.2: `insbench generate --level 2 --dgp-seed 7 --seed 42 --out data/` writes `policies`, `claims` and `truth` to Parquet or CSV plus `card.json`; from v0.3 also `postcodes` (`postcode_table`) when `n_postcodes` > 0 (D-088).
+- `Card` contains the versions of insbench and numpy, the level, all knobs, both seeds, the feature DAG, the weights and coefficients of the components and their measured shares, the spline knots and coefficients, the interaction pairs and their signs, β₀, the calibration targets and the achieved statistics (mean frequency, share of policies with claims, Gini of the oracle). The card and the same version of the package rebuild the world completely. From v0.4 the card also describes the data defects (`corruption`, `None` without defects) and their realised statistics, card schema 4 (D-126).
+- CLI from v0.2: `insbench generate --level 2 --dgp-seed 7 --seed 42 --out data/` writes `policies`, `claims` and `truth` to Parquet or CSV plus `card.json`; from v0.3 also `postcodes` (`postcode_table`) when `n_postcodes` > 0 (D-088); from v0.4 also `policies_clean` when a defect knob is positive (D-126).
 
 ## Architecture and standards
 
 The pipeline is one-directional: parameters → world → portfolio → truth → claims → corruption → task → report. `dgp_seed` feeds only the world, `seed` everything else.
 
-Pipeline steps: parameter validation → world from `dgp_seed` (coefficients, functions, reference sample, normalisation, β₀) → portfolio from `seed` (features, exposure) → truth λ → claims (Θ, N) → corruption (from v0.4) → task (split) → report.
+Pipeline steps: parameter validation → world from `dgp_seed` (coefficients, functions, reference sample, normalisation, β₀) → portfolio from `seed` (features, exposure) → truth λ → claims (Θ, N) → corruption (from v0.4: an observation layer, run only when a defect knob is positive, that derives the observed records from the clean features, day counts and start days and never reads the claims, Θ or the truth; D-126) → task (split) → report.
 
-The truth (λ, μ) is computed from the world and the features (and, under concept drift or inflation, the policy's period, D-086) without randomness. The user's model receives only train and test without the truth, and `metrics.py` compares its λ̂ with the oracle.
+The truth (λ, μ) is computed from the world and the features (and, under concept drift or inflation, the policy's period, D-086) without randomness. The user's model receives only train and test without the truth, and `metrics.py` compares its λ̂ with the oracle. From v0.4 train and test hold the observed records, and the metrics use the clean exposure, counts and truth (D-126).
 
 ### Repository structure
 
@@ -294,8 +300,9 @@ insbench/
   geography.py      # postcode geometry, postcode_table, postcode sampler (v0.3, D-088)
   severity.py       # true severity μ (v0.2)
   claims.py         # counts, heterogeneity, claim amounts (v0.2)
-  timeline.py       # dates, drift, inflation, out-of-time split (v0.3); renewals deferred (D-087)
+  timeline.py       # dates, drift, inflation, out-of-time split (v0.3); renewals deferred (D-087, D-128)
   corruption.py     # data defects (v0.4)
+  missingness.py    # missing values by source block, MCAR/MAR/MNAR (v0.4, D-136)
   task.py           # Task, Dataset, split
   metrics.py        # Excess, Score, Gini, calibration
   ceilings.py       # class ceilings (Task.ceilings)
@@ -393,12 +400,21 @@ Stages are carried out strictly in order. The next one starts only after the hum
 
 ### v0.4 -- Real life (4–6 weeks)
 
-- [ ] `corruption.py`: missing values (MCAR, MAR and MNAR), input errors, duplicates, exposure artefacts.
-- [ ] The clean truth is stored separately from the corrupted data.
-- [ ] Level 4.
-- [ ] Renewals and cancellations, deferred from v0.3 (D-087), in v0.4 or later; only forms that keep the oracle exact (`docs/spec.md`, §11).
+- [x] `corruption.py`: the observation layer after the claims (D-126), with missing values (MCAR, MAR and MNAR, in `missingness.py`), input errors, duplicates as zero-claim copies with offset ids (D-130) and exposure artefacts, set by the new knob `exposure_error_rate` (D-131).
+- [x] The clean truth is stored separately from the corrupted data: `Task.data` and the split parts hold the observed records, the evaluation, `truth` and `ceilings` use the clean data, `Task.clean_data` returns the clean policies, and the card (schema 4) and the command line (`policies_clean`) describe the defects (D-126).
+- [x] Level 4 (`real_life`): level 3's knobs plus a heavy severity tail, drift and data defects; only `missing_rate` and `error_rate` are tuned, on `dgp_seed` 0–99 (D-139, D-140): 0.10 and 0.045.
+- [x] Baselines on data with defects: every baseline handles missing values, invalid values and a recorded exposure above 1 internally, with v0.3 results on data without defects (D-127).
+- [ ] Renewals and cancellations, deferred from v0.3 (D-087) and again from v0.4 (D-128); renewals go to a post-1.0 experience-rating track. Only forms that keep the oracle exact; the recorded designs are in `docs/spec.md`, §11.
 
-**Acceptance:** with corruption switched off, the data equal those of v0.3 under the same seeds; metrics are always computed on the clean truth.
+**Acceptance** (D-129; the protocol is in `docs/spec.md`, §13.12), at the protocol size (level 4, 200,000 policies, `split("random", 0.2)` and for L4.1, A3 and the drift structure of L4.3 also `split("out_of_time", 0.2)`, Scores on the test part), each task compared with its twin, the same task with the defect knobs at 0:
+
+- A1: with corruption switched off, the data equal those of v0.3 under the same seeds, bit for bit.
+- A2: defects change only the observed data: the truth, the claims, the clean data and the policies of every split part equal the twin's.
+- A3: metrics are always computed on the clean truth: `Oracle` scores 1 on the observed parts, and the evaluation on a test part equals that on its clean data.
+- L4.1: every baseline fits on the observed training part and predicts the observed test part, on both splits.
+- L4.2: the defects bite: Score(observed) < Score(clean) in at least 18 of 20 worlds for `LightGBMPoisson`, `PoissonGLMM`, `PoissonGLM` and `PoissonGAM` without the columns `vehicle_model` and `postcode`, `GammaGLM` (severity) and `LightGBMTweedie` (pure premium); the flat `PoissonGLM` and `PoissonGAM` are reported only.
+- L4.3: no single structure: every structure of levels 1–3 and of the time axis is present; and a frequency check on 1,000,000 policies, ΣN/Σe within ±2% of Σeλ/Σe.
+- The acceptance worlds of v0.4 are fresh: `dgp_seed` 3000–3019 with `seed` = `dgp_seed`. The level-4 preset is tuned on `dgp_seed` 0–99 with `seed` 0 and confirmed by the 4-sd rule of D-107 (D-140), and the criteria of v0.1–v0.3 on 1000–1019 and 2000–2019 must still hold (D-129).
 
 ### v1.0 -- Frozen benchmark (4–6 weeks)
 
@@ -419,7 +435,7 @@ Tests check three things: that the code is correct, that the data are reproducib
 | Layer | What is checked | When it runs |
 | --- | --- | --- |
 | Unit tests | components have mean 0 and sd 1 on the reference sample; `inter` depends only on the features of its terms and is orthogonal to their additive functions; main effects have their guaranteed directions, and so does λ itself in every feature outside the interaction terms; β₀ gives `target_freq`; Excess(oracle) = 0, Excess ≥ 0, Score(c\*) = 0; ceilings: the linear ceiling is 1 at level 0, additive ≥ linear | every PR |
-| Property tests (hypothesis) | for any valid `overrides`: exposure ∈ (0, 1\], counts ≥ 0, λ > 0, no NaN with corruption switched off | every PR |
+| Property tests (hypothesis) | for any valid `overrides`: clean exposure ∈ (0, 1\] and, from v0.4, recorded exposure ∈ (0, 448/365\] (D-131), counts ≥ 0, λ > 0, no NaN with corruption switched off | every PR |
 | Golden tests | hashes of integer and categorical columns, floating-point columns with `rtol=1e-10`; 3 worlds × 3 levels × 5,000 policies | every PR, the whole OS and numpy matrix |
 | Monte Carlo check of the metric | the mean difference between the observed deviances of a model and of the oracle over 1,000 simulations of N converges to the analytical Excess | every PR, small sample |
 | Statistical (`@pytest.mark.slow`) | mean frequency, coefficient recovery at level 0, class ceilings per level; from v0.2 mean severity and severity coefficient recovery at level 0 | nightly CI and before a release |
@@ -495,6 +511,7 @@ What was done; what deviates from the specification and why; a table of the Scor
 - [ ] v0.3: the postcode is drawn by a Gaussian copula construction on the latent density (D-095). Confirm the reading that it is a fixed conditional distribution in the DAG, so that the sentence "without copulas" in "Features and exposure" stands, or amend that sentence (spec §11).
 - [ ] v0.3: confirm the noise estimate of the drift tuning rule on `dgp_seed` 0 with `seed` 1–20, which are neither acceptance worlds nor acceptance seeds, as a reading of D-090 (D-107, spec §11).
 - [ ] v0.3: sources for the provisional constants of D-091 (calibration.md), and the other owner choices listed in spec §11 (entries marked v0.3).
+- [ ] v0.4: sources for the provisional constants of D-132 (calibration.md), and the other owner choices listed in spec §11 (entries marked v0.4).
 
 ### Glossary
 
@@ -506,7 +523,11 @@ What was done; what deviates from the specification and why; a table of the Scor
 | Level | a named preset of knobs with a defining structure and criteria on class ceilings |
 | Class ceiling | the largest Score that any predictor of a model class (linear, additive) can reach on a dataset |
 | Oracle | the prediction equal to `lambda_true` |
-| Exposure | the term of a policy in years, (0, 1\] |
+| Exposure | the term of a policy in years: the clean exposure in (0, 1\]; from v0.4 the recorded exposure of the observed data in (0, 448/365\] (D-131) |
+| Defect knob | one of the rates `missing_rate`, `error_rate`, `duplicate_rate`, `exposure_error_rate` (v0.4); with all four at 0 the data are those of v0.3 |
+| Observed and clean data | from v0.4 the observed data are what a model sees (`Task.data` and the split parts, with the defects); the clean data are the policies as generated, without defects (`Task.clean_data`); the truth and the claims belong to the clean data, and the evaluation uses them (D-126) |
+| Record | a row of the observed data: the original record of a policy or its copy (D-126, D-130) |
+| Copy | a duplicate record of a policy: its observed original record with `claim_count` 0, no claims and the id 10⁹ + `policy_id`, placed right after its original in `Task.data` and in the training parts, never in a test part (D-130) |
 | Heterogeneity Θ | an unobserved risk multiplier with mean 1 |
 | Excess | expected excess deviance relative to the oracle |
 | Score | 1 − Excess(model) / Excess(constant) |

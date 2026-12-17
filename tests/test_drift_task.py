@@ -422,11 +422,12 @@ def _by_start_year(task: Task) -> list[dict[str, Any]]:
 
 def test_card_date_statistics(drift_small):
     # Spec §12.9: after the keys of §12.11, in this order; the sums agree with an independent
-    # computation up to the order of summation.
+    # computation up to the order of summation. Schema 4 (spec §13.11) appends `observed` last
+    # (None without defects), after the date statistics.
     _, task = drift_small
     achieved = task.card().calibration["achieved"]
     keys = list(achieved)
-    assert keys[-3:] == ["first_start_date", "last_start_date", "by_start_year"]
+    assert keys[-4:] == ["first_start_date", "last_start_date", "by_start_year", "observed"]
     assert keys.index("first_start_date") == keys.index("postcodes_with_claims") + 1
     days = _start_days(task.data)
     assert achieved["first_start_date"] == str(np.datetime64("2021-01-01") + days.min())

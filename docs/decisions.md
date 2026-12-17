@@ -4596,3 +4596,1190 @@ Revises step 1 of the tuning rule of D-107 (spec §12.12) after its list of
   confirm it in the stage report. With D-098 and D-107 recorded, the
   condition of D-124 for `--runv03` in the nightly jobs is met, and both
   jobs `slow` and `drift` now pass it.
+
+## D-126 · 2026-12-16 · Data model and public API of tasks with defects — owner-approved
+
+Amends D-037 (the identity rule, on defect tasks only).
+
+- **Decision** (spec §13.8, §13.6, §13.11):
+  - `Task.data` and both split parts are the observed records. The split is
+    decided on policies with the v0.3 draws; the training part holds every
+    record of its policies, the test part only the original record of each
+    test policy.
+  - `evaluate`, `evaluate_severity`, `evaluate_pure_premium`, `truth` and
+    `ceilings` read the clean exposure, counts and truth by policy position.
+  - On defect tasks the identity check compares the id, `claim_count`
+    (0 for a copy) and `start_date`, not exposure; other tasks keep v0.3's.
+  - New public `Task.clean_data(on)`; the CLI writes `policies_clean.<ext>`
+    when a defect knob is positive; `Card.corruption` (last field, keyword
+    default `None`) and card schema 4, schemas 1–3 refused (D-060).
+  - The four eligible integer columns become float64 with NaN iff
+    `missing_rate` > 0. No `Task.defects` in v0.4.
+- **Alternatives:** (b) plus `Task.defects(on)`, a per-cell map; (c) no
+  `clean_data` and no clean file; (d) clean `Task.data` and parts, observed
+  data from a new accessor; comparing exposure in the identity check
+  (rejects a user's cleaned exposure); nullable `Int64` (`pd.NA` breaks
+  numpy and statsmodels).
+- **Rationale:** the owner's decision of 2026-12-16 (OQ1 a): the smallest
+  API that keeps the clean truth separately and lets users compare clean with
+  observed data. Evaluation never reads `on.exposure`, so the check does not
+  need it, and the Excess identity holds on the observed parts (D-135).
+
+## D-127 · 2026-12-16 · Baselines handle defects internally — owner-approved
+
+Amends the contracts of spec §8.6, §10.8 and §12.10 (a missing value raises
+`ValueError`).
+
+- **Decision:** every baseline handles missing values, invalid values and a
+  recorded exposure above 1 internally, by the rules of D-141 (spec §13.9).
+  The rules act only on a cell or row that carries a defect, so results on
+  data without defects (levels 0–3, every task with the defect knobs at 0)
+  stay bit-identical to v0.3. The documented `ValueError` on NaN becomes this
+  handling; unknown labels still raise. This is a behaviour change, listed
+  in the stage report, not a relaxed threshold; the tests that pin the
+  `ValueError` on NaN are rewritten.
+- **Alternatives:** (b) the same, opt-in through a keyword
+  `missing="raise"|"impute"` (default `"raise"`); (c) strict baselines plus a
+  public wrapper `insbench.baselines.Prepared(model)`; (d) strict baselines,
+  preprocessing only inside `benchmarks/`.
+- **Rationale:** the owner's decision (OQ3 a). Without it the level-4
+  quickstart raises and L4.1 cannot hold. The cost, an accidental NaN on a
+  clean level imputed silently instead of raising, is recorded in spec §11.
+
+## D-128 · 2026-12-16 · Renewals and cancellations deferred again — owner-approved
+
+Amends D-087 in timing only.
+
+- **Decision:** v0.4 has no renewals and no cancellations: no knob
+  `cancellation_rate`, no stream `exposure/cancel`, exposure stays the §4.5
+  draw independent of the features (D-021). Spec §11 records the exact
+  cancellation design (thinning of claims drawn on the scheduled term,
+  division-free cancelled days, γ_V ≤ 0, the inception alternative) and the
+  renewals analysis (lemma C1–C3: fresh Θ per period is oracle-safe but adds
+  no signal, a claim-driven bonus-malus breaks C1, a persistent Θ breaks
+  C2). Renewals go to a post-1.0 experience-rating track.
+- **Note to D-087:** with a gamma Θ (mean 1, variance φ) the credibility
+  oracle of the frequency has a closed form, E[N_t | x, N_{<t}] =
+  e_t λ_t (1/φ + Σ_{s<t} N_s) / (1/φ + Σ_{s<t} e_s λ_s), so D-087's "no closed
+  form" does not hold for the frequency; it holds for the severity when
+  `freq_sev_dependence` ≠ 0, and such a truth still depends on the split.
+- **Alternatives:** (b) an override-only `cancellation_rate`, off at level 4
+  (amends D-021 and D-087); (c) as (b), on at level 4 (ω 0.15); (d) a
+  feature-dependent full-year probability (inception) instead of a hazard.
+- **Rationale:** the owner's decision (OQ4 a). At the proposed setting the
+  Score loss of an exposure-ignoring model was about 0.004 (level 2,
+  `dgp_seed` 0), below the Score noise; the design's vehicle-age sign
+  contradicts freMTPL2 (D-132); and v0.4 is already large.
+
+## D-129 · 2026-12-16 · v0.4 acceptance criteria and worlds 3000–3019 — owner-approved
+
+Extends D-085 and D-090.
+
+- **Decision** (spec §13.12): on `dgp_seed` 3000–3019 with `seed` =
+  `dgp_seed`, level 4, 200 000 policies, each task against its twin (the
+  defect knobs at 0):
+  - A1: corruption off = v0.3 bit for bit; A2: defects change only the
+    observed data; A3: metrics use the clean truth (`Oracle` scores 1 on
+    observed parts, evaluation on `test` equals that on `clean_data(test)`);
+  - L4.1: every baseline fits and predicts on observed data, both splits;
+  - L4.2: Score(observed) < Score(clean) in ≥ 18 of 20 worlds for
+    `LightGBMPoisson`, `PoissonGLMM`, `PoissonGLM` and `PoissonGAM` without
+    the hc columns, `GammaGLM` (severity) and `LightGBMTweedie` (pure
+    premium); the flat GLM and GAM are reported only;
+  - L4.3: every structure present; a frequency check, ΣN/Σe within ±2 % of
+    Σeλ/Σe. Tuning on 0–99 with D-107's 4-sd confirmation (D-140); the
+    criteria on 1000–1019 and 2000–2019 must still hold.
+- **Alternatives:** (b) the same on 2000–2019; (c) only A1, A3 and L4.1;
+  L4.2 including the flat GLM and GAM (their drop is noise of either sign);
+  a 2-sd confirmation; the frequency check against `target_freq` (not the
+  reference under concept drift).
+- **Rationale:** the owner's decision (OQ8 a), the D-085/D-090 precedent:
+  agents probed tuning worlds while designing, so fresh worlds (invariant 9).
+
+## D-130 · 2026-12-16 · Duplicates as zero-claim copies with offset ids — owner-approved
+
+- **Decision** (spec §13.7): policy i has one copy iff u_i < δ
+  (`corruption/duplicates`). The copy is its observed original record (X̃
+  with its errors and NaN, ẽ, `start_date`) re-keyed without its claims:
+  `claim_count` 0, no claim rows, id `COPY_ID_OFFSET` + i = 10⁹ + i, placed
+  right after the original. Originals keep ids 1..n, counts and claims.
+  `n_policies` counts distinct policies; `make_task` refuses `n_policies` ≥
+  10⁹ when `duplicate_rate` > 0. Copies appear only in `Task.data` and in
+  training parts; a copy's truth is its policy's. `Dataset` and D-078 are
+  unchanged.
+- **Alternatives:** (b) exact copies with their claims under offset ids (the
+  cross-validation leak trap; freMTPL2 supports δ ≤ 0.001 only); (c) exact
+  copies sharing the `policy_id`, `Dataset` relaxed (amends D-078); (d) exact
+  copies renumbered 1..R with an `original_id` in `truth`; copies appended
+  at the end (not prefix-stable); copies of test policies in the test part
+  (breaks the pairing across δ).
+- **Rationale:** the owner's decision (OQ2 a). freMTPL2's exact twins are
+  claim-free and at most 1.37 % of its rows with claims have a zero-claim
+  twin (D-132); ids stay unique, copies are prefix-stable and nested across
+  δ, tasks pair by id, and a count of 0 does not depend on N (oracle-safe).
+  Ids reveal copies, as identical records do in any scheme: duplicates test
+  deduplication hygiene, not estimation.
+
+## D-131 · 2026-12-16 · Knob `exposure_error_rate`; recorded exposure above 1 — owner-approved
+
+Amends the overview's exposure property (features table, property-test row
+and glossary): "clean exposure ∈ (0, 1]; recorded exposure ∈ (0, 448/365]";
+also spec §1, §4.5 and the period check of §12.9.
+
+- **Decision** (spec §13.5): a new knob `exposure_error_rate` ε, real in
+  [0, 1], default 0, per policy, appended after `duplicate_rate`, with two
+  enlarge-only forms: `full_term` (D̃ = 365) and `overlap` (D̃ = D + O, O ∈
+  1..83 days). Recorded days are at most 448, so ẽ ≤ 448/365 ≈ 1.2274; the
+  clean exposure stays in (0, 1] and is what the truth, the claims and the
+  evaluation use. Every claim date stays in the recorded period, so `Dataset`
+  accepts the observed data unchanged.
+- **Alternatives:** (b) `full_term` only (ẽ ≤ 1, no overview change); (c)
+  exposure as one more eligible field of `error_rate`; (d) no exposure
+  artefacts in v0.4; the designs' `hundredths` (a near no-op) and
+  `two_terms` (far more excess exposure than freMTPL2); shrinking forms
+  (claims outside the recorded period, zero exposure).
+- **Rationale:** the owner's decision (OQ5 a). Exposure above 1 is the
+  exposure artefact visible in freMTPL2 (0.181 % of rows, D-132).
+
+## D-132 · 2026-12-16 · freMTPL2 aggregates as sources; v0.4 provisional constants — owner-approved
+
+Extends D-091 to v0.4.
+
+- **Decision:** freMTPL2 aggregates computed locally may be cited as sources
+  in `docs/calibration.md`: the duplicate shares and the 1.37 % bound for
+  rows with claims; the sentinel spikes at 99/100 (`DrivAge`, `VehAge`);
+  exposure above 1 on 0.181 % of rows, with a mean excess of 0.114 years;
+  the bonus-malus = 100 share; the exposure patterns by vehicle age (for the
+  deferred cancellations). OpenML 41214 lists CC0; the CASdatasets original
+  is GPL (≥ 2). Only derived aggregates are cited, the data are never
+  committed, and calibration.md gives for each the OpenML id and the exact
+  filter, reproducible by a reader. Every other new constant is *(prov.)*
+  (spec §11): the MAR weights and directions, κ_M 0.8 and the MNAR
+  directions, equal block rates, equal form shares, the defaults 100 and 0,
+  the density factor 100, `full_term`, every level-4 value and the tuning
+  thresholds.
+- **Alternatives:** (b) everything provisional, no freMTPL2 numbers in
+  calibration.md; (c) sources supplied by the owner.
+- **Rationale:** the owner's decision (OQ9 a). AGENTS.md requires approval
+  for calibration numbers without a source; freMTPL2 is the only open data
+  on these defects, and the stated filters make each number checkable.
+
+## D-133 · 2026-12-16 · v0.4 knobs, units, ranges, order and card schema 4
+
+Amends D-092 (`FUTURE_KNOBS`) and D-060 (schema 4).
+
+- **Decision** (spec §13.1):
+  - five knobs appended after `inflation` (`KNOB_NAMES` 24 → 29), defaults
+    off: `missing_rate` [0, 0.5] and `error_rate` [0, 1], per eligible cell;
+    `missing_mechanism` ∈ `MISSING_MECHANISMS = ("MCAR", "MAR", "MNAR")`,
+    case-sensitive, with a did-you-mean hint, always validated, no effect at
+    rate 0; `duplicate_rate` and `exposure_error_rate` [0, 1], per policy;
+  - coercion of §5.7; checked as a fifth step after the v0.3 checks, in knob
+    order; no cross-constraint; the `n_policies` bound of D-130;
+  - observation knobs change the observed records only (the world, R, β₀,
+    the clean portfolio, the truth, the claims and the split policies do
+    not depend on them);
+  - `FUTURE_KNOBS` becomes empty, its mechanism kept and tested by
+    monkeypatch; level 4 available; `list_levels` gains five columns; card
+    schema 4 (D-142).
+- **Alternatives:** `error_rate` per record with exactly one field (a
+  column's share would depend on the number of eligible columns); a missing
+  share over all cells or over rows (changes with `n_noise_features`);
+  `missing_rate` up to 1 (π could exceed 1, since ψ < 2); a case-insensitive
+  mechanism; removing `FUTURE_KNOBS`.
+- **Rationale:** one unit for both cell rates keeps each column's share equal
+  to the rate; the defaults reproduce v0.3 (D-008).
+
+## D-134 · 2026-12-16 · Streams of v0.4
+
+- **Decision** (spec §13.2): sub-streams of the registered sample root
+  `corruption` only; no new root, so `rng.STREAMS` and
+  `rng_raw_streams.json` stay byte-identical. `corruption/errors/<column>`
+  (ρ > 0, eligible column present) and `corruption/exposure` (ε > 0) spawn
+  three children (select, form, value), one `random(n)` each, drawn even
+  when a form does not read it; `corruption/missing/<block>` (p > 0, block
+  present) and `corruption/duplicates` (δ > 0) draw one `random(n)`. Each is
+  created only when used (D-024), in the order errors (X order), exposure,
+  missing blocks, duplicates. Draws have length n, indexed by policy; copies
+  have none. Every flag is 1[u < rate] on a rate-free uniform, so defects
+  are nested across rates, prefix-stable, independent of `dgp_seed`, of the
+  other defect knobs, and of `n_noise_features` and the hc counts for
+  existing columns. The crc32 collision test gains `errors`, `missing`,
+  `duplicates` and the five block names; spawn children are not named.
+- **Alternatives:** draws of length n_rec or `copy1` streams for copy
+  defects (copies not nested across δ); an (n, k) matrix of uniforms; one
+  stream per noise column (up to 204); a new root; `exposure/cancel`
+  (dropped by D-128).
+- **Rationale:** nesting is the coupling of `dependence_strength` (D-055),
+  and spawned children need no registry entry.
+
+## D-135 · 2026-12-16 · Corruption architecture, order, `Observed`, oracle safety
+
+- **Decision** (spec §13.3):
+  - step 13 after the clean `Dataset`: `corruption.observe(X, days,
+    start_day, *, knobs, seed) -> Observed | None` (`insbench/corruption.py`,
+    masks in `insbench/missingness.py`), given clean observables only;
+    `None` iff the four rates are 0;
+  - order on the n originals: errors → exposure artefacts → missing values;
+    then duplicates copy the observed record. Masks and errors read clean
+    values; a masked cell is NaN whatever its error, so `X.isna()` is the
+    mask;
+  - `Observed` is an internal frozen dataclass (`X`, `days`, `exposure`,
+    `duplicated`, typed `statistics`); no per-cell matrix or log;
+    `Task.__init__` gains the internal keyword `observed=None`, last,
+    carried by `__reduce__` and `_restore_task`;
+  - oracle safety (O1–O4): records are functions of (x_i, D_i, k_i, U_i), U
+    is independent of the claim draws, the split is by policy, evaluation
+    uses the clean e. Checked by an AST test (no import of `claims`,
+    `severity`, `metrics`, `world`), a signature test and a structural test.
+- **Alternatives:** corrupting per part at split time; duplicates first
+  with their own draws; missing before errors; MAR on the recorded anchors
+  (exact only at ρ = 0); a Monte Carlo oracle-safety test (vacuous).
+- **Rationale:** freMTPL2's twins match in every observed field; reading
+  clean values keeps each defect independent of the others' rates and
+  nested; the lemma conditions of spec §11 hold by construction.
+
+## D-136 · 2026-12-16 · Missing values
+
+- **Decision** (spec §13.6): source blocks `licence`, `history` (kept,
+  *(prov.)*), `vehicle`, `location` and one shared `auxiliary` block (every
+  `aux_*`); present columns of a block are missing together; the anchors
+  `driver_age` and `region`, and everything outside `X`, are never missing.
+  π_ib = p·ψ_b(i), M_ib = 1[U_ib < π_ib]; ψ is 1 (MCAR), 1 + (r_age + r_reg +
+  s_start)/3 (MAR given the clean anchors and the start day), or 1 +
+  0.8·σ_b·r_b(own clean driver) (MNAR; 1 for `auxiliary`). The r are centred
+  population mid-ranks from exact cached tables of the canonical population
+  (covariate drift 0), so E[ψ] = 1 and each eligible column is missing with
+  probability exactly p at ξ = 0; p ≤ 0.5 keeps π < 1. Dtypes as in D-126.
+- **Alternatives:** (b) no `history` block; (c) independent cells without
+  anchors; (d) noise never missing; one block per noise column (51 % of rows
+  incomplete at p 0.05); a logistic tilt with a calibrated intercept (a root
+  finder; prefix or `dgp_seed` dependence; clipping breaks the exact mean);
+  MNAR on λ (a `dgp_seed` dependence); block multipliers (no source).
+- **Rationale:** sources fail as a whole; the mid-rank tilt is exact in
+  closed form, bounded, monotone and transform-invariant; clean drivers keep
+  masks nested across rates and independent of `error_rate`.
+
+## D-137 · 2026-12-16 · Input errors
+
+- **Decision** (spec §13.4): a validated entry system. Cell (i, c) is
+  selected iff u^sel < ρ, independently per eligible cell. Eligible:
+  `driver_age`, `licence_years`, `bonus_malus`, `vehicle_age`,
+  `vehicle_power`, `vehicle_brand`, `fuel`, `region`, `density`, and
+  `vehicle_model`, `postcode` when present; never `area`, `aux_*` or fields
+  outside `X`. Forms with equal shares *(prov.)*: last-digit substitution
+  folded into `FEATURE_RANGE` (never a no-op, |v′ − v| ≤ 9); defaults
+  `bonus_malus` 100 and `vehicle_age` 0 *(prov.)*; sentinel 99 for
+  `driver_age` and `vehicle_age` (D-132); `density` ÷ 100 *(prov.)*; a wrong
+  level (γ ± 1) mod L. Errors never write NaN, ±inf or a label outside the
+  category list, nor change a dtype. Defaults equal to the clean value are
+  counted as selected, not changed; side-effect inconsistencies are counted.
+- **Alternatives:** (b) gross keying typos (transposed, doubled or dropped
+  digits, mostly out of range; they dominate log-linear models, so the GLM's
+  Score would measure input hygiene); (c) (a) plus gross typos at a fixed
+  share; exactly one error per record; `area` recomputed from an erroneous
+  `density`; errors in `aux_*`; malformed labels.
+- **Rationale:** freMTPL2 shows no out-of-range bonus-malus or power values
+  but spikes at 99/100; a stale `area` is a realistic, detectable cue; noise
+  columns are excluded so that ρ's effect does not depend on
+  `n_noise_features`.
+
+## D-138 · 2026-12-16 · Exposure artefact forms
+
+- **Decision** (spec §13.5): an artefact iff u^sel_i < ε, form
+  min(1, ⌊2·u^form_i⌋) with equal shares *(prov.)*: `full_term` (D̃ = 365, a
+  no-op at D = 365, no source) and `overlap` (D̃ = D + O, O = 1 + min(82,
+  ⌊83·u^val_i⌋)). The start date never changes; copies inherit ẽ. The
+  level-4 ε makes the expected share of ẽ > 1 equal freMTPL2's 0.181 %,
+  computed exactly from the §4.5 law of D: ε* = 2 × 0.00181 / P_{>1}, with
+  P_{>1} = Pr(D + O ≥ 366) = 0.2919872 at `full_year_share` 0.25
+  (`scipy.special.betainc`), so ε* = 0.0123978 and the preset takes 0.0124.
+  A test recomputes P_{>1}; the tuning rule never changes ε.
+- **Alternatives:** the designs' `hundredths` and `two_terms`; `overlap`
+  alone; matching the excess exposure mass as well (needs another form mix,
+  spec §11); a simulated ε (sample noise).
+- **Rationale:** `overlap`'s mean of 42 days (0.115 years) is close to
+  freMTPL2's mean excess of 0.114 years (the model gives 0.1085 years at
+  level 4); enlarge-only forms keep every claim inside the recorded period.
+
+## D-139 · 2026-12-16 · Level-4 preset (provisional; tuned rates)
+
+- **Decision** (spec §13.10): level 4 (`real_life`, since 0.4, available)
+  is the level-3 preset plus `tail_prob` 0.05, `tail_alpha` 2.5,
+  `covariate_drift` 0.5, `concept_drift` 0.25 (κζ = −0.03 a year with κ =
+  −0.12, D-125), `inflation` 0.03, `missing_rate` 0.03, `missing_mechanism`
+  "MNAR", `error_rate` 0.01, `duplicate_rate` 0.01, `exposure_error_rate`
+  0.0124 (D-138); no cancellations (D-128). Every value is *(prov.)* (D-132).
+  `missing_rate` and `error_rate` are the start of the tuning rule (D-140),
+  so the preset is provisional until the tuning run; its tuned values
+  ("tuned values: D-139") are recorded in this entry then, with
+  `_LEVEL_4_KNOBS` and the table of §13.10. The level-4 goldens are written
+  after the tuning (D-143).
+- **Tuned values** (2026-12-16, the rule of D-140 on the tuning worlds):
+  `missing_rate` 0.10 and `error_rate` 0.045 (candidate 7, the first
+  confirmed; `missing_rate` is at its cap). Every other value above is
+  unchanged, and every value stays *(prov.)*. At this preset 9.9 % of the
+  eligible cells and 40.5 % of the records have a missing value (`dgp_seed`
+  0, `seed` 0, 200 000 policies). `_LEVEL_4_KNOBS` and the table of §13.10
+  hold these values; the numbers of the run are in D-140 and in the
+  "Tuning result" of spec §13.10.
+- **Alternatives:** the v0.3 stress drift (κζ = −0.12 a year, ζ = 1: a
+  stress test, not real life); the designs' rates (missing 0.05 MNAR or
+  0.03 MAR, errors 0.01 per record, duplicates 0.03, ε 0.005); cancellations
+  at ω 0.15; `tail_alpha` ≤ 2 (unstable severity Scores).
+- **Rationale:** one table owned by the lead; every structure of levels 1–3
+  and of the time axis at a moderate size; `duplicate_rate` below freMTPL2's
+  bound of 0.0137; MNAR is the harder and more realistic mechanism.
+
+## D-140 · 2026-12-16 · Level-4 tuning rule
+
+- **Decision** (spec §13.10), fixed before any run: worlds `dgp_seed` 0–99,
+  `seed` 0, and for the noise `dgp_seed` 0 with `seed` 1–20 (the D-107
+  reading). Candidates j = 0..8, only ever raised: `missing_rate`
+  min(0.03 + 0.01j, 0.10) and `error_rate` min(0.01 + 0.005j, 0.05), as
+  decimal literals. (1) Screen all 100 worlds (200 000 policies, no fit
+  beyond `Null`): L4.3 (a)–(d), and every realised defect share within ±20 %
+  *(prov.)* of its expectation. (2) Confirm on worlds 0–19: Score_clean −
+  Score_obs ≥ 4·sd_m for every L4.2 model in every world (sd_m with ddof 1
+  over the 20 noise seeds, per candidate), and L4.1. (3) Otherwise the next
+  candidate; if candidate 8 fails, ask the owner, never relax the criterion.
+  (4) Record the rates, screen minima, sd_m, smallest ratios, warnings and
+  runtime in D-139 and D-140. The level-4 values stay provisional until this
+  run; it runs as a resumable background job (about 480 fits a candidate).
+- **Alternatives:** the 2-sd rule of the level-4 design (a joint pass
+  probability of 0.52–0.94); an observed additive ceiling in the screen
+  (dropped, spec §11); lowering a rate; tuning `duplicate_rate` or ε.
+- **Rationale:** with 19 degrees of freedom 4 estimated sds are at least 2.92
+  true sds with 95 % probability, so each model passes 18 of 20 with
+  probability 0.99999 (jointly 0.99996); D-107 precedent; raising only keeps
+  the defects nested and the search monotone. Steps and caps are *(prov.)*.
+- **Result** (run of 2026-12-16, `benchmarks/level4_tuning.py`, tuning
+  worlds only; the full table is the "Tuning result" of spec §13.10):
+  - Screen: candidates 0–7 each pass in 100 of 100 worlds. L4.3 minima,
+    the same for every candidate: (a) 0.1640, (b) 0.2524, (c) 0.0086, (d) on
+    everywhere. The realised shares of candidate 7 are within 3.3 % of their
+    rates. They do not vary between the worlds (the clean portfolio and the
+    defect draws depend on `seed` only), so the ±20 % check is one draw per
+    candidate.
+  - Confirmation: candidates 0–6 fail only through `GammaGLM` (smallest
+    ΔS/sd 2.27, 2.60, 3.21, 3.15, 3.71, 3.89, 3.97) and, for candidates 0
+    and 1, `LightGBMTweedie` (3.06, 3.72). Candidate 7 (0.10, 0.045) is
+    confirmed. Its smallest ΔS/sd_m (sd_m in brackets): `LightGBMPoisson`
+    7.25 (0.0082), `PoissonGLMM` 24.57 (0.0039), `PoissonGLM` without hc
+    24.45 (0.0033), `PoissonGAM` without hc 10.32 (0.0036), `GammaGLM` 4.02
+    (0.0142), `LightGBMTweedie` 7.37 (0.0100). L4.1 holds in 20 of 20
+    worlds for every candidate. The only warnings are the expected D-045
+    warnings of the flat `PoissonGLM` and `PoissonGAM` (40 each per
+    candidate).
+  - Runtime: 2 h 4 min for candidates 0–7 on one 10-core laptop (screens
+    about 1 min with 4 processes, confirmations 10–17 min with 2). The
+    largest peak RSS of a process is 5.4 GB.
+  - The margin of `GammaGLM` is small (4.02 against 4) and `missing_rate`
+    is at its cap. Both are reported to the owner with the stage.
+
+## D-141 · 2026-12-16 · Baseline defect rules
+
+- **Decision** (spec §13.9), in the internal module
+  `insbench/baselines/_defects.py`, at `fit` and `predict`:
+  1. a value of a `NUMERIC_FEATURES` column outside `FEATURE_RANGE` is
+     missing (clean data never trigger it, also under covariate drift);
+  2. imputation learned on the training rows: the lower median of the valid
+     values; for `vehicle_brand`, `fuel` and `region` the mode by
+     `math.fsum` of min(ẽ, 1), the smallest code on ties;
+  3. a missing hc value takes its parent's effect (a zero block in the flat
+     design, b = 0 in `PoissonGLMM`);
+  4. regressions only: indicators `missing[<col>]` from NaN (not from
+     invalid values), merged on exact equality, kept only with ≥ 1 training
+     claim, appended after the v0.3 fixed design;
+  5. min(ẽ, 1) in offsets, weights, `init_score`, mode weights and `Null`;
+  6. unknown labels raise; `portfolio.category_codes` is never relaxed;
+  7. no warnings. `coefficient_recovery` refuses any defect knob > 0.
+- **Alternatives:** relaxing `category_codes`; unmerged or unsupported
+  indicators, or indicators for invalid values (collinear or separated
+  columns); a mean or upper median; a predict-only warning; complete cases,
+  mean imputation without indicators, MICE (a stream, slow).
+- **Rationale:** the rules touch defective cells only, so v0.3 results stay
+  bit-identical; the lower median is a value the column takes; the suite
+  turns warnings into errors and every level-4 task has defects.
+
+## D-142 · 2026-12-16 · Card, command line and `truth` under defects
+
+Amends D-060 (schema 4).
+
+- **Decision** (spec §13.11, §13.8):
+  - Schema 4; schemas 1–3 refused. 29 `knobs`; `feature_dag` (the clean
+    DAG) and the keys of `world` unchanged. New keyword-only last field
+    `Card.corruption: dict | None = None` (`to_dict` places it after
+    `world`), `None` iff every defect knob is 0; sub-blocks `order`, `errors`, `exposure`,
+    `missing` (with `dtypes`, the schema for `read_csv`), `duplicates`,
+    `evaluation`. `achieved` gains a last key `observed` (`n_rows`,
+    `n_copies`, `missing`, `errors`, `exposure`, `recorded_frequency`);
+    the other keys stay clean statistics.
+  - CLI on a defect task: `policies` = observed records, `claims` = the v0.3
+    table, `truth` = `task.truth(task.data)`, `policies_clean` =
+    `clean_data(task.data)` (only when a defect knob is positive; added to
+    `TABLES`). CSV writes the four float64 integer columns as integers,
+    empty for NaN.
+  - `truth(on)`: one row per row of `on`, the record's id, its policy's
+    clean values; v0.3's table bit for bit without defects.
+- **Alternatives:** a positional `corruption` after `world`; a
+  `defects.<ext>` log; `truth` per policy or with `original_id`; writing
+  every integer-valued float as integer (changes an all-1.0 exposure).
+- **Rationale:** keeps positional construction and v0.3 files byte-identical
+  without defects; comparing the two policies tables gives every defect.
+
+## D-143 · 2026-12-16 · Tests and golden snapshots of v0.4
+
+- **Decision** (spec §13.12, §13.11, §13.3):
+  - fast suite: A1 (every golden byte-identical, `rng_raw_streams.json`
+    included; a stream spy; the property test with the defect knobs at 0;
+    v0.3 baseline results); a property test with the defect knobs on
+    (levels 0–4); prefix stability and nesting per defect; forms
+    (substitution exhaustively); masks; rates within 4 SE; the grouped
+    split; `Oracle` = 1 and `evaluate(test) == evaluate(clean_data(test))`;
+    the AST, signature and structural oracle-safety tests;
+  - goldens, additions only (D-077), in
+    `tests/golden/test_golden_corruption.py` (`dgp_seed` 0, `seed` 0, 5 000
+    policies): `missing_l3_{mcar,mar,mnar}`, `errors_l3`, `duplicates_l2`,
+    `exposure_l2`; after the tuning `world_l4_d{0,1,2}`,
+    `severity_l4_d{0,1,2}` and `corruption_l4_d{0,1,2}` through
+    `LEVELS_V04 = (4,)`;
+  - `tests/test_acceptance_v04.py`, marked `slow` and `v04_acceptance`, runs
+    only with `--runslow --runv04`; a nightly job `v04` once the tuned preset
+    is recorded; `FUTURE_KNOBS` tested by monkeypatch; the NaN-raises tests
+    rewritten (D-127).
+- **Alternatives:** the designs' Monte Carlo oracle-safety test (vacuous);
+  mechanism goldens per level (they do not depend on `dgp_seed`); the v0.4
+  acceptance under `--runslow` alone (would score 3000–3019 routinely).
+- **Rationale:** D-077, the D-124 gate pattern, and honest tests on fresh
+  worlds (invariant 9).
+
+## D-144 · 2026-12-16 · Knobs, constants and level 4 in `config`
+
+- **Decision:**
+  - `COPY_ID_OFFSET` ($10^9$) and `DEFECT_KNOBS` (the four rates, in knob
+    order) are public constants of `insbench.config`, in `config.__all__`
+    but not in `insbench.__all__`. `insbench.corruption` imports and
+    re-exports both, so the path `insbench.corruption.COPY_ID_OFFSET` that
+    §13.7 documents works as well. `task.py`, `card.py`,
+    `baselines/recovery.py` and the benchmarks import them from `config`; a
+    first `recovery.py` kept its own tuple `_DEFECT_KNOBS`, and a first
+    `generation.py` its own literal.
+  - The ranges of the four rates are a fourth table,
+    `config._V04_INTERVALS`, checked as the fifth step of `resolve_knobs`;
+    `missingness.MAX_MISSING_RATE` is read from it (a first version had a
+    second literal 0.5).
+  - One private helper, `_as_choice(name, value, choices, *, upper)`,
+    validates both string knobs: `severity_family` (lower case for the
+    hint, as before) and `missing_mechanism` (upper case, §13.1). Two
+    choices are joined as "'A' or 'B'", so the `severity_family` messages
+    are unchanged.
+  - The copy-id bound of §13.1 is a public validator,
+    `config.check_copy_ids(n_policies, knobs)`, next to `check_n_policies`.
+    `make_task` and the pre-validation of `insbench generate` call it, so
+    the bound has one message and the command line reports it with exit
+    status 2 before it looks at DIR. The first command line left the check
+    to `make_task`, so a DIR that already held files gave the output error
+    (exit status 1) instead.
+  - `FUTURE_KNOBS` is an empty `MappingProxyType`. The tests patch it with
+    `{"cancellation_rate": "0.9"}`, a name that cannot clash with a knob,
+    and patch level 4 out (`_without_level_4`) to test the "future level"
+    path; a first test rewrote the source line of `_AVAILABLE_LEVELS`
+    instead, which any reformatting would break.
+- **Alternatives:** the constants defined in `corruption.py` (the baselines
+  would import the observation layer to read `DEFECT_KNOBS`) or twice; a
+  copy of the old `_as_family`; the bound check duplicated in `cli.py`, or a
+  private helper of `task.py`; `MAX_MISSING_RATE` as a public `config`
+  constant; removing `FUTURE_KNOBS`.
+- **Rationale:** `config` imports nothing from insbench, so every module can
+  import these names without a cycle, and each value has one source.
+  `check_copy_ids` is an addition to the module API of `insbench.config`,
+  not to the package's top level.
+
+## D-145 · 2026-12-16 · Missing values in code
+
+- **Decision:**
+  - `insbench/missingness.py` imports the parameters of the canonical
+    population from the private names of `insbench.portfolio`
+    (`_AGE_BETA`, `_bonus_malus_table`, `_region_probability` and others)
+    instead of copying them, as `timeline.py` and `geography.py` must:
+    `portfolio` does not import `missingness`, so there is no cycle.
+    `tests/test_missingness.py` compares the tables with the independent
+    `population()` of `tests/test_portfolio.py` (regions permuted to the MAR
+    order): pmfs and mid-ranks are bit-identical, except the bonus-malus
+    pmf, within 1.5e-16 relative, whose mid-ranks are identical.
+  - `scipy.stats` (for `poisson.pmf`, which §13.6 names) is imported inside
+    the cached builder of the bonus-malus table, with `scipy.special.pdtrc`
+    for the last class; a module-level import would add about 0.1 s to
+    `import insbench`.
+  - ψ is evaluated as written, left to right: MAR as `1.0 + (r_age + r_reg +
+    s_start) / 3.0` (a division, not a product with 1/3), MNAR as `1.0 +
+    0.8 * σ_b * r`; MCAR compares $U < p$ with the scalar $p$. The golden
+    files pin these bits.
+  - At `missing_rate` 0, `missing_masks` returns an empty dict, after it has
+    validated every input, and creates no stream. `apply_missing` requires
+    exactly the present blocks of `X` when the rate is positive and an empty
+    mapping at 0; the rate alone decides the dtypes, never the realised
+    masks.
+  - Inputs are checked before any stream: all ten base features, no column
+    outside the anchors and the blocks, and the driver values on their exact
+    supports when a mechanism reads them. A column is in the `auxiliary`
+    block iff its name fully matches `aux_[0-9]{2,}`, the names of
+    `portfolio.noise_columns`, so a misspelt `aux_1` is refused.
+  - Masks and population arrays are read-only. `missing_probabilities`,
+    `population_table`, `missing_blocks`, `eligible_columns` and
+    `missing_dtypes` are public names of the internal module, used by
+    `observe`, the card and the tests.
+  - The rate test of §13.12 (200 000 policies, three mechanisms, $d \in
+    \{0, 0.5, 1\}$) runs in the fast suite, in about 3.5 s.
+- **Spec amended:** §13.6 stated $\sum_{k=0}^{1825} s_\text{start}(k) =
+  0$ exactly; that holds in exact arithmetic, while the `math.fsum` of the
+  float64 values is −2.2e-16, and the test asserts |fsum| < 1e-15, the
+  tolerance §13.6 gives for the tables. §13.6 now says "in exact
+  arithmetic" and gives the fsum and the bound.
+- **Deviation from the spec:** the messages of the module's functions name
+  their arguments (`rate`, `mechanism`), not the knobs; `resolve_knobs` has
+  already checked the knobs with the messages of §13.1.
+- **Measured** (development machine): at 1 000 000 policies the masks take
+  0.013 s (MCAR), 0.155 s (MAR) and 0.018 s (MNAR), and `apply_missing`
+  about 0.007 s. With `seed` 0, at 200 000 policies and $p$ = 0.1, the MCAR
+  share of the `location` block is +3.25 standard errors from $p$, inside
+  the 4-SE bound of the rate tests; the stream is the one `observe` uses.
+- **Alternatives:** copies of the constants (two sources); a module-level
+  `scipy.stats` import, or the closed form `exp(xlogy − gammaln − μ)`
+  (bit-identical in scipy 1.18, but not the function §13.6 names); a
+  product with 1/3; all-False masks or `None` at rate 0; accepting any
+  subset of blocks, or inferring the dtypes from the masks; checking only
+  the columns a mechanism reads, or clipping values outside the support; a
+  `startswith("aux_")` test.
+- **Rationale:** one source for the population, a fast `import insbench`,
+  and dtypes that are a function of the knobs (§13.6). Whether an `X` is
+  valid should not depend on the mechanism, and a value outside the support
+  would leave ψ undefined, which is an integration bug.
+
+## D-146 · 2026-12-16 · Observation layer in code
+
+- **Decision** (`insbench/corruption.py`):
+  - `observe` validates every input before any stream and before it decides
+    that there is nothing to do: `knobs` is a `Knobs`, the seed, all base
+    features and only known columns, no missing value, the five integer
+    columns exactly int64 and inside `FEATURE_RANGE` (bonus-malus on a level
+    of its scale), the clean categories and `ordered` flags (the hc columns
+    against the catalogue and the geometry labels), density in [1, 30 000],
+    finite `aux_*` columns, days 1–365 and start days 0–1825. No stream is
+    created for an invalid input, and a call without defects still pays for
+    the checks (about 0.05–0.1 s per 500 000 policies; `make_task` skips the
+    call, D-149). The observed integer columns keep the clean int64 dtype
+    when errors are written.
+  - Each error stream and the exposure stream spawn their three children
+    and draw `random(n)` from them in the order select, form, value (the
+    children are independent streams, so the order cannot change a value).
+    An error column is replaced in the shallow copy only when at least one
+    selected cell changed; at `missing_rate` > 0 `apply_missing` replaces
+    the integer columns anyway (float64).
+  - `Observed.statistics` is an `ObservedStatistics` of nested frozen
+    dataclasses (`MissingCounts`, `ErrorCounts`, `ExposureCounts`) that hold
+    Python ints and plain dicts, a sub-block `None` when its knob is 0.
+    `MissingCounts` keeps numerators and the denominator (`cells`,
+    `eligible_cells`, `rows`, `by_column`); shares are computed only by
+    `ObservedStatistics.to_dict(n_claims=...)`, which emits the
+    `achieved["observed"]` block of §13.11 in its key order. Plain dicts,
+    because a `MappingProxyType` cannot be pickled and `Task.__reduce__`
+    carries `Observed`. The dataclasses compare by value; `hash()` of them
+    raises `TypeError`, and nothing hashes them.
+  - No-ops: `selected_cells` and `selected_artefacts` count the selections;
+    `changed_cells` is counted from the form of each changed cell after the
+    masks (a changed cell that is later missing drops out), and `full_term`
+    only where the recorded days differ from $D$.
+  - The forms are public functions of the uniforms (`form_index`,
+    `substitute_digit`, `shift_level`, `overlap_days`, `recorded_days`), so
+    the form tests of §13.12 run on hand-built inputs, and the exposure
+    golden test recomputes the forms with `recorded_days` itself (D-153).
+  - `record_layout(duplicated)` returns the record positions and ids (each
+    copy right after its original, id `COPY_ID_OFFSET` + $i$) and refuses
+    copies when $n \ge 10^9$; `Task` builds its records with it.
+    `has_defects(knobs)` (a knob of `DEFECT_KNOBS` positive) is public too;
+    `task.py` and the command line branch on it.
+- **Spec amended:** `ObservedStatistics` also carries
+  `recorded_total_exposure` at its top level, always computed, because
+  `recorded_frequency` needs it when only duplicates are on; `to_dict`
+  places it inside the `exposure` block only when that block exists, as
+  §13.11 lays out. The `Observed` table of §13.3 did not name it; it now
+  does.
+- **Deviation from the spec:** the postcode labels and a postcode's region
+  (for `postcode_outside_region`) come from the cached
+  `geography.geometry(n)`, not from `postcode_table(n)` as §13.4 words it;
+  the values are the same (a test compares `geometry(2000).region` with the
+  codes of `postcode_table(2000)["region"]`), and `postcode_table` builds a
+  new frame on every call.
+- **Measured:** `observe` on 1 000 000 level-4 policies at the provisional
+  preset of D-139 took 0.32 s (review probe).
+- **Alternatives:** returning `None` before validating, or validating only
+  what each enabled step reads; accepting any integer dtype;
+  `MappingProxyType` fields or (name, count) tuples; shares stored as
+  floats; private form functions; replacing every column with a selected
+  cell; leaving the record layout to `Task`.
+- **Rationale:** the codebase validates before it draws, and no stream is
+  created for an input that is refused (D-024); integer counts are exact
+  and comparable across prefixes; one tested rule for ids and order keeps
+  `Task`, `split` and the goldens consistent.
+
+## D-147 · 2026-12-16 · Regression baselines under defects in code
+
+- **Decision:**
+  - The rules live in `insbench/baselines/_defects.py`, which imports only
+    `_base` and `portfolio` (no statsmodels, no `_regression`), so
+    `lgbm.py`, `glmm.py` and `_highcard.py` use it without an import cycle.
+    `DefectDesign`, the wrapper around every v0.3 design (it imputes, then
+    appends the kept indicators after the fixed design and before the hc
+    blocks), subclasses `Design` in `_regression.py`. `EXPOSURE_CAP` and
+    `capped_exposure` are defined in `_base` (used by `training_arrays` and
+    `Null`) and re-exported by `_defects`, which imports `_base`.
+  - On data without defects `DefectRules.impute(X)` returns the same `X`
+    object and no indicator exists, so every v0.3 path runs on identical
+    inputs. The fitted `DefectRules.imputed` is a plain `dict` (a
+    `MappingProxyType` made fitted models unpicklable); fitted models with
+    defects pickle and predict identically.
+  - Indicators are merged as §13.9 prescribes (groups keyed by the
+    `numpy.packbits` bytes, then `numpy.array_equal`); at `predict` only the
+    NaN mask of the named column is read.
+  - Flat design (`PoissonGLM`, `PoissonGAM` on the sparse engine): blocks
+    and references are learned on the rows with an observed level; a
+    missing row enters the engine with the code of the first reference
+    level, whose block row is zero, and at `predict` the code −1 reads an
+    appended zero effect. `HighCardinalityColumn.codes` gained a keyword
+    `missing=False`; the flat design and `PoissonGLMM` pass `missing=True`,
+    every other caller stays strict. `_sparse.py` is unchanged.
+  - A user's extra column named like a kept indicator (`missing[bonus_malus]`
+    next to NaN in `bonus_malus`) makes `PoissonGLM` and `GammaGLM` raise the
+    existing "whose names are taken by the design" `ValueError`.
+    `PoissonGAM` fits: it names an extra column's spline columns
+    `<name>[s<k>]`, so no name clashes, and both names are in its `params`.
+  - Rewritten v0.3 tests besides those that pinned `ValueError` on NaN:
+    `test_gam_is_constant_beyond_the_boundary_knots` probed with
+    `driver_age` 200, now outside `FEATURE_RANGE` and imputed, so it probes
+    with 90, beyond the upper boundary knot (the property and its threshold
+    are unchanged); the `density` 0.0 case of
+    `test_regressions_reject_unusable_features` now asserts the prediction
+    at the imputed value; the "prefix of the labels" case of
+    `tests/test_baselines_hc.py` became a test of its own, since a prefix
+    gives missing hc values, which now fit.
+- **Open:** an hc column that is missing on every training row and has
+  claims gets an all-ones indicator, collinear with the intercept, and the
+  flat engine reports a singular design. §13.9 does not cover it; it is
+  unlikely at any rate on offer.
+- **Alternatives:** `DefectDesign` in `_defects.py`; a "missing" level per hc
+  column, or a change of `_sparse.py`; relaxing `codes` for every caller;
+  comparing all pairs of masks, or reading the union of the merged masks at
+  `predict`; public fitted attributes; making `PoissonGAM` raise although no
+  name clashes.
+- **Rationale:** a zero block row is exactly the parent's effect under the
+  reference coding (D-099), so the engine needed no change; the import graph
+  stays acyclic; no v0.3 input changes, which the snapshots of D-148 check.
+
+## D-148 · 2026-12-16 · `PoissonGLMM` and LightGBM under defects; v0.3 results pinned
+
+- **Decision:**
+  - `PoissonGLMM`: the fixed part is `DefectDesign(_LinearDesign(...),
+    learn_rules(...))` with the rules of `PoissonGLM`, the hc columns
+    included, so `vehicle_model` and `postcode` join the indicator of their
+    block as in the flat `PoissonGLM`. For $b = 0$ at a missing level: when a
+    training code is −1, the penalised block gains one more label,
+    `"<missing>"`, declared a reference (no column), and the missing rows get
+    its code; width, column names, penalty and effects are those of v0.3,
+    and `random_effects` has no `"<missing>"` key. Without a missing training
+    value the v0.3 block is returned unchanged. At `predict` the code −1
+    reads an appended 0.
+  - `learn_rules` runs before `learn_columns` in `PoissonGLMM.fit`, so on
+    data with several faults at once (a bad `fuel` label and an hc column
+    that is not categorical) the label `ValueError` now comes before the hc
+    `TypeError`; data with one fault behave as before.
+  - LightGBM: rule 1 applies to the six `FEATURE_RANGE` features (an
+    out-of-range value, ±inf included, becomes NaN); `vehicle_brand`,
+    `fuel`, `region` and `area` go through `_codes_or_nan`, built on
+    `_defects.category_codes_or_missing`, so the unknown-label message is
+    v0.3's. `LightGBMTweedie` computes `capped_exposure` once per fit and
+    uses it for the label, the weight, the unit $c$, `init_score` and the
+    base rate; `LightGBMPoisson` gets it from `training_arrays`.
+  - "v0.3 results, bit for bit" is pinned against a real v0.3 run, not one
+    rebuilt from helpers that v0.4 changed: `tests/test_baselines_defects.py`
+    and `tests/test_baselines_defects_lgbm_glmm.py` store per model the
+    `math.fsum` of the test predictions and the first two predictions of the
+    code of commit cf76bb0 (a `git archive` copy), compared at rtol 1e-9,
+    atol 0: `Null` (three targets), `PoissonGLM`, `PoissonGAM` and `GammaGLM`
+    on a level-2 task, the flat `PoissonGLM` on a level-3 task, and
+    `LightGBMPoisson`, `LightGBMTweedie` and `PoissonGLMM` on a level-3 task
+    with hc columns. On the machine that wrote them the current code gives
+    them bit for bit. Other tests compare the LightGBM input matrices with
+    the v0.3 encoding, rebuilt in the test, exactly.
+- **Spec amended:** §13.9 rule 1 said that in an extra numeric column
+  (`aux_*`, a user's column) "±inf still raises `ValueError`, as in v0.3".
+  That holds for the regressions and `PoissonGLMM`. LightGBM never raised
+  there, in v0.3 or now: `_Encoder.matrix` reads an extra numeric column
+  with `to_numpy(float64, na_value=nan)`, so NaN is native and ±inf goes to
+  the booster, which trains and predicts with it (LightGBM 4.7). A test
+  pins this. Raising would be a change of v0.3 behaviour that the
+  "Contracts that change" of §13.9 do not list (one line in
+  `_Encoder.matrix`). §13.9 rule 1 and its LightGBM bullet now say that
+  ±inf raises in the regressions only and that LightGBM reads such a column
+  as it is.
+- **Alternatives:** a change of `_sparse.py`; imputing hc levels by a mode,
+  or dropping their rows; a penalised "missing" level with its own effect;
+  the extra level at every fit; no indicators for hc columns in the GLMM;
+  `observed_numeric` for every numeric column of LightGBM (the literal
+  rule 1); the v0.3 snapshot as a golden file (a new golden module and
+  `--update-golden`), or at byte equality (fragile across BLAS, platforms
+  and LightGBM builds).
+- **Rationale:** a reference level is a level without a column in the
+  engine's existing contract. rtol 1e-9 lies far above the convergence
+  noise (about 1e-12 relative) and the platform noise (about 1e-13), and far
+  below the effect of any rule that fired on clean data.
+
+## D-149 · 2026-12-16 · Step 13 in `make_task`: `observe` only on defect tasks
+
+- **Decision:** `make_task` runs `observe(joined, days, start_day,
+  knobs=knobs, seed=sample_seed) if has_defects(knobs) else None`, with
+  `joined` the clean `X` after any drift transport with the hc and noise
+  columns joined, `days = days_at_risk(exposure)` (int64) and `start_day`
+  the start days. The copy-id bound (`check_copy_ids`, D-144) comes right
+  after `resolve_knobs`, `check_n_policies` and the two seed checks, before
+  any stream.
+- **Spec amended:** the step-13 snippet of §13.3 called `observe` on every
+  task. The outputs are identical either way (at zero rates it returns
+  `None` and creates no stream; the stream spy and the A1 tests hold for
+  both), but the unconditional call costs its input checks (D-146) on the
+  generator's own clean output on every task of levels 0–3: 0.12 s per
+  1 000 000 policies, measured at level 3, about 8 % of the generation.
+  The snippet now shows the conditional call and gives the 0.12 s cost.
+  Calling it unconditionally is a one-line change.
+- **Measured** (macOS, one process, `dgp_seed` 0, `seed` 0, 1 000 000
+  policies, at the provisional preset of D-139, before the tuning): level 4
+  `make_task` 2.65 s (two runs: 2.65 and 2.66 s), of which `observe`
+  0.32 s; `task.data` 0.05 s; `split()` 0.12 s; peak RSS 1.16 GB with
+  `task.data` and the split included; 1 010 037 records. Level 3, the same
+  call: 1.62 s and 0.77 GB. `benchmarks/generation.py --levels 3 4` on a
+  machine loaded by other agents: level 4 2.65 s and 1 171 MB (`observe`
+  0.31 s), level 3 1.61 s and 731 MB. Both levels are within the budget of
+  10 s and 2 GB.
+- **Alternatives:** the unconditional call of the snippet.
+- **Rationale:** A1 holds by construction either way, and skipping the call
+  keeps the generation of levels 0–3 at its v0.3 cost.
+
+## D-150 · 2026-12-16 · `Task` with observed records
+
+- **Decision:**
+  - `Task.__init__` raises `ValueError` ("observed must be given iff a
+    defect knob (missing_rate, error_rate, duplicate_rate,
+    exposure_error_rate) is positive") when `observed` is given on a task
+    without defects or missing on a defect task, so a task with defect knobs
+    never hands out clean data, nor the reverse.
+  - The constructor keeps read-only copies of `observed.days`, `exposure`
+    and `duplicated` (unpickled arrays are writable), keeps `X` and
+    `statistics` as given, and, besides the checks of §13.8, checks that
+    `statistics` is an `ObservedStatistics` with `n_rows` = $n$ +
+    `n_copies` and `n_copies` = the number of duplicated policies, which
+    the `repr` line and the card read.
+  - The record layout is computed once with `corruption.record_layout` and
+    stored read-only in two slots, `_record_position` and `_record_id` (16
+    bytes per record). A training part is the records whose policy is not a
+    test policy, a test part the records of test policies with an id ≤ $n$;
+    so every part is a subsequence of `task.data`.
+  - `evaluate`, `evaluate_severity`, `evaluate_pure_premium` and `ceilings`
+    read the clean $e[P]$ and $N[P]$ on every task (for `claim_policy` and
+    `total_amount` too), with no branch for tasks without defects: there the
+    identity rule guarantees `on.exposure` = $e[P]$ and `on.claim_count` =
+    $N[P]$ exactly, so the reports are those of v0.3, bit for bit.
+  - Identity-rule messages on defect tasks say "records". An unknown id:
+    "the dataset does not belong to this task: k of its m records are
+    unknown (first at index j: policy_id …; the task has the policies 1 to
+    n and c copy records, policy_id 1000000000 + i for a policy i with a
+    copy)". A changed count ends with "; a copy record has claim_count 0"
+    when the first offending row is a copy. An id is a copy iff it exceeds
+    `COPY_ID_OFFSET`, the difference is in $1..n$ and that policy has a
+    copy; the subtraction is made only above the offset, so no int64 value
+    wraps around, and ids such as ±2⁶³ are refused as unknown (tested).
+  - The `repr` line prints all five counts of §13.8, zeros included.
+  - `clean_data` of an empty dataset returns an empty `Dataset` with the
+    clean columns, as `truth` accepts an empty dataset; `evaluate` still
+    refuses one.
+  - `Task.data` of a defect task builds `X` with `take()`, a full copy
+    (about 0.05 s and 130 MB at 1 000 000 policies), not the lazy
+    copy-on-write copy that tasks without defects get under pandas 3; the
+    docstring says so.
+  - Pickles: `_restore_task` takes `observed` last, default `None`, but a
+    task pickled by v0.3 does not load under v0.4, because its `World` and
+    `Knobs` lack the five new knobs (`ValueError` from `Knobs`, checked with
+    a v0.3 tree). The spec promises no cross-version pickles and none are
+    offered. The first version claimed that v0.3 pickles still load; its
+    test is now `test_restore_task_takes_observed_last_and_optional` and
+    says that it checks the signature only.
+- **Alternatives:** accepting any combination of `observed` and knobs;
+  keeping the given arrays; computing the layout per call or per part; a
+  branch that reads `on.exposure` on tasks without defects; the v0.3 wording
+  "policies"; leaving out the counts of defects that are off; raising on an
+  empty dataset; defaults for the v0.4 knobs in the restore path of `World`
+  and `Knobs` (loading v0.3 pickles).
+- **Rationale:** every constructor array is already a read-only copy; one
+  layout is the single source of record order and copy ids; one evaluation
+  path is simpler and is what §13.8 asks; `clean_data` is a data accessor,
+  not a metric.
+
+## D-151 · 2026-12-16 · Card schema 4 in code
+
+- **Decision:**
+  - The `corruption` block is built by a private helper of `task.py`,
+    `_corruption_description(knobs, columns)`, from the constants of
+    `corruption` and `missingness` (the MAR weight from the private
+    `missingness._MAR_TERMS`); `card.py` stays a generic, validated
+    container. The helper could move to `corruption.py` as a public
+    `describe` without changing any output.
+  - Encodings §13.11 leaves open: `errors.streams` is a mapping column →
+    `corruption/errors/<column>`; `mar_terms` is a list of {`variable`,
+    `order`, `weight`}, where `order` is the direction in which ψ rises
+    (`driver_age` "ascending", `region` the list `MAR_REGION_ORDER`,
+    `start_day` "descending") and `weight` the float 1/3. The `definition`
+    of `exposure` is the spec's text word for word; those of `errors` and
+    `missing` are one ASCII paragraph each on the rules of §13.4 and §13.6.
+  - `__post_init__` copies `corruption` into plain JSON values, so the
+    strict-JSON checks apply to it, and checks it against `knobs` only: a
+    defect knob is on iff its value is an `int` or `float` (not `bool`)
+    above 0, and a knob absent from a hand-made `knobs` counts as 0.
+    `achieved["observed"]` is not cross-checked.
+  - `from_dict` checks `schema_version` before the key check, so a real
+    schema-3 card, which has no `corruption` key, gets the regenerate
+    message instead of "missing keys: corruption"; a dict without a version
+    is still "not a card (missing keys: schema_version)" (D-060).
+  - The key order of `to_dict` is computed from `dataclasses.fields` with
+    `corruption` moved after `world` (a first version hard-coded the tuple).
+  - `__str__`: a `corruption:` section after the knobs, one line
+    `<block>: rate = <rate>` per non-`None` block, and no section when
+    `corruption` is `None`; `observed:` as a heading with one indented line
+    per key, a nested mapping on one line (`key: k = v, k2 = {a: 1, ...}`);
+    `observed = n/a` without defects, the existing rendering of `None`.
+  - `tests/test_level3.py::test_card_schema_3_at_level_3` is renamed
+    `test_card_at_level_3` and asserts schema 4.
+- **Spec amended:** `corruption["errors"]["density_divisor"]` is the float
+  100.0, the constant the code divides by, so a reader of the JSON sees
+  100.0; §13.11 wrote 100 and now names the float 100.0.
+- **Alternatives:** a public `corruption.describe`, or the block built in
+  `card.py`; `streams` as a list in column order; the weight as the text
+  "1/3"; the int 100; the key check first (a schema-3 card refused for its
+  missing `corruption`); a hard-coded key tuple; printing the mechanism and
+  `evaluation` too, or "corruption: none"; leaving out `observed` at the
+  defaults.
+- **Rationale:** the block describes the observation model from its
+  constants, so it is built next to them; §13.11 requires the regenerate
+  message for schemas 1–3; existing tests build cards with arbitrary
+  `calibration`, so only the check that §13.11 asks for is made.
+
+## D-152 · 2026-12-16 · Command line under defects
+
+- **Decision:**
+  - `policies_clean.<ext>` is a target only when `has_defects(knobs)`, so
+    the existing-file check and the rollback of a failed run of §10.9 cover
+    it.
+  - The CSV rule of §13.11 converts at write time only `policies.<ext>`,
+    only in CSV and only when `missing_rate` > 0:
+    `frame.astype({c: "Int64" for c in missingness.INTEGER_COLUMNS})`,
+    which also fails loudly on a value that is not an integer.
+    `policies_clean`, `claims` and `truth` never need it; Parquet writes the
+    frame as it is.
+  - The stale-file warning stays one line (D-120): first the tables of the
+    other format (`TABLES` order, then postcodes), then this format's
+    `policies_clean.<ext>` after a run without defects, then this format's
+    `postcodes.<ext>` when the run wrote none. Nothing is deleted.
+  - The summary line counts records on a defect task ("(N records, M
+    claims)", N = `len(task.data)`, copies included) and keeps "(N policies,
+    M claims)" otherwise.
+  - The copy-id bound is part of the pre-validation (`check_copy_ids`,
+    D-144), so it exits with status 2 before DIR is checked.
+- **Measured:** at the defaults, levels 0–3, CSV and Parquet, 3 000
+  policies: every data file (policies, claims, truth, postcodes) is
+  byte-identical to the one the v0.3 command line writes (a `git archive`
+  copy); `card.json` differs only in `schema_version`, the five knob keys in
+  `knobs` and `world["knobs"]`, `corruption` null and `achieved["observed"]`
+  null. That comparison was made once, outside the repository; the test
+  formerly named `test_files_at_the_defaults_are_those_of_v0_3` compares the
+  files with the task's frames written plainly and is now named
+  `test_files_without_defects_are_the_task_frames_written_plainly`.
+- **Open:** the time and memory of `insbench generate --level 4` at
+  1 000 000 policies were not measured; it holds one more full policies
+  frame (the clean one) and four `Int64` columns while it writes.
+- **Alternatives:** converting every integer-valued float64 column, or
+  Parquet too; a second warning line; "N records of n policies"; leaving
+  the bound to `make_task` (exit status 1 when DIR holds files).
+- **Rationale:** the CSV rule with the smallest scope, so files without
+  missing values stay byte-identical to v0.3's (§13.11), and the one-line
+  warning contract of §10.9 and D-120.
+
+## D-153 · 2026-12-16 · Fast-suite tests and golden snapshots of v0.4
+
+- **Decision:**
+  - `tests/conftest.py`: a test marked `v04_acceptance` is skipped without
+    `--runslow` even if it lacks the `slow` marker, and without `--runv04`.
+    So neither `pytest --runv04` nor `pytest --runslow` alone ever scores
+    the worlds 3000–3019, even if a later test forgets a marker; tests with
+    both markers behave as under D-124.
+  - The stream spy patches `insbench.rng.spawn_key`, through which every
+    `world_stream` and `sample_stream` passes, so it sees a stream created
+    by any module; a positive control checks the stream order of §13.2. Its
+    hypothesis variant imports `overrides` from `tests/test_properties.py`
+    and sets the four rates to 0, with any mechanism.
+  - `tests/test_properties.py`: every property test now draws `dgp_seed` and
+    `seed` from `SEEDS`, which filters out 1000–1019, 2000–2019 and
+    3000–3019 (hypothesis favours small integers, so it could draw them).
+    The property test with the defect knobs on runs 15 examples with $n$
+    from 1 to 2 000 and builds the twin in each; the A1 test keeps 25
+    examples. A smaller $n$ would barely help: the cost is the world build.
+  - Golden layout (`tests/golden/test_golden_corruption.py`): positions are
+    0-based policy positions, stored as exact int64; each leaf of
+    `achieved["observed"]` is a one-element column named by its path (for
+    example `observed/errors/changed_cells/driver_age/substitution`), counts
+    exact, shares and totals as floats, so a changed statistic gives one
+    diff line. The missing files store the positions of every eligible
+    column, as §13.11 says, so the columns of one block repeat one digest.
+    `exposure_l2` recomputes the form of each changed policy with
+    `corruption.recorded_days` on the three children of
+    `corruption/exposure`, because the data cannot tell an `overlap` that
+    ends at 365 days from a `full_term`; it asserts that the recomputed days
+    equal the task's, checks the bounds by hand (365 days for `full_term`,
+    $D + 1$ to $D + 83$ for `overlap`), and leaves the values to the
+    snapshot. Every test checks the stored positions against the card's
+    counts.
+  - `tests/golden/_golden.py` is unchanged. None of the six files holds a
+    float NaN: positions are integers, and the stored values of changed
+    cells exclude missing cells. The framework writes a float NaN as the
+    token `NaN`, while §13.11 asks for null in the level-4 files
+    `corruption_l4_d*`; null can be added additively when they are written
+    (`compare` already reads `None` as NaN), and no existing file holds a
+    float NaN, so none would change.
+  - Level-4 golden files (written after the tuning, at the tuned preset):
+    `world_l4_d{0,1,2}.json`, `severity_l4_d{0,1,2}.json` and `corruption_l4_d{0,1,2}.json`. `world_l4` and `severity_l4` read the clean data of
+    every policy (`task.clean_data(task.data)`), so copies do not repeat
+    rows; `corruption_l4` holds the observed `X`, the recorded days, the
+    record ids and `achieved["observed"]`. For these, `_golden.py` now
+    writes a float NaN as null (an additive change: a column without NaN
+    is written as before, and no other file changed).
+- **Measured:** the whole fast suite in one process (`pytest -q -p
+  no:randomly`): 4 372 passed and 147 skipped in 384 s, about 90–100 s more
+  than v0.3. Per file against v0.3 (review run): the new
+  `tests/test_task_defects.py` 53 s; `tests/test_properties.py` 29.5 →
+  51.0 s; `tests/test_cli.py` 16.3 → 30.4 s; `tests/test_card.py` 2.6 →
+  8.8 s; the new `tests/golden/test_golden_corruption.py` 5.2 s. The twins
+  of the seven-way `test_clean_data_of_the_data_is_the_twins_data` are
+  cached per mechanism (four builds instead of seven). §13.12 puts these
+  tests in the fast suite, so none is marked `slow`.
+- **Alternatives:** the v0.3 gate pattern, where only the `slow` marker ties
+  a test to `--runslow`; a spy on `sample_stream` in each module; seeds
+  without the filter; $n$ capped at 1 000; a JSON column kind in
+  `_golden.py` (not an additive change); the exposure form inferred from
+  the data; null for NaN now.
+- **Rationale:** the gate cannot be lost through a forgotten marker; one spy
+  point sees every stream; acceptance seeds stay out of every test.
+
+## D-154 · 2026-12-16 · `tests/test_acceptance_v04.py`
+
+- **Decision:**
+  - 22 tests, all marked `slow` and `v04_acceptance` (the module's
+    `pytestmark`): A2 (seven settings: level 3 with `missing_rate` 0.1 under
+    each mechanism, with `error_rate` 0.05, with `duplicate_rate` 0.05, with
+    `exposure_error_rate` 0.05, and the level-4 preset), A3 (two: `Oracle`,
+    and the evaluation on the clean truth), L4.1 (two: the fits, and the
+    warnings), L4.2 (one per model, six), L4.3 (a)–(d) (four) and the
+    frequency check. Each world and its twin are generated and fitted once
+    (`functools.cache`), and every criterion reads that row; on failure a
+    test prints the per-world table.
+  - Warnings: `test_l41_fits_warn_only_about_levels_without_claims` fails on
+    any warning of any fit, observed or twin, except the D-045
+    `RuntimeWarning`s of the flat `PoissonGLM` and `PoissonGAM`, the
+    level-3 precedent (D-123). A warning cannot be traced to the defect
+    rules by its text, so "no warning may come from the defect rules"
+    (D-141) is checked by allowing none but D-045.
+  - A3 checks the report equality for every observed fit on both splits,
+    the two models without hc columns included, and recomputes the
+    frequency Excess as $\sum 2e\,h(\lambda, \hat\lambda)/\sum e$ with
+    $h(\lambda, \hat\lambda)$ of §8.1 written as $(\hat\lambda - \lambda) -
+    \lambda\,\mathrm{log1p}((\hat\lambda - \lambda)/\lambda)$ and
+    `math.fsum` (rtol 1e-12). This is not the series form that §8.1 uses
+    near $\hat\lambda = \lambda$, so the recomputation does not share the
+    metric's code; it still cancels as $\hat\lambda \to \lambda$.
+  - A2 compares the distinct policies of each part by mapping copy ids to
+    their policy and keeping first appearances, independently of the
+    `clean_data` it also checks; the test parts are compared array for
+    array as well.
+- **Measured** (smoke run on tuning worlds only, at small sizes): the world
+  row of `dgp_seed` 5 and 6 at 20 000 policies took 22 s and 43 s, with no
+  `Oracle`, L4.1 or A3 failure, no unexpected warning and a largest
+  relative Excess error of 4.1e-16; A2 held in all seven settings on
+  `dgp_seed` 7 at 20 000 policies; the frequency check on `dgp_seed` 5 at
+  100 000 policies gave 0.088572 against 0.088854, inside ±2 %. Before the
+  acceptance run the module had not run on 3000–3019 nor at 200 000
+  policies. Runtime, peak memory and results of the acceptance run
+  (2026-12-17, commit 188c55d, one process on a 10-core laptop with 16 GB):
+  978.7 s for the module, of which
+  959.7 s for the table of the twenty worlds (about 48 s per world), with a
+  peak resident set of 6.06 GB, about twice the designs' 3 GB; all 22
+  tests pass, L4.2 in 20 of 20 worlds for each model, no unexpected
+  warning (spec §13.12, Results).
+- **Open:** the docstring of `_recomputed_excess` calls the log1p form "the
+  form of §8.1 that keeps its accuracy for mu near y"; §8.1 uses a series
+  there, and the log1p form cancels as $\hat\lambda \to \lambda$.
+- **Alternatives:** failing only on warnings identified as coming from the
+  defect rules, and recording the others; A3 on the L4.1 fits only; the
+  form $\lambda\log(\lambda/\hat\lambda) - \lambda + \hat\lambda$;
+  distinct policies through `clean_data`.
+- **Rationale:** the strictness of `filterwarnings = error` (D-123); the
+  same invariant over a superset of fits at no extra cost; a check that
+  does not rest on the code it checks.
+
+## D-155 · 2026-12-16 · Benchmarks at level 4 and the worlds 3000–3019
+
+- **Decision:**
+  - `benchmarks/score_table.py` is the single source of the level-4 models
+    and of the twin (`L42_MODELS`, `L41_MODELS`, `TWIN_OVERRIDES` with every
+    defect knob 0.0, `fit_and_score`, `frozen_time_scores`,
+    `defect_shares`); `learning_curves.py` and `level4_tuning.py` import it
+    by putting `benchmarks/` on `sys.path`.
+  - `score_table.py` at level 4 generates each world twice (the task and its
+    twin), runs the three targets by default, and fits the twin for every
+    model key, `Null` included. The top-level keys
+    of a line hold the observed→observed Scores, so the generic summary
+    reads level-4 lines; the three Scores, both sides of the drop and the
+    out-of-time fits sit in a nested `level4` block. `--ceilings-only` fits
+    nothing and generates no twin.
+  - `fit_and_score` records every exception as a NaN Score with its text
+    (as `drift_table.py`, D-122), not only the `ValueError` and
+    `RuntimeError` of levels 0–3; L4.1 fails on an exception or on a
+    prediction that is not finite and > 0. The observed→clean prediction
+    runs in its own `try` after the observed Score, and its failure goes to
+    `observed_to_clean_error`, so the report-only Score never touches
+    `score`, `prediction_ok` or `error`, which L4.1 and L4.2 read (the first
+    version tied them).
+  - The hc statistics of a training part drop missing values before they
+    count labels (the first version counted NaN as a label).
+  - `learning_curves.py` at level 4 uses the pseudo-target "L4.2": the six
+    L4.2 models, observed and `<key>-clean` (the twin), one line per world
+    and size, no ceilings (the summary shows the training claims instead);
+    `--target` is refused with level 4.
+  - `drift_table.py` accepts `--levels 4`, while the default stays 0–3 (the
+    drift criterion); with defects the frozen-time oracle takes τ̄ from
+    `clean_data(train)` and predicts `clean_data(test)`, as L4.3 (c). The
+    criterion, screen and confirmation lines read levels 0–3 only; level 4
+    gets its own line, "reported, no criterion" (the first version pooled
+    level 4 into the criterion).
+  - `realism.py` at level 4 computes every existing statistic on
+    `clean_data(task.data)` (the twin's data), so they describe the
+    generator as at levels 0–3, and adds a defect table: claimant policies
+    with a zero-claim copy against freMTPL2's 1.37 % bound, the share of
+    recorded exposure above 1 against $\varepsilon/2 \cdot P_{>1}$ and
+    freMTPL2's 0.181 %, the mean excess against the model's 0.1085 and
+    freMTPL2's 0.114 years, and the realised defect counts; the statistics of
+    a defect whose knob is 0 are `None`. freMTPL2's exact-twin share of
+    6.01 % is not shown: it counts equal feature rows, not copies of one
+    policy. The changed-cell share excludes no-ops, so it lies somewhat
+    below `error_rate`; the tuning screen counts selected cells, no-ops
+    included, as §13.10 says.
+  - `generation.py` measures levels 0–4 by default and times `observe` by
+    wrapping `insbench.task.observe` around the `make_task` call in the
+    child process.
+  - Worlds 3000–3019: `score_table.py` and `learning_curves.py` run only the
+    level-4 protocol there (level 4, `seed` = `dgp_seed`, no overrides;
+    every model and target in `score_table`, sizes among the defaults in
+    `learning_curves`) and refuse anything else with exit status 2,
+    overrides included, which they only warn about on 1000–1019 and
+    2000–2019; the sample seeds 3000–3019 are refused on every other world.
+    `drift_table.py` and `realism.py`, which have no v0.4 protocol, refuse
+    these worlds entirely, and their seeds on other worlds.
+- **Spec amended:** §13.12 listed `drift_table.py` and `realism.py` among
+  the tools that refuse 3000–3019 "outside protocol mode"; with no protocol
+  of their own they refuse them always. A first `drift_table.py` ran level
+  4 there with the stress settings F, S and P, which replace the preset's
+  drift knobs. §13.12 now says that these two tools refuse the worlds
+  entirely. Warnings other than D-045 are listed per model and data
+  version for review and do not fail L4.1 in the tools, because a warning
+  cannot be traced to the defect rules; the acceptance test fails on them
+  (D-154). L4.1 of §13.12 now says so.
+- **Measured** (tuning worlds, on a machine loaded by other agents):
+  `score_table.py` at level 4, worlds 0–1, `seed` 0, 10 000 policies: 113 s
+  for the two worlds; `learning_curves.py --levels 4`, worlds 0–1, 5 000 and
+  10 000 policies, two workers: 128 s. A level-4 process that fits
+  `PoissonGAM-nohc` at 200 000 policies peaks at about 4.2 GB (twin) and
+  3.8 GB (observed), so `--workers` should stay at 3 or fewer on a 16 GB
+  machine. `realism.py` at level 4, worlds 0–1, 20 000 policies: copies
+  1.07 %, claimants with a copy 1.12 %, recorded exposure above 1 on
+  0.190 % of the records (expected 0.181 %), mean excess 0.1083 years. At
+  levels 0–3 the lines of all four scripts (timings dropped) and their
+  summaries are identical to those of the v0.3 scripts.
+- **Alternatives:** the models and the twin copied into each script; level 4
+  at frequency only, or a file format of its own; catching only
+  `ValueError` and `RuntimeError`; dropping a failed observed→clean Score
+  silently; failing L4.1 on every warning other than D-045 in the tools;
+  one learning-curve line per target; level 4 among the default drift
+  levels, or twins in `drift_table.py`; `realism.py` statistics on the
+  observed records; a warning for overrides on 3000–3019, as on the earlier
+  acceptance worlds; a "v0.4 drift protocol" with the preset's own drift
+  knobs.
+- **Rationale:** one definition of the models and the twin; a long run
+  records its failures instead of stopping; numbers that are only reported
+  cannot create a criterion failure; D-129 pre-registers 3000–3019, so only
+  the protocol of §13.12 may touch them (D-090).
+
+## D-156 · 2026-12-16 · `benchmarks/level4_tuning.py`
+
+- **Decision:**
+  - Commands `candidates`, `screen`, `confirm` and `summary`. The candidates
+    are the decimal literals of §13.10 (`CANDIDATE_LITERALS`; a doctest
+    checks `candidate_rates` against them). Defaults: the screen on worlds
+    0–99, the confirmation on worlds 0–19 with the noise seeds 1–20, both at
+    200 000 policies.
+  - `check_preset` refuses to run when the level-4 preset differs from level
+    3's knobs and the a-priori values of §13.10 (`FIXED_KNOBS`) in anything
+    but `missing_rate` and `error_rate`, so a changed preset cannot silently
+    change what is tuned. `check_seeds` refuses every `dgp_seed` and `seed`
+    outside 0–99, the simplest guarantee that no acceptance world or seed is
+    touched.
+  - The screen fits only the frequency `Null`, on the observed random and
+    out-of-time splits, recorded for reading and not a criterion; L4.3
+    (a)–(d) and the four shares within ±20 % (`SCREEN_BAND`) decide.
+  - The twin is computed once per (world, sample seed) and serves every
+    candidate (its lines have `candidate` null and the resolved twin knobs
+    in their key): both tuned rates are 0 in the twin, so it is the same
+    task for every candidate, and each further candidate saves about 40
+    jobs.
+  - One JSON line per (world, sample seed, model, data version, split); a
+    job generates one task and fits its missing models, the heaviest jobs
+    first, in `--workers` processes of the spawn context; a rerun computes
+    0 lines.
+  - Verdicts: a pass or a fail only for a complete step at 200 000
+    policies; partial or smaller runs print the numbers with "no verdict".
+    A noise run whose fit fails gives no drop, and if any L4.2 model has
+    fewer than 20 finite drops the confirmation has no verdict and names the
+    short models (the first version gave a verdict on 19). A failed or NaN
+    L4.2 fit in one of the 20 worlds counts as a world below 4 sd. The
+    result line walks the candidates in order: the first that passes both
+    steps, the next step to run, or "ask the owner" after candidate 8.
+  - L4.1 in the confirmation fails on an exception or a prediction that is
+    not finite and > 0; warnings other than D-045 are listed (D-155).
+- **Observation:** with `seed` 0 every screen world has the same clean
+  features, days and start days, and the observation draws depend on the
+  sample seed only, so the realised defect shares are the same in all 100
+  screen worlds (checked on worlds 0,
+  1 and 7 at 20 000 policies): the ±20 % check is in effect one draw per
+  candidate.
+- **Estimates** (before the run, from smoke runs on a loaded machine): the
+  screen about 2 s per world, about 3.5 min per candidate in one process;
+  the confirmation about 34 min summed over processes for the first
+  candidate (12–15 min wall with 3 workers) and about 21 min for each
+  further one (7–10 min wall), in line with the 30–50 min of §13.12. The
+  tuning result (rates, screen minima, sd_m, smallest ratios, warnings,
+  runtime) is recorded in D-139 and D-140: candidate 7 (0.10, 0.045), with
+  measured wall times of about 1 min per screen (4 processes) and 10–17 min
+  per confirmation (2 processes).
+- **Alternatives:** refitting the twin per candidate; one job per model (a
+  task per fit) or one line per world; no fit in the screen; verdicts on
+  partial data; failing the candidate on any failed noise fit, or "not
+  confirmed" with fewer than 20 drops; only a warning on a changed preset;
+  refusing only the acceptance ranges.
+- **Rationale:** the rule of §13.10 as it was fixed before any run,
+  resumable and cheap to continue, with no way to mistake a smoke run for a
+  result or to touch an acceptance world.

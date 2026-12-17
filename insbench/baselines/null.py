@@ -6,6 +6,7 @@ import numpy as np
 
 from insbench.baselines._base import (
     FloatArray,
+    capped_exposure,
     check_dataset,
     check_target,
     claim_totals,
@@ -35,6 +36,13 @@ class Null:
     training policies. It is the reference every other model should beat. Its
     Score is at most 0: the Score is 0 for the best constant on the evaluated
     policies, which this model can only estimate (D-017).
+
+    The exposure is read capped at one year, ``min(exposure, 1)`` (spec
+    §13.9, rule 5): a recorded exposure above 1 is an artefact of the
+    observed data (spec §13.5), whose claims were drawn over at most a year.
+    Clean exposure is at most 1, so the cap changes nothing on data without
+    exposure artefacts. The features are not read, so missing or invalid
+    values do not matter.
 
     It needs no optional dependency.
 
@@ -148,7 +156,10 @@ class Null:
                 f"Null.fit needs at least one claim for the target {self._target!r}, but the "
                 f"{len(dataset):,} policies of the dataset have none: {what}"
             )
-        denominator = n_claims if self._target == "severity" else float(dataset.exposure.sum())
+        if self._target == "severity":
+            denominator: float = n_claims
+        else:
+            denominator = float(capped_exposure(dataset.exposure).sum())
         self._rate = total / denominator
         return self
 
@@ -181,7 +192,8 @@ class Null:
         """The fitted constant: the prediction of the model's `target` for every policy.
 
         ``sum(N) / sum(exposure)`` for the frequency, ``sum(S) / sum(N)`` for
-        the severity, ``sum(S) / sum(exposure)`` for the pure premium.
+        the severity, ``sum(S) / sum(exposure)`` for the pure premium, with
+        the exposure capped at 1.
         """
         if self._rate is None:
             raise not_fitted("Null")

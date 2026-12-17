@@ -1,0 +1,12 @@
+{
+ "format_version": 1,
+ "meta": {"insbench": "0.3.0.dev0", "numpy": "2.5.3"},
+ "columns": {
+  "exposure/position": {"kind":"exact","n":1311,"sha256":"72619351ec478e70cb52fd44d21903d119a840e08b94b1804950bcc306b4f318","head":[3,8,10,11,15]},
+  "exposure/form": {"kind":"exact","n":1311,"sha256":"69a116253230039d247d7249993f9567e0de16c94167cfdd1fb260907afb7264","head":[0,1,1,1,0]},
+  "exposure/recorded_days": {"kind":"exact","n":1311,"sha256":"6330c4eff0a9260971641c1d31e5c23af7d97cddcf647ae8924d5760c904235a","head":[365,89,355,421,365]},
+  "observed/exposure/full_term": {"kind":"exact","n":1,"sha256":"aebfad0f344a0bd5a3551aca68a66390a8cd1040cb716cc3f9db4ce334f44319","head":[611]},
+  "observed/exposure/overlap": {"kind":"exact","n":1,"sha256":"c4521a7231713ba9a1f3f31f5f35ecacaeb808f9dab9887fc9f9f0d6406211ee","head":[700]},
+  "observed/exposure/recorded_total_exposure": {"kind":"float","n":1,"values":[3228.6520547945206]}
+ }
+}

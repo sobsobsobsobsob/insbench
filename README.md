@@ -1,10 +1,12 @@
 # insbench
 
-**Status: pre-alpha.** Version 0.3 ("Complex features and time") is in
-development: claim frequency, claim severity and pure premium on difficulty
-levels 0-3, with hundreds of vehicle models, postcodes with spatially
-correlated risk, start and claim dates, drift and claims inflation. Data
-defects and level 4 arrive in version 0.4; see
+**Status: pre-alpha.** Version 0.4 ("Real life") is in development: claim
+frequency, claim severity and pure premium on difficulty levels 0-4, with
+hundreds of vehicle models, postcodes with spatially correlated risk, start
+and claim dates, drift and claims inflation, and data defects (missing values,
+input errors, duplicate records and exposure artefacts) in the data that
+models see, while the truth and the evaluation stay clean. The frozen
+benchmark with hidden worlds arrives in version 1.0; see
 [the roadmap](docs/PROJECT_OVERVIEW.md).
 
 insbench generates synthetic motor-insurance portfolios in which the true
@@ -41,7 +43,7 @@ On macOS, LightGBM needs the OpenMP runtime: `brew install libomp`.
 ## Quickstart
 
 The code blocks below form one Python session; run them in order. Together they
-take under a minute on a laptop.
+take about a minute on a laptop.
 
 Make a task: level 1, 100,000 policies, world `dgp_seed=7`, sample `seed=42`.
 
@@ -157,7 +159,7 @@ print(card)
 
 ```text
 insbench world card: level 1, 100,000 policies, dgp_seed 7, seed 42
-generated with insbench 0.3.0.dev0 and numpy 2.5.3 (card schema version 3)
+generated with insbench 0.4.0.dev0 and numpy 2.5.3 (card schema version 4)
 knobs:
   target_freq = 0.1
   signal_strength = 0.6
@@ -272,7 +274,8 @@ can be far below 0 (see the learning curves in
 The notebook [notebooks/glm_gam_gbm_levels_0_2.ipynb](notebooks/glm_gam_gbm_levels_0_2.ipynb)
 runs the frequency comparison of GLM, GAM and GBM on levels 0-2, next to the
 class ceilings, and shows why the order of the models changes (it was run with
-insbench 0.1 and has no severity, level 3 or dates yet).
+insbench 0.1 and has no severity, levels 3 and 4, dates or data defects
+yet).
 
 ### Vehicle models and postcodes (level 3)
 
@@ -453,8 +456,8 @@ for name, example in [("no drift", task), ("drift", drifting)]:
 ```text
 no drift random       0.971
 no drift out_of_time  0.968
-drift    random       0.944
-drift    out_of_time  0.867
+drift    random       0.901
+drift    out_of_time  0.683
 ```
 
 With inflation the mean amount of a claim grows with its date. The card's
@@ -488,6 +491,195 @@ out_of_time  0.506
 `benchmarks/drift_table.py` compares the two splits for every baseline over
 many worlds (see [benchmarks/README.md](benchmarks/README.md)).
 
+### Data defects and the clean truth
+
+Real portfolios have gaps and mistakes. Four rates, all 0 by default and at
+levels 0-3, put such defects into the data that a model sees, and a fifth
+knob says how missingness depends on the policy:
+
+- `missing_rate` p, in [0, 0.5] per eligible cell, and `missing_mechanism`,
+  `"MCAR"` (the default), `"MAR"` or `"MNAR"`: missing values. They come by
+  source block, and the columns of a block present in `X` are missing
+  together: `licence` (`licence_years`), `history` (`bonus_malus`), `vehicle`
+  (`vehicle_age`, `vehicle_power`, `vehicle_brand`, `fuel`, `vehicle_model`),
+  `location` (`density`, `area`, `postcode`) and `auxiliary` (every `aux_*`
+  column). `driver_age` and `region` are never missing. Without covariate
+  drift every eligible column is missing with probability p on average over
+  the policies. Under MCAR the probability is the same for every policy;
+  under MAR it depends on the clean driver age, region and start date; under
+  MNAR on the block's own clean value (short licences, a malus, new vehicles
+  and rural areas go missing more often; the `auxiliary` block stays MCAR).
+- `error_rate` ρ, in [0, 1] per eligible cell: input errors of a validated
+  entry system. Each cell of `driver_age`, `licence_years`, `bonus_malus`,
+  `vehicle_age`, `vehicle_power`, `vehicle_brand`, `fuel`, `region`,
+  `density`, `vehicle_model` and `postcode` (the last two when present) is
+  selected with probability ρ and gets one of its column's forms: a
+  mistyped last digit, kept in the column's range; a default (`bonus_malus`
+  100, `vehicle_age` 0); the sentinel 99 (`driver_age`, `vehicle_age`);
+  `density` divided by 100 (a wrong unit); or an adjacent level of a
+  categorical. Labels stay in their category list. `area` and the `aux_*`
+  columns are never changed, so a wrong `density` leaves `area` inconsistent
+  with it, a detectable cue.
+- `duplicate_rate` δ, in [0, 1] per policy: a policy has one copy record
+  with probability δ, its observed record without the claims
+  (`claim_count` 0, no claim rows), with the id 10^9 + `policy_id`
+  (`insbench.config.COPY_ID_OFFSET`), right after the original record.
+- `exposure_error_rate` ε, in [0, 1] per policy: the recorded exposure is an
+  artefact with probability ε, `full_term` (365 days recorded) or `overlap`
+  (1 to 83 days of an adjacent term added). Artefacts only enlarge the
+  exposure, so the recorded exposure lies in (0, 448/365] and every claim
+  date stays inside the recorded period.
+
+Defects are an observation layer: `make_task` builds the clean task exactly
+as without defects and then derives the observed records from the clean
+features, day counts and start dates, with random numbers drawn from `seed`
+alone. The truth, the claim counts, the claims and the evaluation stay
+clean. A task with a positive rate prints one more line, the `defects:` of
+its records; the `data:` line keeps describing the clean portfolio:
+
+```python
+defects = {
+    "missing_rate": 0.1,
+    "missing_mechanism": "MNAR",
+    "error_rate": 0.05,
+    "duplicate_rate": 0.02,
+    "exposure_error_rate": 0.05,
+}
+dirty = make_task(level=2, n_policies=100_000, dgp_seed=7, seed=42, overrides=defects)
+print(dirty)
+```
+
+```text
+Task(level=2 'interactions', n_policies=100,000, dgp_seed=7, seed=42)
+  overrides: missing_rate=0.1, missing_mechanism='MNAR', error_rate=0.05, duplicate_rate=0.02, exposure_error_rate=0.05
+  data: 20 features, 55,526.5 policy-years, 5,446 claims (observed frequency 0.0981, target_freq 0.1)
+  defects: 101,969 records (1,969 copies), 178,300 missing cells, 41,023 wrong cells, 4,393 exposure artefacts
+  amounts: 10,889,049.64 in total (observed severity 1,999.46, target_sev 2000.0)
+```
+
+`task.data` and both parts of the split hold the observed records:
+
+```python
+records = dirty.data.to_frame()
+columns = ["policy_id", "licence_years", "bonus_malus", "density", "area", "exposure"]
+print(records.loc[[1, 3, 52, 53, 55], columns].to_string())
+```
+
+```text
+     policy_id  licence_years  bonus_malus      density area  exposure
+1            2           22.0         55.0          NaN  NaN  1.000000
+3            4            NaN         50.0  5691.146402    E  0.556164
+52          53           32.0         50.0   189.417839    B  1.000000
+53  1000000053           32.0         50.0   189.417839    B  1.000000
+55          55           41.0         62.0    20.427732    E  0.057534
+```
+
+Policy 2 lost its `location` block and has a mistyped bonus-malus (its
+clean value is 50), policy 4 lost its licence years, policy 53 has a
+`full_term` artefact (its clean exposure is 0.077) and a copy right after
+it, and the density of policy 55 is in the wrong unit (2,042.8 in the clean
+data). When `missing_rate` is above 0, the four integer columns that can be
+missing (`licence_years`, `bonus_malus`, `vehicle_age`, `vehicle_power`) are
+float64 with NaN; categoricals keep their dtype, and `driver_age` stays
+int64. Claim counts, claims, claim dates and start dates are never
+defective.
+
+`task.n_policies` counts distinct policies and `len(task.data)` the
+records; `make_task` refuses `n_policies` of 10^9 or more when
+`duplicate_rate` is above 0. The split is decided on policies with the same
+random numbers as without defects: the training part holds every record of
+its policies, each copy right after its original, and the test part only the
+original record of each test policy. `task.clean_data(on)` returns the clean
+data of the distinct policies of a dataset, which are the data of the *twin*,
+the same task with every rate at 0:
+
+```python
+twin = make_task(level=2, n_policies=100_000, dgp_seed=7, seed=42)
+print(dirty.n_policies, len(dirty.data), dirty.clean_data(dirty.data) == twin.data)
+train_d, test_d = dirty.split()
+train_c, test_c = twin.split()
+print(len(train_d), len(test_d), (test_d.policy_id == test_c.policy_id).all())
+```
+
+```text
+100000 101969 True
+81579 20000 True
+```
+
+The evaluation reads the clean exposure, claim counts and truth of each
+row's policy, never the recorded values, so `Oracle` still scores 1 on the
+observed parts and `evaluate(pred, on=test)` equals `evaluate(pred,
+on=task.clean_data(test))`; the same holds for `evaluate_severity`,
+`evaluate_pure_premium`, `truth` and `ceilings`. On a task with defects a
+dataset is checked against the task by `policy_id`, `claim_count` and
+`start_date`, not by its exposure, so a cleaned exposure of your own is
+accepted.
+
+The baselines handle the defects internally, without warnings. A value of
+a numeric feature outside its range (a sentinel 99, a density divided below
+1) counts as missing. The regressions impute a missing value with the lower
+median of the valid training values or, for `vehicle_brand`, `fuel` and
+`region`, their exposure-weighted mode, and add a 0/1 column
+`missing[<column>]` for each block with missing training values (kept when
+those rows hold a claim); in `PoissonGLM`, `PoissonGAM` and `PoissonGLMM` a
+missing vehicle model or postcode takes the effect of its brand or region.
+LightGBM reads missing values natively. Every baseline caps the recorded
+exposure at 1, and an unknown label still raises `ValueError`. Duplicate
+records are not detected: they are ordinary training rows. The rules act
+only on defective cells, so on data without defects every baseline gives the
+results of insbench 0.3, bit for bit. Comparing each model fitted on the
+twin with the same model fitted on the observed data shows what the defects
+cost:
+
+```python
+oracle = Oracle(dirty).fit(train_d).predict(test_d)
+print(dirty.evaluate(oracle, on=test_d).score)
+for model in [PoissonGLM, PoissonGAM, LightGBMPoisson]:
+    clean = twin.evaluate(model().fit(train_c).predict(test_c), on=test_c).score
+    observed = dirty.evaluate(model().fit(train_d).predict(test_d), on=test_d).score
+    print(f"{model.__name__:16} {clean:6.3f} {observed:6.3f}")
+```
+
+```text
+1.0
+PoissonGLM        0.686  0.583
+PoissonGAM        0.683  0.630
+LightGBMPoisson   0.861  0.778
+```
+
+Here the three models lose about 0.05 to 0.10 of their Score; how much a
+model loses depends on the task and is a result, not part of a level. The
+loss has two sides: the model learns from defective training records, and it
+predicts from defective test features. `benchmarks/score_table.py` at level 4
+separates them by also scoring the fit on the observed training part on
+`task.clean_data(test)` (see [benchmarks/README.md](benchmarks/README.md)).
+
+The card describes the defects in `card.corruption` (the rates, columns,
+forms, blocks, streams and, under `missing["dtypes"]`, the dtypes to pass to
+`pandas.read_csv`) and counts them in
+`card.calibration["achieved"]["observed"]`; every other statistic of
+`achieved` stays one of the clean portfolio. Both are `None` without
+defects. `recorded_frequency`, the claims over the recorded exposure of all
+records, is what a naive analysis of the observed data finds:
+
+```python
+achieved = dirty.card().calibration["achieved"]
+recorded = achieved["observed"]["recorded_frequency"]
+print(round(achieved["observed_frequency"], 4), round(recorded, 4))
+```
+
+```text
+0.0981 0.0938
+```
+
+Each defect has its own random numbers and every flag compares a uniform with
+its rate, so the defects at a smaller rate are a subset of those at a larger
+one, with the same values (for missing values, under the same mechanism), and
+the first m policies of a task keep their records when `n_policies` grows.
+`coefficient_recovery` refuses a task with any defect: the observed design is
+not the design of the true coefficients. Level 4 switches every defect on (see
+[Levels](#levels)).
+
 ## Levels
 
 `insbench.list_levels()` lists the levels, the structure each adds to the true
@@ -499,9 +691,12 @@ structure and by acceptance criteria that the protocol of
 1000-1019). Level 3 is certified by the share of its vehicle-model and postcode
 effects and by the comparison that the roadmap asks for, a model that accounts
 for the hierarchy against GLMs that do not (spec §12.12, worlds `dgp_seed`
-2000-2019); the ceilings do not separate these effects. Beyond that comparison,
-which baseline scores best is not part of a level: the benchmarks report it as
-a result. Level 4 is listed but raises `NotImplementedError` until insbench 0.4.
+2000-2019); the ceilings do not separate these effects. Level 4 certifies no
+single structure but robustness: every structure of levels 1-3 and of the
+time axis is present at once, every baseline fits and predicts on the
+observed data, and the defects cost the models that read `X` (spec §13.12,
+worlds `dgp_seed` 3000-3019). Beyond these comparisons, which baseline
+scores best is not part of a level: the benchmarks report it as a result.
 
 | Level | Name | What the world contains | Acceptance criteria |
 | --- | --- | --- | --- |
@@ -509,7 +704,7 @@ a result. Level 4 is listed but raises `NotImplementedError` until insbench 0.4.
 | 1 | `smooth` | Smooth non-linearities: monotone and U-shaped effects of the numeric features, part of which a linear predictor cannot follow; no interactions, no steps. | additive ceiling ≥ 0.98 and additive − linear ≥ 0.08 |
 | 2 | `interactions` | Interactions: pairwise interactions that no additive model can represent, monotone step functions and ten noise features. | 1 − additive ≥ 0.08 |
 | 3 | `geography` | Level 2 plus vehicle models nested in brands and postcodes nested in regions, with effects within the brand and within the region; the postcode effect is spatially correlated. | share of the vehicle-model and postcode effects ≥ 0.08; `PoissonGLMM` scores higher than the flat `PoissonGLM`, and than `PoissonGLM` without these two columns, in ≥ 18 of 20 worlds |
-| 4 | `real_life` | Level 3 plus a heavy severity tail, drift and data defects (insbench 0.4). | none (robustness is checked) |
+| 4 | `real_life` | As in real life: level 3 plus a heavy severity tail, moderate drift and data defects (missing values, input errors, duplicates, exposure artefacts); the observed data carry the defects while the truth and the evaluation stay clean. | every baseline fits and predicts on the observed data of both splits; `LightGBMPoisson`, `PoissonGLMM`, `PoissonGLM` and `PoissonGAM` without the vehicle-model and postcode columns, `GammaGLM` (severity) and `LightGBMTweedie` (pure premium) score lower on the observed than on the clean data in ≥ 18 of 20 worlds; in every world the vehicle-model and postcode shares sum to ≥ 0.08, 1 − additive ≥ 0.08, the frozen-time oracle scores lower out of time, and the severity tail is on |
 
 The main effect of every numeric feature (its linear and smooth parts together)
 has a guaranteed direction at every knob setting: non-decreasing in bonus-malus,
@@ -530,23 +725,23 @@ choice, not a calibration to real portfolios.
 
 Preset knobs of the available levels:
 
-| Knob | Meaning | Level 0 | Level 1 | Level 2 | Level 3 |
-| --- | --- | --- | --- | --- | --- |
-| `target_freq` | mean true annual frequency (exposure-weighted) | 0.1 | 0.1 | 0.1 | 0.1 |
-| `signal_strength` | standard deviation of log(lambda) | 0.6 | 0.6 | 0.6 | 0.6 |
-| `weights` | nominal weights of the linear, smooth and interaction components (sum 1) | (1, 0, 0) | (0.1, 0.9, 0) | (0.3, 0.3, 0.4) | (0.3, 0.3, 0.4) |
-| `n_interactions` | number of interaction terms | 0 | 0 | 3 | 3 |
-| `interaction_order` | 2 (pairs) or 3 (triples) | 2 | 2 | 2 | 2 |
-| `step_share` | nominal weight of step functions within the smooth component | 0 | 0 | 0.3 | 0.3 |
-| `frailty_var` | variance of the unobserved heterogeneity of claim counts | 0.1 | 0.3 | 0.3 | 0.3 |
-| `n_noise_features` | number of `aux_*` columns without effect | 0 | 0 | 10 | 10 |
-| `dependence_strength` | for each coupled feature of the feature DAG (five, and the postcode as a sixth when there is one), the probability that a policy's value follows its actual parent (independently across features), in [0, 1]; otherwise the parent is an independent draw of its marginal, so the marginals of the DAG features do not depend on it (those of the odd `aux_*` columns do) | 1.0 | 1.0 | 1.0 | 1.0 |
-| `full_year_share` | share of policies with a full year of exposure | 0.25 | 0.25 | 0.25 | 0.25 |
-| `n_vehicle_models` | number of vehicle models over the 12 brands: 0 (no `vehicle_model` column) or 24-2000 | 0 | 0 | 0 | 400 |
-| `vehicle_model_weight` | nominal weight of the vehicle-model effect, in [0, 4]; above 0 it needs `n_vehicle_models` > 0 | 0 | 0 | 0 | 0.15 |
-| `n_postcodes` | number of postcodes: 0 (no `postcode` column) or 200-5000 | 0 | 0 | 0 | 2000 |
-| `spatial_range` | range of the spatial field of the postcode effect (Matérn 3/2), in [0.02, 0.5] units of the square root of the country's area; used only when `postcode_weight` > 0 | 0.15 | 0.15 | 0.15 | 0.15 |
-| `postcode_weight` | nominal weight of the postcode effect, in [0, 4]; above 0 it needs `n_postcodes` > 0 | 0 | 0 | 0 | 0.15 |
+| Knob | Meaning | Level 0 | Level 1 | Level 2 | Level 3 | Level 4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `target_freq` | mean true annual frequency (exposure-weighted) | 0.1 | 0.1 | 0.1 | 0.1 | 0.1 |
+| `signal_strength` | standard deviation of log(lambda) | 0.6 | 0.6 | 0.6 | 0.6 | 0.6 |
+| `weights` | nominal weights of the linear, smooth and interaction components (sum 1) | (1, 0, 0) | (0.1, 0.9, 0) | (0.3, 0.3, 0.4) | (0.3, 0.3, 0.4) | (0.3, 0.3, 0.4) |
+| `n_interactions` | number of interaction terms | 0 | 0 | 3 | 3 | 3 |
+| `interaction_order` | 2 (pairs) or 3 (triples) | 2 | 2 | 2 | 2 | 2 |
+| `step_share` | nominal weight of step functions within the smooth component | 0 | 0 | 0.3 | 0.3 | 0.3 |
+| `frailty_var` | variance of the unobserved heterogeneity of claim counts | 0.1 | 0.3 | 0.3 | 0.3 | 0.3 |
+| `n_noise_features` | number of `aux_*` columns without effect | 0 | 0 | 10 | 10 | 10 |
+| `dependence_strength` | for each coupled feature of the feature DAG (five, and the postcode as a sixth when there is one), the probability that a policy's value follows its actual parent (independently across features), in [0, 1]; otherwise the parent is an independent draw of its marginal, so the marginals of the DAG features do not depend on it (those of the odd `aux_*` columns do) | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 |
+| `full_year_share` | share of policies with a full year of exposure | 0.25 | 0.25 | 0.25 | 0.25 | 0.25 |
+| `n_vehicle_models` | number of vehicle models over the 12 brands: 0 (no `vehicle_model` column) or 24-2000 | 0 | 0 | 0 | 400 | 400 |
+| `vehicle_model_weight` | nominal weight of the vehicle-model effect, in [0, 4]; above 0 it needs `n_vehicle_models` > 0 | 0 | 0 | 0 | 0.15 | 0.15 |
+| `n_postcodes` | number of postcodes: 0 (no `postcode` column) or 200-5000 | 0 | 0 | 0 | 2000 | 2000 |
+| `spatial_range` | range of the spatial field of the postcode effect (Matérn 3/2), in [0.02, 0.5] units of the square root of the country's area; used only when `postcode_weight` > 0 | 0.15 | 0.15 | 0.15 | 0.15 | 0.15 |
+| `postcode_weight` | nominal weight of the postcode effect, in [0, 4]; above 0 it needs `n_postcodes` > 0 | 0 | 0 | 0 | 0.15 | 0.15 |
 
 The level-3 values of the five knobs of vehicle models and postcodes are
 provisional constants without a source, kept by the tuning rule of spec
@@ -577,44 +772,66 @@ one of these worlds. The true frequency of a world depends on none of
 only the portfolio, and `target_freq` then holds on the reference sample, not
 exactly on the portfolio.
 
-Six knobs of the severity have the same defaults at every level. The true
-severity of a world is built like the true frequency, from its own random
-draws of the same kinds of effects, with the same directions except density,
-which lowers the severity. It depends on `dgp_seed`, the severity knobs, the
-level's structure knobs (`weights`, `step_share`, `n_interactions`,
-`interaction_order`) and the knobs of vehicle models and postcodes (at level 3
-the severity has a vehicle-model and a postcode effect of its own, drawn
-independently of the frequency's and weighted by the same two weights), and
-through its intercept, calibrated with the expected claims of the reference
-sample, on the shape of the true frequency (`signal_strength`, not
-`target_freq`). With `inflation` above 0 it also depends on the policy's
-period. The severity knobs never change the policies, the true frequency, the
-claim counts or the split.
+Six knobs of the severity have the same values at levels 0-3; level 4 switches
+on the Pareto tail. The true severity of a world is built like the true
+frequency, from its own random draws of the same kinds of effects, with the
+same directions except density, which lowers the severity. It depends on
+`dgp_seed`, the severity knobs, the level's structure knobs (`weights`,
+`step_share`, `n_interactions`, `interaction_order`) and the knobs of vehicle
+models and postcodes (at level 3 the severity has a vehicle-model and a
+postcode effect of its own, drawn independently of the frequency's and
+weighted by the same two weights), and through its intercept, calibrated with
+the expected claims of the reference sample, on the shape of the true
+frequency (`signal_strength`, not `target_freq`). With `inflation` above 0 it
+also depends on the policy's period. The severity knobs never change the
+policies, the true frequency, the claim counts or the split.
 
-| Knob | Meaning | Default |
-| --- | --- | --- |
-| `target_sev` | mean true severity of a claim on the reference sample (claim-weighted); provisional, no source yet | 2000 |
-| `sev_signal_strength` | standard deviation of log(mu) | 0.3 |
-| `severity_family` | body of the claim-size distribution, `"gamma"` or `"lognormal"`, both with coefficient of variation 1 | `"gamma"` |
-| `tail_prob` | probability of a Pareto tail spliced above the body; 0 switches it off | 0 |
-| `tail_alpha` | Pareto index, in (1, 20]; at 2 or below a single claim can carry a large share of a portfolio's total amount | 2.5 |
-| `freq_sev_dependence` | rho in [-1, 1], and above -1/(2 `frailty_var`) when `frailty_var` > 0: amounts scale with the claim-count heterogeneity to the power rho | 0 |
+| Knob | Meaning | Default | Level 4 |
+| --- | --- | --- | --- |
+| `target_sev` | mean true severity of a claim on the reference sample (claim-weighted); provisional, no source yet | 2000 | 2000 |
+| `sev_signal_strength` | standard deviation of log(mu) | 0.3 | 0.3 |
+| `severity_family` | body of the claim-size distribution, `"gamma"` or `"lognormal"`, both with coefficient of variation 1 | `"gamma"` | `"gamma"` |
+| `tail_prob` | probability of a Pareto tail spliced above the body; 0 switches it off | 0 | 0.05 |
+| `tail_alpha` | Pareto index, in (1, 20]; at 2 or below a single claim can carry a large share of a portfolio's total amount | 2.5 | 2.5 |
+| `freq_sev_dependence` | rho in [-1, 1], and above -1/(2 `frailty_var`) when `frailty_var` > 0: amounts scale with the claim-count heterogeneity to the power rho | 0 | 0 |
 
-Three knobs of time are 0 at every level; they switch on drift and inflation
+Three knobs of time are 0 at levels 0-3; they switch on drift and inflation
 (see [Dates, drift and the out-of-time split](#dates-drift-and-the-out-of-time-split)).
-Their rates and the level trend are provisional constants without a source;
-the level trend is tuned for the drift criterion on the tuning worlds (D-107
-and D-125 in [docs/decisions.md](docs/decisions.md)).
+Level 4 sets moderate values: half the covariate drift of the stress setting
+of the drift criterion, and a level trend of -0.03 per year at
+`concept_drift` 0.25. Their rates and the level trend are provisional
+constants without a source; the level trend is tuned for the drift criterion
+on the tuning worlds (D-107 and D-125 in [docs/decisions.md](docs/decisions.md)).
 
-| Knob | Meaning | Default |
-| --- | --- | --- |
-| `covariate_drift` | in [0, 1]: the portfolio's mix drifts with the start date (driver age, vehicle age, density and fuel); a portfolio knob, the truth stays the same function of the features | 0 |
-| `concept_drift` | in [0, 1]: the true frequency moves in calendar time towards a second world, with a level trend of -0.12 per year in log(lambda) at 1; the true severity does not drift | 0 |
-| `inflation` | r in [0, 1]: annual claims inflation; amounts are multiplied by (1 + r)^t at the claim time t in years since 2021-01-01 | 0 |
+| Knob | Meaning | Default | Level 4 |
+| --- | --- | --- | --- |
+| `covariate_drift` | in [0, 1]: the portfolio's mix drifts with the start date (driver age, vehicle age, density and fuel); a portfolio knob, the truth stays the same function of the features | 0 | 0.5 |
+| `concept_drift` | in [0, 1]: the true frequency moves in calendar time towards a second world, with a level trend of -0.12 per year in log(lambda) at 1; the true severity does not drift | 0 | 0.25 |
+| `inflation` | r in [0, 1]: annual claims inflation; amounts are multiplied by (1 + r)^t at the claim time t in years since 2021-01-01 | 0 | 0.03 |
+
+Five knobs of the observed data are off at levels 0-3; they switch on the data
+defects (see [Data defects and the clean
+truth](#data-defects-and-the-clean-truth)). They change only the observed
+records: the world, the clean portfolio, the truth, the claims and the split
+policies do not depend on them. At level 4 every value is provisional (D-139):
+`duplicate_rate` is below 0.0137, the freMTPL2 bound for zero-claim copies
+(D-132), `exposure_error_rate` makes the expected share of recorded exposures
+above 1 equal freMTPL2's 0.181 % (D-138), and `missing_rate` and `error_rate`
+were set by the tuning rule of spec §13.10 on the tuning worlds (D-140):
+0.10 and 0.045, the first candidate for which every model that reads `X`
+loses Score on the observed data by at least 4 noise sds in each of the 20
+confirmation worlds.
+
+| Knob | Meaning | Default | Level 4 |
+| --- | --- | --- | --- |
+| `missing_rate` | p in [0, 0.5]: for every eligible column, the probability that a policy's cell is missing, on average over the population | 0 | 0.10 |
+| `missing_mechanism` | `"MCAR"`, `"MAR"` or `"MNAR"` (case-sensitive): how the probability depends on the policy; always validated, no effect at `missing_rate` 0 | `"MCAR"` | `"MNAR"` |
+| `error_rate` | rho in [0, 1]: the probability that an eligible cell is selected for an input error | 0 | 0.045 |
+| `duplicate_rate` | delta in [0, 1]: the probability that a policy has one zero-claim copy record | 0 | 0.01 |
+| `exposure_error_rate` | epsilon in [0, 1]: the probability that a policy's recorded exposure is an artefact | 0 | 0.0124 |
 
 Any knob can be overridden; the level supplies the rest. Values are validated
-before anything is generated, and knobs of later versions (for example
-`missing_rate`) raise `NotImplementedError`.
+before anything is generated.
 
 ```python
 task2 = make_task(
@@ -687,7 +904,9 @@ them from the interactions, and level 3 is certified by the shares of the card
 instead (spec §12.6). Under concept drift the truth is not a function of the
 features alone, so a ceiling is the best time-unaware predictor of its class
 on the dataset, and the linear ceiling of level 0 is below 1; covariate drift
-alone keeps the meaning of the ceilings (spec §12.8).
+alone keeps the meaning of the ceilings (spec §12.8). On a task with data
+defects the ceilings use the clean features and the clean exposure of the
+policies of `on`; there is no ceiling of the observed data (spec §13.8).
 
 ## Reading a Report
 
@@ -738,6 +957,15 @@ premium is scored with the Tweedie deviance of power `power` (in (1, 2))
 against `pp_true`, each policy weighted by its exposure. Scores of different
 targets measure different things and are not comparable with each other.
 
+On a task with data defects (see
+[Data defects and the clean truth](#data-defects-and-the-clean-truth)) `e`,
+the claim counts and the truth of a row are the clean values of its policy,
+not the recorded exposure or the `claim_count` of a copy: `observed_deviance`,
+`total_exposure`, `n_claims` and every weight use them. A copy row in `on`
+counts its policy's clean values, like any repeated policy, and
+`task.clean_data(on)` gives those values for a dataset without repeated
+policies.
+
 ### Score comparability and noise
 
 A Score depends on the world, the knobs and the number of policies. Scores are
@@ -755,22 +983,34 @@ models over several worlds and seeds: `benchmarks/score_table.py` gives the
 ceilings and the Scores of the baselines by level and world,
 `benchmarks/learning_curves.py` the Scores against the number of policies, and
 `benchmarks/drift_table.py` the Scores out of time against random under drift
-(see [benchmarks/README.md](benchmarks/README.md)).
+(see [benchmarks/README.md](benchmarks/README.md)). At level 4
+`score_table.py` gives three Scores per model, fitted and scored on the clean
+data of the twin, on the observed data, and fitted on the observed data but
+scored on the clean test features.
 
 ## Command line
 
 `insbench generate` writes a task to a directory: `policies`, `claims` and
 `truth` as CSV (or Parquet with `--format parquet`, which needs the `parquet`
 extra) and the card as `card.json`; when the task has postcodes
-(`n_postcodes` > 0, as at level 3), also `postcodes`, the `postcode_table` of
-the task. The policies table is `Dataset.to_frame()`, with `start_date` last,
-and the claims table ends with `claim_date`. `python -m insbench` is the same
-program.
+(`n_postcodes` > 0, as at levels 3 and 4), also `postcodes`, the
+`postcode_table` of the task. The policies table is `Dataset.to_frame()`,
+with `start_date` last, and the claims table ends with `claim_date`. When a
+defect knob is positive (as at level 4), `policies` holds the observed
+records of `task.data`, copies included, `claims` the claims of the policies,
+each once, and `truth` one row per record (a copy under its own id, with the
+truth of its policy); one more table, `policies_clean`
+(`task.clean_data(task.data).to_frame()`), holds the clean policies, the same
+bytes as the `policies` of the task with every defect knob at 0. Comparing
+the two policies tables by `policy_id` (a copy with the policy `policy_id` −
+1000000000) shows every defect. `python -m insbench` is the same program.
 
 ```bash
 insbench generate --out data --level 2 --n-policies 200000 --dgp-seed 7 --seed 42 \
     --set tail_prob=0.05 severity_family=lognormal
 insbench generate --out data3 --level 3 --n-policies 20000    # also writes postcodes.csv
+insbench generate --out data4 --level 4 --n-policies 20000    # also policies_clean.csv
+insbench generate --out data2m --level 2 --set missing_rate=0.05 missing_mechanism=MAR
 insbench levels        # the levels and their preset knobs
 insbench --help
 ```
@@ -789,6 +1029,21 @@ correctly rounding reader, such as Python's `float` or `pandas.read_csv` from
 pandas 3.1 on. Before pandas 3.1, pass `float_precision="round_trip"`: the old
 default parser is faster but can be off by about 1e-12 relative.
 
+A missing value is an empty field. When `missing_rate` is above 0, the four
+integer columns that can be missing (`licence_years`, `bonus_malus`,
+`vehicle_age`, `vehicle_power`, float64 in memory) are written as integers,
+with an empty field for NaN. No other column is affected, and a task without
+data defects writes the tables of insbench 0.3, byte for byte.
+`pandas.read_csv` infers the dtypes; pass the card's
+`corruption["missing"]["dtypes"]` as `dtype`: the four integer columns then
+come back as float64 with NaN, as the task holds them, and the categorical
+columns as categoricals whose categories are the labels found in the file,
+sorted and unordered (in the task `area` is ordered and `fuel` lists petrol,
+diesel, hybrid). To get the task's categories and order, rebuild them with
+the categories in `card.feature_dag["features"][<column>]["categories"]`
+(`ordered=True` for `area`), as described below for `vehicle_model` and
+`postcode`. Parquet keeps the dtypes and writes NaN as a null.
+
 Dates are written as `YYYY-MM-DD`; `pandas.read_csv(..., parse_dates=["start_date"])`
 (or `["claim_date"]`) reads them back, and `Dataset` accepts a `datetime64`
 column of any unit as `start_date`. From CSV the columns `vehicle_model` and
@@ -804,21 +1059,22 @@ keeps the categoricals.
 `dgp_seed` chooses the world: the coefficients, shapes and interactions of the
 true frequency and of the true severity, the effects of the vehicle models and
 the random field of the postcodes, and under concept drift the second world.
-`seed` chooses the sample drawn from it: start dates, features, exposure, claim
-counts, claim dates, claim amounts and the random split. The out-of-time split
+`seed` chooses the sample drawn from it: start dates, features, exposure,
+claim counts, claim dates, claim amounts, the random split and the data
+defects. The data defects do not depend on `dgp_seed`. The out-of-time split
 uses no random numbers: it follows from the start dates. The same insbench
 version with the same level, overrides, `n_policies`, `dgp_seed` and `seed`
 produces the same data on every supported operating system and numpy version;
-golden tests in CI check this. The first `n` policies do not change when
-`n_policies` grows (the splits do). The geometry of the postcodes depends on
-`n_postcodes` alone, the same in every world.
+golden tests in CI check this. The first `n` policies, and their observed
+records, do not change when `n_policies` grows (the splits do). The geometry
+of the postcodes depends on `n_postcodes` alone, the same in every world.
 
 The card records the versions (insbench, numpy and its own schema version),
 knobs and seeds, so
 `make_task(card.level, n_policies=card.n_policies, dgp_seed=card.dgp_seed, seed=card.seed, overrides=card.knobs)`
-rebuilds the task with the same insbench version. Before 1.0, a release that
-changes the generated data for the same inputs lists the change under "Data
-changes" in [CHANGELOG.md](CHANGELOG.md).
+rebuilds the task, its observed records included, with the same insbench
+version. Before 1.0, a release that changes the generated data for the same
+inputs lists the change under "Data changes" in [CHANGELOG.md](CHANGELOG.md).
 
 ## Licences and disclaimer
 
@@ -839,8 +1095,9 @@ real insurance risk. **Do not use it to set real premiums.**
 - [benchmarks/README.md](benchmarks/README.md): generation time and memory,
   ceilings and Scores by level, world and target (`score_table.py`), learning
   curves of the baselines (`learning_curves.py`), the realism report of
-  generated portfolios (`realism.py`), and the Scores out of time against
-  random under drift (`drift_table.py`).
+  generated portfolios (`realism.py`), the Scores out of time against
+  random under drift (`drift_table.py`), and the tuning rule of the level-4
+  preset (`level4_tuning.py`).
 - [docs/calibration.md](docs/calibration.md): calibration targets, their
   sources, and the statistics the generator achieves.
 - [CONTRIBUTING.md](CONTRIBUTING.md): development setup, checks and workflow.

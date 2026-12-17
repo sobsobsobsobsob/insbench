@@ -8,7 +8,8 @@ A snapshot maps column names to arrays. Columns are compared in two ways:
   and int64 holding the same numbers hash the same) and, for categoricals, the
   category order and codes: only the values matter.
 * **float** columns must match with ``rtol=1e-10`` (and identical NaN
-  positions). They are stored in full as JSON numbers, which round-trip exactly.
+  positions). They are stored in full as JSON numbers, which round-trip exactly,
+  with NaN as null (v0.4: only the level-4 corruption files hold NaN).
 
 Golden files live in ``tests/golden/data`` and are rewritten with
 ``pytest --update-golden``. Any rewrite that changes data must be recorded in
@@ -78,7 +79,10 @@ def snapshot(columns: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     for name, values in columns.items():
         if _is_float(values):
             array = np.asarray(values, dtype=np.float64)
-            out[name] = {"kind": "float", "n": int(array.size), "values": array.tolist()}
+            # NaN is written as null (strict JSON, spec §13.11); compare reads null as NaN.
+            # Columns without NaN are written exactly as before.
+            floats = [None if value != value else value for value in array.tolist()]
+            out[name] = {"kind": "float", "n": int(array.size), "values": floats}
         else:
             labels = _labels(values)
             head = labels[:PREVIEW] if labels is not None else np.asarray(values)[:PREVIEW].tolist()
