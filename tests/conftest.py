@@ -41,6 +41,14 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "recorded (D-098, D-107; spec 12.12: fixed before any acceptance run)",
     )
     parser.addoption(
+        "--runv04",
+        action="store_true",
+        default=False,
+        help="run the v0.4 acceptance criteria on the pre-registered worlds dgp_seed 3000-3019 "
+        "(marked v04_acceptance; also slow, so it needs --runslow too); only once the level-4 "
+        "preset is tuned and recorded (D-129, D-139, D-140; spec 13.12)",
+    )
+    parser.addoption(
         "--update-golden",
         action="store_true",
         default=False,
@@ -50,17 +58,25 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     run_slow, run_drift = config.getoption("--runslow"), config.getoption("--rundrift")
-    run_v03 = config.getoption("--runv03")
+    run_v03, run_v04 = config.getoption("--runv03"), config.getoption("--runv04")
     skip_slow = pytest.mark.skip(reason="statistical test; run with --runslow")
     skip_drift = pytest.mark.skip(reason="drift acceptance (about 0.5-1 h); run with --rundrift")
     skip_v03 = pytest.mark.skip(
         reason="v0.3 acceptance worlds 2000-2019; run with --runv03 once the settings are "
         "recorded (D-098, D-107)"
     )
+    skip_v04 = pytest.mark.skip(
+        reason="v0.4 acceptance worlds 3000-3019; run with --runslow --runv04 once the level-4 "
+        "preset is recorded (D-129, D-139, D-140)"
+    )
     for item in items:
-        if not run_slow and "slow" in item.keywords:
+        v04 = item.get_closest_marker("v04_acceptance") is not None
+        # A v0.4 acceptance test needs --runslow even if its slow marker were forgotten.
+        if not run_slow and ("slow" in item.keywords or v04):
             item.add_marker(skip_slow)
         if not run_drift and item.get_closest_marker("drift") is not None:
             item.add_marker(skip_drift)
         if not run_v03 and item.get_closest_marker("v03_acceptance") is not None:
             item.add_marker(skip_v03)
+        if not run_v04 and v04:
+            item.add_marker(skip_v04)
