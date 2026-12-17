@@ -177,9 +177,23 @@ V03_SUB_NAMES = (
     "start",
 )
 
+# The sub-names that v0.4 introduces under the root corruption (spec §13.2), written out
+# independently of the code. The column names and exposure are sub-names already; select,
+# form and value label spawned children, not crc32-keyed sub-streams, so they are not here.
+V04_SUB_NAMES = (
+    "errors",
+    "missing",
+    "duplicates",
+    "licence",
+    "history",
+    "vehicle",
+    "location",
+    "auxiliary",
+)
+
 
 def test_no_crc32_collision_among_roots_and_sub_names():
-    # Spec §12.2: the collision test covers the new roots and every new sub-name. A key
+    # Spec §12.2 and §13.2: the collision test covers the new roots and every new sub-name. A key
     # element is compared with the others at its own position only, but one global check
     # over the roots and the sub-names of every version is simpler and stronger.
     existing_sub_names = (
@@ -196,8 +210,10 @@ def test_no_crc32_collision_among_roots_and_sub_names():
         "partial",
         "random",
     )
-    names = {*STREAMS, *existing_sub_names, *V03_SUB_NAMES}
+    names = {*STREAMS, *existing_sub_names, *V03_SUB_NAMES, *V04_SUB_NAMES}
     assert len(V03_SUB_NAMES) == 18
+    assert len(V04_SUB_NAMES) == 8
+    assert set(V04_SUB_NAMES).isdisjoint({*STREAMS, *existing_sub_names, *V03_SUB_NAMES})
     assert {"b01", "b12"} <= names
     keys = {name_key(name) for name in names}
     assert len(keys) == len(names), "CRC-32 collision between stream names"

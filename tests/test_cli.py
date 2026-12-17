@@ -34,6 +34,13 @@ V03_KNOBS = [
     "concept_drift",
     "inflation",
 ]
+V04_KNOBS = [
+    "missing_rate",
+    "missing_mechanism",
+    "error_rate",
+    "duplicate_rate",
+    "exposure_error_rate",
+]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")  # argparse colours its help on Python 3.14
 
 
@@ -565,7 +572,8 @@ def test_drift_knobs_reach_the_task(tmp_path, capsys):
         (["severity_family=1"], ["severity_family must be a str"]),  # TypeError
         (["n_noise_features=true"], ["n_noise_features must be an integer"]),
         (['weights={"lin":1}'], ["weights must be a sequence"]),
-        (["missing_rate=0.0"], ["'missing_rate' arrives in insbench 0.4"]),  # NotImplementedError
+        (["missing_rate=0.7"], ["missing_rate must be in [0, 0.5]", "0.7"]),
+        (["missing_mechanism=mnar"], ["did you mean 'MNAR'"]),
     ],
 )
 def test_invalid_set_is_a_usage_error(tmp_path, capsys, items, fragments):
@@ -1097,7 +1105,11 @@ def test_levels_prints_every_value_of_list_levels(capsys):
     assert (blocks[3]["n_vehicle_models"], blocks[3]["vehicle_model_weight"]) == ("400", "0.15")
     assert (blocks[3]["n_postcodes"], blocks[3]["spatial_range"]) == ("2000", "0.15")
     assert (blocks[3]["postcode_weight"], blocks[3]["inflation"]) == ("0.15", "0.0")
-    assert all(list(fields)[-8:] == V03_KNOBS for fields in blocks)
+    assert all(list(fields)[-13:-5] == V03_KNOBS for fields in blocks)
+    # Spec §13.1: every level prints the five v0.4 knob lines after inflation.
+    assert all(list(fields)[-5:] == V04_KNOBS for fields in blocks)
+    assert [fields["missing_mechanism"] for fields in blocks] == ["MCAR"] * 4 + ["-"]
+    assert [fields["exposure_error_rate"] for fields in blocks] == ["0.0"] * 4 + ["-"]
     assert "level 3: geography\n" in stdout
 
 

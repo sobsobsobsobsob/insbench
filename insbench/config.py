@@ -18,9 +18,11 @@ Coercion rules
   one-dimensional numpy array) and is stored as a tuple of three floats.
 * ``bool`` is never a number here, ``NaN`` and infinities are rejected, and
   strings are not parsed.
-* ``severity_family``, the only string knob, accepts ``str`` (a
-  ``numpy.str_`` is a ``str``) and is stored as a plain Python ``str``; it must
-  be exactly one of `SEVERITY_FAMILIES`.
+* ``severity_family`` and ``missing_mechanism``, the two string knobs, accept
+  ``str`` (a ``numpy.str_`` is a ``str``) and are stored as a plain Python
+  ``str``; each must be exactly one of its values (`SEVERITY_FAMILIES`,
+  `MISSING_MECHANISMS`), with the case as given. Another string raises a
+  ``ValueError`` that names the closest value.
 
 A value of the wrong type raises ``TypeError``; a value of the right type
 outside its valid range raises ``ValueError``. Messages name the knob, the
@@ -29,7 +31,8 @@ offending value and what is allowed.
 The knobs of v0.3 (spec §12.1) are checked after those of v0.1 and v0.2: first
 the six real knobs in knob order, then the two counts, then the two
 cross-constraints that a positive ``vehicle_model_weight`` (``postcode_weight``)
-needs a positive ``n_vehicle_models`` (``n_postcodes``).
+needs a positive ``n_vehicle_models`` (``n_postcodes``). The five observation
+knobs of v0.4 (spec §13.1) come last, in knob order, with no cross-constraint.
 """
 
 import difflib
@@ -43,11 +46,14 @@ import numpy as np
 import pandas as pd
 
 __all__ = [
+    "COPY_ID_OFFSET",
+    "DEFECT_KNOBS",
     "FUTURE_KNOBS",
     "KNOB_NAMES",
     "LEVELS",
     "MAX_INTERACTIONS",
     "MAX_NOISE_FEATURES",
+    "MISSING_MECHANISMS",
     "SEVERITY_FAMILIES",
     "Knobs",
     "LevelPreset",
@@ -65,6 +71,23 @@ MAX_NOISE_FEATURES: Final[int] = 200
 
 SEVERITY_FAMILIES: Final[tuple[str, ...]] = ("gamma", "lognormal")
 """Valid values of ``severity_family``: the body of the claim-size distribution (spec §10.4)."""
+
+MISSING_MECHANISMS: Final[tuple[str, ...]] = ("MCAR", "MAR", "MNAR")
+"""Valid values of ``missing_mechanism``: how missingness depends on the policy (spec §13.6)."""
+
+COPY_ID_OFFSET: Final[int] = 10**9
+"""Offset of the ids of duplicate records: the copy of policy ``i`` has the id
+``COPY_ID_OFFSET + i`` (spec §13.7), so ``n_policies`` must stay below it when
+``duplicate_rate`` is positive (spec §13.1)."""
+
+DEFECT_KNOBS: Final[tuple[str, ...]] = (
+    "missing_rate",
+    "error_rate",
+    "duplicate_rate",
+    "exposure_error_rate",
+)
+"""The four defect knobs of v0.4, in knob order (spec §13.1): a task is a defect task iff
+one is positive; ``missing_mechanism`` is not one."""
 
 # Valid values of the real-valued knobs (spec §5.7 and §10.1): low, high, whether low is
 # excluded. freq_sev_dependence has a cross-constraint with frailty_var on top (Knobs).
@@ -95,6 +118,26 @@ _V03_INTERVALS: Final[Mapping[str, tuple[float, float, bool]]] = MappingProxyTyp
         "concept_drift": (0.0, 1.0, False),
         "inflation": (0.0, 1.0, False),
     }
+)
+
+# Valid values of the four rates of v0.4 (spec §13.1), as above. They are checked as the
+# fifth step, in knob order, with missing_mechanism between missing_rate and error_rate.
+_V04_INTERVALS: Final[Mapping[str, tuple[float, float, bool]]] = MappingProxyType(
+    {
+        "missing_rate": (0.0, 0.5, False),
+        "error_rate": (0.0, 1.0, False),
+        "duplicate_rate": (0.0, 1.0, False),
+        "exposure_error_rate": (0.0, 1.0, False),
+    }
+)
+
+# The five knobs of v0.4 in knob order (spec §13.1): the order of the fifth step of checks.
+_V04_KNOBS: Final[tuple[str, ...]] = (
+    "missing_rate",
+    "missing_mechanism",
+    "error_rate",
+    "duplicate_rate",
+    "exposure_error_rate",
 )
 
 # Valid values of the two counts of v0.3 (spec §12.1): 0 (off) or an integer from low to
@@ -207,22 +250,35 @@ def _as_weights(value: object) -> tuple[float, float, float]:
     return weights
 
 
+def _as_choice(name: str, value: object, choices: tuple[str, ...], *, upper: bool) -> str:
+    """Check a string knob: a ``str`` that is exactly one of `choices` (case-sensitive).
+
+    Another string raises a ``ValueError`` naming the choice that maximises the
+    ``difflib.SequenceMatcher`` ratio with the value folded to the case of the
+    choices (upper case if `upper`, else lower case); on a tie the first wins.
+    """
+    quoted = [repr(choice) for choice in choices]
+    allowed = f"{', '.join(quoted[:-1])} or {quoted[-1]}" if len(quoted) > 1 else quoted[0]
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a str, {allowed}, got {_describe(value)}")
+    text = str(value)  # a numpy.str_ becomes a plain str
+    if text not in choices:
+        folded = text.upper() if upper else text.lower()
+        closest = max(
+            choices, key=lambda choice: difflib.SequenceMatcher(None, folded, choice).ratio()
+        )
+        raise ValueError(f"{name} must be {allowed}, got {value!r} (did you mean {closest!r}?)")
+    return text
+
+
 def _as_family(value: object) -> str:
     """Check ``severity_family``: a ``str`` that is exactly one of `SEVERITY_FAMILIES`."""
-    allowed = " or ".join(repr(family) for family in SEVERITY_FAMILIES)
-    if not isinstance(value, str):
-        raise TypeError(f"severity_family must be a str, {allowed}, got {_describe(value)}")
-    name = str(value)  # a numpy.str_ becomes a plain str
-    if name not in SEVERITY_FAMILIES:
-        # Case-insensitive similarity; on a tie the first family wins.
-        closest = max(
-            SEVERITY_FAMILIES,
-            key=lambda family: difflib.SequenceMatcher(None, name.lower(), family).ratio(),
-        )
-        raise ValueError(
-            f"severity_family must be {allowed}, got {value!r} (did you mean {closest!r}?)"
-        )
-    return name
+    return _as_choice("severity_family", value, SEVERITY_FAMILIES, upper=False)
+
+
+def _as_mechanism(value: object) -> str:
+    """Check ``missing_mechanism``: a ``str`` that is exactly one of `MISSING_MECHANISMS`."""
+    return _as_choice("missing_mechanism", value, MISSING_MECHANISMS, upper=True)
 
 
 # --- knobs ---------------------------------------------------------------------------
@@ -230,11 +286,11 @@ def _as_family(value: object) -> str:
 
 @dataclass(frozen=True, kw_only=True)
 class Knobs:
-    """Resolved values of the knobs: frequency (v0.1), severity (v0.2) and v0.3.
+    """Resolved values of the knobs: frequency (v0.1), severity (v0.2), v0.3 and v0.4.
 
     Every instance is valid: the constructor coerces the values (see the module
     docstring) and checks the ranges and cross-constraints of spec §5.7,
-    §10.1 and §12.1, so an invalid combination cannot exist. Use
+    §10.1, §12.1 and §13.1, so an invalid combination cannot exist. Use
     `resolve_knobs` to build one from a level and overrides.
 
     Parameters
@@ -328,6 +384,32 @@ class Knobs:
     inflation : float
         Annual claims inflation ``r`` of the severity, in ``[0, 1]``; 0
         switches it off (spec §12.8).
+    missing_rate : float
+        Observation knob ``p`` in ``[0, 0.5]``: for every eligible column, the
+        probability that a policy's cell is missing in the observed data, on
+        average over the canonical population (spec §13.6); 0 switches it
+        off.
+    missing_mechanism : str
+        How the missingness probability depends on the policy: ``"MCAR"``,
+        ``"MAR"`` or ``"MNAR"`` (see `MISSING_MECHANISMS`; case-sensitive).
+        Always validated and recorded, but without effect when `missing_rate`
+        is 0.
+    error_rate : float
+        Observation knob ``rho`` in ``[0, 1]``: the probability that an
+        eligible cell is selected for an input error (spec §13.4); 0 switches
+        it off.
+    duplicate_rate : float
+        Observation knob ``delta`` in ``[0, 1]``: the probability that a
+        policy has one zero-claim copy record with the id
+        ``COPY_ID_OFFSET + policy_id`` (spec §13.7); 0 switches it off.
+    exposure_error_rate : float
+        Observation knob ``epsilon`` in ``[0, 1]``: the probability that a
+        policy's recorded exposure is an artefact (spec §13.5); 0 switches it
+        off.
+
+    The five observation knobs change only the observed records of a task;
+    the world, the clean portfolio, the truth and the claims do not depend on
+    them (spec §13.1).
 
     Raises
     ------
@@ -348,6 +430,12 @@ class Knobs:
     (2000.0, 'gamma', 0.0)
     >>> knobs.n_vehicle_models, knobs.vehicle_model_weight, knobs.inflation
     (0, 0.0, 0.0)
+    >>> knobs.missing_rate, knobs.missing_mechanism, knobs.duplicate_rate
+    (0.0, 'MCAR', 0.0)
+    >>> resolve_knobs(2, {"missing_mechanism": "mnar"})
+    Traceback (most recent call last):
+        ...
+    ValueError: missing_mechanism must be 'MCAR', 'MAR' or 'MNAR', got 'mnar' (did you mean 'MNAR'?)
     >>> resolve_knobs(2, {"n_vehicle_models": 23})
     Traceback (most recent call last):
         ...
@@ -382,6 +470,11 @@ class Knobs:
     covariate_drift: float
     concept_drift: float
     inflation: float
+    missing_rate: float
+    missing_mechanism: str
+    error_rate: float
+    duplicate_rate: float
+    exposure_error_rate: float
 
     def __post_init__(self) -> None:
         put = object.__setattr__  # the dataclass is frozen
@@ -433,6 +526,14 @@ class Knobs:
                     f"{weight} > 0 requires {count} > 0, got {weight} = "
                     f"{getattr(self, weight)!r} with {count} = 0"
                 )
+        # v0.4 (spec §13.1): the five observation knobs in knob order, no cross-constraint.
+        for name in _V04_KNOBS:
+            if name == "missing_mechanism":
+                put(self, name, _as_mechanism(self.missing_mechanism))
+            else:
+                low, high, low_open = _V04_INTERVALS[name]
+                value = _in_interval(name, getattr(self, name), low, high, low_open=low_open)
+                put(self, name, value)
 
     @property
     def w_lin(self) -> float:
@@ -517,23 +618,24 @@ KNOB_NAMES: Final[tuple[str, ...]] = tuple(field.name for field in fields(Knobs)
 
 The ten frequency knobs of v0.1 come first, then the six severity knobs of v0.2
 (``target_sev`` to ``freq_sev_dependence``), then the eight knobs of v0.3
-(``n_vehicle_models`` to ``inflation``, spec §12.1).
+(``n_vehicle_models`` to ``inflation``, spec §12.1), then the five observation
+knobs of v0.4 (``missing_rate`` to ``exposure_error_rate``, spec §13.1).
 """
 
 _INTEGER_KNOBS: Final[frozenset[str]] = frozenset(
     {"n_interactions", "interaction_order", "n_noise_features", *_COUNTS}
 )
-_OBJECT_KNOBS: Final[frozenset[str]] = frozenset({"weights", "severity_family"})
-
-FUTURE_KNOBS: Final[Mapping[str, str]] = MappingProxyType(
-    {
-        "missing_rate": "0.4",
-        "missing_mechanism": "0.4",
-        "error_rate": "0.4",
-        "duplicate_rate": "0.4",
-    }
+_OBJECT_KNOBS: Final[frozenset[str]] = frozenset(
+    {"weights", "severity_family", "missing_mechanism"}
 )
-"""Knobs of later versions and the version in which each arrives (D-024)."""
+
+FUTURE_KNOBS: Final[Mapping[str, str]] = MappingProxyType({})
+"""Knobs of later versions and the version in which each arrives (D-024).
+
+Empty since v0.4 (spec §13.1). The mechanism stays: a knob listed here is
+refused by `resolve_knobs` whenever it is present, and the hint for an unknown
+key names it with its version.
+"""
 
 _TASK_ARGUMENTS: Final[frozenset[str]] = frozenset({"level", "n_policies", "dgp_seed", "seed"})
 
@@ -603,13 +705,26 @@ _V03_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType(
     }
 )
 
+# The five knobs of v0.4 at the defaults that switch the defects off (spec §13.1). Levels
+# 0-3 use them, so their presets are those of v0.3 plus these five values.
+_V04_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType(
+    {
+        "missing_rate": 0.0,
+        "missing_mechanism": "MCAR",
+        "error_rate": 0.0,
+        "duplicate_rate": 0.0,
+        "exposure_error_rate": 0.0,
+    }
+)
+
 # Preset values of spec §7, tuned on dgp_seed 0-99 against the ceiling criteria of
 # spec §9 (D-023); this table is the only place where they live. Every level uses
 # target_freq 0.10, dependence_strength 1.0 and full_year_share 0.25, and the severity
 # knobs of spec §10.1 at the same values: target_sev 2000.0, sev_signal_strength 0.3,
 # severity_family "gamma", tail_prob 0.0, tail_alpha 2.5, freq_sev_dependence 0.0. Level 1 at
 # signal_strength 0.6 and weights 0.1 / 0.9 / 0 meets its criteria in all 100 tuning
-# worlds (tuning record in D-053). Levels 0-2 have the eight v0.3 knobs at their defaults.
+# worlds (tuning record in D-053). Levels 0-2 have the eight v0.3 knobs at their defaults,
+# and levels 0-3 the five v0.4 knobs at theirs.
 # Level 3 (spec §12.7): level 2's knobs plus the high-cardinality knobs. The values are
 # provisional (D-091) until the tuning of D-098 records the tuned ones here.
 _LEVEL_3_KNOBS: Final[Knobs] = Knobs(
@@ -637,10 +752,48 @@ _LEVEL_3_KNOBS: Final[Knobs] = Knobs(
     covariate_drift=0.0,
     concept_drift=0.0,
     inflation=0.0,
+    **_V04_DEFAULTS,
+)
+
+# Level 4 (spec §13.10): level 3's knobs plus a heavy severity tail, moderate drift and the
+# data defects. Every value is provisional (D-132, D-139): missing_rate and error_rate are
+# the start of the tuning rule of D-140, which only raises them and records the tuned values
+# here and in D-139.
+_LEVEL_4_KNOBS: Final[Knobs] = Knobs(
+    target_freq=0.10,
+    signal_strength=0.6,
+    weights=(0.3, 0.3, 0.4),
+    n_interactions=3,
+    interaction_order=2,
+    step_share=0.3,
+    frailty_var=0.3,
+    n_noise_features=10,
+    dependence_strength=1.0,
+    full_year_share=0.25,
+    target_sev=2000.0,
+    sev_signal_strength=0.3,
+    severity_family="gamma",
+    tail_prob=0.05,
+    tail_alpha=2.5,
+    freq_sev_dependence=0.0,
+    n_vehicle_models=400,
+    vehicle_model_weight=0.15,
+    n_postcodes=2000,
+    spatial_range=0.15,
+    postcode_weight=0.15,
+    covariate_drift=0.5,
+    concept_drift=0.25,
+    inflation=0.03,
+    missing_rate=0.03,
+    missing_mechanism="MNAR",
+    error_rate=0.01,
+    duplicate_rate=0.01,
+    exposure_error_rate=0.0124,
 )
 
 # Levels whose preset this version exposes: adding a level here is the only change that
-# makes check_level, resolve_knobs and list_levels offer it.
+# makes check_level, resolve_knobs and list_levels offer it. Level 4 joins once make_task
+# builds the observed records of spec §13.3 (the integration of v0.4).
 _AVAILABLE_LEVELS: Final[frozenset[int]] = frozenset({0, 1, 2, 3})
 
 _PRESETS: Final[tuple[LevelPreset, ...]] = (
@@ -675,6 +828,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             tail_alpha=2.5,
             freq_sev_dependence=0.0,
             **_V03_DEFAULTS,
+            **_V04_DEFAULTS,
         ),
     ),
     LevelPreset(
@@ -707,6 +861,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             tail_alpha=2.5,
             freq_sev_dependence=0.0,
             **_V03_DEFAULTS,
+            **_V04_DEFAULTS,
         ),
     ),
     LevelPreset(
@@ -739,6 +894,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             tail_alpha=2.5,
             freq_sev_dependence=0.0,
             **_V03_DEFAULTS,
+            **_V04_DEFAULTS,
         ),
     ),
     LevelPreset(
@@ -760,10 +916,17 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
     LevelPreset(
         level=4,
         name="real_life",
-        description="As in real life: level 3 plus a heavy severity tail, drift and data defects.",
-        structure="level 3 plus a heavy severity tail, drift and data defects",
+        description=(
+            "As in real life: level 3 plus a heavy severity tail, moderate drift and data "
+            "defects (missing values, input errors, duplicates, exposure artefacts)."
+        ),
+        structure=(
+            "real life: level 3's interactions, vehicle models and postcodes, moderate "
+            "covariate and concept drift, claims inflation and a Pareto severity tail; the "
+            "observed data carry defects while the truth and the evaluation stay clean"
+        ),
         since="0.4",
-        knobs=None,
+        knobs=_LEVEL_4_KNOBS if 4 in _AVAILABLE_LEVELS else None,
     ),
 )
 
@@ -882,7 +1045,8 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     `overrides` and of its keys; unknown keys (all of them in one message);
     knobs of future versions; then the values and their cross-constraints:
     those of spec §5.7 and §10.1, the six real knobs of v0.3 in knob order,
-    the two counts of v0.3, and the two cross-constraints of v0.3 (spec §12.1).
+    the two counts of v0.3, the two cross-constraints of v0.3 (spec §12.1),
+    and the five observation knobs of v0.4 in knob order (spec §13.1).
 
     Parameters
     ----------
@@ -907,8 +1071,8 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
         or a cross-constraint of spec §5.7, §10.1 or §12.1 fails.
     NotImplementedError
         If the level, or a knob in `overrides`, belongs to a later version. A
-        future knob is rejected whenever it is present, even at its default
-        value (D-024).
+        future knob (`FUTURE_KNOBS`, empty since v0.4) is rejected whenever it
+        is present, even at its default value (D-024).
 
     Examples
     --------
@@ -933,10 +1097,13 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     500
     >>> resolve_knobs(2, {"covariate_drift": 1, "concept_drift": 1, "inflation": 0.1}).inflation
     0.1
-    >>> resolve_knobs(0, {"missing_rate": 0.0})
+    >>> knobs = resolve_knobs(3, {"missing_rate": 0.05, "missing_mechanism": "MAR"})
+    >>> knobs.missing_rate, knobs.missing_mechanism, knobs.error_rate
+    (0.05, 'MAR', 0.0)
+    >>> resolve_knobs(0, {"missing_rate": 0.7})
     Traceback (most recent call last):
         ...
-    NotImplementedError: knob 'missing_rate' arrives in insbench 0.4 and cannot be set yet
+    ValueError: missing_rate must be in [0, 0.5], got 0.7
     """
     preset = LEVELS[check_level(level)].knobs
     assert preset is not None  # check_level accepts implemented levels only
@@ -977,8 +1144,9 @@ def list_levels() -> pd.DataFrame:
           version implements it), ``structure`` (what the level adds to the
           true frequency) and ``description``;
         * one column per knob, named as in ``overrides``: the level's preset
-          value. ``weights`` holds ``(lin, nonlin, inter)`` tuples and
-          ``severity_family`` strings (both ``object`` dtype); integer knobs
+          value. ``weights`` holds ``(lin, nonlin, inter)`` tuples,
+          ``severity_family`` and ``missing_mechanism`` strings (all three
+          ``object`` dtype); integer knobs
           (including the counts ``n_vehicle_models`` and ``n_postcodes``) use
           the nullable ``Int64`` dtype and the other knobs ``float64``.
           Knob values are missing (``isna``) for levels that are not available

@@ -87,7 +87,7 @@ def test_card_carries_its_schema_version_first(card):
     assert card.to_json().startswith('{\n  "schema_version": 3,\n')
     assert json.loads(card.to_json(indent=None))["schema_version"] == 3
     assert "card schema version 3" in str(card)
-    assert len(card.knobs) == 24
+    assert len(card.knobs) == 29  # the 24 knobs of v0.3 and the five of v0.4 (spec §13.1)
     data = card.to_dict()
     del data["schema_version"]
     with pytest.raises(ValueError, match="missing keys: schema_version"):
