@@ -384,6 +384,34 @@ change within a major version.
     `--levels 4` in `drift_table.py` (reported only); the new
     `benchmarks/level4_tuning.py` (`candidates`, `screen`, `confirm`,
     `summary`), the tuning rule of the level-4 preset (D-140).
+- v1.0 stage "Frozen benchmark" opens (D-157): spec §14 and decisions
+  D-157 to D-194; the overview revised with the owner's decisions of
+  2026-12-17.
+- `insbench._digest` (internal): column digests for manifests. Exact columns
+  use SHA-256 of a canonical byte form, `datetime64` included; float columns
+  a NaN mask plus correctly rounded moments and a row-weighted sum, compared
+  at rtol 1e-10; JSON documents are digested too (D-161, D-187).
+- `tests/golden/frozen_major_1.json`, written by `tools/frozen_manifest.py`,
+  and `tests/test_frozen.py`: the column digests of the 27 tasks of the golden
+  tests, from the v0.4 data (9b877de). Within major 1 the data must stay
+  equal (D-177, D-188).
+- Hygiene tests (D-165, D-176, D-183, D-189): import rules for `hmac`,
+  `hashlib`, `secrets` and `os.urandom`; no pytest warning filter by an
+  insbench class; knob names distinct from the fixed columns of
+  `list_levels()`; workflows parse, declare permissions and pin actions by
+  SHA; workflows of key environments use no cache, no `pull_request_target`
+  and no pull-request checkout. The randomness bans also cover `tools/` and
+  `benchmarks/`.
+- pytest marker `wide` and option `--runwide` for the acceptance of the wide
+  family; the warning filter `default:numpy .* is not a verified
+  numpy:UserWarning`; the `docs` extra (mkdocs-material, mkdocstrings);
+  pyyaml in the `dev` extra (D-192).
+- `.gitignore`: key files (except `leaderboard/practice.key`),
+  `*.truth.npz`, `/suite-out/`.
+- Acceptance (D-179, the owner's decision on D-071): the level-0 severity
+  coefficient criterion of spec §10.10 also runs in 20 fresh pre-registered
+  worlds `dgp_seed` 5000-5019
+  (`test_level_0_severity_wald_p_value_at_least_0001_in_every_fresh_world`).
 
 ### Changed
 
@@ -496,6 +524,27 @@ change within a major version.
   measures levels 0–4 by default. pytest has the option `--runv04` and the
   marker `v04_acceptance`; the nightly workflow has a job `v04` for the v0.4
   acceptance tests.
+- Version 1.0.0.dev0.
+- Acceptance (D-179): the level-0 severity coefficient criterion (GammaGLM,
+  robust clustered joint Wald p ≥ 0.001, threshold unchanged) runs on
+  1,000,000 policies instead of 200,000 in the worlds 1000-1019; the other
+  criteria of §9 and §10.10 keep 200,000 policies. The owner decided this on
+  2026-12-17 after world 1015 failed at 200,000 policies (p = 1.06e-4), on
+  the size measured on the tuning worlds alone (D-071). The threshold, the
+  size and the world lists do not change again.
+- `tests/golden/_golden.py` takes the canonical byte form of exact columns
+  from `insbench._digest`; the bytes are identical and no golden file
+  changes.
+- The tools in `benchmarks/` refuse the reserved worlds of v1.0
+  (`dgp_seed` 4000-4019, 5000-5019, 10000-10999) as worlds and as sample
+  seeds, like the earlier acceptance worlds; the property tests never draw
+  them (`tests/_seeds.py`, D-191).
+- CI (D-185, D-190): every action pinned to a commit SHA; fixed runner labels
+  (ubuntu-24.04, macos-15, windows-2025); a timeout on every job; a reduced
+  matrix while the repository is private (Linux test cells, the golden
+  snapshots and the frozen manifest on three systems, golden checks at numpy
+  2.2-2.4, the full macOS and Windows suites outside pull requests). The
+  nightly workflow runs weekly. The sdist ships `tools/`.
 
 ### Fixed
 
@@ -612,3 +661,5 @@ change within a major version.
   - the level-4 snapshots, written after the tuning of the level-4 preset
     (D-139, D-143): `world_l4_d{0,1,2}.json`, `severity_l4_d{0,1,2}.json` and `corruption_l4_d{0,1,2}.json`; their float NaN is written as null
     (`tests/golden/_golden.py`, additive: no other file changed).
+- 1.0.0.dev0 changes no generated value: every level-0-4 value equals that
+  of 0.4.0.dev0 (the golden tests and the frozen manifest check it).

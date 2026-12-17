@@ -34,6 +34,14 @@ and the split unchanged, which
 on an acceptance world (``tests/test_task.py`` checks it at level 2 on a small
 portfolio in the fast suite).
 
+Since 2026-12-17 (D-179, the owner's decision on D-071, taken after world 1015
+failed at 200,000 policies) the severity-coefficient criterion runs on
+1,000,000 policies (`SEVERITY_RECOVERY_N_POLICIES`, its own table
+`_severity_recovery_table`), in the worlds 1000-1019 and in the fresh worlds
+5000-5019 (`FRESH_SEVERITY_WORLDS`); every other level-0 criterion keeps the
+200,000-policy table, which still reports the 200,000-policy severity Wald
+p-value (``sev wald_p``) as a number, not a criterion.
+
 The acceptance worlds ``dgp_seed`` 1000-1019 are pre-registered (D-023): the
 presets are tuned on ``dgp_seed`` 0-99 only, and nothing in this module may be
 adjusted to the results it shows. Every world draws its portfolio with its own
@@ -52,8 +60,11 @@ its Wald test, one `GammaGLM` fit and its Wald test), 0.55 s at level 1 and
 1.1 s at level 2 (generation, ceilings, and `Null` and `Oracle` for three
 targets); 0.4-1.4 s per level and setting for the frequency and severity
 checks on 1,000,000 policies; 2-7 s per level for the invariance check (eight
-tasks of 200,000 policies). The module takes about 75 s; peak memory is about
-1.2 GB, set by the checks on 1,000,000 policies. `_world_row` and `_portfolio`
+tasks of 200,000 policies). The module took about 75 s in v0.2; peak memory is
+about 1.2 GB, set by the checks on 1,000,000 policies. Since D-179 the
+severity-coefficient criterion builds one task of 1,000,000 policies per world
+in 40 worlds, about 1.2 s and 1.0 GB each (measured on the tuning worlds 0 and
+1), about 50 s more in all *(prov.)*. `_world_row` and `_portfolio`
 collect garbage after each world, because the fitted statsmodels objects hold
 reference cycles and the memory of several worlds would otherwise add up.
 
@@ -232,23 +243,52 @@ of the mean is about 1 % and ±5 % is a band of about 5 sd (D-071). The test
 prints the observed standard error (clustered by policy) with the ratio.
 """
 LEVEL_0_MIN_SEVERITY_WALD_P: Final = 0.001
-"""§10.10 Severity coefficients (D-071): Wald p-value of the severity recovery in each world.
+"""§10.10 Severity coefficients (D-071, D-179): Wald p-value of the severity recovery in each world.
 
 ``coefficient_recovery(task, target="severity")``: a `GammaGLM` fitted on the
-training part of ``split("random", 0.2)`` of 200,000 policies (about 9,000
-claims) against ``task.card().severity_linear_coefficients``, with the robust
-covariance clustered by policy (spec §10.8). The criterion of v0.1 (D-018,
-D-047). The p-value of a correct generator is uniform only in the limit. At
-this size the clustered covariance is noisy (the amounts are exponential at
-the defaults, with kurtosis 9), so W is stochastically larger than
-chi-squared with 39 df and the test rejects more often than 0.001. Measured
-on the tuning worlds ``dgp_seed`` 0-199 (``seed = dgp_seed``): p < 0.001 in
-2 of 200 worlds; in 30,000 draws of the claim amounts given the training
-policies and their claim counts in these worlds, mean W 41.1 (sd 9.6,
-against 39 and 8.8) and p < 0.001 in 0.33 % (95 % interval 0.26-0.41 %,
-worlds as clusters). So each correct world fails with probability about
-0.003, and at least one of 20 worlds with probability about 6.5 %
-(5.1-7.8 %), not 2 %.
+training part of ``split("random", 0.2)`` of `SEVERITY_RECOVERY_N_POLICIES`
+policies against ``task.card().severity_linear_coefficients``, with the
+robust covariance clustered by policy (spec §10.8). The criterion of v0.1
+(D-018, D-047); the threshold is unchanged by D-179.
+
+Why the size is 1,000,000 policies (measured size of D-071, tuning worlds
+only). The p-value of a correct generator is uniform only in the limit. On
+200,000 policies (about 9,000 training claims) the clustered covariance is
+noisy (the amounts are exponential at the defaults, with kurtosis 9), so W is
+stochastically larger than chi-squared with 39 df and the test rejects more
+often than 0.001. Measured on the tuning worlds ``dgp_seed`` 0-199
+(``seed = dgp_seed``): p < 0.001 in 2 of 200 worlds; in 30,000 draws of the
+claim amounts given the training policies and their claim counts in these
+worlds, mean W 41.1 (sd 9.6, against 39 and 8.8) and p < 0.001 in 0.33 %
+(95 % interval 0.26-0.41 %, worlds as clusters). So each correct world fails
+with probability about 0.003, and at least one of 20 worlds with probability
+about 6.5 % (5.1-7.8 %), not 2 %. On 1,000,000 policies (about 45,000
+training claims) the same test has its nominal size on the same tuning
+worlds: p < 0.001 in 0 of 200 worlds (KS p 0.96) and in 0.10 % of 3,000
+redraws of the amounts (D-071).
+"""
+SEVERITY_RECOVERY_N_POLICIES: Final = 1_000_000
+"""§10.10 Severity coefficients (D-179): policies of each world of the severity recovery.
+
+Changed on 2026-12-17 from `N_POLICIES` (200,000) by the owner's decision on
+D-071 (D-179, owner-approved), after the failure of acceptance world 1015 at
+200,000 policies (p = 1.06e-4). The change is argued from the tuning worlds
+alone (the measured size of D-071, see `LEVEL_0_MIN_SEVERITY_WALD_P`), not from
+world 1015. Because the 1,000,000-policy portfolio of world 1015 contains its
+200,000 policies, it is not an independent draw: its result at this size is
+accepted whatever it is, and the fresh worlds `FRESH_SEVERITY_WORLDS` are the
+independent check. The threshold, this size and both world lists do not
+change again (D-179, invariant 9); a failure at this size is reported as a
+failed criterion and investigated in the generator or the estimator. The other
+level-0 criteria keep `N_POLICIES`.
+"""
+FRESH_SEVERITY_WORLDS: Final = tuple(range(5000, 5020))
+"""§10.10 Severity coefficients (D-179): the 20 fresh pre-registered level-0 worlds.
+
+Registered in the decision entry D-179 of 2026-12-17, committed together with
+this test before any world of ``dgp_seed`` 5000-5019 was generated and before
+world 1015 was run at `SEVERITY_RECOVERY_N_POLICIES`; ``seed = dgp_seed``.
+They are used by this criterion only, never for tuning or probes.
 """
 INVARIANCE_CHANGES: Final[dict[str, dict[str, object]]] = {
     "target_sev": {"target_sev": 750.0},
@@ -503,12 +543,73 @@ def test_level_0_wald_p_value_at_least_0001_in_every_world() -> None:
     assert not failing, f"Wald p < {LEVEL_0_MIN_WALD_P} in {failing}" + _report(0)
 
 
+@functools.cache
+def _severity_recovery_row(dgp_seed: int) -> dict[str, float]:
+    """Run the §10.10 severity-recovery protocol in one level-0 world (D-179).
+
+    ``make_task(0, n_policies=SEVERITY_RECOVERY_N_POLICIES, dgp_seed=dgp_seed,
+    seed=dgp_seed)``, the training part of ``split("random", 0.2)``, a
+    `GammaGLM` fitted on it and ``coefficient_recovery(task, gamma,
+    target="severity")``. Returns the training policies and claims, the
+    robust joint Wald statistic ``wald``, its ``df``, ``wald_p`` and
+    ``seconds`` (wall time, for the report only).
+    """
+    pytest.importorskip("statsmodels")
+    start = time.perf_counter()
+    task = make_task(0, n_policies=SEVERITY_RECOVERY_N_POLICIES, dgp_seed=dgp_seed, seed=dgp_seed)
+    train, _ = task.split(SPLIT_KIND, test_size=TEST_SIZE)
+    gamma = insbench.baselines.GammaGLM().fit(train)
+    recovery = insbench.baselines.coefficient_recovery(task, gamma, target="severity")
+    assert train.claim_count is not None  # B5: a training part always has counts
+    row = {
+        "policies": float(len(train)),
+        "claims": float(np.sum(train.claim_count)),
+        "wald": float(recovery.wald),
+        "df": float(recovery.df),
+        "wald_p": float(recovery.p_value),
+        "seconds": time.perf_counter() - start,
+    }
+    del task, train, gamma, recovery
+    gc.collect()
+    return row
+
+
+@functools.cache
+def _severity_recovery_table(worlds: tuple[int, ...]) -> pd.DataFrame:
+    """Return the severity-recovery rows of `worlds` at level 0, one per ``dgp_seed``."""
+    return pd.DataFrame(
+        [_severity_recovery_row(dgp_seed) for dgp_seed in worlds],
+        index=pd.Index(worlds, name="dgp_seed"),
+    )
+
+
+def _severity_recovery_failure(table: pd.DataFrame) -> str:
+    """Name the worlds of `table` with ``wald_p`` below the threshold, with the table."""
+    failing = _failing(table, "wald_p", LEVEL_0_MIN_SEVERITY_WALD_P)
+    p_values = ", ".join(f"{world}: p = {table.at[world, 'wald_p']:.3g}" for world in failing)
+    return (
+        f"severity Wald p < {LEVEL_0_MIN_SEVERITY_WALD_P} in {len(failing)} of {len(table)} "
+        f"worlds ({p_values}); level 0, {SEVERITY_RECOVERY_N_POLICIES:,} policies, "
+        f"seed = dgp_seed, training part of split {SPLIT_KIND!r} {TEST_SIZE} (D-179)\n"
+        + str(table.to_string(float_format=lambda value: f"{value:.6g}"))
+    )
+
+
 def test_level_0_severity_wald_p_value_at_least_0001_in_every_world() -> None:
-    # Spec §10.10, "Severity coefficients".
-    table = _level_table(0)
-    failing = _failing(table, "sev wald_p", LEVEL_0_MIN_SEVERITY_WALD_P)
-    message = f"severity Wald p < {LEVEL_0_MIN_SEVERITY_WALD_P} in {failing}"
-    assert not failing, message + _report(0, SEVERITY_COLUMNS)
+    # Spec §10.10, "Severity coefficients", on 1,000,000 policies in the acceptance worlds
+    # 1000-1019 (D-179, decided on 2026-12-17 after world 1015 failed at 200,000 policies with
+    # p = 1.06e-4; the result of world 1015 at this size is accepted whatever it is).
+    table = _severity_recovery_table(ACCEPTANCE_WORLDS)
+    failing = _failing(table, "wald_p", LEVEL_0_MIN_SEVERITY_WALD_P)
+    assert not failing, _severity_recovery_failure(table)
+
+
+def test_level_0_severity_wald_p_value_at_least_0001_in_every_fresh_world() -> None:
+    # Spec §10.10, "Severity coefficients", on 1,000,000 policies in the fresh worlds
+    # 5000-5019 pre-registered by D-179: the independent check of the size change.
+    table = _severity_recovery_table(FRESH_SEVERITY_WORLDS)
+    failing = _failing(table, "wald_p", LEVEL_0_MIN_SEVERITY_WALD_P)
+    assert not failing, _severity_recovery_failure(table)
 
 
 # --- level 1 ---------------------------------------------------------------------------

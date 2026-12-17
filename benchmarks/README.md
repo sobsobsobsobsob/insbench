@@ -542,11 +542,14 @@ python benchmarks/realism.py summary realism.jsonl
 
 The criteria of v0.1 and v0.2 are checked in each of the 20 acceptance worlds
 `dgp_seed` 1000-1019 (`seed = dgp_seed`, 200,000 policies, ceilings and Scores
-on the test part). All hold except the level-0 severity coefficient recovery,
-which fails in `dgp_seed` 1015 (p = 1.06e-4, D-071). The owner decides whether
-that criterion stays at 200,000 policies or moves to 1,000,000 (spec §11).
-Until then `pytest --runslow` fails on
-`test_level_0_severity_wald_p_value_at_least_0001_in_every_world`. The
+on the test part). The level-0 severity coefficient recovery failed in
+`dgp_seed` 1015 at 200,000 policies (p = 1.06e-4, D-071); since the owner's
+decision of 2026-12-17 (D-179) that criterion runs on 1,000,000 policies in
+the worlds 1000-1019
+(`test_level_0_severity_wald_p_value_at_least_0001_in_every_world`) and in
+the fresh worlds 5000-5019
+(`test_level_0_severity_wald_p_value_at_least_0001_in_every_fresh_world`),
+with the threshold unchanged; its results are recorded in spec §10.10. The
 criteria of v0.3 are checked in the 20 fresh worlds `dgp_seed` 2000-2019 with
 the same protocol (D-090); their results are recorded after the acceptance
 run.
