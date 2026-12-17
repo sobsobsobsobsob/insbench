@@ -213,6 +213,17 @@ def test_task_survives_pickle_and_copy(task2):
         )
 
 
+def test_restore_task_takes_observed_last_and_optional(task2):
+    # Spec §13.8: _restore_task takes the observed records as its last argument, None by
+    # default; a task without defects passes None and is restored without it as well. This
+    # checks the signature only: a pickle written by v0.3 does not load under v0.4, since its
+    # world lacks the five knobs of v0.4 (pickles are not promised across versions).
+    _, arguments = task2.__reduce__()
+    assert len(arguments) == 10
+    assert arguments[-1] is None
+    _assert_same_task(task_module._restore_task(*arguments[:-1]), task2)
+
+
 def _constructor_arguments(task: Task) -> dict[str, Any]:
     data = task.data
     truth = task.truth(data)
@@ -443,7 +454,11 @@ def test_joining_the_noise_features_does_not_copy_them(task2):
         ({"overrides": {"concept_drift": True}}, TypeError, "concept_drift must be"),
         ({"overrides": {"postcode_weight": 0.1}}, ValueError, "requires n_postcodes > 0"),
         ({"overrides": {"n_vehicle_models": 23}}, ValueError, "n_vehicle_models must be 0 or"),
-        ({"level": 4}, NotImplementedError, "arrives in insbench 0.4"),
+        (
+            {"n_policies": 10**9, "overrides": {"duplicate_rate": 0.01}},
+            ValueError,
+            r"n_policies must be below 1000000000 when duplicate_rate > 0",
+        ),
         ({"level": "0"}, TypeError, "level must be an int"),
         ({"level": True}, TypeError, "level must be an int"),
         ({"level": 1.0}, TypeError, "level must be an int"),

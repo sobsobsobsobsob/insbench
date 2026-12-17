@@ -79,6 +79,7 @@ def test_public_objects_have_docstrings_with_examples():
         "evaluate_severity",
         "evaluate_pure_premium",
         "truth",
+        "clean_data",
         "ceilings",
         "card",
     ],
@@ -94,7 +95,7 @@ def test_card_linear_coefficients_stay_properties():
     # v0.1 API: Card.linear_coefficients is a property (frequency); v0.2 adds the severity one.
     assert isinstance(insbench.Card.linear_coefficients, property)
     assert isinstance(insbench.Card.severity_linear_coefficients, property)
-    assert insbench.card.SCHEMA_VERSION == 3
+    assert insbench.card.SCHEMA_VERSION == 4  # spec §13.11
 
 
 def test_severity_workflow_of_the_public_api():
@@ -130,6 +131,28 @@ def test_level_3_workflow_of_the_public_api():
     assert card.knobs["n_postcodes"] == len(table) == 2_000
     shares = card.world["reference"]["shares"]
     assert list(shares) == ["linear", "nonlinear", "vehicle_model", "postcode", "interaction"]
+
+
+def test_level_4_workflow_of_the_public_api():
+    # Spec §13.8, §13.10 through the public names only: observed records, clean data, the
+    # evaluation against the clean truth.
+    task = insbench.make_task(4, n_policies=2_000, dgp_seed=7, seed=42)
+    data = task.data
+    assert len(data) > task.n_policies == 2_000  # copy records
+    assert data.X.isna().any().any()
+    clean = task.clean_data(data)
+    assert len(clean) == task.n_policies
+    assert not clean.X.isna().any().any()
+    train, test = task.split()
+    truth = task.truth(test)
+    assert task.evaluate(truth["lambda_true"], on=test).score == 1.0
+    assert task.evaluate_severity(truth["mu_true"], on=test).score == 1.0
+    assert task.evaluate_pure_premium(truth["pp_true"], on=test).score == 1.0
+    rate = train.claim_count.sum() / train.exposure.sum()
+    report = task.evaluate([rate] * len(test), on=test)
+    assert report == task.evaluate([rate] * len(test), on=task.clean_data(test))
+    assert report.score <= 0.0
+    assert insbench.list_levels().loc[4, "available"]
 
 
 def test_baselines_exports():

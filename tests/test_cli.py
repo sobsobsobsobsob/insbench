@@ -594,7 +594,10 @@ def test_invalid_set_is_a_usage_error(tmp_path, capsys, items, fragments):
         (["generate", "--out", ""], ["--out must not be empty"]),
         (["generate", "--out", "x", "--level", "two"], ["--level", "invalid int value"]),
         (["generate", "--out", "x", "--level", "7"], ["level must be an int from 0 to 4"]),
-        (["generate", "--out", "x", "--level", "4"], ["level 4", "arrives in insbench 0.4"]),
+        (
+            ["generate", "--out", "x", "--n-policies", "1000000000", "--set", "duplicate_rate=0.1"],
+            ["n_policies must be below 1000000000 when duplicate_rate > 0", "got 1000000000"],
+        ),
         (["generate", "--out", "x", "--n-policies", "0"], ["n_policies must be"]),
         (["generate", "--out", "x", "--n-policies", "1e3"], ["invalid int value"]),
         (["generate", "--out", "x", "--dgp-seed", "-1"], ["dgp_seed must be in"]),
@@ -612,6 +615,18 @@ def test_argument_errors_exit_with_status_2(tmp_path, capsys, monkeypatch, argv,
     assert stdout == ""
     assert_one_line_error(err, *fragments)
     assert listing(tmp_path) == []
+
+
+def test_copy_id_bound_is_checked_before_the_output(tmp_path, capsys):
+    # Spec §13.1: the bound is a knob error (status 2), reported before DIR is looked at, as
+    # every other knob error; DIR holds a file that would otherwise be an output conflict.
+    (tmp_path / "card.json").write_text("{}", encoding="utf-8")
+    before = snapshot(tmp_path)
+    argv = ["generate", "--out", tmp_path, "--n-policies", 10**9, "--set", "duplicate_rate=0.1"]
+    status, stdout, err = run(capsys, *argv)
+    assert (status, stdout) == (2, "")
+    assert_one_line_error(err, "n_policies must be below 1000000000 when duplicate_rate > 0")
+    assert snapshot(tmp_path) == before
 
 
 def test_errors_of_make_task_are_usage_errors(tmp_path, capsys, monkeypatch):
@@ -1059,6 +1074,301 @@ def test_a_file_that_appears_during_the_run_is_kept(tmp_path, capsys, monkeypatc
     assert snapshot(tmp_path) == {"card.json": b"someone else's"}
 
 
+# --- generate: data defects (spec §13.11) -------------------------------------------
+
+DEFECT_FILES = ["card.json", "claims.csv", "policies.csv", "policies_clean.csv", "truth.csv"]
+LEVEL_4 = {"n_policies": 1_500, "dgp_seed": 5, "seed": 6}
+NO_DEFECTS = ["missing_rate=0", "error_rate=0", "duplicate_rate=0", "exposure_error_rate=0"]
+INTEGER_COLUMNS = ["licence_years", "bonus_malus", "vehicle_age", "vehicle_power"]
+
+
+def level_4_argv(out, *extra):
+    options = ["--n-policies", 1_500, "--dgp-seed", 5, "--seed", 6]
+    return ["generate", "--out", out, "--level", 4, *options, *extra]
+
+
+@pytest.fixture(scope="module")
+def level_4_task():
+    return make_task(4, **LEVEL_4)
+
+
+@pytest.fixture(scope="module")
+def level_4_files(tmp_path_factory, level_4_task):
+    """The CSV files of a level-4 run and of its twin with every defect knob at 0."""
+    out = tmp_path_factory.mktemp("level_4")
+    twin = tmp_path_factory.mktemp("twin")
+    assert main([str(arg) for arg in level_4_argv(out)]) == 0
+    assert main([str(arg) for arg in level_4_argv(twin, "--set", *NO_DEFECTS)]) == 0
+    return out, twin
+
+
+def assert_same_records(read, expected):
+    """CSV round trip of observed records: an empty field is a missing value (NaN)."""
+    assert list(read.columns) == list(expected.columns)
+    assert len(read) == len(expected)
+    for name in expected.columns:
+        want, got = expected[name], read[name]
+        if isinstance(want.dtype, pd.CategoricalDtype):
+            assert got.isna().tolist() == want.isna().tolist(), name
+            assert got.dropna().astype(str).tolist() == want.dropna().astype(str).tolist(), name
+        elif want.dtype.kind == "M":
+            assert got.tolist() == [str(day) for day in want.to_numpy().astype("datetime64[D]")]
+        else:
+            assert got.dtype == want.dtype, name
+            np.testing.assert_array_equal(got.to_numpy(), want.to_numpy(), err_msg=name)
+
+
+def csv_columns(path):
+    """The fields of a CSV file by column, as text."""
+    with open(path, newline="", encoding="utf-8") as file:
+        header, *rows = list(csv.reader(file))
+    return {name: [row[index] for row in rows] for index, name in enumerate(header)}
+
+
+def plain_csv(frame, path):
+    """Write a frame as the command line of v0.3 does, without the integer rule of v0.4."""
+    frame.to_csv(path, index=False, lineterminator="\n", encoding="utf-8", date_format="%Y-%m-%d")
+
+
+def test_level_4_writes_the_observed_records_and_the_clean_policies(
+    level_4_files, level_4_task, capsys
+):
+    out, twin = level_4_files
+    task = level_4_task
+    data = task.data
+    assert listing(out) == sorted([*DEFECT_FILES, "postcodes.csv"])
+    assert listing(twin) == sorted([*FILES, "postcodes.csv"])  # no data defects: no clean file
+    card = Card.from_json((out / "card.json").read_text(encoding="utf-8"))
+    assert card == task.card()
+    assert card.corruption is not None
+    # policies = the records, copies included, read back with the card's dtypes (spec §13.11).
+    copies = int(np.count_nonzero(data.policy_id >= 1_000_000_000))
+    assert len(data) == task.n_policies + copies > task.n_policies
+    dtypes = card.corruption["missing"]["dtypes"]
+    policies = read_csv(out / "policies.csv", dtype=dtypes)
+    assert_same_records(policies, data.to_frame())
+    assert policies[list(dtypes)].isna().any().any()
+    assert all(policies[name].dtype == np.float64 for name in INTEGER_COLUMNS)
+    # claims = the v0.3 table; truth = one row per record, a copy under its own id.
+    assert_same_table(read_csv(out / "claims.csv"), data.claims)
+    assert (out / "claims.csv").read_bytes() == (twin / "claims.csv").read_bytes()
+    truth = read_csv(out / "truth.csv")
+    assert_same_table(truth, task.truth(data))
+    assert truth["policy_id"].tolist() == data.policy_id.tolist()
+    # policies_clean = the clean policies, the bytes of the twin's policies.csv.
+    clean = read_csv(out / "policies_clean.csv")
+    assert_same_table(clean, task.clean_data(data).to_frame())
+    assert (out / "policies_clean.csv").read_bytes() == (twin / "policies.csv").read_bytes()
+    # The defects follow from comparing the two tables by policy_id.
+    assert len(clean) == task.n_policies
+    assert not clean.isna().any().any()
+
+
+def test_level_4_summary_counts_the_records(tmp_path, capsys, level_4_task):
+    task = level_4_task
+    status, stdout, err = run(capsys, *level_4_argv(tmp_path))
+    assert (status, err) == (0, "")
+    assert stdout == (
+        "wrote policies.csv, claims.csv, truth.csv, policies_clean.csv, card.json, "
+        f"postcodes.csv to {tmp_path} ({len(task.data):,} records, "
+        f"{len(task.data.claims):,} claims)\n"
+    )
+
+
+def test_csv_writes_integer_columns_with_missing_values_as_integers(tmp_path, capsys):
+    # Spec §13.11: the four integer columns made float64 by spec §13.6 are written as integers,
+    # NaN as an empty field; no other column changes.
+    overrides = {"missing_rate": 0.3, "missing_mechanism": "MNAR", "n_noise_features": 2}
+    argv = ["--n-policies", 400, "--dgp-seed", 2, "--seed", 3]
+    items = [f"{key}={value}" for key, value in overrides.items()]
+    status, stdout, err = run(capsys, "generate", "--out", tmp_path, *argv, "--set", *items)
+    assert (status, err) == (0, "")
+    assert "(400 records, " in stdout  # no copies: the records are the policies
+    task = make_task(0, n_policies=400, dgp_seed=2, seed=3, overrides=overrides)
+    frame = task.data.to_frame()
+    assert all(frame[name].dtype == np.float64 for name in INTEGER_COLUMNS)
+    fields = csv_columns(tmp_path / "policies.csv")
+    plain = tmp_path / "plain.csv"
+    plain_csv(frame, plain)
+    expected = csv_columns(plain)
+    assert list(fields) == list(expected) == list(frame.columns)
+    for name in frame.columns:
+        values = frame[name]
+        if name in INTEGER_COLUMNS:
+            assert values.isna().any(), name
+            want = ["" if np.isnan(value) else str(int(value)) for value in values]
+            assert fields[name] == want, name
+            assert expected[name] != want, name  # float64 alone would write "12.0"
+        else:
+            assert fields[name] == expected[name], name
+    # Missing categoricals and floats are empty fields too; an all-integer float column such
+    # as the exposure of a full year keeps its float text.
+    assert "" in fields["vehicle_brand"]
+    assert "" in fields["density"]
+    assert "" in fields["aux_01"]
+    assert "1.0" in fields["exposure"]
+    assert all(re.fullmatch(r"\d+|", text) for name in INTEGER_COLUMNS for text in fields[name])
+    # Read back with the card's dtypes: the dtypes and values of the task.
+    card = Card.from_json((tmp_path / "card.json").read_text(encoding="utf-8"))
+    assert card == task.card()
+    read = read_csv(tmp_path / "policies.csv", dtype=card.corruption["missing"]["dtypes"])
+    assert_same_records(read, frame)
+    # The clean policies keep their int64 columns.
+    clean = read_csv(tmp_path / "policies_clean.csv")
+    assert all(clean[name].dtype == np.int64 for name in INTEGER_COLUMNS)
+    assert_same_table(clean, task.clean_data(task.data).to_frame())
+
+
+def test_csv_without_missing_values_is_written_as_the_frame(tmp_path, capsys):
+    # Errors, copies and exposure artefacts change no dtype (spec §13.6): the CSV file is the
+    # frame written as in v0.3.
+    items = ["error_rate=0.5", "duplicate_rate=0.5", "exposure_error_rate=0.5"]
+    argv = ["--level", 1, "--n-policies", 300, "--seed", 8]
+    status, stdout, err = run(capsys, "generate", "--out", tmp_path, *argv, "--set", *items)
+    assert (status, err) == (0, "")
+    assert listing(tmp_path) == DEFECT_FILES
+    overrides = {"error_rate": 0.5, "duplicate_rate": 0.5, "exposure_error_rate": 0.5}
+    task = make_task(1, n_policies=300, seed=8, overrides=overrides)
+    assert f"({len(task.data):,} records, " in stdout
+    for name, frame in (
+        ("policies", task.data.to_frame()),
+        ("claims", task.data.claims),
+        ("truth", task.truth(task.data)),
+        ("policies_clean", task.clean_data(task.data).to_frame()),
+    ):
+        plain_csv(frame, tmp_path / "plain.csv")
+        assert (tmp_path / f"{name}.csv").read_bytes() == (tmp_path / "plain.csv").read_bytes()
+    assert task.data.X["vehicle_power"].dtype == np.int64
+    assert (task.data.exposure > 1.0).any()  # an overlap
+
+
+def test_parquet_writes_the_records_as_they_are(tmp_path, capsys):
+    pytest.importorskip("pyarrow")
+    overrides = {"missing_rate": 0.3, "duplicate_rate": 0.3, "error_rate": 0.2}
+    items = [f"{key}={value}" for key, value in overrides.items()]
+    argv = ["--level", 3, "--n-policies", 400, "--format", "parquet"]
+    status, stdout, err = run(capsys, "generate", "--out", tmp_path, *argv, "--set", *items)
+    assert (status, err) == (0, "")
+    assert "policies_clean.parquet, card.json, postcodes.parquet to " in stdout
+    task = make_task(3, n_policies=400, overrides=overrides)
+    policies = pd.read_parquet(tmp_path / "policies.parquet")
+    assert all(policies[name].dtype == np.float64 for name in INTEGER_COLUMNS)  # NaN: a null
+    assert policies[INTEGER_COLUMNS].isna().any().all()
+    assert_same_parquet(policies, task.data.to_frame())
+    assert_same_parquet(pd.read_parquet(tmp_path / "claims.parquet"), task.data.claims)
+    assert_same_parquet(pd.read_parquet(tmp_path / "truth.parquet"), task.truth(task.data))
+    clean = pd.read_parquet(tmp_path / "policies_clean.parquet")
+    assert_same_parquet(clean, task.clean_data(task.data).to_frame())
+    twin = tmp_path / "twin"
+    items = [f"{key}=0" for key in overrides]
+    assert run(capsys, "generate", "--out", twin, *argv, "--set", *items)[0] == 0
+    assert (tmp_path / "policies_clean.parquet").read_bytes() == (
+        twin / "policies.parquet"
+    ).read_bytes()
+
+
+def test_files_without_defects_are_the_task_frames_written_plainly(tmp_path, capsys):
+    # Spec §13, Defaults: without data defects the tables are the frames of the task, written
+    # as in v0.3 (no integer rule, no clean policies), whatever missing_mechanism is. This
+    # compares with the current task, not with files of insbench 0.3: the task itself is
+    # v0.3's bit for bit (tests/golden), and a one-off byte comparison with files written by
+    # insbench 0.3 was made when v0.4 was built.
+    for level, extra in ((0, []), (2, ["--set", "missing_mechanism=MNAR"]), (3, [])):
+        out = tmp_path / f"level_{level}"
+        argv = ["generate", "--out", out, "--level", level, "--n-policies", 300, *extra]
+        status, stdout, err = run(capsys, *argv)
+        assert (status, err) == (0, "")
+        assert "(300 policies, " in stdout
+        overrides = {"missing_mechanism": "MNAR"} if extra else None
+        task = make_task(level, n_policies=300, overrides=overrides)
+        expected = ["card.json", "claims.csv", "policies.csv", "truth.csv"]
+        assert listing(out) == (sorted([*expected, "postcodes.csv"]) if level == 3 else expected)
+        for name, frame in (
+            ("policies", task.data.to_frame()),
+            ("claims", task.data.claims),
+            ("truth", task.truth(task.data)),
+        ):
+            plain_csv(frame, tmp_path / "plain.csv")
+            assert (out / f"{name}.csv").read_bytes() == (tmp_path / "plain.csv").read_bytes()
+        card = Card.from_json((out / "card.json").read_text(encoding="utf-8"))
+        assert card.corruption is None
+        assert card.calibration["achieved"]["observed"] is None
+    # missing_mechanism has no effect at missing_rate 0: the level-2 tables are the preset's.
+    plain = tmp_path / "plain_level_2"
+    assert run(capsys, "generate", "--out", plain, "--level", 2, "--n-policies", 300)[0] == 0
+    for name in ("policies.csv", "claims.csv", "truth.csv"):
+        assert (plain / name).read_bytes() == (tmp_path / "level_2" / name).read_bytes()
+
+
+def test_set_takes_the_defect_knobs(tmp_path, capsys):
+    argv = ["generate", "--out", tmp_path, "--n-policies", 200]
+    status, _, err = run(capsys, *argv, "--set", "missing_rate=0.05", "missing_mechanism=MAR")
+    assert (status, err) == (0, "")
+    card = Card.from_json((tmp_path / "card.json").read_text(encoding="utf-8"))
+    assert (card.knobs["missing_rate"], card.knobs["missing_mechanism"]) == (0.05, "MAR")
+    assert card.corruption["missing"]["mechanism"] == "MAR"
+    assert listing(tmp_path) == DEFECT_FILES
+
+
+def test_a_policies_clean_file_blocks_a_defect_run_only(tmp_path, capsys):
+    (tmp_path / "policies_clean.csv").write_text("mine", encoding="utf-8")
+    argv = ["generate", "--out", tmp_path, "--n-policies", 100]
+    status, _, err = run(capsys, *argv, "--set", "duplicate_rate=0.5")
+    assert status == 1
+    assert_one_line_error(err, "already holds policies_clean.csv; pass --overwrite to replace it")
+    assert snapshot(tmp_path) == {"policies_clean.csv": b"mine"}
+    # A run without defects does not write it, keeps it and names it.
+    status, _, err = run(capsys, *argv)
+    assert status == 0
+    assert_one_line_error(
+        err,
+        "insbench generate: warning:",
+        f"{tmp_path} also holds policies_clean.csv, which the new card.json does not describe",
+    )
+    assert (tmp_path / "policies_clean.csv").read_bytes() == b"mine"
+    status, _, err = run(capsys, *argv, "--set", "duplicate_rate=0.5", "--overwrite")
+    assert (status, err) == (0, "")
+    assert listing(tmp_path) == DEFECT_FILES
+    assert (tmp_path / "policies_clean.csv").read_bytes() != b"mine"
+
+
+def test_a_stale_policies_clean_file_is_kept_with_a_warning(tmp_path, capsys):
+    # Spec §13.11: after a run without defects the warning names a policies_clean.<ext> left
+    # in DIR, which is never deleted; with postcodes and the other format, in one line.
+    argv = ["generate", "--out", tmp_path, "--n-policies", 120]
+    assert run(capsys, *argv, "--set", "n_postcodes=200", "error_rate=0.1")[0] == 0
+    before = (tmp_path / "policies_clean.csv").read_bytes()
+    (tmp_path / "policies_clean.parquet").write_text("keep", encoding="utf-8")
+    status, stdout, err = run(capsys, *argv, "--overwrite")
+    assert status == 0
+    assert stdout.startswith("wrote policies.csv, claims.csv, truth.csv, card.json to ")
+    assert_one_line_error(
+        err,
+        "insbench generate: warning:",
+        f"{tmp_path} also holds policies_clean.parquet, policies_clean.csv, postcodes.csv, "
+        "which the new card.json does not describe",
+    )
+    assert (tmp_path / "policies_clean.csv").read_bytes() == before
+    assert listing(tmp_path) == sorted(
+        [*FILES, "policies_clean.csv", "policies_clean.parquet", "postcodes.csv"]
+    )
+
+
+def test_a_failed_run_with_defects_leaves_the_old_files(tmp_path, capsys, monkeypatch):
+    argv = ["generate", "--out", tmp_path, "--n-policies", 100, "--set", "missing_rate=0.1"]
+    assert run(capsys, *argv)[0] == 0
+    before = snapshot(tmp_path)
+    fail_when_writing(monkeypatch, "policies_clean.csv", OSError(28, "No space left on device"))
+    status, _, err = run(capsys, *argv, "--seed", 9, "--overwrite")
+    assert status == 1
+    assert_one_line_error(err, "cannot write", "policies_clean.csv: No space left on device")
+    assert snapshot(tmp_path) == before
+    out = tmp_path / "new"
+    status, _, err = run(capsys, "generate", "--out", out, *argv[3:])
+    assert status == 1
+    assert not out.exists()
+
+
 # --- levels, --version, --help, entry points -----------------------------------------
 
 
@@ -1097,9 +1407,10 @@ def test_levels_prints_every_value_of_list_levels(capsys):
             )
             expected = "-" if missing else " ".join(str(value).split())
             assert fields[column] == expected, (row["level"], column)
-    unavailable = [fields for fields in blocks if fields["available"] == "False"]
-    assert [fields["since"] for fields in unavailable] == ["0.4"]  # level 4 has no knobs yet
-    assert all(fields["target_freq"] == "-" for fields in unavailable)
+    # Spec §13.1, §13.11: level 4 is available, with every knob of its preset.
+    assert [fields["available"] for fields in blocks] == ["True"] * 5
+    assert blocks[4]["since"] == "0.4"
+    assert "-" not in [value for fields in blocks for value in fields.values()]
     # Spec §12.11: level 3 is available and every level prints the eight v0.3 knob lines.
     assert blocks[3]["available"] == "True"
     assert (blocks[3]["n_vehicle_models"], blocks[3]["vehicle_model_weight"]) == ("400", "0.15")
@@ -1108,8 +1419,11 @@ def test_levels_prints_every_value_of_list_levels(capsys):
     assert all(list(fields)[-13:-5] == V03_KNOBS for fields in blocks)
     # Spec §13.1: every level prints the five v0.4 knob lines after inflation.
     assert all(list(fields)[-5:] == V04_KNOBS for fields in blocks)
-    assert [fields["missing_mechanism"] for fields in blocks] == ["MCAR"] * 4 + ["-"]
-    assert [fields["exposure_error_rate"] for fields in blocks] == ["0.0"] * 4 + ["-"]
+    # Rows 0-3 hold the defaults, row 4 the level-4 preset: every defect knob positive.
+    assert [fields["missing_mechanism"] for fields in blocks[:4]] == ["MCAR"] * 4
+    for name in ("missing_rate", "error_rate", "duplicate_rate", "exposure_error_rate"):
+        assert [fields[name] for fields in blocks[:4]] == ["0.0"] * 4
+        assert float(blocks[4][name]) > 0.0, name
     assert "level 3: geography\n" in stdout
 
 
@@ -1140,14 +1454,18 @@ def test_generate_help_names_every_option(capsys):
     ):
         assert option in stdout
     assert "insbench[parquet]" in stdout
+    text = " ".join(stdout.split())
     assert (
-        "Tables of the other format in DIR, and a postcodes.<ext> of an earlier run when the "
-        "task has no postcodes, are left in place, with a warning, since the new card.json "
-        "does not describe them."
-    ) in " ".join(stdout.split())
-    assert "DIR/postcodes.<ext> (postcode_table) when the knob n_postcodes is positive" in (
-        " ".join(stdout.split())
-    )
+        "Tables of the other format in DIR, and a policies_clean.<ext> or postcodes.<ext> of an "
+        "earlier run when the task has no data defects or no postcodes, are left in place, with "
+        "a warning, since the new card.json does not describe them."
+    ) in text
+    assert "DIR/postcodes.<ext> (postcode_table) when the knob n_postcodes is positive" in text
+    assert (
+        "DIR/policies_clean.<ext> (the clean policies) when a defect knob (missing_rate, "
+        "error_rate, duplicate_rate, exposure_error_rate) is positive"
+    ) in text
+    assert "--level 4, or --set missing_rate=0.05 missing_mechanism=MAR" in text
 
 
 def test_levels_help_names_every_column(capsys):

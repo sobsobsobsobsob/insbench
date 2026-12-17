@@ -11,6 +11,15 @@ its split, with their features, exposure, observed claim counts and
 individual claims. It never holds the truth (invariant 4): the truth stays
 with the task, is looked up by ``policy_id`` when predictions are evaluated,
 and is handed out only by `Task.truth`.
+
+A task with a positive defect knob (``missing_rate``, ``error_rate``,
+``duplicate_rate``, ``exposure_error_rate``; spec §13) hands out **observed
+records**: the features with missing values and input errors, the recorded
+exposure and zero-claim copies of some policies, built by
+`insbench.corruption.observe` from the clean portfolio. The task keeps the
+clean portfolio, and the truth, the evaluation and the ceilings use it;
+`Task.clean_data` returns the clean data of the policies of a dataset (spec
+§13.8).
 """
 
 import copy
@@ -26,7 +35,36 @@ from insbench import metrics
 from insbench.card import Card
 from insbench.ceilings import Ceilings, class_ceilings
 from insbench.claims import sample_claim_amounts, sample_claim_counts, sample_frailty
-from insbench.config import LEVELS, check_n_policies, resolve_knobs
+from insbench.config import (
+    COPY_ID_OFFSET,
+    LEVELS,
+    Knobs,
+    check_copy_ids,
+    check_n_policies,
+    resolve_knobs,
+)
+from insbench.corruption import (
+    DENSITY_DIVISOR,
+    ERROR_DEFAULTS,
+    ERROR_FORMS,
+    ERROR_SENTINELS,
+    EXPOSURE_FORMS,
+    MAX_RECORDED_DAYS,
+    Observed,
+    ObservedStatistics,
+    error_columns,
+    has_defects,
+    observe,
+    record_layout,
+)
+from insbench.missingness import (
+    _MAR_TERMS,
+    ANCHORS,
+    MAR_REGION_ORDER,
+    MNAR_WEIGHT,
+    missing_blocks,
+    missing_dtypes,
+)
 from insbench.portfolio import (
     CATEGORICAL_FEATURES,
     NUMERIC_FEATURES,
@@ -39,6 +77,7 @@ from insbench.rng import check_seed, sample_stream
 from insbench.timeline import (
     N_START_DAYS,
     ORIGIN,
+    YEAR_DAYS,
     as_day_dates,
     dates_from_days,
     days_at_risk,
@@ -625,6 +664,82 @@ def _day_copy(name: str, values: object, size: int) -> npt.NDArray[np.int64]:
     return out
 
 
+def _frozen_copy(array: npt.NDArray[Any]) -> Any:
+    """Return a read-only copy of `array`: the caller keeps its array and its flags."""
+    out = np.array(array, copy=True)
+    out.flags.writeable = False
+    return out
+
+
+def _check_observed(observed: object, data: Dataset) -> Observed:
+    """Validate the observed records of a defect task against its clean data (spec §13.8).
+
+    Returns an `Observed` with read-only copies of the three arrays (an unpickled one has
+    writable arrays); the frame and the statistics are kept as given.
+    """
+    if not isinstance(observed, Observed):
+        raise TypeError(
+            f"observed must be an insbench.corruption.Observed or None, got "
+            f"{type(observed).__name__}"
+        )
+    n = len(data)
+    features = observed.X
+    if not isinstance(features, pd.DataFrame) or len(features) != n:
+        rows = f"{len(features):,} rows" if isinstance(features, pd.DataFrame) else "no frame"
+        raise ValueError(f"observed.X must have the {n:,} rows of the policies, got {rows}")
+    if list(features.columns) != list(data.X.columns):
+        raise ValueError(
+            "observed.X must have the columns of the clean X in their order, got "
+            f"{[str(name) for name in features.columns]}"
+        )
+    days = np.asarray(observed.days)
+    if days.dtype != np.int64 or days.shape != (n,):
+        raise ValueError(
+            f"observed.days must be int64 of shape ({n},), got {days.dtype} of shape {days.shape}"
+        )
+    clean = days_at_risk(data.exposure)
+    if not ((days >= clean) & (days <= MAX_RECORDED_DAYS)).all():
+        raise ValueError(
+            "observed.days must lie between the clean days at risk D and "
+            f"{MAX_RECORDED_DAYS}: recorded exposure artefacts only enlarge the period"
+        )
+    exposure = np.asarray(observed.exposure)
+    if (
+        exposure.dtype != np.float64
+        or exposure.shape != (n,)
+        or not np.array_equal(exposure, days / float(YEAR_DAYS))
+    ):
+        raise ValueError(f"observed.exposure must equal observed.days / {YEAR_DAYS}")
+    duplicated = np.asarray(observed.duplicated)
+    if duplicated.dtype != np.bool_ or duplicated.shape != (n,):
+        raise ValueError(
+            f"observed.duplicated must be bool of shape ({n},), got {duplicated.dtype} of "
+            f"shape {duplicated.shape}"
+        )
+    n_copies = int(np.count_nonzero(duplicated))
+    if n_copies and n >= COPY_ID_OFFSET:
+        raise ValueError(
+            f"a task with copies must have fewer than {COPY_ID_OFFSET} policies (copies get the "
+            f"ids {COPY_ID_OFFSET} + policy_id), got {n}"
+        )
+    statistics = observed.statistics
+    if not isinstance(statistics, ObservedStatistics) or (
+        statistics.n_rows,
+        statistics.n_copies,
+    ) != (n + n_copies, n_copies):
+        raise ValueError(
+            "observed.statistics must count the records of observed: n_rows = n_policies + "
+            "n_copies and n_copies = the number of duplicated policies"
+        )
+    return Observed(
+        X=features,
+        days=_frozen_copy(days),
+        exposure=_frozen_copy(exposure),
+        duplicated=_frozen_copy(duplicated),
+        statistics=statistics,
+    )
+
+
 def _package_version() -> str:
     # Imported here: the package imports this module while it is being initialised.
     import insbench
@@ -650,6 +765,14 @@ class Task:
     compare predictions with it; `truth` hands it out on request; `ceilings`
     gives the best Score a linear and an additive model of the frequency can
     reach; `card` describes the world it comes from.
+
+    A *defect task* (a task with a positive ``missing_rate``, ``error_rate``,
+    ``duplicate_rate`` or ``exposure_error_rate``, spec §13) hands out
+    observed records in `data` and `split`: features with missing values and
+    input errors, the recorded exposure, and a zero-claim copy (``policy_id``
+    ``1000000000 + i``) right after the original record of some policies
+    ``i``. The truth, the claim counts, the claims and every evaluation stay
+    those of the clean portfolio, which `clean_data` returns.
 
     Parameters
     ----------
@@ -682,13 +805,21 @@ class Task:
         `claim_policy`: integers from 0 to ``D - 1``, with ``D`` the days at
         risk of the policy (``exposure * 365``). The claim date is the start
         date plus the offset (spec §12.8).
+    observed : insbench.corruption.Observed or None, default None
+        The observed records of a defect task (`insbench.corruption.observe`),
+        ``None`` for every other task. Its ``X`` has the rows of `data` and
+        the columns of ``data.X`` in their order, its ``days`` are int64
+        between the clean days at risk and 448, its ``exposure`` is ``days /
+        365`` and its ``duplicated`` flags are bool, one per policy. The task
+        keeps read-only copies of the three arrays.
 
     Attributes
     ----------
     level : int
         The level the knobs started from.
     n_policies : int
-        Number of policies.
+        Number of policies (distinct policies, without the copy records of a
+        defect task).
     dgp_seed : int
         The seed of the world.
     seed : int
@@ -700,7 +831,9 @@ class Task:
     data : Dataset
         All policies of the task, unsplit, in the order of ``policy_id``
         (1 to ``n_policies``), with their start dates and their claims. A
-        new, independent copy on every access.
+        new, independent copy on every access. On a defect task, the observed
+        records: each policy's original record, followed by its copy if it
+        has one.
 
     See Also
     --------
@@ -734,6 +867,9 @@ class Task:
         "_lambda_true",
         "_level",
         "_mu_true",
+        "_observed",
+        "_record_id",
+        "_record_position",
         "_seed",
         "_start_day",
         "_world",
@@ -752,6 +888,7 @@ class Task:
         claim_amount: FloatArray,
         start_day: npt.NDArray[np.integer[Any]],
         claim_offset: npt.NDArray[np.integer[Any]],
+        observed: Observed | None = None,
     ) -> None:
         if not isinstance(world, World):
             raise TypeError(f"world must be a World, got {type(world).__name__}")
@@ -803,6 +940,24 @@ class Task:
         start.flags.writeable = False
         self._claim_start = start
         self._achieved: dict[str, Any] | None = None
+        # Spec §13.8: exactly the defect tasks hold the observed records.
+        if (observed is not None) != has_defects(world.knobs):
+            raise ValueError(
+                "observed must be given iff a defect knob (missing_rate, error_rate, "
+                "duplicate_rate, exposure_error_rate) is positive"
+            )
+        self._observed: Observed | None = None
+        # The records of the observed data (spec §13.7): the position of each record's policy
+        # and its policy_id (COPY_ID_OFFSET + i for the copy of policy i); None without defects.
+        self._record_position: npt.NDArray[np.int64] | None = None
+        self._record_id: npt.NDArray[np.int64] | None = None
+        if observed is not None:
+            self._observed = _check_observed(observed, data)
+            position, record_id = record_layout(self._observed.duplicated)
+            position.flags.writeable = False
+            record_id.flags.writeable = False
+            self._record_position = position
+            self._record_id = record_id
 
     # --- attributes ------------------------------------------------------------------
 
@@ -813,7 +968,7 @@ class Task:
 
     @property
     def n_policies(self) -> int:
-        """Number of policies of the task."""
+        """Number of policies of the task; a copy record of a defect task is not one."""
         return len(self._data)
 
     @property
@@ -850,7 +1005,20 @@ class Task:
         about 1.8 MB per 56,000 claims, and checking the claims about
         0.01 s. Keep a reference (``data = task.data``) instead of calling
         it in a loop.
+
+        On a defect task (spec §13.8) these are the observed records, the
+        original record of policy ``i`` (``policy_id`` ``i``) followed by its
+        copy if it has one (``policy_id`` ``1000000000 + i``): the observed
+        ``X`` (missing values and input errors), the recorded ``exposure``,
+        the clean claim count of an original and 0 for a copy, the start
+        date of the policy. ``claims`` is the table above, claims of the
+        originals only. ``len(task.data)`` is ``n_policies`` plus the number
+        of copies, and the copy of ``X`` is a full one (about 0.05 s for
+        1,000,000 policies at level 4). `clean_data` gives the clean
+        policies.
         """
+        if self._record_id is not None:
+            return self._records(np.arange(self._record_id.size, dtype=np.intp))
         data = self._data
         return Dataset(
             policy_id=data.policy_id.copy(),
@@ -892,6 +1060,15 @@ class Task:
             ``claim_id``), so the two tables of claims together hold every
             claim of the task exactly once. They own their data: changing one
             does not change the task.
+
+            On a defect task (spec §13.8) the split is decided on the
+            policies, with the same draws, so the test policies are those of
+            the task with every defect knob at 0. The training part holds
+            every record of its policies (each original record followed by
+            its copy, if any, so its ``policy_id`` is not increasing), the
+            test part the original record of each of its policies; the copies
+            of test policies are in neither part, so no record of a test
+            policy is in the training part.
 
         Raises
         ------
@@ -961,13 +1138,58 @@ class Task:
         n = self.n_policies
         if kind == "out_of_time":
             train, test = out_of_time_split(self._start_day, self._data.policy_id, test_size)
-            return self._part(train), self._part(test)
+            return self._split_parts(train, test)
         n_test = _test_count(test_size, n)
         draws = sample_stream(self._seed, "split", "random").random(n)
         order = np.argsort(draws, kind="stable")
         in_test = np.zeros(n, dtype=np.bool_)
         in_test[order[:n_test]] = True
-        return self._part(np.flatnonzero(~in_test)), self._part(np.flatnonzero(in_test))
+        return self._split_parts(np.flatnonzero(~in_test), np.flatnonzero(in_test))
+
+    def _split_parts(
+        self, train: npt.NDArray[np.intp], test: npt.NDArray[np.intp]
+    ) -> tuple[Dataset, Dataset]:
+        """Return the two parts of a split decided on the policies at `train` and `test`.
+
+        Without defects the parts of v0.3 (`_part`). On a defect task (spec §13.8) the
+        training part holds every record of its policies in record order, copies included,
+        and the test part the original record of each of its policies.
+        """
+        if self._record_id is None or self._record_position is None:
+            return self._part(train), self._part(test)
+        in_test = np.zeros(self.n_policies, dtype=np.bool_)
+        in_test[test] = True
+        record_in_test = in_test[self._record_position]
+        original = self._record_id <= self.n_policies
+        return (
+            self._records(np.flatnonzero(~record_in_test)),
+            self._records(np.flatnonzero(record_in_test & original)),
+        )
+
+    def _records(self, records: npt.NDArray[np.intp]) -> Dataset:
+        """Return the observed records at the given record indices as a dataset of its own.
+
+        Defect tasks only (spec §13.7, §13.8): the observed ``X`` row, the recorded exposure
+        and the start date of each record's policy; the clean claim count for an original
+        and 0 for a copy; the claims of the originals, in their order.
+        """
+        observed, position_of, record_id = self._observed, self._record_position, self._record_id
+        assert observed is not None
+        assert position_of is not None
+        assert record_id is not None
+        positions = position_of[records]
+        policy_id = record_id[records]
+        original = policy_id <= self.n_policies
+        features = observed.X.take(positions)
+        features.index = pd.RangeIndex(positions.size)
+        return Dataset(
+            policy_id=policy_id,
+            X=features,
+            exposure=observed.exposure[positions],
+            claim_count=np.where(original, self._data.claim_count[positions], np.int64(0)),
+            claims=self._claims_frame(positions[original]),
+            start_date=dates_from_days(self._start_day[positions]),
+        )
 
     def _part(self, positions: npt.NDArray[np.intp]) -> Dataset:
         """Return the policies at the given positions as a dataset that owns its data."""
@@ -1017,12 +1239,42 @@ class Task:
     # --- truth and evaluation --------------------------------------------------------
 
     def _positions(self, on: object, where: str) -> npt.NDArray[np.int64]:
-        """Return the positions of the policies of `on` in the task, or reject `on`."""
+        """Return the positions of the policies of the rows of `on` in the task, or reject `on`.
+
+        The identity rule of D-037 (ids, exposure, claim count, start date) on a task
+        without defects; on a defect task that of spec §13.8 (ids of originals and of
+        existing copies, the record's claim count, start date; not the exposure).
+        """
         if not isinstance(on, Dataset):
             raise TypeError(
                 f"{where} expects a Dataset of this task (from Task.split or Task.data) "
                 f"as `on`, got {type(on).__name__}"
             )
+        ids = on.policy_id
+        if self._observed is None:
+            positions = self._policy_positions(on)
+            unit = "policies"
+        else:
+            positions = self._record_positions(on)
+            unit = "records"
+        if on.start_date is not None:
+            # D-037 extended to the dates (spec §12.9); a dataset without dates is accepted.
+            start_day = on.start_date.view(np.int64) - np.int64(ORIGIN.astype(np.int64))
+            differs = self._start_day[positions] != start_day
+            if differs.any():
+                first = int(np.argmax(differs))
+                raise ValueError(
+                    f"the dataset does not belong to this task: the start_date of "
+                    f"{int(np.count_nonzero(differs)):,} of its {ids.size:,} {unit} differs "
+                    f"from the task's (first at index {first}: policy_id {int(ids[first])} has "
+                    f"{on.start_date[first]}, the task has "
+                    f"{dates_from_days(self._start_day[positions[first : first + 1]])[0]}); pass "
+                    "a dataset of this task, with its start dates unchanged"
+                )
+        return positions
+
+    def _policy_positions(self, on: Dataset) -> npt.NDArray[np.int64]:
+        """Check the ids, exposures and claim counts of `on` by D-037 (a task without defects)."""
         n = self.n_policies
         ids = on.policy_id
         unknown = (ids < 1) | (ids > n)
@@ -1049,20 +1301,50 @@ class Task:
                     f"{mine[positions[first]].item()!r}); pass a dataset of this task, with "
                     "its exposure and claim counts unchanged"
                 )
-        if on.start_date is not None:
-            # D-037 extended to the dates (spec §12.9); a dataset without dates is accepted.
-            start_day = on.start_date.view(np.int64) - np.int64(ORIGIN.astype(np.int64))
-            differs = self._start_day[positions] != start_day
-            if differs.any():
-                first = int(np.argmax(differs))
-                raise ValueError(
-                    f"the dataset does not belong to this task: the start_date of "
-                    f"{int(np.count_nonzero(differs)):,} of its {ids.size:,} policies differs "
-                    f"from the task's (first at index {first}: policy_id {int(ids[first])} has "
-                    f"{on.start_date[first]}, the task has "
-                    f"{dates_from_days(self._start_day[positions[first : first + 1]])[0]}); pass "
-                    "a dataset of this task, with its start dates unchanged"
-                )
+        return positions
+
+    def _record_positions(self, on: Dataset) -> npt.NDArray[np.int64]:
+        """Check the ids and claim counts of `on` by the rule of spec §13.8 (a defect task).
+
+        A row is an original record (``policy_id`` ``i`` in 1 to n) or the copy of a
+        policy that has one (``COPY_ID_OFFSET + i``); its claim count must be the record's,
+        the clean count of the policy for an original and 0 for a copy. The exposure is not
+        compared.
+        """
+        observed = self._observed
+        assert observed is not None
+        n = self.n_policies
+        ids = on.policy_id
+        original = (ids >= 1) & (ids <= n)
+        # The policy of a copy id; -1 where the id is not above COPY_ID_OFFSET (no overflow).
+        copy_position = np.full(ids.size, -1, dtype=np.int64)
+        above = ~original & (ids > COPY_ID_OFFSET)
+        copy_position[above] = ids[above] - (COPY_ID_OFFSET + 1)
+        copy = above & (copy_position < n)
+        copy[copy] = observed.duplicated[copy_position[copy]]
+        unknown = ~(original | copy)
+        if unknown.any():
+            first = int(np.argmax(unknown))
+            n_copies = observed.statistics.n_copies
+            raise ValueError(
+                f"the dataset does not belong to this task: {int(np.count_nonzero(unknown)):,} "
+                f"of its {ids.size:,} records are unknown (first at index {first}: policy_id "
+                f"{int(ids[first])}; the task has the policies 1 to {n:,} and {n_copies:,} "
+                f"copy records, policy_id {COPY_ID_OFFSET} + i for a policy i with a copy)"
+            )
+        positions: npt.NDArray[np.int64] = np.where(original, ids - 1, copy_position)
+        expected = np.where(original, self._data.claim_count[positions], np.int64(0))
+        differs = expected != on.claim_count
+        if differs.any():
+            first = int(np.argmax(differs))
+            note = "; a copy record has claim_count 0" if copy[first] else ""
+            raise ValueError(
+                f"the dataset does not belong to this task: the claim_count of "
+                f"{int(np.count_nonzero(differs)):,} of its {ids.size:,} records differs from "
+                f"the task's (first at index {first}: policy_id {int(ids[first])} has "
+                f"{on.claim_count[first].item()!r}, the task has {expected[first].item()!r}"
+                f"{note}); pass a dataset of this task, with its claim counts unchanged"
+            )
         return positions
 
     def evaluate(self, pred_rate: npt.ArrayLike, *, on: Dataset) -> metrics.Report:
@@ -1080,14 +1362,21 @@ class Task:
             ``policy_id``, so any subset, reordering or resample of the
             policies of the task works, and so does a dataset with other
             features in ``X`` (``X`` is not looked at). Its exposure and claim
-            counts must be those of the task.
+            counts must be those of the task. On a defect task (spec §13.8)
+            its rows are records: original records and copies, each with its
+            record's claim count (0 for a copy) and start date; the exposure
+            is not compared, so a dataset with a cleaned exposure works too.
 
         Returns
         -------
         Report
             The report of `insbench.metrics.evaluate`, unchanged: Score,
             Excess, Gini, calibration and the rest. ``print(report)`` shows a
-            compact table.
+            compact table. The truth, the exposure and the claim counts are
+            the task's clean values of each row's policy: on a defect task a
+            copy row counts with its policy's clean exposure and claims, and
+            ``total_exposure`` and the observed deviances are those of the
+            clean exposure, not of ``on.exposure``.
 
         Raises
         ------
@@ -1095,9 +1384,10 @@ class Task:
             If `on` is not a `Dataset`, or `pred_rate` is not numeric.
         ValueError
             If `on` does not belong to this task (unknown ``policy_id``, or
-            an exposure or claim count that differs from the task's) or has
-            no policies, or if `pred_rate` has the wrong length or shape, or
-            values that are missing, not finite or not positive.
+            an exposure, claim count or start date that differs from the
+            task's) or has no policies, or if `pred_rate` has the wrong
+            length or shape, or values that are missing, not finite or not
+            positive.
 
         Examples
         --------
@@ -1112,11 +1402,13 @@ class Task:
         positions = self._positions(on, "Task.evaluate")
         if positions.size == 0:
             raise ValueError("the dataset has no policies: there is nothing to evaluate")
+        # The clean exposure and counts of the rows' policies (spec §13.8): on a task without
+        # defects they equal on.exposure and on.claim_count (D-037), so the report is v0.3's.
         return metrics.evaluate(
             pred_rate,
             lambda_true=self._lambda_true[positions],
-            exposure=on.exposure,
-            claim_count=on.claim_count,
+            exposure=self._data.exposure[positions],
+            claim_count=self._data.claim_count[positions],
         )
 
     def _pp_true(self, positions: npt.NDArray[np.integer[Any]]) -> FloatArray:
@@ -1188,13 +1480,14 @@ class Task:
         if positions.size == 0:
             raise ValueError("the dataset has no policies: there is nothing to evaluate")
         rows = self._claim_rows(positions)
+        counts = self._data.claim_count[positions]  # clean, also for a copy row (spec §13.8)
         return metrics.evaluate_severity(
             pred_severity,
             mu_true=self._mu_true[positions],
             lambda_true=self._lambda_true[positions],
-            exposure=on.exposure,
-            claim_count=on.claim_count,
-            claim_policy=np.repeat(np.arange(positions.size), on.claim_count),
+            exposure=self._data.exposure[positions],
+            claim_count=counts,
+            claim_policy=np.repeat(np.arange(positions.size), counts),
             claim_amount=self._claim_amount[rows],
         )
 
@@ -1264,17 +1557,18 @@ class Task:
         if positions.size == 0:
             raise ValueError("the dataset has no policies: there is nothing to evaluate")
         rows = self._claim_rows(positions)
+        counts = self._data.claim_count[positions]  # clean, also for a copy row (spec §13.8)
         # The claims of a policy are summed in claim order, the same sum in every dataset.
         total_amount = np.bincount(
-            np.repeat(np.arange(positions.size), on.claim_count),
+            np.repeat(np.arange(positions.size), counts),
             weights=self._claim_amount[rows],
             minlength=positions.size,
         )
         return metrics.evaluate_pure_premium(
             pred_premium,
             pp_true=self._pp_true(positions),
-            exposure=on.exposure,
-            claim_count=on.claim_count,
+            exposure=self._data.exposure[positions],
+            claim_count=counts,
             total_amount=total_amount,
             power=power,
         )
@@ -1295,7 +1589,9 @@ class Task:
         -------
         pandas.DataFrame
             One row per policy of `on`, in its order, with a ``RangeIndex``
-            (spec §10.5): ``policy_id`` (int64) and three float64 columns:
+            (spec §10.5): ``policy_id`` (int64; the row's own id, so the copy
+            record of a defect task keeps its id ``1000000000 + i`` and gets
+            the truth of policy ``i``) and three float64 columns:
 
             * ``lambda_true``, the true annual claim frequency: the expected
               number of claims of the policy is ``exposure * lambda_true``;
@@ -1340,6 +1636,77 @@ class Task:
             }
         )
 
+    def clean_data(self, on: Dataset) -> Dataset:
+        """Return the clean data of the distinct policies of a dataset (spec §13.8).
+
+        On a task with data defects (a positive ``missing_rate``,
+        ``error_rate``, ``duplicate_rate`` or ``exposure_error_rate``) the
+        datasets of `data` and `split` hold observed records. This method
+        returns what those records stand for: the policies as the task
+        generated them, without missing values, input errors, exposure
+        artefacts or copies. It is the only way to see the clean features of
+        a defect task. On a task without defects it returns the task's own
+        values, equal to `on` for `data` or a part of `split`.
+
+        Parameters
+        ----------
+        on : Dataset
+            A dataset of this task (see `evaluate`): `data`, a part of
+            `split`, or any subset, reordering or resample of their records.
+
+        Returns
+        -------
+        Dataset
+            One row per distinct policy of `on`, in the order of its first
+            record in `on` (an original and its copy give one row, as do
+            repeats of a policy): ``policy_id`` the policy's id (1 to
+            ``n_policies``), the clean ``X`` with the dtypes of the task
+            without defects and a fresh ``RangeIndex``, the clean exposure,
+            the claim count and the claims of the policy (with their
+            ``claim_date``) and its start date. A new dataset that shares no
+            writable memory with the task. ``task.clean_data(task.data)`` is
+            the ``data`` of the same task with every defect knob at 0, and
+            likewise for both parts of both splits.
+
+        Raises
+        ------
+        TypeError
+            If `on` is not a `Dataset`.
+        ValueError
+            If `on` does not belong to this task.
+
+        Notes
+        -----
+        For a dataset without repeated policies (a test part) the result is
+        row-aligned with `on`, so ``task.evaluate(pred, on=test)`` equals
+        ``task.evaluate(pred, on=task.clean_data(test))``: the evaluation
+        always reads the clean values. A training part with copies or a
+        resample gives fewer rows than `on`; to score it, pass `on` itself.
+
+        Examples
+        --------
+        >>> from insbench import make_task
+        >>> task = make_task(2, n_policies=1_000, dgp_seed=7, seed=42,
+        ...                  overrides={"missing_rate": 0.1, "duplicate_rate": 0.05})
+        >>> data = task.data  # observed records: each copy follows its original
+        >>> task.n_policies, len(data), int(data.X["bonus_malus"].isna().sum())
+        (1000, 1053, 107)
+        >>> clean = task.clean_data(data)
+        >>> len(clean), int(clean.X.isna().sum().sum()), str(clean.X["bonus_malus"].dtype)
+        (1000, 0, 'int64')
+        >>> twin = make_task(2, n_policies=1_000, dgp_seed=7, seed=42)  # no defects
+        >>> clean == twin.data
+        True
+        >>> train, test = task.split()
+        >>> pred = [0.1] * len(test)
+        >>> task.evaluate(pred, on=test) == task.evaluate(pred, on=task.clean_data(test))
+        True
+        """
+        positions = self._positions(on, "Task.clean_data")
+        # The first record of each policy, in the order of first appearance.
+        _, first = np.unique(positions, return_index=True)
+        return self._part(positions[np.sort(first)])
+
     def ceilings(self, *, on: Dataset) -> Ceilings:
         """Return the largest Score a linear and an additive model can reach on a dataset.
 
@@ -1361,8 +1728,9 @@ class Task:
         ----------
         on : Dataset
             A dataset of this task (see `evaluate`), usually the test part of
-            `split`. The task's own features of its policies are used, not
-            ``on.X``.
+            `split`. The task's own features and exposure of its policies are
+            used, not ``on.X`` and ``on.exposure``: on a defect task the
+            ceilings are those of the clean data (spec §13.8).
 
         Returns
         -------
@@ -1410,7 +1778,10 @@ class Task:
             raise ValueError("the dataset has no policies: there are no ceilings to compute")
         features = self._data.X[[*NUMERIC_FEATURES, *CATEGORICAL_FEATURES]].take(positions)
         features.index = pd.RangeIndex(positions.size)
-        return class_ceilings(features, self._lambda_true[positions], on.exposure)
+        # The clean features and exposure of the rows' policies (spec §13.8).
+        return class_ceilings(
+            features, self._lambda_true[positions], self._data.exposure[positions]
+        )
 
     # --- description -----------------------------------------------------------------
 
@@ -1451,6 +1822,13 @@ class Task:
                 **self._level_counts("postcode", "postcodes"),
                 # v0.3 (spec §12.9): the dates.
                 **self._date_statistics(),
+                # v0.4 (spec §13.11): the observed records, None without defects. A copy has
+                # no claims, so the claims of the records are those of the policies.
+                "observed": (
+                    None
+                    if self._observed is None
+                    else self._observed.statistics.to_dict(n_claims=n_claims)
+                ),
             }
         return copy.deepcopy(self._achieved)
 
@@ -1527,12 +1905,13 @@ class Task:
         -------
         Card
             Versions, level, knobs, seeds, the feature DAG, the complete world
-            (enough to evaluate the true frequency and severity again),
+            (enough to evaluate the true frequency and severity again), the
+            observation model of the data defects (``None`` without them),
             calibration targets and the statistics achieved on this portfolio,
-            claims and high-cardinality columns included, the data licence and
-            the disclaimer (card schema version 3, spec §12.11). A new,
-            independent card on every call; equal tasks give equal cards and
-            byte-identical JSON.
+            claims and high-cardinality columns included, with those of the
+            observed records last, the data licence and the disclaimer (card
+            schema version 4, spec §13.11). A new, independent card on every
+            call; equal tasks give equal cards and byte-identical JSON.
 
         Examples
         --------
@@ -1543,6 +1922,14 @@ class Task:
         >>> card.calibration["targets"]["severity"]  # the knob target_sev
         2000.0
         >>> text = card.to_json()  # strict JSON, ready for a card.json file
+        >>> card.corruption is None  # no data defects
+        True
+        >>> card = make_task(4, n_policies=1_000, dgp_seed=7, seed=42).card()
+        >>> card.corruption["missing"]["mechanism"], card.corruption["duplicates"]["id_offset"]
+        ('MNAR', 1000000000)
+        >>> observed = card.calibration["achieved"]["observed"]
+        >>> observed["n_rows"] - observed["n_copies"]  # the original records
+        1000
         """
         knobs = self._world.knobs
         return Card(
@@ -1565,6 +1952,7 @@ class Task:
                 },
                 "achieved": self._statistics(),
             },
+            corruption=_corruption_description(knobs, tuple(map(str, self._data.X.columns))),
         )
 
     # --- protocol --------------------------------------------------------------------
@@ -1589,6 +1977,8 @@ class Task:
             f"  data: {data.X.shape[1]} features, {total:,.1f} policy-years, {n_claims:,} claims "
             f"(observed frequency {n_claims / total:.4f}, target_freq {knobs['target_freq']!r})"
         )
+        if self._observed is not None:
+            lines.append(f"  defects: {_describe_defects(self._observed.statistics)}")
         target_sev = f"target_sev {knobs['target_sev']!r}"
         if n_claims:
             amount = float(self._claim_amount.sum())
@@ -1615,8 +2005,141 @@ class Task:
                 self._claim_amount,
                 self._start_day,
                 self._claim_offset,
+                self._observed,
             ),
         )
+
+
+_ERRORS_DEFINITION: Final[str] = (
+    "cell (i, c) of an eligible column c is selected iff u_sel < rate and takes the form "
+    "min(K - 1, floor(K u_form)) of the K forms of c; substitution (a mistyped last digit): "
+    "b = v mod 10, j = min(8, floor(9 u_val)), v' = v - b + (b + 1 + j) mod 10, then v' - 10 "
+    "if v' > hi and v' + 10 if v' < lo, [lo, hi] the logical range of c; default and "
+    "sentinel: the value of defaults and sentinels (a default equal to the clean value "
+    "changes nothing); unit: density / density_divisor; wrong_level: the category code "
+    "(g + s) mod L, s = -1 if u_val < 1/2 and +1 otherwise, the previous or next label of the "
+    "category list, cyclically; u_sel, u_form and u_val are the uniforms of the three spawned "
+    "children (select, form, value) of the stream of c; selection and values read the clean "
+    "value, and a missing cell is NaN whatever its error"
+)
+_EXPOSURE_DEFINITION: Final[str] = (
+    "full_term: recorded days 365; overlap: recorded days D + O, O = 1 + min(82, floor(83 w))"
+)
+_MISSING_DEFINITION: Final[str] = (
+    "block b of policy i is missing iff U < rate * psi_b(i), U the i-th uniform of the stream "
+    "of b, and then every column of b is NaN in the records of i; MCAR: psi = 1; MAR: psi = 1 "
+    "+ (r(driver_age) + r(region) + r(start_day)) / 3 for every block, each mid-rank r in the "
+    "order of mar_terms (r(start_day) = 1 - (2k + 1)/1826 for the start day k); MNAR: psi = 1 "
+    "+ mnar_weight * mnar_direction * r(mnar_driver), psi = 1 for a block without a driver; "
+    "r(v) = F(v-) + F(v) - 1 is the centred mid-rank of the clean value v under the "
+    "population of the policies at covariate_drift 0, so that a cell that may be missing is "
+    "missing with probability rate on average"
+)
+_EVALUATION: Final[str] = (
+    "truth, evaluation and ceilings use the clean data; test parts hold original records only"
+)
+
+
+def _corruption_description(knobs: Knobs, columns: tuple[str, ...]) -> dict[str, Any] | None:
+    """Return the ``corruption`` block of the card of a task (spec §13.11).
+
+    `columns` are the columns of the task's ``X``, in order. ``None`` when
+    every defect knob is 0; otherwise the keys ``order``, ``errors``,
+    ``exposure``, ``missing``, ``duplicates`` and ``evaluation``, each defect
+    block ``None`` when its knob is 0. Every value is a constant of spec
+    §13.4-§13.7 or follows from the knobs and the columns: the block describes
+    the observation model, not the realised defects (those are in
+    ``calibration["achieved"]["observed"]``).
+    """
+    if not has_defects(knobs):
+        return None
+    errors = None
+    if knobs.error_rate > 0.0:
+        eligible = error_columns(columns)
+        errors = {
+            "rate": knobs.error_rate,
+            "unit": "eligible cell",
+            "columns": list(eligible),
+            "forms": {name: list(ERROR_FORMS[name]) for name in eligible},
+            "shares": "equal",
+            "defaults": dict(ERROR_DEFAULTS),
+            "sentinels": dict(ERROR_SENTINELS),
+            "density_divisor": DENSITY_DIVISOR,
+            "definition": _ERRORS_DEFINITION,
+            "streams": {name: f"corruption/errors/{name}" for name in eligible},
+        }
+    exposure = None
+    if knobs.exposure_error_rate > 0.0:
+        exposure = {
+            "rate": knobs.exposure_error_rate,
+            "forms": list(EXPOSURE_FORMS),
+            "shares": "equal",
+            "definition": _EXPOSURE_DEFINITION,
+            "stream": "corruption/exposure",
+        }
+    missing = None
+    if knobs.missing_rate > 0.0:
+        weight = 1.0 / _MAR_TERMS
+        missing = {
+            "rate": knobs.missing_rate,
+            "mechanism": knobs.missing_mechanism,
+            "always_observed": list(ANCHORS),
+            "blocks": [
+                {
+                    "name": block.name,
+                    "columns": list(block.columns),
+                    "stream": block.stream,
+                    "mnar_driver": block.driver,
+                    "mnar_direction": block.direction,
+                }
+                for block in missing_blocks(columns)
+            ],
+            "mar_terms": [
+                {"variable": "driver_age", "order": "ascending", "weight": weight},
+                {"variable": "region", "order": list(MAR_REGION_ORDER), "weight": weight},
+                {"variable": "start_day", "order": "descending", "weight": weight},
+            ],
+            "mnar_weight": MNAR_WEIGHT,
+            "dtypes": missing_dtypes(columns, knobs.missing_rate),
+            "definition": _MISSING_DEFINITION,
+        }
+    duplicates = None
+    if knobs.duplicate_rate > 0.0:
+        duplicates = {
+            "rate": knobs.duplicate_rate,
+            "copies_max": 1,
+            "id_offset": COPY_ID_OFFSET,
+            "placement": "right after the original record",
+            "claims": "none: claim_count 0",
+            "stream": "corruption/duplicates",
+        }
+    return {
+        "order": ["errors", "exposure", "missing", "duplicates"],
+        "errors": errors,
+        "exposure": exposure,
+        "missing": missing,
+        "duplicates": duplicates,
+        "evaluation": _EVALUATION,
+    }
+
+
+def _describe_defects(statistics: ObservedStatistics) -> str:
+    """Summarise the defects of the observed records for `Task.__repr__` (spec §13.8)."""
+    missing = 0 if statistics.missing is None else statistics.missing.cells
+    wrong = (
+        0
+        if statistics.errors is None
+        else sum(sum(forms.values()) for forms in statistics.errors.changed_cells.values())
+    )
+    artefacts = (
+        0
+        if statistics.exposure is None
+        else statistics.exposure.full_term + statistics.exposure.overlap
+    )
+    return (
+        f"{statistics.n_rows:,} records ({statistics.n_copies:,} copies), {missing:,} missing "
+        f"cells, {wrong:,} wrong cells, {artefacts:,} exposure artefacts"
+    )
 
 
 def _restore_task(
@@ -1629,8 +2152,9 @@ def _restore_task(
     claim_amount: FloatArray,
     start_day: npt.NDArray[np.int64],
     claim_offset: npt.NDArray[np.int64],
+    observed: Observed | None = None,
 ) -> Task:
-    """Rebuild a pickled or copied task."""
+    """Rebuild a pickled or copied task; `observed` is that of a defect task (spec §13.8)."""
     return Task(
         level=level,
         seed=seed,
@@ -1642,6 +2166,7 @@ def _restore_task(
         claim_amount=claim_amount,
         start_day=start_day,
         claim_offset=claim_offset,
+        observed=observed,
     )
 
 
@@ -1659,9 +2184,11 @@ def make_task(
     ----------
     level : int, default 0
         Difficulty level, a named preset of the knobs; `insbench.list_levels`
-        shows them. Levels 0 to 3 are available.
+        shows them. Levels 0 to 4 are available.
     n_policies : int, default 100,000
-        Number of policies, at least 1.
+        Number of policies, at least 1; below 1,000,000,000 when
+        ``duplicate_rate`` is positive (copies get the ids 1000000000 +
+        ``policy_id``).
     dgp_seed : int, default 0
         Chooses the world: the coefficients, shapes and interactions of the
         true frequency and of the true severity. In ``[0, 2**128)``.
@@ -1685,7 +2212,9 @@ def make_task(
         ``task.data.start_date`` holds the start dates,
         outside ``X``; ``task.data.claims`` lists the claims with
         ``claim_id`` 1 to the number of claims, in policy order (spec §10.4),
-        and their ``claim_date``.
+        and their ``claim_date``. With a positive defect knob, ``task.data``
+        and the parts of ``task.split()`` hold the observed records and
+        ``task.clean_data`` the clean policies (see below).
 
     Raises
     ------
@@ -1693,7 +2222,8 @@ def make_task(
         If an argument or a knob has the wrong type.
     ValueError
         If the level, `n_policies`, a seed or a knob value is out of range,
-        or `overrides` names an unknown knob.
+        or `overrides` names an unknown knob, or ``duplicate_rate`` is
+        positive and `n_policies` is not below 1,000,000,000.
     NotImplementedError
         If the level or a knob arrives in a later version of insbench.
 
@@ -1742,14 +2272,30 @@ def make_task(
     claim amounts: the policies table, ``lambda_true``, the claim counts and
     the split are the same for every value of them (spec §10.2).
 
+    Four knobs add data defects, each 0 (off) at levels 0 to 3 and positive
+    at level 4 (spec §13): ``missing_rate`` (missing values, by the
+    ``missing_mechanism`` ``"MCAR"``, ``"MAR"`` or ``"MNAR"``),
+    ``error_rate`` (input errors), ``duplicate_rate`` (zero-claim copies of
+    policies, ``policy_id`` ``1000000000 + i`` right after the original
+    record ``i``) and ``exposure_error_rate`` (a recorded exposure longer
+    than the time at risk, up to 448/365). They change only the records that
+    models see: ``task.data`` and the parts of ``task.split()``. The world,
+    the clean portfolio, the truth, the claim counts, the claims and the
+    split as a set of policies are those of the same call with every defect
+    knob at 0, and every evaluation uses them (``task.clean_data`` returns
+    the clean policies). The defects depend on `seed` and the clean
+    portfolio only, never on the claims.
+
     A task with fewer policies is a prefix: the first ``m`` policies of an
     ``n``-policy task are the policies of the ``m``-policy task with the same
     other arguments (start dates, features, exposure, truth, claim counts and
-    claims; not the splits).
+    claims; not the splits). With defects, the records of the first ``m``
+    policies, copies included, are the first records of the larger task.
 
     Cost: about 2 s and 0.7 GB for 1,000,000 policies at level 2 on one core
     (``benchmarks/generation.py``), of which the true severity and the claim
-    amounts take about 0.6 s.
+    amounts take about 0.6 s; about 2.7 s and 1.2 GB at level 4, of which
+    the observation layer takes about 0.3 s.
 
     Examples
     --------
@@ -1790,11 +2336,22 @@ def make_task(
     [0.089, 0.07, 0.065, 0.06, 0.046]
     >>> [round(row["expected_severity"]) for row in by_year]
     [2163, 2210, 2439, 2807, 2808]
+
+    Level 4 adds data defects to the records that models see; the truth and
+    the evaluation stay clean (spec §13):
+
+    >>> real = make_task(level=4, n_policies=1_000, dgp_seed=7, seed=42)
+    >>> real.n_policies, len(real.data)  # with the copy records
+    (1000, 1009)
+    >>> observed, clean = real.data.X, real.clean_data(real.data).X
+    >>> bool(observed.isna().any().any()), bool(clean.isna().any().any())  # missing values
+    (True, False)
     """
     knobs = resolve_knobs(level, overrides)
     n = check_n_policies(n_policies)
     world_seed = check_seed(dgp_seed, "dgp_seed")
     sample_seed = check_seed(seed, "seed")
+    check_copy_ids(n, knobs)  # spec §13.1 (D-130): a copy id never equals an original id
 
     world = build_world(knobs, world_seed)
     # Step 3 of spec §12.3: the start days, a draw of their own that no other draw depends on.
@@ -1866,12 +2423,22 @@ def make_task(
     # product of spec §10.4, only when inflation > 0 (the amounts of v0.2 otherwise).
     if timeline.inflation > 0.0:
         claim_amount = inflate_amounts(claim_amount, claim_time, timeline.inflation)
+    joined = _join_columns(features, noise)  # the clean X
     data = Dataset(
         policy_id=np.arange(1, n + 1, dtype=np.int64),
-        X=_join_columns(features, noise),
+        X=joined,
         exposure=exposure,
         claim_count=claim_count,
         start_date=dates_from_days(start_day),
+    )
+    # Step 13 of spec §13.3: the observation layer reads the clean features (after any drift
+    # transport, hc and noise columns joined), the clean days and the start days only. It is
+    # called for defect tasks only: otherwise it returns None and creates no stream (D-024),
+    # and skipping it spares its input checks (about 0.12 s for 1,000,000 policies).
+    observed = (
+        observe(joined, days, start_day, knobs=knobs, seed=sample_seed)
+        if has_defects(knobs)
+        else None
     )
     return Task(
         level=int(level),
@@ -1884,4 +2451,5 @@ def make_task(
         claim_amount=claim_amount,
         start_day=start_day,
         claim_offset=claim_offset,
+        observed=observed,
     )

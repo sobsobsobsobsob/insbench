@@ -2,11 +2,12 @@
 
 A `Card` records how a task was generated (versions, level, knobs, both seeds,
 the number of policies), the world itself (every parameter of the true
-frequency and of the true severity) and what the generated portfolio looks
-like (calibration targets and achieved statistics). It is what travels with a
+frequency and of the true severity), the observation model of the data
+defects of a task that has them, and what the generated portfolio looks like
+(calibration targets and achieved statistics). It is what travels with a
 dataset: from a card alone the true frequency, severity and pure premium can
 be evaluated again, and with the same version of insbench the whole task can
-be regenerated.
+be regenerated, its observed records included.
 
 The JSON form is strict (no ``NaN`` or ``Infinity`` tokens), deterministic (the
 same task gives the same bytes) and round-trips exactly: Python writes floats
@@ -22,11 +23,12 @@ from typing import Any, Final, NoReturn
 
 import numpy as np
 
+from insbench.config import DEFECT_KNOBS
 from insbench.rng import check_seed
 
 __all__ = ["DATA_LICENSE", "DISCLAIMER", "SCHEMA_VERSION", "Card"]
 
-SCHEMA_VERSION: Final[int] = 3
+SCHEMA_VERSION: Final[int] = 4
 """Version of the layout of a card; raised whenever a key changes its meaning or goes away.
 
 Version 1 is the frequency-only layout of insbench 0.1; version 2 adds the
@@ -36,7 +38,10 @@ pure-premium statistics of ``calibration`` (spec §10.6). Version 3 (insbench
 ``feature_dag`` and its ``start_date`` entry, five components and five shares
 in the frequency and the severity parts of ``world``, the calendar in
 ``world["timeline"]``, and the statistics of the high-cardinality columns and
-of the dates in ``calibration["achieved"]``.
+of the dates in ``calibration["achieved"]``. Version 4 (insbench 0.4, spec
+§13.11) has the 29 knobs (the five data-quality knobs), the observation model
+of the data defects in ``corruption`` and their statistics in
+``calibration["achieved"]["observed"]``.
 """
 
 DATA_LICENSE: Final[str] = "CC0-1.0"
@@ -131,6 +136,7 @@ _OLD_LAYOUTS: Final[dict[int, str]] = {
         "the layout of insbench 0.2 (16 knobs, three components and three shares, no "
         "vehicle models, postcodes or dates)"
     ),
+    3: "the layout of insbench 0.3 (24 knobs, no data-quality knobs, no corruption)",
 }
 
 
@@ -143,11 +149,25 @@ def _shown(value: object) -> str:
     return f"{value!r}"
 
 
+def _shown_inline(value: object) -> str:
+    """Show a value of `Card.__str__` on one line, nested mappings and lists included."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{key}: {_shown_inline(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_shown_inline(item) for item in value) + "]"
+    return _shown(value)
+
+
 def _shown_entry(entry: object) -> str:
-    """Show one entry of a list of statistics (``by_start_year``) on one line."""
+    """Show one entry of a list of statistics (``by_start_year``), or one mapping, on one line."""
     if isinstance(entry, dict):
-        return ", ".join(f"{key} = {_shown(value)}" for key, value in entry.items())
+        return ", ".join(f"{key} = {_shown_inline(value)}" for key, value in entry.items())
     return _shown(entry)
+
+
+def _positive(value: object) -> bool:
+    """Whether a knob value of a card is a positive number (a defect knob that is on)."""
+    return isinstance(value, int | float) and not isinstance(value, bool) and value > 0
 
 
 def _check_version(version: int) -> None:
@@ -177,12 +197,13 @@ class Card:
 
     Parameters
     ----------
-    schema_version : int, default 3
+    schema_version : int, default 4
         Version of the layout of the card (`SCHEMA_VERSION`), keyword only.
         The first key of `to_dict` and of the JSON form; a card with another
         version is refused, so a reader never misreads a key whose meaning
-        changed. Cards of version 1 (insbench 0.1, frequency only) and 2
-        (insbench 0.2) are refused too: regenerate them with this version.
+        changed. Cards of version 1 (insbench 0.1, frequency only), 2
+        (insbench 0.2) and 3 (insbench 0.3) are refused too: regenerate them
+        with this version.
     insbench_version : str
         Version of insbench that generated the task.
     numpy_version : str
@@ -199,16 +220,17 @@ class Card:
         The seed of the sample: start dates, features, exposure, claim
         counts, claim dates, claim amounts and random split.
     knobs : mapping
-        All 24 resolved knobs (the level preset with the overrides applied),
+        All 29 resolved knobs (the level preset with the overrides applied),
         by name. Passing them as ``overrides`` to `insbench.make_task`
         reproduces the knobs for any level.
     feature_dag : mapping
         How the features, the high-cardinality columns ``vehicle_model`` and
         ``postcode`` (when the task has them), the start dates, the noise
         features and the exposure are drawn
-        (``insbench.portfolio.feature_dag(knobs)``). The coordinates of the
-        postcodes are not in the card: ``insbench.postcode_table`` rebuilds
-        them from their number.
+        (``insbench.portfolio.feature_dag(knobs)``): the clean features, with
+        their clean dtypes and categories, whatever the data defects. The
+        coordinates of the postcodes are not in the card:
+        ``insbench.postcode_table`` rebuilds them from their number.
     world : mapping
         The world (`insbench.world.World.to_dict`): the five components
         ``lin``, ``nonlin``, ``inter``, ``vehicle_model`` and ``postcode``
@@ -270,16 +292,56 @@ class Card:
           that start in that year, defined as above. The ratios are ``None``
           for a year without policies, ``observed_severity`` also for a year
           without claims. Under drift they show the trends by cohort (spec
-          §12.8, §12.9); without drift they are flat up to noise.
+          §12.8, §12.9); without drift they are flat up to noise;
+        * ``observed``, the last key: ``None`` for a task without data
+          defects, otherwise the statistics of its observed records (spec
+          §13.11), in this order: ``n_rows`` and ``n_copies`` (the records
+          and the copy records among them); ``missing`` (``cell_share``,
+          ``row_share`` and ``by_column``, the missing shares of the cells
+          that may be missing, of the original records and of each such
+          column); ``errors`` (``changed_cells``, the cells changed by an
+          input error, by column and form; ``out_of_range`` and
+          ``inconsistent``, counts of the observed original records);
+          ``exposure`` (``full_term`` and ``overlap``, the original records
+          whose recorded days an artefact changed, and
+          ``recorded_total_exposure``, over every record); each of the three
+          ``None`` when its knob is 0; and ``recorded_frequency``, the claims
+          over the recorded exposure of the records, what a naive analysis
+          of the observed records finds.
 
-        The targets hold exactly on the reference sample of the world; a
-        portfolio deviates from them by sampling noise.
+        Every other statistic describes the clean portfolio (its ``n``
+        policies with their clean exposure, counts and features), whatever
+        the data defects. The targets hold exactly on the reference sample
+        of the world; a portfolio deviates from them by sampling noise.
     data_license : str, default "CC0-1.0"
         Licence of the generated data: CC0 1.0 Universal, a public-domain
         dedication.
     disclaimer : str
         The data reflects the assumptions of the generator, not real insurance
         risk, and must not be used to set real premiums.
+    corruption : mapping or None, default None
+        Keyword only; `to_dict` places it after ``world``. The observation
+        model of the data defects (spec §13.11): ``None`` exactly when every
+        defect knob (``missing_rate``, ``error_rate``, ``duplicate_rate`` and
+        ``exposure_error_rate``) is 0. Otherwise a mapping with the keys
+        ``order`` (the order in which the defects are applied: ``["errors",
+        "exposure", "missing", "duplicates"]``), one block per defect,
+        ``None`` when its knob is 0, and ``evaluation``:
+
+        * ``errors``: ``rate``, ``unit``, the eligible ``columns``, their
+          ``forms``, ``shares``, the ``defaults`` and ``sentinels``, the
+          ``density_divisor``, a ``definition`` and the ``streams``;
+        * ``exposure``: ``rate``, ``forms``, ``shares``, ``definition`` and
+          ``stream``;
+        * ``missing``: ``rate``, ``mechanism``, ``always_observed``, the
+          ``blocks`` (``name``, ``columns``, ``stream``, ``mnar_driver`` and
+          ``mnar_direction`` of each), ``mar_terms``, ``mnar_weight``,
+          ``dtypes`` (the dtype of every column that may be missing, the
+          schema to pass to ``pandas.read_csv``) and a ``definition``;
+        * ``duplicates``: ``rate``, ``copies_max``, ``id_offset``,
+          ``placement``, ``claims`` and ``stream``;
+        * ``evaluation``: the truth, the evaluation and the ceilings use the
+          clean data, and test parts hold original records only.
 
     Raises
     ------
@@ -288,8 +350,9 @@ class Card:
         value.
     ValueError
         If a number is not finite, a seed or count is out of range, the
-        schema version is not `SCHEMA_VERSION`, or the world description
-        contradicts ``knobs`` or ``dgp_seed``.
+        schema version is not `SCHEMA_VERSION`, the world description
+        contradicts ``knobs`` or ``dgp_seed``, or ``corruption`` is ``None``
+        while a defect knob of ``knobs`` is positive, or the other way round.
 
     Notes
     -----
@@ -303,8 +366,8 @@ class Card:
     * the world, with any later version that still reads the format:
       ``World.from_dict(card.world)`` (`insbench.world.World`) evaluates
       exactly the same true frequency, severity and pure premium;
-    * the whole task, with the same version of insbench:
-      ``make_task(card.level, n_policies=card.n_policies,
+    * the whole task, its observed records included, with the same version
+      of insbench: ``make_task(card.level, n_policies=card.n_policies,
       dgp_seed=card.dgp_seed, seed=card.seed, overrides=card.knobs)``.
 
     Seeds may be as large as ``2**128 - 1``. Python reads and writes such
@@ -328,16 +391,29 @@ class Card:
      'expected_pure_premium', 'sd_log_mu', 'largest_claim_share']
     >>> card.calibration["achieved"]["postcodes_with_policies"] is None  # no postcode column
     True
-    >>> list(card.calibration["achieved"])[-3:]  # the dates (spec §12.9)
+    >>> list(card.calibration["achieved"])[-4:-1]  # the dates (spec §12.9)
     ['first_start_date', 'last_start_date', 'by_start_year']
     >>> [row["year"] for row in card.calibration["achieved"]["by_start_year"]]
     [2021, 2022, 2023, 2024, 2025]
     >>> card.world["timeline"]["origin"], card.world["timeline"]["concept_drift"]
     ('2021-01-01', None)
+    >>> card.corruption is None, card.calibration["achieved"]["observed"] is None  # no defects
+    (True, True)
     >>> Card.from_json(card.to_json()) == card
     True
     >>> card.data_license, card.schema_version
-    ('CC0-1.0', 3)
+    ('CC0-1.0', 4)
+
+    A task with data defects describes them (spec §13.11):
+
+    >>> card = make_task(0, n_policies=1_000, overrides={"missing_rate": 0.1}).card()
+    >>> list(card.corruption)
+    ['order', 'errors', 'exposure', 'missing', 'duplicates', 'evaluation']
+    >>> card.corruption["missing"]["rate"], card.corruption["errors"]
+    (0.1, None)
+    >>> observed = card.calibration["achieved"]["observed"]
+    >>> observed["n_rows"], observed["n_copies"], observed["missing"]["cell_share"]
+    (1000, 0, 0.100375)
     """
 
     schema_version: int = field(default=SCHEMA_VERSION, kw_only=True)
@@ -353,6 +429,7 @@ class Card:
     calibration: dict[str, Any]
     data_license: str = DATA_LICENSE
     disclaimer: str = DISCLAIMER
+    corruption: dict[str, Any] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         put = object.__setattr__
@@ -371,6 +448,20 @@ class Card:
             raise ValueError("the card is inconsistent: world['knobs'] differs from knobs")
         if "dgp_seed" in self.world and self.world["dgp_seed"] != self.dgp_seed:
             raise ValueError("the card is inconsistent: world['dgp_seed'] differs from dgp_seed")
+        if self.corruption is not None:
+            put(self, "corruption", _mapping(self.corruption, "corruption"))
+        positive = [name for name in DEFECT_KNOBS if _positive(self.knobs.get(name))]
+        if self.corruption is None and positive:
+            raise ValueError(
+                f"the card is inconsistent: corruption is None, but the defect knob"
+                f"{'s' if len(positive) > 1 else ''} {', '.join(positive)} of knobs "
+                f"{'are' if len(positive) > 1 else 'is'} positive"
+            )
+        if self.corruption is not None and not positive:
+            raise ValueError(
+                "the card is inconsistent: corruption describes data defects, but every defect "
+                f"knob of knobs ({', '.join(DEFECT_KNOBS)}) is 0"
+            )
 
     @property
     def linear_coefficients(self) -> dict[str, float]:
@@ -436,7 +527,8 @@ class Card:
         Returns
         -------
         dict
-            Keys in the order of the fields. The result is an independent
+            Keys in the order of the fields, except ``corruption``, which
+            follows ``world`` (spec §13.11). The result is an independent
             copy: changing it does not change the card.
 
         Examples
@@ -445,10 +537,14 @@ class Card:
         >>> card = make_task(0, n_policies=1_000).card()
         >>> list(card.to_dict())  # doctest: +NORMALIZE_WHITESPACE
         ['schema_version', 'insbench_version', 'numpy_version', 'level', 'n_policies',
-         'dgp_seed', 'seed', 'knobs', 'feature_dag', 'world', 'calibration', 'data_license',
-         'disclaimer']
+         'dgp_seed', 'seed', 'knobs', 'feature_dag', 'world', 'corruption', 'calibration',
+         'data_license', 'disclaimer']
         """
-        return {field.name: copy.deepcopy(getattr(self, field.name)) for field in fields(self)}
+        # corruption is the last field, so that it can be keyword-only with a default; its key
+        # follows world (spec §13.11).
+        names = [field.name for field in fields(self) if field.name != "corruption"]
+        names.insert(names.index("world") + 1, "corruption")
+        return {name: copy.deepcopy(getattr(self, name)) for name in names}
 
     def to_json(self, *, indent: int | None = 2) -> str:
         """Serialise the card to strict JSON.
@@ -481,7 +577,7 @@ class Card:
         Parameters
         ----------
         data : mapping
-            Exactly the keys of `to_dict`.
+            Exactly the keys of `to_dict`, taken by name.
 
         Returns
         -------
@@ -493,7 +589,10 @@ class Card:
         TypeError
             If `data` is not a mapping or a value has the wrong type.
         ValueError
-            If keys are missing or unexpected, or a value is invalid.
+            If ``schema_version`` is not `SCHEMA_VERSION` (checked first, so
+            a card of an older layout is refused with how to regenerate it,
+            whatever its other keys), keys are missing or unexpected, or a
+            value is invalid.
 
         Examples
         --------
@@ -504,6 +603,8 @@ class Card:
         """
         if not isinstance(data, Mapping):
             raise TypeError(f"a card must be a mapping, got {type(data).__name__}")
+        if "schema_version" in data:  # an older layout lacks keys: refuse it on its version
+            _check_version(_count(data["schema_version"], "schema_version", minimum=1))
         names = [field.name for field in fields(cls)]
         missing = [name for name in names if name not in data]
         unexpected = [str(key) for key in data if key not in names]
@@ -576,6 +677,12 @@ class Card:
             "knobs:",
             *(f"  {name} = {value!r}" for name, value in self.knobs.items()),
         ]
+        if self.corruption is not None:  # one line per defect, with its rate
+            blocks = [
+                (name, block) for name, block in self.corruption.items() if isinstance(block, dict)
+            ]
+            lines.append("corruption:")
+            lines.extend(f"  {name}: rate = {_shown(block.get('rate'))}" for name, block in blocks)
         for section in ("targets", "achieved"):
             values = self.calibration.get(section)
             if isinstance(values, dict):
@@ -584,6 +691,14 @@ class Card:
                     if isinstance(value, list):  # by_start_year: one line per entry
                         lines.append(f"  {name}:")
                         lines.extend(f"    {_shown_entry(entry)}" for entry in value)
+                    elif isinstance(value, dict):  # observed: one line per key
+                        lines.append(f"  {name}:")
+                        lines.extend(
+                            f"    {key}: {_shown_entry(item)}"
+                            if isinstance(item, dict)
+                            else f"    {key} = {_shown(item)}"
+                            for key, item in value.items()
+                        )
                     else:
                         lines.append(f"  {name} = {_shown(value)}")
         lines.append(f"data licence: {self.data_license}")

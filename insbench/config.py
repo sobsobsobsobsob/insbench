@@ -57,6 +57,7 @@ __all__ = [
     "SEVERITY_FAMILIES",
     "Knobs",
     "LevelPreset",
+    "check_copy_ids",
     "check_level",
     "check_n_policies",
     "list_levels",
@@ -674,7 +675,7 @@ class LevelPreset:
     >>> LEVELS[3].since, LEVELS[3].available
     ('0.3', True)
     >>> LEVELS[4].since, LEVELS[4].available
-    ('0.4', False)
+    ('0.4', True)
     """
 
     level: int
@@ -792,9 +793,9 @@ _LEVEL_4_KNOBS: Final[Knobs] = Knobs(
 )
 
 # Levels whose preset this version exposes: adding a level here is the only change that
-# makes check_level, resolve_knobs and list_levels offer it. Level 4 joins once make_task
-# builds the observed records of spec §13.3 (the integration of v0.4).
-_AVAILABLE_LEVELS: Final[frozenset[int]] = frozenset({0, 1, 2, 3})
+# makes check_level, resolve_knobs and list_levels offer it. Level 4 joined in v0.4, once
+# make_task built the observed records of spec §13.3.
+_AVAILABLE_LEVELS: Final[frozenset[int]] = frozenset({0, 1, 2, 3, 4})
 
 _PRESETS: Final[tuple[LevelPreset, ...]] = (
     LevelPreset(
@@ -961,18 +962,19 @@ def check_level(level: object) -> int:
         If `level` is not one of 0 to 4.
     NotImplementedError
         If the level arrives in a later version; the message names the version.
+        Every level 0 to 4 is available since insbench 0.4.
 
     Examples
     --------
     >>> from insbench.config import check_level
     >>> check_level(2)
     2
-    >>> check_level(3)
-    3
     >>> check_level(4)
+    4
+    >>> check_level(5)
     Traceback (most recent call last):
         ...
-    NotImplementedError: level 4 ('real_life') arrives in insbench 0.4; available now: 0, 1, 2, 3
+    ValueError: level must be an int from 0 to 4, got 5
     """
     if isinstance(level, bool | np.bool_) or not isinstance(level, int | np.integer):
         raise TypeError(f"level must be an int from 0 to {max(LEVELS)}, got {_describe(level)}")
@@ -1026,6 +1028,44 @@ def check_n_policies(n: object) -> int:
     return number
 
 
+def check_copy_ids(n_policies: int, knobs: Knobs) -> None:
+    """Check that the copy ids of `knobs` cannot meet an original id (spec §13.1, D-130).
+
+    The copy of policy ``i`` has the id ``COPY_ID_OFFSET + i`` (spec §13.7), so
+    a task with ``duplicate_rate > 0`` must have fewer than `COPY_ID_OFFSET`
+    policies. `make_task` and ``insbench generate`` both call it, after the
+    knobs, ``n_policies`` and the seeds are validated and before any draw.
+
+    Parameters
+    ----------
+    n_policies : int
+        The number of policies, as `check_n_policies` returns it.
+    knobs : Knobs
+        The resolved knobs of the task.
+
+    Raises
+    ------
+    ValueError
+        If ``knobs.duplicate_rate > 0`` and ``n_policies >= COPY_ID_OFFSET``.
+
+    Examples
+    --------
+    >>> from insbench.config import check_copy_ids, resolve_knobs
+    >>> check_copy_ids(10**9, resolve_knobs(3))
+    >>> try:  # doctest: +NORMALIZE_WHITESPACE
+    ...     check_copy_ids(10**9, resolve_knobs(3, {"duplicate_rate": 0.01}))
+    ... except ValueError as error:
+    ...     print(error)
+    n_policies must be below 1000000000 when duplicate_rate > 0 (copies get the ids
+    1000000000 + policy_id), got 1000000000
+    """
+    if knobs.duplicate_rate > 0.0 and n_policies >= COPY_ID_OFFSET:
+        raise ValueError(
+            f"n_policies must be below {COPY_ID_OFFSET} when duplicate_rate > 0 (copies get "
+            f"the ids {COPY_ID_OFFSET} + policy_id), got {n_policies}"
+        )
+
+
 def _unknown_key_hint(key: str) -> str:
     if key in _TASK_ARGUMENTS:
         return " (an argument of make_task, not a knob)"
@@ -1051,7 +1091,7 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     Parameters
     ----------
     level : int
-        Level number. Levels 0 to 3 are available.
+        Level number. Levels 0 to 4 are available.
     overrides : mapping, optional
         Knob values that replace the level's preset; keys from `KNOB_NAMES`.
 
@@ -1166,7 +1206,7 @@ def list_levels() -> pd.DataFrame:
     1      1        smooth   0.1       True
     2      2  interactions   0.1       True
     3      3     geography   0.3       True
-    4      4     real_life   0.4      False
+    4      4     real_life   0.4       True
     >>> levels.loc[2, "structure"].split(":")[0], levels.loc[2, "weights"]
     ('interactions', (0.3, 0.3, 0.4))
     """

@@ -113,6 +113,34 @@ def test_the_frequency_oracle_is_unchanged(task: Task) -> None:
     assert repr(Oracle(task, target="pure_premium")) == "Oracle(target='pure_premium')"
 
 
+@pytest.mark.parametrize("target", list(TRUTH_COLUMNS))
+def test_the_oracle_scores_one_on_observed_records_copies_included(target: str) -> None:
+    # Spec §13.8: on a defect task the oracle looks the clean truth up by record id, a copy
+    # getting its policy's, so it scores 1 on every observed part.
+    task = make_task(
+        0,
+        n_policies=N,
+        seed=3,
+        overrides={"duplicate_rate": 0.2, "missing_rate": 0.1, "exposure_error_rate": 0.2},
+    )
+    evaluate = {
+        "frequency": task.evaluate,
+        "severity": task.evaluate_severity,
+        "pure_premium": task.evaluate_pure_premium,
+    }[target]
+    oracle = Oracle(task, target=target)
+    train, test = task.split()
+    copies = train.policy_id > 10**9
+    assert copies.any()
+    prediction = oracle.fit(train).predict(train)
+    rows = np.flatnonzero(copies)
+    np.testing.assert_array_equal(prediction[rows], prediction[rows - 1])  # copy = original
+    for part in (task.data, train, test, *task.split("out_of_time")):
+        report = evaluate(oracle.predict(part), on=part)
+        assert report.excess == 0.0
+        assert report.score == 1.0
+
+
 def test_the_oracle_validates_its_target(task: Task) -> None:
     with pytest.raises(TypeError, match=r"Oracle: target must be a str, one of .* got None"):
         Oracle(task, target=None)  # type: ignore[arg-type]

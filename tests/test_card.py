@@ -5,12 +5,23 @@ import json
 import math
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import insbench
 from insbench import Card, Task, make_task
 from insbench.card import DATA_LICENSE, DISCLAIMER, SCHEMA_VERSION
-from insbench.portfolio import DESIGN_COLUMNS, feature_dag, linear_design
+from insbench.config import COPY_ID_OFFSET, DEFECT_KNOBS
+from insbench.corruption import ERROR_FORMS
+from insbench.geography import postcode_table
+from insbench.portfolio import (
+    DESIGN_COLUMNS,
+    FEATURE_RANGE,
+    FEATURES,
+    NUMERIC_FEATURES,
+    feature_dag,
+    linear_design,
+)
 from insbench.world import World
 
 N = 2_000
@@ -78,15 +89,20 @@ def test_card_describes_the_task(task, card):
     assert card.data_license == DATA_LICENSE == "CC0-1.0"
     assert card.disclaimer == DISCLAIMER
     assert "must not be used to set real premiums" in card.disclaimer
-    assert list(card.to_dict()) == [field.name for field in dataclasses.fields(Card)]
+    # The keys of the fields, corruption (the last field) after world (spec §13.11).
+    names = [field.name for field in dataclasses.fields(Card)]
+    assert names[-1] == "corruption"
+    assert list(card.to_dict()) == [*names[:10], "corruption", *names[10:-1]]
+    assert list(card.to_dict())[9:12] == ["world", "corruption", "calibration"]
+    assert list(json.loads(card.to_json())) == list(card.to_dict())
 
 
 def test_card_carries_its_schema_version_first(card):
-    assert card.schema_version == SCHEMA_VERSION == 3
+    assert card.schema_version == SCHEMA_VERSION == 4
     assert next(iter(card.to_dict())) == "schema_version"
-    assert card.to_json().startswith('{\n  "schema_version": 3,\n')
-    assert json.loads(card.to_json(indent=None))["schema_version"] == 3
-    assert "card schema version 3" in str(card)
+    assert card.to_json().startswith('{\n  "schema_version": 4,\n')
+    assert json.loads(card.to_json(indent=None))["schema_version"] == 4
+    assert "card schema version 4" in str(card)
     assert len(card.knobs) == 29  # the 24 knobs of v0.3 and the five of v0.4 (spec §13.1)
     data = card.to_dict()
     del data["schema_version"]
@@ -173,8 +189,11 @@ def test_calibration_targets_and_achieved(task, card):
     ]
     achieved = card.calibration["achieved"]
     # The v0.2 keys, then the four statistics of the hc columns (spec §12.11), then the date
-    # statistics of spec §12.9.
-    assert list(achieved) == [*V03_ACHIEVED, *DATE_ACHIEVED]
+    # statistics of spec §12.9, then those of the observed records (spec §13.11), None without
+    # data defects.
+    assert list(achieved) == [*V03_ACHIEVED, *DATE_ACHIEVED, "observed"]
+    assert achieved["observed"] is None
+    assert card.corruption is None
     assert list(achieved)[: len(V03_ACHIEVED)] == [
         "n_claims",
         "total_exposure",
@@ -382,16 +401,22 @@ def test_large_seeds_survive_json(card):
         (
             {"schema_version": 1},
             ValueError,
-            "schema_version 1; this version of insbench reads schema_version 3. Version 1 is "
+            "schema_version 1; this version of insbench reads schema_version 4. Version 1 is "
             "the frequency-only layout of insbench 0.1",
         ),
         (
             {"schema_version": 2},
             ValueError,
-            "schema_version 2; this version of insbench reads schema_version 3. Version 2 is "
+            "schema_version 2; this version of insbench reads schema_version 4. Version 2 is "
             "the layout of insbench 0.2",
         ),
-        ({"schema_version": 4}, ValueError, "written by a newer insbench"),
+        (
+            {"schema_version": 3},
+            ValueError,
+            "schema_version 3; this version of insbench reads schema_version 4. Version 3 is "
+            "the layout of insbench 0.3",
+        ),
+        ({"schema_version": 5}, ValueError, "written by a newer insbench"),
         ({"schema_version": 0}, ValueError, "schema_version must be at least 1"),
         ({"schema_version": "1"}, TypeError, "schema_version must be an int"),
         ({"schema_version": True}, TypeError, "schema_version must be an int"),
@@ -442,7 +467,9 @@ def test_repr_and_str(card):
     for line, row in zip(lines, rows, strict=False):
         assert line.startswith(f"    year = {row['year']}, n_policies = {row['n_policies']}, ")
         assert f"expected_frequency = {row['expected_frequency']:.6g}" in line
-    assert lines[len(rows)] == "data licence: CC0-1.0"
+    # Without data defects: no corruption section, and the observed statistics are n/a.
+    assert lines[len(rows) :] == ["  observed = n/a", "data licence: CC0-1.0", DISCLAIMER]
+    assert "\ncorruption:" not in text
 
 
 def test_a_schema_1_card_is_rejected_with_a_clear_message(card):
@@ -478,7 +505,7 @@ def test_a_schema_2_card_is_rejected_with_a_clear_message(card):
         del old["calibration"]["achieved"][name]
     del old["world"]["timeline"]
     message = (
-        r"schema_version 2; this version of insbench reads schema_version 3\. Version 2 is the "
+        r"schema_version 2; this version of insbench reads schema_version 4\. Version 2 is the "
         r"layout of insbench 0\.2 .* regenerate the card with this version of insbench: "
         r"make_task with the card's level, n_policies, dgp_seed, seed and knobs, then "
         r"Task\.card\(\)"
@@ -508,3 +535,463 @@ def test_a_card_without_claims_round_trips_with_nulls():
     assert Card.from_json(text).to_json() == text
     assert "\n  observed_severity = n/a\n" in str(card)
     assert "\n  largest_claim_share = n/a\n" in str(card)
+
+
+# --- schema 4: data defects (spec §13.11) ------------------------------------------------
+
+DEFECTS = {
+    "missing_rate": 0.2,
+    "missing_mechanism": "MAR",
+    "error_rate": 0.3,
+    "duplicate_rate": 0.2,
+    "exposure_error_rate": 0.3,
+}
+DEFECT_OPTIONS = {"n_policies": 3_000, "dgp_seed": 11, "seed": 12}
+NO_DEFECTS = dict.fromkeys(DEFECT_KNOBS, 0.0)
+V04_KNOBS = ("missing_rate", "missing_mechanism", "error_rate", "duplicate_rate")
+OBSERVED_KEYS = ["n_rows", "n_copies", "missing", "errors", "exposure", "recorded_frequency"]
+CORRUPTION_KEYS = ["order", "errors", "exposure", "missing", "duplicates", "evaluation"]
+
+
+@pytest.fixture(scope="module")
+def defect_task() -> Task:
+    # Level 3 has both hc columns; two noise features add the auxiliary block.
+    overrides = {**DEFECTS, "n_noise_features": 2}
+    return make_task(3, **DEFECT_OPTIONS, overrides=overrides)
+
+
+@pytest.fixture(scope="module")
+def defect_card(defect_task) -> Card:
+    return defect_task.card()
+
+
+@pytest.fixture(scope="module")
+def twin_card() -> Card:
+    # The same make_task call with every defect knob at 0 (missing_mechanism kept).
+    overrides = {**DEFECTS, **NO_DEFECTS, "n_noise_features": 2}
+    return make_task(3, **DEFECT_OPTIONS, overrides=overrides).card()
+
+
+def _originals(task):
+    """The observed original records of a defect task and the clean data, row-aligned."""
+    data = task.data
+    original = data.policy_id < COPY_ID_OFFSET
+    observed = data.X[original].reset_index(drop=True)
+    clean = task.clean_data(data)
+    assert np.array_equal(data.policy_id[original], clean.policy_id)
+    return observed, clean, original
+
+
+def test_corruption_is_the_last_keyword_only_field(card):
+    field = dataclasses.fields(Card)[-1]
+    assert (field.name, field.kw_only, field.default) == ("corruption", True, None)
+    data = card.to_dict()
+    del data["corruption"]
+    assert Card(**data) == card  # the default None
+    positional = [data[field.name] for field in dataclasses.fields(Card) if not field.kw_only]
+    assert len(positional) == 12
+    assert Card(*positional) == card
+    with pytest.raises(TypeError, match="positional argument"):
+        Card(*positional, None)  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("level", [0, 1, 2, 3, 4])
+def test_schema_4_round_trip_at_every_level(level):
+    task = make_task(level, n_policies=1_500, dgp_seed=3, seed=4)
+    card = task.card()
+    assert card.schema_version == 4
+    assert len(card.knobs) == 29
+    # Levels 0-3 have no data defects; the level-4 preset has all four (spec §13.10).
+    assert (card.corruption is None) == (level < 4)
+    assert (card.calibration["achieved"]["observed"] is None) == (level < 4)
+    text = card.to_json()
+    data = json.loads(text, parse_constant=_strict)  # strict: no NaN or Infinity
+    assert list(data) == list(card.to_dict())
+    assert list(data)[9:12] == ["world", "corruption", "calibration"]
+    again = Card.from_json(text)
+    assert again == card
+    assert again.to_json() == text
+    assert Card.from_dict(card.to_dict()) == card
+    assert Card.from_dict(data) == card
+    assert task.card().to_json() == text  # deterministic
+
+
+def test_corruption_describes_the_observation_model(defect_task, defect_card):
+    corruption = defect_card.corruption
+    columns = list(defect_task.data.X.columns)
+    assert list(corruption) == CORRUPTION_KEYS
+    assert corruption["order"] == ["errors", "exposure", "missing", "duplicates"]
+    errors = corruption["errors"]
+    eligible = [*FEATURES[:8], "density", "vehicle_model", "postcode"]  # spec §13.4, X order
+    assert list(errors) == [
+        "rate",
+        "unit",
+        "columns",
+        "forms",
+        "shares",
+        "defaults",
+        "sentinels",
+        "density_divisor",
+        "definition",
+        "streams",
+    ]
+    assert (errors["rate"], errors["unit"], errors["shares"]) == (0.3, "eligible cell", "equal")
+    assert errors["columns"] == eligible == [name for name in columns if name in eligible]
+    assert errors["forms"] == {name: list(ERROR_FORMS[name]) for name in eligible}
+    assert errors["forms"]["vehicle_age"] == ["substitution", "default", "sentinel"]
+    assert errors["defaults"] == {"bonus_malus": 100, "vehicle_age": 0}
+    assert errors["sentinels"] == {"driver_age": 99, "vehicle_age": 99}
+    assert errors["density_divisor"] == 100
+    assert errors["streams"] == {name: f"corruption/errors/{name}" for name in eligible}
+    assert "substitution" in errors["definition"]
+    assert "wrong_level" in errors["definition"]
+    assert corruption["exposure"] == {
+        "rate": 0.3,
+        "forms": ["full_term", "overlap"],
+        "shares": "equal",
+        "definition": (
+            "full_term: recorded days 365; overlap: recorded days D + O, "
+            "O = 1 + min(82, floor(83 w))"
+        ),
+        "stream": "corruption/exposure",
+    }
+    missing = corruption["missing"]
+    assert list(missing) == [
+        "rate",
+        "mechanism",
+        "always_observed",
+        "blocks",
+        "mar_terms",
+        "mnar_weight",
+        "dtypes",
+        "definition",
+    ]
+    assert (missing["rate"], missing["mechanism"]) == (0.2, "MAR")
+    assert missing["always_observed"] == ["driver_age", "region"]
+    assert missing["mnar_weight"] == 0.8
+    aux = ["aux_01", "aux_02"]
+    assert missing["blocks"] == [
+        {
+            "name": name,
+            "columns": block_columns,
+            "stream": f"corruption/missing/{name}",
+            "mnar_driver": driver,
+            "mnar_direction": direction,
+        }
+        for name, block_columns, driver, direction in (
+            ("licence", ["licence_years"], "licence_years", -1),
+            ("history", ["bonus_malus"], "bonus_malus", 1),
+            (
+                "vehicle",
+                ["vehicle_age", "vehicle_power", "vehicle_brand", "fuel", "vehicle_model"],
+                "vehicle_age",
+                -1,
+            ),
+            ("location", ["density", "area", "postcode"], "area", -1),
+            ("auxiliary", aux, None, None),
+        )
+    ]
+    assert [term["variable"] for term in missing["mar_terms"]] == [
+        "driver_age",
+        "region",
+        "start_day",
+    ]
+    assert sum(term["weight"] for term in missing["mar_terms"]) == pytest.approx(1.0, abs=1e-15)
+    assert missing["mar_terms"][1]["order"][:3] == ["R05", "R13", "R01"]
+    # dtypes: every eligible column (all but the anchors), the schema of the observed X.
+    X = defect_task.data.X  # noqa: N806
+    anchors = missing["always_observed"]
+    assert list(missing["dtypes"]) == [name for name in columns if name not in anchors]
+    for name, dtype in missing["dtypes"].items():
+        categorical = isinstance(X[name].dtype, pd.CategoricalDtype)
+        assert dtype == ("category" if categorical else "float64"), name
+        assert categorical or X[name].dtype == np.float64, name
+    assert corruption["duplicates"] == {
+        "rate": 0.2,
+        "copies_max": 1,
+        "id_offset": 1_000_000_000,
+        "placement": "right after the original record",
+        "claims": "none: claim_count 0",
+        "stream": "corruption/duplicates",
+    }
+    assert corruption["evaluation"] == (
+        "truth, evaluation and ceilings use the clean data; test parts hold original records only"
+    )
+
+
+def test_observed_statistics_agree_with_the_observed_data(defect_task, defect_card):
+    # Spec §13.11, recomputed from task.data and task.clean_data (the clean values), not from
+    # the counts of the observation layer.
+    observed = defect_card.calibration["achieved"]["observed"]
+    assert list(defect_card.calibration["achieved"])[-1] == "observed"
+    assert list(observed) == OBSERVED_KEYS
+    data = defect_task.data
+    X, clean, original = _originals(defect_task)  # noqa: N806
+    n = defect_task.n_policies
+    assert observed["n_rows"] == len(data)
+    assert observed["n_copies"] == int(np.count_nonzero(~original)) > 0
+    # Missing values: X.isna() is the mask (spec §13.3); the anchors are never missing.
+    eligible = [name for name in X.columns if name not in ("driver_age", "region")]
+    mask = X[eligible].isna()
+    assert not X[["driver_age", "region"]].isna().any().any()
+    assert observed["missing"] == {
+        "cell_share": int(mask.to_numpy().sum()) / (n * len(eligible)),
+        "row_share": int(mask.any(axis=1).sum()) / n,
+        "by_column": {name: int(mask[name].sum()) / n for name in eligible},
+    }
+    # Input errors: the cells of the originals whose observed value is not missing and differs
+    # from the clean value, by column; the sentinels are the only values 99.
+    errors = observed["errors"]
+    changed = {}
+    for name, forms in errors["changed_cells"].items():
+        assert list(forms) == list(ERROR_FORMS[name])
+        if isinstance(X[name].dtype, pd.CategoricalDtype):
+            differs = X[name].astype(object).to_numpy() != clean.X[name].astype(object).to_numpy()
+        else:
+            differs = X[name].to_numpy() != clean.X[name].to_numpy()
+        changed[name] = int(np.count_nonzero(differs & X[name].notna().to_numpy()))
+        assert sum(forms.values()) == changed[name], name
+    assert list(changed) == [*FEATURES[:8], "density", "vehicle_model", "postcode"]
+    assert all(count > 0 for count in changed.values()), changed
+    assert errors["changed_cells"]["driver_age"]["sentinel"] == int((X["driver_age"] == 99).sum())
+    assert errors["changed_cells"]["vehicle_age"]["sentinel"] == int((X["vehicle_age"] == 99).sum())
+    assert errors["out_of_range"] == {
+        name: int(((X[name] < FEATURE_RANGE[name][0]) | (X[name] > FEATURE_RANGE[name][1])).sum())
+        for name in NUMERIC_FEATURES
+    }
+    assert errors["out_of_range"]["driver_age"] > 0
+    # The inconsistencies of spec §13.4 on the observed originals, both cells observed (a NaN
+    # comparison is False).
+    area = np.searchsorted([50.0, 200.0, 500.0, 2_000.0, 10_000.0], X["density"], side="right")
+    area_differs = X["area"].cat.codes.to_numpy() != area
+    brand = X["vehicle_model"].astype(object).str.split("-").str[0]
+    region = postcode_table(defect_task.knobs["n_postcodes"]).set_index("postcode")["region"]
+    postcode_region = X["postcode"].astype(object).map(region.astype(object))
+    assert errors["inconsistent"] == {
+        "licence_above_age": int((X["licence_years"] > X["driver_age"] - 18).sum()),
+        "area_vs_density": int(np.count_nonzero(area_differs & X["density"].notna().to_numpy())),
+        "model_outside_brand": int(
+            (brand.notna() & (brand != X["vehicle_brand"].astype(object))).sum()
+        ),
+        "postcode_outside_region": int(
+            (postcode_region.notna() & (postcode_region != X["region"].astype(object))).sum()
+        ),
+    }
+    assert all(count > 0 for count in errors["inconsistent"].values()), errors["inconsistent"]
+    # Exposure artefacts: the originals whose recorded exposure differs from the clean one;
+    # only an overlap records more than 365 days (spec §13.5).
+    exposure = observed["exposure"]
+    recorded = data.exposure[original]
+    changed_exposure = recorded != clean.exposure
+    assert exposure["full_term"] + exposure["overlap"] == int(np.count_nonzero(changed_exposure))
+    assert exposure["overlap"] >= int(np.count_nonzero(recorded > 1.0)) > 0
+    assert exposure["full_term"] > 0
+    assert exposure["recorded_total_exposure"] == math.fsum(data.exposure)  # copies included
+    assert observed["recorded_frequency"] == int(data.claim_count.sum()) / math.fsum(data.exposure)
+    # Next to the clean observed_frequency: copies and artefacts only add exposure.
+    achieved = defect_card.calibration["achieved"]
+    assert observed["recorded_frequency"] < achieved["observed_frequency"]
+
+
+def test_a_defect_card_keeps_the_clean_statistics(defect_card, twin_card):
+    # Spec §13.11: feature_dag is the clean DAG, world does not depend on an observation knob,
+    # and every key of achieved but observed is a statistic of the clean portfolio.
+    assert defect_card.feature_dag == twin_card.feature_dag
+    knobs, clean_knobs = defect_card.knobs, twin_card.knobs
+    assert {name for name in knobs if knobs[name] != clean_knobs[name]} == set(DEFECT_KNOBS)
+    world, clean_world = defect_card.to_dict()["world"], twin_card.to_dict()["world"]
+    assert world.pop("knobs") == knobs
+    assert clean_world.pop("knobs") == clean_knobs
+    assert world == clean_world
+    achieved = dict(defect_card.calibration["achieved"])
+    clean = dict(twin_card.calibration["achieved"])
+    assert achieved.pop("observed") is not None
+    assert clean.pop("observed") is None
+    assert achieved == clean
+    assert defect_card.calibration["targets"] == twin_card.calibration["targets"]
+    assert twin_card.corruption is None
+
+
+@pytest.mark.parametrize("knob", DEFECT_KNOBS)
+def test_each_defect_block_is_none_when_its_knob_is_0(knob):
+    rate = 0.5 if knob == "missing_rate" else 0.3
+    card = make_task(0, n_policies=600, dgp_seed=1, seed=2, overrides={knob: rate}).card()
+    block = {
+        "missing_rate": "missing",
+        "error_rate": "errors",
+        "duplicate_rate": "duplicates",
+        "exposure_error_rate": "exposure",
+    }[knob]
+    corruption = card.corruption
+    assert corruption is not None
+    assert list(corruption) == CORRUPTION_KEYS
+    assert [name for name in CORRUPTION_KEYS[1:5] if corruption[name] is not None] == [block]
+    assert corruption[block]["rate"] == rate
+    observed = card.calibration["achieved"]["observed"]
+    assert list(observed) == OBSERVED_KEYS
+    # The statistics of the other defects are None; duplicates have no sub-block of their own.
+    present = [name for name in ("missing", "errors", "exposure") if observed[name] is not None]
+    assert present == ([block] if block != "duplicates" else [])
+    assert (observed["n_copies"] > 0) == (block == "duplicates")
+    assert observed["n_rows"] == 600 + observed["n_copies"]
+    assert Card.from_json(card.to_json()) == card
+
+
+def test_task_is_rebuilt_from_a_defect_card(defect_task, defect_card):
+    loaded = Card.from_json(defect_card.to_json())
+    rebuilt = make_task(
+        loaded.level,
+        n_policies=loaded.n_policies,
+        dgp_seed=loaded.dgp_seed,
+        seed=loaded.seed,
+        overrides=loaded.knobs,
+    )
+    assert rebuilt.data == defect_task.data  # the observed records too: they are sample-side
+    assert rebuilt.card() == defect_card
+
+
+def test_defect_card_json_is_strict(defect_card):
+    text = defect_card.to_json()
+    assert text.isascii()
+    json.loads(text, parse_constant=_strict)
+    assert Card.from_json(text) == defect_card
+    assert Card.from_json(text).to_json() == text
+
+
+def test_corruption_must_agree_with_the_defect_knobs(card, defect_card):
+    data = defect_card.to_dict()
+    data["corruption"] = None
+    message = (
+        "the card is inconsistent: corruption is None, but the defect knobs missing_rate, "
+        "error_rate, duplicate_rate, exposure_error_rate of knobs are positive"
+    )
+    with pytest.raises(ValueError, match=message):
+        Card(**data)
+    with pytest.raises(ValueError, match="the card is inconsistent: corruption is None"):
+        Card.from_json(json.dumps(data))
+    for name in ("missing_rate", "error_rate", "exposure_error_rate"):
+        data["knobs"][name] = data["world"]["knobs"][name] = 0.0
+    with pytest.raises(ValueError, match="the defect knob duplicate_rate of knobs is positive"):
+        Card(**data)
+    data = card.to_dict()
+    data["corruption"] = defect_card.corruption
+    message = (
+        "the card is inconsistent: corruption describes data defects, but every defect knob of "
+        r"knobs \(missing_rate, error_rate, duplicate_rate, exposure_error_rate\) is 0"
+    )
+    with pytest.raises(ValueError, match=message):
+        Card(**data)
+    data = defect_card.to_dict()
+    data["corruption"] = [1, 2]
+    with pytest.raises(TypeError, match="corruption must be a mapping, got list"):
+        Card(**data)
+    data["corruption"] = {"order": [], "rate": math.nan}
+    with pytest.raises(ValueError, match=r"corruption\['rate'\] is nan"):
+        Card(**data)
+    data["corruption"] = {"order": np.array([1])}
+    with pytest.raises(TypeError, match="ndarray"):
+        Card(**data)
+
+
+def test_corruption_is_copied_into_plain_values(defect_card):
+    data = defect_card.to_dict()
+    data["corruption"]["errors"]["rate"] = np.float64(0.3)
+    data["corruption"]["order"] = tuple(data["corruption"]["order"])
+    made = Card(**data)
+    assert made == defect_card
+    assert type(made.corruption["errors"]["rate"]) is float
+    data["corruption"]["errors"]["rate"] = 0.9
+    assert made.corruption["errors"]["rate"] == 0.3
+    copy = made.to_dict()
+    copy["corruption"]["missing"]["rate"] = 0.9
+    assert made.corruption["missing"]["rate"] == 0.2
+
+
+def _old_card(card, version):
+    """A card of an older layout: no corruption, no observed statistics, fewer knobs."""
+    old = card.to_dict()
+    old["schema_version"] = version
+    del old["corruption"]
+    del old["calibration"]["achieved"]["observed"]
+    for name in (*V04_KNOBS, "exposure_error_rate"):
+        del old["knobs"][name]
+        del old["world"]["knobs"][name]
+    return old
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_cards_of_schemas_1_to_3_are_refused_on_their_version(card, version):
+    # Spec §13.11, D-060: an older card lacks the key corruption, yet it is refused with the
+    # message that says how to regenerate it, not as "not a card".
+    old = _old_card(card, version)
+    message = (
+        rf"the card has schema_version {version}; this version of insbench reads "
+        rf"schema_version 4\. Version {version} is .* regenerate the card with this version "
+        r"of insbench: make_task with the card's level, n_policies, dgp_seed, seed and knobs, "
+        r"then Task\.card\(\)"
+    )
+    with pytest.raises(ValueError, match=message):
+        Card.from_dict(old)
+    with pytest.raises(ValueError, match=message):
+        Card.from_json(json.dumps(old))
+    with pytest.raises(ValueError, match=message):
+        Card(**old)
+
+
+def test_a_schema_3_card_names_its_layout(card):
+    old = _old_card(card, 3)
+    message = (
+        r"Version 3 is the layout of insbench 0\.3 \(24 knobs, no data-quality knobs, no "
+        r"corruption\); regenerate"
+    )
+    with pytest.raises(ValueError, match=message):
+        Card.from_json(json.dumps(old))
+    # The version is checked first, also before the type of the other keys; a card without
+    # it is still not a card (D-060).
+    for bad in ("x", True, 0):
+        broken = {**_old_card(card, 4), "schema_version": bad}
+        error = TypeError if isinstance(bad, str | bool) else ValueError
+        with pytest.raises(error, match="schema_version must be"):
+            Card.from_dict(broken)
+    del old["schema_version"]
+    with pytest.raises(ValueError, match="missing keys: schema_version, corruption"):
+        Card.from_dict(old)
+
+
+def test_from_dict_requires_the_corruption_key(card):
+    data = card.to_dict()
+    del data["corruption"]
+    with pytest.raises(ValueError, match=r"not a card \(missing keys: corruption\)"):
+        Card.from_dict(data)
+    data["corruption"] = None
+    data["defects"] = None
+    with pytest.raises(ValueError, match=r"not a card \(unexpected keys: defects\)"):
+        Card.from_dict(data)
+
+
+def test_str_of_a_defect_card(defect_card):
+    text = str(defect_card)
+    assert text.isascii()
+    # One line per defect with its rate, after the knobs.
+    section = text.split("\ncorruption:\n", 1)[1].split("\ncalibration targets:\n", 1)[0]
+    assert section.splitlines() == [
+        "  errors: rate = 0.3",
+        "  exposure: rate = 0.3",
+        "  missing: rate = 0.2",
+        "  duplicates: rate = 0.2",
+    ]
+    assert text.index("\n  exposure_error_rate = 0.3\n") < text.index("\ncorruption:\n")
+    # observed: one indented line per key, a nested mapping on one line.
+    observed = defect_card.calibration["achieved"]["observed"]
+    lines = text.split("\n  observed:\n", 1)[1].splitlines()
+    assert len(lines) == len(OBSERVED_KEYS) + 2  # then the licence and the disclaimer
+    assert lines[0] == f"    n_rows = {observed['n_rows']}"
+    assert lines[1] == f"    n_copies = {observed['n_copies']}"
+    share = observed["missing"]["cell_share"]
+    assert lines[2].startswith(f"    missing: cell_share = {share:.6g}, row_share = ")
+    assert "by_column = {licence_years: " in lines[2]
+    assert lines[3].startswith("    errors: changed_cells = {driver_age: {substitution: ")
+    assert ", out_of_range = {driver_age: " in lines[3]
+    assert lines[4].startswith("    exposure: full_term = ")
+    assert lines[5] == f"    recorded_frequency = {observed['recorded_frequency']:.6g}"
+    assert lines[6:] == ["data licence: CC0-1.0", DISCLAIMER]

@@ -2,8 +2,7 @@ import dataclasses
 import difflib
 import json
 import math
-from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -270,7 +269,7 @@ def test_level_table():
     assert list(LEVELS) == [0, 1, 2, 3, 4]
     assert [LEVELS[i].level for i in LEVELS] == [0, 1, 2, 3, 4]
     assert [LEVELS[i].since for i in LEVELS] == ["0.1", "0.1", "0.1", "0.3", "0.4"]
-    assert [LEVELS[i].available for i in LEVELS] == [True, True, True, True, False]
+    assert [LEVELS[i].available for i in LEVELS] == [True, True, True, True, True]
     assert {i: LEVELS[i].structure for i in LEVELS} == SPEC_STRUCTURE
     # Levels name the structure they add, not a model expected to win.
     assert not hasattr(LEVELS[0], "expected_winner")
@@ -279,7 +278,7 @@ def test_level_table():
     assert all(name.isidentifier() and name == name.lower() for name in names)
     assert all(LEVELS[i].description.endswith(".") for i in LEVELS)
     assert LEVELS[3].knobs is config._LEVEL_3_KNOBS
-    assert LEVELS[4].knobs is None  # until the integration of v0.4 makes level 4 available
+    assert LEVELS[4].knobs is config._LEVEL_4_KNOBS  # available since v0.4 (spec §13.10)
 
 
 def test_tables_are_read_only():
@@ -330,8 +329,23 @@ def test_level_out_of_range(level):
         resolve_knobs(level)
 
 
+def _without_level_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Every level is available since v0.4 (spec §13.10); the mechanism for a level of a later
+    # version stays, so the tests patch level 4 back to the state of v0.3, as they patch
+    # FUTURE_KNOBS.
+    presets = tuple(
+        dataclasses.replace(preset, knobs=None) if preset.level == 4 else preset
+        for preset in config._PRESETS
+    )
+    monkeypatch.setattr(config, "_PRESETS", presets)
+    monkeypatch.setattr(
+        config, "LEVELS", MappingProxyType({preset.level: preset for preset in presets})
+    )
+
+
 @pytest.mark.parametrize(("level", "version"), [(4, "0.4"), (np.int64(4), "0.4")])
-def test_future_levels_name_their_version(level, version):
+def test_future_levels_name_their_version(level, version, monkeypatch):
+    _without_level_4(monkeypatch)
     with pytest.raises(NotImplementedError, match=f"level {int(level)} .* insbench {version}"):
         resolve_knobs(level)
     with pytest.raises(NotImplementedError) as info:
@@ -341,7 +355,10 @@ def test_future_levels_name_their_version(level, version):
     )
 
 
-def test_level_is_checked_before_overrides():
+def test_level_is_checked_before_overrides(monkeypatch):
+    with pytest.raises(ValueError, match="level must be an int from 0 to 4, got 5"):
+        resolve_knobs(5, {"no_such_knob": 1})
+    _without_level_4(monkeypatch)
     with pytest.raises(NotImplementedError, match="level 4"):
         resolve_knobs(4, {"no_such_knob": 1})
     with pytest.raises(TypeError, match="level"):
@@ -1202,9 +1219,9 @@ def test_level_3_preset_data():
 
 def test_level_3_is_available():
     # Spec §12.1: check_level(3) returns 3, resolve_knobs(3) is the preset of §12.7 and
-    # row 3 of list_levels holds it; level 4 stays unavailable.
-    assert sorted(config._AVAILABLE_LEVELS) == [0, 1, 2, 3]
-    assert {level for level, preset in LEVELS.items() if preset.available} == {0, 1, 2, 3}
+    # row 3 of list_levels holds it; level 4 is available since v0.4 (spec §13.10).
+    assert sorted(config._AVAILABLE_LEVELS) == [0, 1, 2, 3, 4]
+    assert {level for level, preset in LEVELS.items() if preset.available} == {0, 1, 2, 3, 4}
     assert check_level(3) == 3
     knobs = resolve_knobs(3)
     assert knobs is LEVELS[3].knobs is config._LEVEL_3_KNOBS
@@ -1217,7 +1234,7 @@ def test_level_3_is_available():
     assert not levels.loc[3, list(KNOB_NAMES)].isna().any()
     assert levels.loc[3, "n_vehicle_models"] == 400
     assert levels.loc[3, "postcode_weight"] == 0.15
-    assert levels.loc[4, list(KNOB_NAMES)].isna().all()
+    assert not levels.loc[4, list(KNOB_NAMES)].isna().any()
 
 
 @pytest.mark.parametrize(
@@ -1574,43 +1591,41 @@ def test_level_4_texts():
     assert (row["description"], row["structure"]) == (preset.description, preset.structure)
 
 
-def test_level_4_stays_unavailable_until_the_integration():
-    # The integration of v0.4 adds 4 to _AVAILABLE_LEVELS once make_task builds the
-    # observed records; until then level 4 raises as in v0.3 (spec §12.1).
-    assert 4 not in config._AVAILABLE_LEVELS
-    assert not LEVELS[4].available
-    with pytest.raises(NotImplementedError, match=r"level 4 \('real_life'\) arrives in insbench"):
-        check_level(4)
-    with pytest.raises(NotImplementedError, match=r"insbench 0\.4; available now: 0, 1, 2, 3$"):
-        resolve_knobs(4)
+def test_level_4_is_available():
+    # Spec §13.1, §13.10: since v0.4 level 4 resolves to its preset everywhere, and row 4 of
+    # list_levels holds it.
+    assert 4 in config._AVAILABLE_LEVELS
+    assert LEVELS[4].available
+    assert check_level(4) == 4
+    knobs = resolve_knobs(4)
+    assert knobs is LEVELS[4].knobs is config._LEVEL_4_KNOBS
+    assert resolve_knobs(4, {"missing_rate": 0.1}).missing_rate == 0.1
     levels = list_levels()
-    assert not levels.loc[4, "available"]
-    assert levels.loc[4, list(KNOB_NAMES)].isna().all()
-    assert levels.loc[4, "missing_mechanism"] is None
-
-
-def test_making_level_4_available_is_a_one_line_change():
-    # Rebuild the module with 4 in _AVAILABLE_LEVELS: level 4 then resolves to the preset of
-    # spec §13.10 everywhere, and row 4 of list_levels holds it (spec §13.1).
-    source = Path(config.__file__).read_text(encoding="utf-8")
-    line = "_AVAILABLE_LEVELS: Final[frozenset[int]] = frozenset({0, 1, 2, 3})"
-    assert source.count(line) == 1
-    flipped = source.replace(line, line.replace("3})", "3, 4})"))
-    module = ModuleType("insbench_config_with_level_4")
-    exec(compile(flipped, config.__file__, "exec"), module.__dict__)
-    assert module.check_level(4) == 4
-    knobs = module.resolve_knobs(4)
-    assert knobs is module.LEVELS[4].knobs is module._LEVEL_4_KNOBS
-    assert knobs.to_dict() == config._LEVEL_4_KNOBS.to_dict()
-    assert module.resolve_knobs(4, {"missing_rate": 0.1}).missing_rate == 0.1
-    levels = module.list_levels()
     assert levels["available"].tolist() == [True] * 5
     assert not levels.loc[4, list(KNOB_NAMES)].isna().any()
     assert levels.loc[4, "missing_mechanism"] == "MNAR"
     assert levels.loc[4, "exposure_error_rate"] == 0.0124
     assert str(levels["missing_mechanism"].dtype) == "object"
     overrides = {name: levels.loc[4, name] for name in KNOB_NAMES}
-    assert module.resolve_knobs(0, overrides) == knobs
+    assert resolve_knobs(0, overrides) == knobs
+
+
+def test_level_4_is_available_through_its_preset_knobs(monkeypatch):
+    # _AVAILABLE_LEVELS decides whether a preset has knobs, and the knobs decide availability:
+    # with level 4's knobs removed (what dropping 4 from _AVAILABLE_LEVELS does), level 4
+    # raises as in v0.3 (spec §12.1) and row 4 of list_levels has no knobs.
+    assert 4 in config._AVAILABLE_LEVELS
+    assert config.LEVELS[4].knobs is config._LEVEL_4_KNOBS
+    _without_level_4(monkeypatch)
+    assert not config.LEVELS[4].available
+    with pytest.raises(NotImplementedError, match=r"level 4 \('real_life'\) arrives in insbench"):
+        config.check_level(4)
+    with pytest.raises(NotImplementedError, match=r"insbench 0\.4; available now: 0, 1, 2, 3$"):
+        config.resolve_knobs(4)
+    levels = config.list_levels()
+    assert levels["available"].tolist() == [True, True, True, True, False]
+    assert levels.loc[4, list(KNOB_NAMES)].isna().all()
+    assert levels.loc[4, "missing_mechanism"] is None
 
 
 # --- n_policies ----------------------------------------------------------------------
@@ -1687,7 +1702,7 @@ def test_list_levels_layout():
     assert levels["level"].dtype == np.int64
     assert levels["level"].tolist() == [0, 1, 2, 3, 4]
     assert levels["available"].dtype == np.bool_
-    assert levels["available"].tolist() == [True, True, True, True, False]
+    assert levels["available"].tolist() == [True, True, True, True, True]
     assert levels["since"].tolist() == ["0.1", "0.1", "0.1", "0.3", "0.4"]
     for name in KNOB_NAMES:
         if name in ("weights", "severity_family", "missing_mechanism"):
@@ -1712,8 +1727,7 @@ def test_list_levels_content_matches_the_presets():
                 assert pd.isna(row[name]), (level, name)
             else:
                 assert row[name] == getattr(preset.knobs, name), (level, name)
-    assert not levels.loc[[0, 1, 2, 3], list(KNOB_NAMES)].isna().any().any()
-    assert levels.loc[[4], list(KNOB_NAMES)].isna().all().all()
+    assert not levels.loc[[0, 1, 2, 3, 4], list(KNOB_NAMES)].isna().any().any()
 
 
 @pytest.mark.parametrize("level", [0, 1, 2, 3])

@@ -453,6 +453,30 @@ def test_a_resample_with_repeated_policies_is_accepted(task2):
     assert task2.ceilings(on=resample) == expected
 
 
+def test_ceilings_of_observed_records_are_those_of_the_clean_data():
+    # Spec §13.8: the clean features and the clean exposure of each row's policy, never the
+    # observed X or the recorded exposure; Ceilings.n_policies counts the rows.
+    defects = {
+        "missing_rate": 0.2,
+        "error_rate": 0.2,
+        "duplicate_rate": 0.2,
+        "exposure_error_rate": 0.3,
+    }
+    task = make_task(2, n_policies=5_000, dgp_seed=11, seed=2, overrides=defects)
+    twin = make_task(2, n_policies=5_000, dgp_seed=11, seed=2)
+    train, test = task.split()
+    assert task.ceilings(on=test) == twin.ceilings(on=twin.split()[1])
+    clean = twin.data
+    positions = np.where(train.policy_id > 10**9, train.policy_id - 10**9, train.policy_id) - 1
+    assert positions.size > len(twin.split()[0])  # copies in the training part
+    expected = class_ceilings(
+        clean.X.take(positions), _truth(twin, clean)[positions], clean.exposure[positions]
+    )
+    ceilings = task.ceilings(on=train)
+    assert ceilings == expected
+    assert ceilings.n_policies == len(train)
+
+
 def test_a_dataset_not_of_the_task_is_refused(task2):
     _, test = task2.split()
     with pytest.raises(TypeError, match=r"Task\.ceilings expects a Dataset"):
