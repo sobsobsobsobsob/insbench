@@ -28,6 +28,13 @@ Guarantees
 * **Explicit bit generator.** Streams use ``PCG64DXSM`` by name; the bit
   generator behind ``numpy.random.default_rng`` may change between numpy
   releases.
+* **Keyed sample streams** (spec §14.5.5, D-160; internal, for the hidden
+  tasks of a suite only). A sample seed of type `KeyedSeed` gives every sample
+  stream the entropy ``keyed_entropy(seed, key)``, the first 128 bits of
+  HMAC-SHA-256 keyed by the seed over the stream's spawn key, instead of the
+  seed itself; the spawn key, the bit generator and the domains are unchanged.
+  World streams refuse a `KeyedSeed`. A plain integer seed runs exactly the
+  code above.
 
 Only the raw bit streams are guaranteed stable by numpy (NEP 19). Distribution
 methods such as ``Generator.gamma`` may change between numpy releases; the
@@ -35,20 +42,24 @@ golden tests run at both ends of the supported numpy range to detect that.
 """
 
 import difflib
+import hmac
 import re
 import zlib
 from collections.abc import Mapping
 from enum import IntEnum
 from types import MappingProxyType
-from typing import Final
+from typing import Final, final
 
 import numpy as np
 
 __all__ = [
+    "KEYED_STREAM_LABEL",
     "MAX_SEED",
     "STREAMS",
     "Domain",
+    "KeyedSeed",
     "check_seed",
+    "keyed_entropy",
     "name_key",
     "sample_stream",
     "spawn_key",
@@ -119,6 +130,68 @@ World roots: ``lin``, ``nonlin``, ``inter``, ``ref`` (v0.1), ``sev_lin``,
 
 _NAME_RE: Final = re.compile(r"[a-z][a-z0-9_]*")
 
+KEYED_STREAM_LABEL: Final = b"insbench.keyed-stream.v1"
+"""Prefix of the HMAC message of a keyed sample stream (spec §14.5.5); never changes."""
+
+
+@final
+class KeyedSeed(int):
+    """A sample seed whose streams take their entropy from HMAC-SHA-256 (D-160; internal).
+
+    ``KeyedSeed(s)`` is the integer ``s``: it compares and hashes like ``s``
+    and passes through every ``seed: int`` parameter unchanged, because
+    `check_seed` returns it as it is. A sample stream with spawn key ``key``
+    created from it is
+    ``Generator(PCG64DXSM(SeedSequence(entropy=keyed_entropy(s, key),
+    spawn_key=key)))`` instead of ``SeedSequence(entropy=s, ...)``, so that
+    the state of one stream reveals neither ``s`` nor another stream.
+    `world_stream` refuses it. Used only by ``insbench.suite`` for the hidden
+    tasks of a suite (spec §14.5.5).
+
+    Because ``KeyedSeed(s) == s`` and their hashes are equal, no cache or
+    mapping in insbench may be keyed by a seed. Arithmetic on a `KeyedSeed`
+    returns a plain ``int``. The class cannot be subclassed: the type checks
+    of this module are exact.
+
+    Examples
+    --------
+    >>> from insbench.rng import KeyedSeed, sample_stream
+    >>> seed = KeyedSeed(7)
+    >>> seed == 7, hash(seed) == hash(7)
+    (True, True)
+    >>> keyed = sample_stream(seed, "claims").bit_generator.random_raw(2)
+    >>> plain = sample_stream(7, "claims").bit_generator.random_raw(2)
+    >>> bool((keyed == plain).any())
+    False
+    """
+
+    __slots__ = ()
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("KeyedSeed cannot be subclassed")
+
+
+def keyed_entropy(seed: int, key: tuple[int, ...]) -> int:
+    r"""Return the entropy of a keyed sample stream, :math:`E(s, k)` of spec §14.5.5.
+
+    Parameters
+    ----------
+    seed : int
+        Sample seed, in ``[0, MAX_SEED]``.
+    key : tuple of int
+        Spawn key of the stream, ``(1, crc32(root), crc32(sub), ...)``; every
+        element in ``[0, 2**32)``.
+
+    Returns
+    -------
+    int
+        The first 16 bytes, big-endian, of HMAC-SHA-256 with the key `seed`
+        as 16 bytes big-endian and the message `KEYED_STREAM_LABEL` followed
+        by each element of `key` as 4 bytes big-endian; in ``[0, 2**128)``.
+    """
+    message = KEYED_STREAM_LABEL + b"".join(word.to_bytes(4, "big") for word in key)
+    return int.from_bytes(hmac.digest(seed.to_bytes(16, "big"), message, "sha256")[:16], "big")
+
 
 def check_seed(value: object, name: str = "seed") -> int:
     """Validate a seed and return it as a Python ``int``.
@@ -133,7 +206,8 @@ def check_seed(value: object, name: str = "seed") -> int:
     Returns
     -------
     int
-        The seed, in ``[0, MAX_SEED]``.
+        The seed, in ``[0, MAX_SEED]``: `value` itself if it is a
+        `KeyedSeed`, otherwise ``int(value)``.
 
     Raises
     ------
@@ -147,6 +221,8 @@ def check_seed(value: object, name: str = "seed") -> int:
     seed = int(value)
     if not 0 <= seed <= MAX_SEED:
         raise ValueError(f"{name} must be in [0, 2**128 - 1], got {seed}")
+    if type(value) is KeyedSeed:
+        return value  # the type carries the keyed derivation to sample_stream (spec §14.5.5)
     return seed
 
 
@@ -229,6 +305,12 @@ def world_stream(dgp_seed: int, name: str, *path: str) -> np.random.Generator:
         generators in the same state, so each component should create its
         stream once.
 
+    Raises
+    ------
+    TypeError
+        If `dgp_seed` is not an integer, or is a `KeyedSeed` (world streams
+        are never keyed, spec §14.5.5).
+
     Examples
     --------
     >>> from insbench.rng import world_stream
@@ -237,6 +319,8 @@ def world_stream(dgp_seed: int, name: str, *path: str) -> np.random.Generator:
     >>> bool((a == b).all())
     True
     """
+    if isinstance(dgp_seed, KeyedSeed):
+        raise TypeError("dgp_seed must not be a KeyedSeed: world streams are never keyed")
     return _generator(check_seed(dgp_seed, "dgp_seed"), spawn_key(Domain.WORLD, name, *path))
 
 
@@ -246,7 +330,9 @@ def sample_stream(seed: int, name: str, *path: str) -> np.random.Generator:
     Parameters
     ----------
     seed : int
-        Sample seed, in ``[0, MAX_SEED]``.
+        Sample seed, in ``[0, MAX_SEED]``. For a `KeyedSeed` the entropy of
+        the stream is ``keyed_entropy(seed, key)`` instead of the seed, ``key``
+        the stream's spawn key (spec §14.5.5).
     name : str
         Registered sample root, see `STREAMS`.
     *path : str
@@ -257,7 +343,10 @@ def sample_stream(seed: int, name: str, *path: str) -> np.random.Generator:
     numpy.random.Generator
         A new generator; see `world_stream`.
     """
-    return _generator(check_seed(seed, "seed"), spawn_key(Domain.SAMPLE, name, *path))
+    checked = check_seed(seed, "seed")
+    key = spawn_key(Domain.SAMPLE, name, *path)
+    entropy = keyed_entropy(checked, key) if type(checked) is KeyedSeed else checked
+    return _generator(entropy, key)
 
 
 def _registered_domain(name: str) -> Domain:
