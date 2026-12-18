@@ -57,6 +57,7 @@ from insbench.baselines._base import (
     FloatArray,
     check_column_names,
     check_dataset,
+    check_training_data,
     extra_numeric_columns,
     not_fitted,
     rate_from_log,
@@ -698,7 +699,7 @@ class PoissonGLMM:
             `converged`.
         """
         name = type(self).__name__
-        dataset = check_dataset(data, f"{name}.fit")
+        dataset = check_training_data(data, f"{name}.fit")
         counts, exposure = training_arrays(dataset, name)  # the exposure capped at 1 (rule 5)
         X = dataset.X  # noqa: N806
         check_column_names(X, name)

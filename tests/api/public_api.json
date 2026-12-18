@@ -1,0 +1,1382 @@
+{
+ "callables": {
+  "insbench.Calibration.to_dict": {
+   "parameters": [],
+   "return": "dict[str, Any]"
+  },
+  "insbench.Card.from_dict": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Mapping[str, Any]"
+    ]
+   ],
+   "return": "'Card'"
+  },
+  "insbench.Card.from_json": {
+   "parameters": [
+    [
+     "text",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str | bytes"
+    ]
+   ],
+   "return": "'Card'"
+  },
+  "insbench.Card.to_dict": {
+   "parameters": [],
+   "return": "dict[str, Any]"
+  },
+  "insbench.Card.to_json": {
+   "parameters": [
+    [
+     "indent",
+     "KEYWORD_ONLY",
+     "2",
+     "int | None"
+    ]
+   ],
+   "return": "str"
+  },
+  "insbench.Ceilings.to_dict": {
+   "parameters": [],
+   "return": "dict[str, Any]"
+  },
+  "insbench.Dataset": {
+   "parameters": [
+    [
+     "policy_id",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "npt.NDArray[np.int64]"
+    ],
+    [
+     "X",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "pd.DataFrame"
+    ],
+    [
+     "exposure",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "npt.NDArray[np.float64]"
+    ],
+    [
+     "claim_count",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "npt.NDArray[np.int64] | None"
+    ],
+    [
+     "claims",
+     "POSITIONAL_OR_KEYWORD",
+     "None",
+     "pd.DataFrame | None"
+    ],
+    [
+     "start_date",
+     "POSITIONAL_OR_KEYWORD",
+     "None",
+     "npt.NDArray[np.datetime64] | None"
+    ]
+   ],
+   "return": null
+  },
+  "insbench.Dataset.from_frame": {
+   "parameters": [
+    [
+     "frame",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "pd.DataFrame"
+    ],
+    [
+     "claims",
+     "KEYWORD_ONLY",
+     "None",
+     "pd.DataFrame | None"
+    ],
+    [
+     "feature_dag",
+     "KEYWORD_ONLY",
+     "None",
+     "Mapping[str, Any] | None"
+    ]
+   ],
+   "return": "'Dataset'"
+  },
+  "insbench.Dataset.to_frame": {
+   "parameters": [],
+   "return": "pd.DataFrame"
+  },
+  "insbench.Report.to_dict": {
+   "parameters": [],
+   "return": "dict[str, Any]"
+  },
+  "insbench.Task.card": {
+   "parameters": [],
+   "return": "Card"
+  },
+  "insbench.Task.ceilings": {
+   "parameters": [
+    [
+     "on",
+     "KEYWORD_ONLY",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Ceilings"
+  },
+  "insbench.Task.clean_data": {
+   "parameters": [
+    [
+     "on",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Dataset"
+  },
+  "insbench.Task.evaluate": {
+   "parameters": [
+    [
+     "pred_rate",
+     "POSITIONAL_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "on",
+     "KEYWORD_ONLY",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "metrics.Report"
+  },
+  "insbench.Task.evaluate_pure_premium": {
+   "parameters": [
+    [
+     "pred_premium",
+     "POSITIONAL_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "on",
+     "KEYWORD_ONLY",
+     null,
+     "Dataset"
+    ],
+    [
+     "power",
+     "KEYWORD_ONLY",
+     "1.5",
+     "float"
+    ]
+   ],
+   "return": "metrics.Report"
+  },
+  "insbench.Task.evaluate_severity": {
+   "parameters": [
+    [
+     "pred_severity",
+     "POSITIONAL_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "on",
+     "KEYWORD_ONLY",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "metrics.Report"
+  },
+  "insbench.Task.split": {
+   "parameters": [
+    [
+     "kind",
+     "POSITIONAL_OR_KEYWORD",
+     "'random'",
+     "str"
+    ],
+    [
+     "test_size",
+     "POSITIONAL_OR_KEYWORD",
+     "0.2",
+     "float"
+    ]
+   ],
+   "return": "tuple[Dataset, Dataset]"
+  },
+  "insbench.Task.truth": {
+   "parameters": [
+    [
+     "on",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "pd.DataFrame"
+  },
+  "insbench.baselines.FrequencyModel.fit": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Self"
+  },
+  "insbench.baselines.FrequencyModel.predict": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "FloatArray"
+  },
+  "insbench.baselines.GammaGLM": {
+   "parameters": [],
+   "return": null
+  },
+  "insbench.baselines.GammaGLM.fit": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Self"
+  },
+  "insbench.baselines.GammaGLM.predict": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "FloatArray"
+  },
+  "insbench.baselines.LightGBMPoisson": {
+   "parameters": [
+    [
+     "hyperparameters",
+     "VAR_KEYWORD",
+     null,
+     "Any"
+    ]
+   ],
+   "return": null
+  },
+  "insbench.baselines.LightGBMPoisson.fit": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Self"
+  },
+  "insbench.baselines.LightGBMPoisson.predict": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "FloatArray"
+  },
+  "insbench.baselines.LightGBMTweedie": {
+   "parameters": [
+    [
+     "hyperparameters",
+     "VAR_KEYWORD",
+     null,
+     "Any"
+    ]
+   ],
+   "return": null
+  },
+  "insbench.baselines.LightGBMTweedie.fit": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Self"
+  },
+  "insbench.baselines.LightGBMTweedie.predict": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "FloatArray"
+  },
+  "insbench.baselines.Model.fit": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Self"
+  },
+  "insbench.baselines.Model.predict": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "FloatArray"
+  },
+  "insbench.baselines.Null": {
+   "parameters": [
+    [
+     "target",
+     "KEYWORD_ONLY",
+     "'frequency'",
+     "str"
+    ]
+   ],
+   "return": null
+  },
+  "insbench.baselines.Null.fit": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Self"
+  },
+  "insbench.baselines.Null.predict": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "FloatArray"
+  },
+  "insbench.baselines.Oracle": {
+   "parameters": [
+    [
+     "task",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Task"
+    ],
+    [
+     "target",
+     "KEYWORD_ONLY",
+     "'frequency'",
+     "str"
+    ]
+   ],
+   "return": null
+  },
+  "insbench.baselines.Oracle.fit": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Self"
+  },
+  "insbench.baselines.Oracle.predict": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "FloatArray"
+  },
+  "insbench.baselines.PoissonGAM": {
+   "parameters": [
+    [
+     "n_knots",
+     "KEYWORD_ONLY",
+     "6",
+     "int"
+    ]
+   ],
+   "return": null
+  },
+  "insbench.baselines.PoissonGAM.fit": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Self"
+  },
+  "insbench.baselines.PoissonGAM.predict": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "FloatArray"
+  },
+  "insbench.baselines.PoissonGLM": {
+   "parameters": [],
+   "return": null
+  },
+  "insbench.baselines.PoissonGLM.fit": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Self"
+  },
+  "insbench.baselines.PoissonGLM.predict": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "FloatArray"
+  },
+  "insbench.baselines.PoissonGLMM": {
+   "parameters": [
+    [
+     "spatial",
+     "KEYWORD_ONLY",
+     "True",
+     "bool"
+    ]
+   ],
+   "return": null
+  },
+  "insbench.baselines.PoissonGLMM.fit": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "Self"
+  },
+  "insbench.baselines.PoissonGLMM.predict": {
+   "parameters": [
+    [
+     "data",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Dataset"
+    ]
+   ],
+   "return": "FloatArray"
+  },
+  "insbench.baselines.coefficient_recovery": {
+   "parameters": [
+    [
+     "task",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Task"
+    ],
+    [
+     "model",
+     "POSITIONAL_OR_KEYWORD",
+     "None",
+     "PoissonGLM | GammaGLM | None"
+    ],
+    [
+     "target",
+     "KEYWORD_ONLY",
+     "'frequency'",
+     "str"
+    ]
+   ],
+   "return": "CoefficientRecovery"
+  },
+  "insbench.evaluate": {
+   "parameters": [
+    [
+     "pred_rate",
+     "POSITIONAL_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "lambda_true",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "exposure",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "claim_count",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ]
+   ],
+   "return": "Report"
+  },
+  "insbench.evaluate_pure_premium": {
+   "parameters": [
+    [
+     "pred_premium",
+     "POSITIONAL_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "pp_true",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "exposure",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "claim_count",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "total_amount",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "power",
+     "KEYWORD_ONLY",
+     "1.5",
+     "float"
+    ]
+   ],
+   "return": "Report"
+  },
+  "insbench.evaluate_severity": {
+   "parameters": [
+    [
+     "pred_severity",
+     "POSITIONAL_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "mu_true",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "lambda_true",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "exposure",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "claim_count",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "claim_policy",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "claim_amount",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ]
+   ],
+   "return": "Report"
+  },
+  "insbench.list_levels": {
+   "parameters": [],
+   "return": "pd.DataFrame"
+  },
+  "insbench.make_task": {
+   "parameters": [
+    [
+     "level",
+     "POSITIONAL_OR_KEYWORD",
+     "0",
+     "int"
+    ],
+    [
+     "n_policies",
+     "KEYWORD_ONLY",
+     "100000",
+     "int"
+    ],
+    [
+     "dgp_seed",
+     "KEYWORD_ONLY",
+     "0",
+     "int"
+    ],
+    [
+     "seed",
+     "KEYWORD_ONLY",
+     "0",
+     "int"
+    ],
+    [
+     "overrides",
+     "KEYWORD_ONLY",
+     "None",
+     "Mapping[str, object] | None"
+    ]
+   ],
+   "return": "Task"
+  },
+  "insbench.postcode_table": {
+   "parameters": [
+    [
+     "n_postcodes",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "int"
+    ]
+   ],
+   "return": "pd.DataFrame"
+  }
+ },
+ "card": {
+  "keys": [
+   "schema_version",
+   "insbench_version",
+   "numpy_version",
+   "level",
+   "n_policies",
+   "dgp_seed",
+   "seed",
+   "knobs",
+   "feature_dag",
+   "world",
+   "corruption",
+   "calibration",
+   "data_license",
+   "disclaimer"
+  ],
+  "knobs": [
+   "target_freq",
+   "signal_strength",
+   "weights",
+   "n_interactions",
+   "interaction_order",
+   "step_share",
+   "frailty_var",
+   "n_noise_features",
+   "dependence_strength",
+   "full_year_share",
+   "target_sev",
+   "sev_signal_strength",
+   "severity_family",
+   "tail_prob",
+   "tail_alpha",
+   "freq_sev_dependence",
+   "n_vehicle_models",
+   "vehicle_model_weight",
+   "n_postcodes",
+   "spatial_range",
+   "postcode_weight",
+   "covariate_drift",
+   "concept_drift",
+   "inflation",
+   "missing_rate",
+   "missing_mechanism",
+   "error_rate",
+   "duplicate_rate",
+   "exposure_error_rate",
+   "world_structure"
+  ],
+  "min_readable_schema": 4,
+  "schema_version": 5
+ },
+ "classes": {
+  "insbench.Calibration": {
+   "bases": [
+    "object"
+   ],
+   "equality": "value",
+   "fields": [
+    [
+     "overall",
+     "float"
+    ],
+    [
+     "by_decile",
+     "tuple[float, ...]"
+    ],
+    [
+     "exposure_share",
+     "tuple[float, ...]"
+    ],
+    [
+     "max_abs_log_ratio",
+     "float"
+    ]
+   ],
+   "hashable": false,
+   "members": {
+    "to_dict": "method"
+   },
+   "properties": {}
+  },
+  "insbench.Card": {
+   "bases": [
+    "object"
+   ],
+   "equality": "value",
+   "fields": [
+    [
+     "schema_version",
+     "int"
+    ],
+    [
+     "insbench_version",
+     "str"
+    ],
+    [
+     "numpy_version",
+     "str"
+    ],
+    [
+     "level",
+     "int"
+    ],
+    [
+     "n_policies",
+     "int"
+    ],
+    [
+     "dgp_seed",
+     "int"
+    ],
+    [
+     "seed",
+     "int"
+    ],
+    [
+     "knobs",
+     "dict[str, Any]"
+    ],
+    [
+     "feature_dag",
+     "dict[str, Any]"
+    ],
+    [
+     "world",
+     "dict[str, Any]"
+    ],
+    [
+     "calibration",
+     "dict[str, Any]"
+    ],
+    [
+     "data_license",
+     "str"
+    ],
+    [
+     "disclaimer",
+     "str"
+    ],
+    [
+     "corruption",
+     "dict[str, Any] | None"
+    ]
+   ],
+   "hashable": false,
+   "members": {
+    "data_license": "class attribute",
+    "disclaimer": "class attribute",
+    "from_dict": "classmethod",
+    "from_json": "classmethod",
+    "linear_coefficients": "property",
+    "schema_version": "class attribute",
+    "severity_linear_coefficients": "property",
+    "to_dict": "method",
+    "to_json": "method"
+   },
+   "properties": {
+    "linear_coefficients": "dict[str, float]",
+    "severity_linear_coefficients": "dict[str, float]"
+   }
+  },
+  "insbench.Ceilings": {
+   "bases": [
+    "object"
+   ],
+   "equality": "value",
+   "fields": [
+    [
+     "linear",
+     "float"
+    ],
+    [
+     "additive",
+     "float"
+    ],
+    [
+     "best_constant_excess",
+     "float"
+    ],
+    [
+     "linear_excess",
+     "float"
+    ],
+    [
+     "additive_excess",
+     "float"
+    ],
+    [
+     "n_policies",
+     "int"
+    ]
+   ],
+   "hashable": false,
+   "members": {
+    "to_dict": "method"
+   },
+   "properties": {}
+  },
+  "insbench.Dataset": {
+   "bases": [
+    "object"
+   ],
+   "equality": "value",
+   "fields": [
+    [
+     "policy_id",
+     "npt.NDArray[np.int64]"
+    ],
+    [
+     "X",
+     "pd.DataFrame"
+    ],
+    [
+     "exposure",
+     "npt.NDArray[np.float64]"
+    ],
+    [
+     "claim_count",
+     "npt.NDArray[np.int64] | None"
+    ],
+    [
+     "claims",
+     "pd.DataFrame | None"
+    ],
+    [
+     "start_date",
+     "npt.NDArray[np.datetime64] | None"
+    ]
+   ],
+   "hashable": false,
+   "members": {
+    "from_frame": "classmethod",
+    "to_frame": "method"
+   },
+   "properties": {}
+  },
+  "insbench.Report": {
+   "bases": [
+    "object"
+   ],
+   "equality": "value",
+   "fields": [
+    [
+     "score",
+     "float"
+    ],
+    [
+     "excess",
+     "float"
+    ],
+    [
+     "best_constant_excess",
+     "float"
+    ],
+    [
+     "best_constant",
+     "float"
+    ],
+    [
+     "observed_deviance",
+     "float"
+    ],
+    [
+     "oracle_observed_deviance",
+     "float"
+    ],
+    [
+     "gini",
+     "float"
+    ],
+    [
+     "oracle_gini",
+     "float"
+    ],
+    [
+     "gini_ratio",
+     "float"
+    ],
+    [
+     "calibration",
+     "Calibration"
+    ],
+    [
+     "n_policies",
+     "int"
+    ],
+    [
+     "n_claims",
+     "int"
+    ],
+    [
+     "total_exposure",
+     "float"
+    ],
+    [
+     "target",
+     "str"
+    ],
+    [
+     "power",
+     "float"
+    ]
+   ],
+   "hashable": false,
+   "members": {
+    "to_dict": "method"
+   },
+   "properties": {}
+  },
+  "insbench.ReproducibilityWarning": {
+   "bases": [
+    "UserWarning"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {},
+   "properties": {}
+  },
+  "insbench.Task": {
+   "bases": [
+    "object"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {
+    "card": "method",
+    "ceilings": "method",
+    "clean_data": "method",
+    "data": "property",
+    "dgp_seed": "property",
+    "evaluate": "method",
+    "evaluate_pure_premium": "method",
+    "evaluate_severity": "method",
+    "knobs": "property",
+    "level": "property",
+    "n_policies": "property",
+    "seed": "property",
+    "split": "method",
+    "truth": "method"
+   },
+   "properties": {
+    "data": "Dataset",
+    "dgp_seed": "int",
+    "knobs": "dict[str, Any]",
+    "level": "int",
+    "n_policies": "int",
+    "seed": "int"
+   }
+  },
+  "insbench.WorldError": {
+   "bases": [
+    "RuntimeError"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {},
+   "properties": {}
+  },
+  "insbench.baselines.CoefficientRecovery": {
+   "bases": [
+    "object"
+   ],
+   "equality": "identity",
+   "fields": [
+    [
+     "table",
+     "pd.DataFrame"
+    ],
+    [
+     "share_within_2se",
+     "float"
+    ],
+    [
+     "wald",
+     "float"
+    ],
+    [
+     "df",
+     "int"
+    ],
+    [
+     "p_value",
+     "float"
+    ],
+    [
+     "target",
+     "str"
+    ]
+   ],
+   "hashable": true,
+   "members": {},
+   "properties": {}
+  },
+  "insbench.baselines.FrequencyModel": {
+   "bases": [
+    "Model",
+    "Protocol"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {
+    "fit": "method",
+    "predict": "method"
+   },
+   "properties": {}
+  },
+  "insbench.baselines.GammaGLM": {
+   "bases": [
+    "Regression"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {
+    "columns": "property",
+    "converged": "property",
+    "covariance": "property",
+    "fit": "method",
+    "n_iter": "property",
+    "params": "property",
+    "predict": "method",
+    "std_errors": "property"
+   },
+   "properties": {
+    "columns": "tuple[str, ...]",
+    "converged": "bool",
+    "covariance": "pd.DataFrame",
+    "n_iter": "int",
+    "params": "pd.Series",
+    "std_errors": "pd.Series"
+   }
+  },
+  "insbench.baselines.LightGBMPoisson": {
+   "bases": [
+    "_LightGBMModel"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {
+    "feature_names": "property",
+    "fit": "method",
+    "hyperparameters": "property",
+    "predict": "method"
+   },
+   "properties": {
+    "feature_names": "tuple[str, ...]",
+    "hyperparameters": "dict[str, Any]"
+   }
+  },
+  "insbench.baselines.LightGBMTweedie": {
+   "bases": [
+    "_LightGBMModel"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {
+    "feature_names": "property",
+    "fit": "method",
+    "hyperparameters": "property",
+    "predict": "method"
+   },
+   "properties": {
+    "feature_names": "tuple[str, ...]",
+    "hyperparameters": "dict[str, Any]"
+   }
+  },
+  "insbench.baselines.Model": {
+   "bases": [
+    "Protocol"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {
+    "fit": "method",
+    "predict": "method"
+   },
+   "properties": {}
+  },
+  "insbench.baselines.Null": {
+   "bases": [
+    "object"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {
+    "constant": "property",
+    "fit": "method",
+    "predict": "method",
+    "target": "property"
+   },
+   "properties": {
+    "constant": "float",
+    "target": "str"
+   }
+  },
+  "insbench.baselines.Oracle": {
+   "bases": [
+    "object"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {
+    "fit": "method",
+    "predict": "method",
+    "target": "property"
+   },
+   "properties": {
+    "target": "str"
+   }
+  },
+  "insbench.baselines.PoissonGAM": {
+   "bases": [
+    "PoissonRegression"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {
+    "columns": "property",
+    "converged": "property",
+    "covariance": "property",
+    "fit": "method",
+    "knots": "property",
+    "n_iter": "property",
+    "params": "property",
+    "predict": "method",
+    "std_errors": "property"
+   },
+   "properties": {
+    "columns": "tuple[str, ...]",
+    "converged": "bool",
+    "covariance": "pd.DataFrame",
+    "knots": "dict[str, tuple[float, ...]]",
+    "n_iter": "int",
+    "params": "pd.Series",
+    "std_errors": "pd.Series"
+   }
+  },
+  "insbench.baselines.PoissonGLM": {
+   "bases": [
+    "PoissonRegression"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {
+    "columns": "property",
+    "converged": "property",
+    "covariance": "property",
+    "fit": "method",
+    "n_iter": "property",
+    "params": "property",
+    "predict": "method",
+    "std_errors": "property"
+   },
+   "properties": {
+    "columns": "tuple[str, ...]",
+    "converged": "bool",
+    "covariance": "pd.DataFrame",
+    "n_iter": "int",
+    "params": "pd.Series",
+    "std_errors": "pd.Series"
+   }
+  },
+  "insbench.baselines.PoissonGLMM": {
+   "bases": [
+    "object"
+   ],
+   "equality": "identity",
+   "fields": [],
+   "hashable": true,
+   "members": {
+    "columns": "property",
+    "converged": "property",
+    "fit": "method",
+    "n_iter": "property",
+    "params": "property",
+    "predict": "method",
+    "random_effects": "property",
+    "variance_components": "property"
+   },
+   "properties": {
+    "columns": "tuple[str, ...]",
+    "converged": "bool",
+    "n_iter": "int",
+    "params": "pd.Series",
+    "random_effects": "dict[str, pd.Series]",
+    "variance_components": "dict[str, float]"
+   }
+  }
+ },
+ "cli": {
+  "exit_codes": [
+   0,
+   1,
+   2,
+   130
+  ],
+  "program": [
+   "--version"
+  ],
+  "provisional": {},
+  "stable": {
+   "generate": [
+    "--dgp-seed",
+    "--format",
+    "--level",
+    "--n-policies",
+    "--out",
+    "--overwrite",
+    "--seed",
+    "--set"
+   ],
+   "levels": []
+  }
+ },
+ "format": 1,
+ "names": {
+  "insbench": [
+   "Calibration",
+   "Card",
+   "Ceilings",
+   "Dataset",
+   "Report",
+   "ReproducibilityWarning",
+   "Task",
+   "WorldError",
+   "__version__",
+   "evaluate",
+   "evaluate_pure_premium",
+   "evaluate_severity",
+   "list_levels",
+   "make_task",
+   "postcode_table"
+  ],
+  "insbench.baselines": [
+   "CoefficientRecovery",
+   "FrequencyModel",
+   "GammaGLM",
+   "LightGBMPoisson",
+   "LightGBMTweedie",
+   "Model",
+   "Null",
+   "Oracle",
+   "PoissonGAM",
+   "PoissonGLM",
+   "PoissonGLMM",
+   "coefficient_recovery"
+  ]
+ }
+}

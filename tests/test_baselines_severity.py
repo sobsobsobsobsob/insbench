@@ -180,12 +180,11 @@ def test_null_predicts_the_constant_of_its_target(train: Dataset, holdout: Datas
         model = Null(target=target).fit(train)
         assert model.target == target
         assert model.constant == pytest.approx(constant, rel=1e-13)
-        assert model.rate == model.constant
         prediction = model.predict(holdout)
         assert prediction.dtype == np.float64
         assert (prediction == model.constant).all()
     # The frequency is the constant of insbench 0.1, computed in the same way.
-    assert Null().fit(train).rate == Null(target="frequency").fit(train).rate
+    assert Null().fit(train).constant == Null(target="frequency").fit(train).constant
 
 
 def test_null_scores_at_most_zero_on_every_target(
@@ -247,7 +246,7 @@ def test_null_needs_claims_for_severity_and_pure_premium(train: Dataset) -> None
         with pytest.raises(ValueError, match=r"Null\.fit needs the individual claims"):
             Null(target=target).fit(unclaimed(train))
     # The frequency does not read the claims.
-    assert Null().fit(unclaimed(train)).rate == Null().fit(train).rate
+    assert Null().fit(unclaimed(train)).constant == Null().fit(train).constant
 
     none = drop_claims_of(train, np.ones(len(train), dtype=bool))
     with pytest.raises(ValueError, match="the mean claim amount is undefined"):
@@ -800,7 +799,7 @@ def test_lightgbm_tweedie_basics(small_task: Task, booster: Any) -> None:
     assert booster.booster.num_trees() == 50
     # The same features as the Poisson booster, encoded in the same way.
     assert booster.feature_names == LightGBMPoisson(num_boost_round=1).fit(train).feature_names
-    assert LightGBMTweedie().params == dict(lgbm.DEFAULT_PARAMS)
+    assert LightGBMTweedie().hyperparameters == dict(lgbm.DEFAULT_PARAMS)
     prediction = booster.predict(holdout)
     assert prediction.dtype == np.float64
     assert prediction.shape == (len(holdout),)

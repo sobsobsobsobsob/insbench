@@ -1,8 +1,9 @@
 """Gradient-boosted trees (LightGBM): the Poisson frequency and the Tweedie pure premium.
 
 `LightGBMPoisson` and `LightGBMTweedie` share the encoding of the features,
-the hyperparameters (`DEFAULT_PARAMS`, D-044) and the training loop; they
-differ in the objective, the label, the weights and the initial score.
+the hyperparameters (`DEFAULT_PARAMS`, D-044; public as
+``LightGBMPoisson().hyperparameters``) and the training loop; they differ in
+the objective, the label, the weights and the initial score.
 
 Data defects (spec §13.9, D-127, D-141): LightGBM handles missing values
 natively, so the models neither impute nor add indicators. A value of a
@@ -28,6 +29,7 @@ from insbench.baselines._base import (
     capped_exposure,
     check_column_names,
     check_dataset,
+    check_training_data,
     claim_totals,
     not_fitted,
     optional_import,
@@ -42,7 +44,7 @@ from insbench.portfolio import (
     HIGH_CARDINALITY_FEATURES,
     ORDERED_FEATURES,
 )
-from insbench.task import Dataset
+from insbench.task import Dataset, claim_counts
 
 __all__ = ["DEFAULT_PARAMS", "TWEEDIE_VARIANCE_POWER", "LightGBMPoisson", "LightGBMTweedie"]
 
@@ -282,9 +284,9 @@ class _LightGBMModel:
 
     _fixed: ClassVar[Mapping[str, Any]]
 
-    def __init__(self, **params: Any) -> None:
+    def __init__(self, **hyperparameters: Any) -> None:
         name = type(self).__name__
-        unknown = [key for key in params if key not in DEFAULT_PARAMS]
+        unknown = [key for key in hyperparameters if key not in DEFAULT_PARAMS]
         if unknown:
             close = difflib.get_close_matches(unknown[0], list(DEFAULT_PARAMS), n=1)
             hint = f" (did you mean {close[0]!r}?)" if close else ""
@@ -292,16 +294,31 @@ class _LightGBMModel:
                 f"unknown hyperparameter {unknown[0]!r}{hint}; "
                 f"{name} accepts: {', '.join(DEFAULT_PARAMS)}"
             )
-        checked = {key: _check_param(key, value) for key, value in params.items()}
+        checked = {key: _check_param(key, value) for key, value in hyperparameters.items()}
         optional_import("lightgbm", name)
-        self.params: dict[str, Any] = {**DEFAULT_PARAMS, **checked}
+        self._hyperparameters: dict[str, Any] = {**DEFAULT_PARAMS, **checked}
         self._encoder: _Encoder | None = None
         self._booster: Any = None
         self._log_base_rate = 0.0
 
     def __repr__(self) -> str:
-        changed = {k: v for k, v in self.params.items() if v != DEFAULT_PARAMS[k]}
+        changed = {k: v for k, v in self._hyperparameters.items() if v != DEFAULT_PARAMS[k]}
         return f"{type(self).__name__}({', '.join(f'{k}={v!r}' for k, v in changed.items())})"
+
+    @property
+    def hyperparameters(self) -> dict[str, Any]:
+        """The hyperparameters in use: the defaults with the overrides, a new ``dict``.
+
+        Changing the returned ``dict`` does not change the model.
+
+        Examples
+        --------
+        >>> from insbench.baselines import LightGBMTweedie
+        >>> model = LightGBMTweedie(num_leaves=15)
+        >>> model.hyperparameters["num_leaves"], model.hyperparameters["num_boost_round"]
+        (15, 400)
+        """
+        return dict(self._hyperparameters)
 
     def _train(
         self,
@@ -317,7 +334,7 @@ class _LightGBMModel:
         lightgbm = optional_import("lightgbm", name)
         check_column_names(dataset.X, name)
         encoder = _Encoder(dataset.X, name)
-        params = {**self.params, **self._fixed}
+        params = {**self._hyperparameters, **self._fixed}
         rounds = int(params.pop("num_boost_round"))
         train_set = lightgbm.Dataset(
             encoder.matrix(dataset.X),
@@ -336,7 +353,9 @@ class _LightGBMModel:
         encoder, booster = self._fitted()
         dataset = check_dataset(data, f"{type(self).__name__}.predict")
         raw = booster.predict(
-            encoder.matrix(dataset.X), raw_score=True, num_threads=self.params["num_threads"]
+            encoder.matrix(dataset.X),
+            raw_score=True,
+            num_threads=self._hyperparameters["num_threads"],
         )
         return rate_from_log(np.asarray(raw, dtype=np.float64) + self._log_base_rate)
 
@@ -388,18 +407,18 @@ class LightGBMPoisson(_LightGBMModel):
     on cells and rows with a defect and never warn, so on data without
     defects the fit is that of v0.3.
 
-    The hyperparameters are fixed (D-044): the defaults are `DEFAULT_PARAMS`,
-    the only place where they are set, and they are not tuned to a task. The
-    objective, ``deterministic=True`` and ``force_row_wise=True`` cannot be
-    changed. With the default single thread and seed, two fits on the same
-    data give identical predictions.
+    The hyperparameters are fixed (D-044): the defaults, which
+    ``LightGBMPoisson().hyperparameters`` lists, are set in one place and are
+    not tuned to a task. The objective, ``deterministic=True`` and
+    ``force_row_wise=True`` cannot be changed. With the default single
+    thread and seed, two fits on the same data give identical predictions.
 
     Needs the ``baselines`` extra (lightgbm).
 
     Parameters
     ----------
-    **params
-        Overrides of `DEFAULT_PARAMS`, by keyword: ``num_boost_round`` (400),
+    **hyperparameters
+        Overrides of the defaults, by keyword: ``num_boost_round`` (400),
         ``learning_rate`` (0.05), ``num_leaves`` (16), ``min_data_in_leaf``
         (200), ``min_sum_hessian_in_leaf`` (5.0), ``lambda_l2`` (1.0),
         ``feature_fraction`` (0.8), ``bagging_fraction`` (0.8),
@@ -409,8 +428,9 @@ class LightGBMPoisson(_LightGBMModel):
 
     Attributes
     ----------
-    params : dict
-        The hyperparameters in use: `DEFAULT_PARAMS` with the overrides.
+    hyperparameters : dict
+        The hyperparameters in use: the defaults with the overrides (a
+        read-only property that returns a new ``dict``).
 
     Raises
     ------
@@ -424,10 +444,10 @@ class LightGBMPoisson(_LightGBMModel):
     Examples
     --------
     >>> import numpy as np
+    >>> from insbench import Dataset
     >>> from insbench.baselines import LightGBMPoisson
     >>> from insbench.portfolio import sample_exposure, sample_features
     >>> from insbench.rng import sample_stream
-    >>> from insbench.task import Dataset
     >>> n = 5000
     >>> X = sample_features(
     ...     lambda name: sample_stream(0, "features", name), n, dependence_strength=1.0
@@ -443,6 +463,8 @@ class LightGBMPoisson(_LightGBMModel):
     >>> model = LightGBMPoisson(num_boost_round=50).fit(data)
     >>> model
     LightGBMPoisson(num_boost_round=50)
+    >>> model.hyperparameters["num_boost_round"], model.hyperparameters["learning_rate"]
+    (50, 0.05)
     >>> model.feature_names[:3]
     ('driver_age', 'licence_years', 'bonus_malus')
     >>> prediction = model.predict(data)
@@ -475,10 +497,11 @@ class LightGBMPoisson(_LightGBMModel):
             is not a string or a dtype that cannot be used (dates, for
             example).
         ValueError
-            If the dataset is empty or has no claims.
+            If the dataset has no claim counts (an unlabelled part), is empty
+            or has no claims.
         """
         optional_import("lightgbm", "LightGBMPoisson")
-        dataset = check_dataset(data, "LightGBMPoisson.fit")
+        dataset = check_training_data(data, "LightGBMPoisson.fit")
         counts, exposure = training_arrays(dataset, "LightGBMPoisson")  # capped at 1 (rule 5)
         log_base_rate = math.log(float(counts.sum() / exposure.sum()))
         self._train(
@@ -576,8 +599,8 @@ class LightGBMTweedie(_LightGBMModel):
       value.
 
     The features, their encoding and the hyperparameters are those of
-    `LightGBMPoisson` (`DEFAULT_PARAMS`, fixed and not tuned to a task,
-    D-044); the objective, the variance power, ``deterministic=True`` and
+    `LightGBMPoisson` (``LightGBMPoisson().hyperparameters``, fixed and not
+    tuned to a task, D-044); the objective, the variance power, ``deterministic=True`` and
     ``force_row_wise=True`` cannot be changed. With the default single
     thread and seed, two fits on the same data give identical predictions.
 
@@ -593,13 +616,14 @@ class LightGBMTweedie(_LightGBMModel):
 
     Parameters
     ----------
-    **params
-        Overrides of `DEFAULT_PARAMS`, by keyword, as for `LightGBMPoisson`.
+    **hyperparameters
+        Overrides of the defaults, by keyword, as for `LightGBMPoisson`.
 
     Attributes
     ----------
-    params : dict
-        The hyperparameters in use: `DEFAULT_PARAMS` with the overrides.
+    hyperparameters : dict
+        The hyperparameters in use: the defaults with the overrides (a
+        read-only property that returns a new ``dict``).
 
     Raises
     ------
@@ -676,12 +700,13 @@ class LightGBMTweedie(_LightGBMModel):
             is not a string or a dtype that cannot be used (dates, for
             example).
         ValueError
-            If the dataset is empty, carries no claims table
-            (``claims=None``) or has no claims.
+            If the dataset has no claim counts (an unlabelled part), is
+            empty, carries no claims table (``claims=None``) or has no
+            claims.
         """
         name = type(self).__name__
         optional_import("lightgbm", name)
-        dataset = check_dataset(data, f"{name}.fit")
+        dataset = check_training_data(data, f"{name}.fit")
         if len(dataset) == 0:
             raise ValueError(f"{name}.fit needs at least one policy, but the dataset is empty")
         totals = claim_totals(dataset, name)
@@ -693,7 +718,7 @@ class LightGBMTweedie(_LightGBMModel):
             )
         exposure = capped_exposure(dataset.exposure)  # min(e, 1), rule 5 of spec §13.9
         total, years = float(totals.sum()), float(exposure.sum())
-        claims = float(np.sum(dataset.claim_count, dtype=np.float64))
+        claims = float(np.sum(claim_counts(dataset, f"{name}.fit"), dtype=np.float64))
         unit = total * years / claims**2  # severity / frequency: see the class docstring
         self._train(
             dataset,

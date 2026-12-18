@@ -35,6 +35,7 @@ from insbench.baselines._base import (
     FloatArray,
     check_column_names,
     check_dataset,
+    check_training_data,
     not_fitted,
     optional_import,
     rate_from_log,
@@ -604,7 +605,7 @@ class PoissonRegression(Regression):
             (see `converged`).
         """
         name = type(self).__name__
-        dataset = check_dataset(data, f"{name}.fit")
+        dataset = check_training_data(data, f"{name}.fit")
         counts, exposure = training_arrays(dataset, name)  # the exposure capped at 1
         check_column_names(dataset.X, name)
         design = self._prepared_design(dataset.X, counts, exposure)

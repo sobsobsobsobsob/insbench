@@ -1,13 +1,21 @@
-"""Tests of insbench.task.Dataset: validation, immutability, to_frame, equality."""
+"""Tests of insbench.Dataset: validation, immutability, to_frame, from_frame, equality.
+
+Also the unlabelled dataset of spec §14.10.2 (B5, D-175): a dataset without claim counts
+works where no label is needed and is refused, with one message, where one is.
+"""
 
 import copy
 import pickle
+import re
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from insbench import Dataset
+import insbench.baselines
+import insbench.baselines.recovery
+from insbench import Dataset, make_task
 
 
 def _data(**changes: object) -> Dataset:
@@ -378,3 +386,406 @@ def test_observed_records_of_a_defect_task_are_valid_datasets():
             claims=claims,
             start_date=np.array(["2024-01-01", "2024-01-01", "2025-03-01"], "M8[D]"),
         )
+
+
+# --- unlabelled datasets (spec §14.10.2, B5) --------------------------------------------------
+
+
+def _b5(subject: str) -> str:
+    """The message of a callable that needs claim counts, as a regular expression."""
+    return re.escape(f"{subject} needs claim counts; this dataset has none (an unlabelled part)")
+
+
+def _unlabelled(data: Dataset) -> Dataset:
+    return Dataset(data.policy_id, data.X, data.exposure, None, start_date=data.start_date)
+
+
+def test_an_unlabelled_dataset_keeps_everything_but_the_labels():
+    data = _data(start_date=np.array(["2024-01-01", "2024-02-01", "2024-03-01"], "M8[D]"))
+    unlabelled = _unlabelled(data)
+    assert unlabelled.claim_count is None
+    assert unlabelled.claims is None
+    assert len(unlabelled) == 3
+    assert unlabelled.X.equals(data.X)
+    np.testing.assert_array_equal(unlabelled.exposure, data.exposure)
+    np.testing.assert_array_equal(unlabelled.policy_id, data.policy_id)
+    np.testing.assert_array_equal(unlabelled.start_date, data.start_date)
+    assert repr(unlabelled) == (
+        "Dataset(n_policies=3, n_features=2, total_exposure=1.75, claim_count=None)"
+    )
+    frame = unlabelled.to_frame()
+    assert "claim_count" not in frame.columns
+    assert list(frame.columns) == ["policy_id", "driver_age", "fuel", "exposure", "start_date"]
+    assert frame.drop(columns=[]).equals(data.to_frame().drop(columns="claim_count"))
+
+
+def test_claim_count_has_no_default():
+    with pytest.raises(TypeError, match="claim_count"):
+        Dataset(np.array([1]), pd.DataFrame({"a": [1]}), np.array([1.0]))  # type: ignore[call-arg]
+
+
+def test_an_unlabelled_dataset_has_no_claims():
+    claims = pd.DataFrame({"policy_id": [2], "claim_id": [1], "amount": [1000.0]})
+    message = re.escape(
+        "claims must be None when claim_count is None (an unlabelled part has no claims)"
+    )
+    with pytest.raises(ValueError, match=message):
+        _data(claim_count=None, claims=claims)
+    # also an empty claims table
+    with pytest.raises(ValueError, match=message):
+        _data(claim_count=None, claims=claims.iloc[:0])
+
+
+def test_equality_of_unlabelled_datasets():
+    assert _data(claim_count=None) == _data(claim_count=None)  # two None counts are equal
+    assert _data(claim_count=None) != _data()
+    assert _data() != _data(claim_count=None)
+    assert _data(claim_count=None) != _data(claim_count=None, exposure=np.array([1.0, 0.5, 0.5]))
+
+
+@pytest.mark.parametrize(
+    "clone", [copy.copy, copy.deepcopy, lambda d: pickle.loads(pickle.dumps(d))]
+)
+def test_copies_of_an_unlabelled_dataset_are_equal(clone):
+    data = _data(claim_count=None)
+    other = clone(data)
+    assert other == data
+    assert other.claim_count is None
+    assert not other.exposure.flags.writeable
+
+
+@pytest.fixture(scope="module", params=[0, 4])
+def labelled_task(request: pytest.FixtureRequest):
+    return make_task(request.param, n_policies=2_000, dgp_seed=0, seed=0)
+
+
+def test_truth_and_clean_data_work_on_an_unlabelled_part(labelled_task):
+    task = labelled_task
+    _, test = task.split()
+    unlabelled = _unlabelled(test)
+    pd.testing.assert_frame_equal(task.truth(unlabelled), task.truth(test))
+    clean = task.clean_data(unlabelled)
+    assert clean.claim_count is None
+    assert clean.claims is None
+    assert clean == _unlabelled(task.clean_data(test))
+    # the identity rule still compares the exposure (and the ids) without the counts
+    if task.level < 4:
+        shifted = Dataset(test.policy_id, test.X, test.exposure * 0.5, None)
+        with pytest.raises(ValueError, match="exposure"):
+            task.truth(shifted)
+    stranger = Dataset(test.policy_id + 10**6, test.X, test.exposure, None)
+    with pytest.raises(ValueError, match="policy_id"):
+        task.truth(stranger)
+
+
+def test_scoring_needs_the_labels(labelled_task):
+    task = labelled_task
+    _, test = task.split()
+    unlabelled = _unlabelled(test)
+    truth = task.truth(test)
+    for method, column in (
+        ("evaluate", "lambda_true"),
+        ("evaluate_severity", "mu_true"),
+        ("evaluate_pure_premium", "pp_true"),
+    ):
+        with pytest.raises(ValueError, match=_b5(f"Task.{method}")):
+            getattr(task, method)(truth[column], on=unlabelled)
+        # the label check comes right after the type check, before any other
+        with pytest.raises(ValueError, match=_b5(f"Task.{method}")):
+            getattr(task, method)([0.1], on=unlabelled)
+        with pytest.raises(TypeError, match="as `on`"):
+            getattr(task, method)(truth[column], on=test.to_frame())
+    with pytest.raises(ValueError, match=_b5("Task.ceilings")):
+        task.ceilings(on=unlabelled)
+    stranger = Dataset(test.policy_id + 10**6, test.X, test.exposure, None)
+    with pytest.raises(ValueError, match=_b5("Task.evaluate")):
+        task.evaluate(truth["lambda_true"], on=stranger)
+
+
+def test_coefficient_recovery_needs_the_labels(monkeypatch):
+    # The parts of Task.split always have counts; the check guards the path all the same.
+    pytest.importorskip("statsmodels")
+    task = make_task(0, n_policies=500, dgp_seed=0, seed=0)
+    train, test = task.split()
+    monkeypatch.setattr(type(task), "split", lambda self: (_unlabelled(train), test))
+    with pytest.raises(ValueError, match=_b5("coefficient_recovery")):
+        insbench.baselines.recovery.coefficient_recovery(task)
+
+
+# --- Dataset.from_frame (spec §14.10.2) ---------------------------------------------------------
+
+
+def test_from_frame_is_the_inverse_of_to_frame():
+    claims = pd.DataFrame({"policy_id": [2], "claim_id": [1], "amount": [1000.0]})
+    data = _data(claims=claims)
+    assert Dataset.from_frame(data.to_frame(), claims=claims) == data
+    dated = _data(start_date=np.array(["2024-01-01", "2024-02-01", "2024-03-01"], "M8[D]"))
+    assert Dataset.from_frame(dated.to_frame()) == dated
+    unlabelled = Dataset.from_frame(data.to_frame().drop(columns="claim_count"))
+    assert unlabelled == _data(claim_count=None)
+
+
+def test_from_frame_takes_the_rows_by_position_and_copies():
+    frame = _data().to_frame()
+    frame.index = [7, 3, 5]
+    data = Dataset.from_frame(frame)
+    assert data == _data()
+    assert data.X.index.equals(pd.RangeIndex(3))
+    frame.loc[7, "driver_age"] = 99
+    frame.loc[7, "exposure"] = 9.0
+    assert data.X["driver_age"].iloc[0] == 23
+    assert data.exposure[0] == 1.0
+
+
+def test_from_frame_takes_the_features_in_frame_order():
+    frame = pd.DataFrame(
+        {
+            "fuel": ["petrol"],
+            "exposure": [1.0],
+            "start_date": ["2024-05-17"],
+            "policy_id": [1],
+            "driver_age": [23],
+        }
+    )
+    data = Dataset.from_frame(frame)
+    assert list(data.X.columns) == ["fuel", "driver_age"]
+    assert data.claim_count is None
+    assert data.start_date is not None
+    assert data.start_date.tolist() == [np.datetime64("2024-05-17", "D").item()]
+
+
+@pytest.mark.parametrize(
+    ("frame", "error", "message"),
+    [
+        (np.zeros((2, 2)), TypeError, "frame must be a pandas DataFrame, got ndarray"),
+        (
+            pd.DataFrame({"exposure": [1.0]}),
+            ValueError,
+            "the frame has no column 'policy_id'; Dataset.from_frame needs policy_id and exposure",
+        ),
+        (
+            pd.DataFrame({"policy_id": [1]}),
+            ValueError,
+            "the frame has no column 'exposure'; Dataset.from_frame needs policy_id and exposure",
+        ),
+        (
+            pd.DataFrame([[1, 1.0, 2, 3]], columns=["policy_id", "exposure", "a", "a"]),
+            ValueError,
+            "the frame has duplicate column names: a",
+        ),
+        (
+            pd.DataFrame({"policy_id": [1], "exposure": [0.0]}),
+            ValueError,
+            "exposure",  # a rule of the constructor
+        ),
+    ],
+)
+def test_from_frame_rejects_a_frame(frame, error, message):
+    with pytest.raises(error, match=re.escape(message)):
+        Dataset.from_frame(frame)
+
+
+def test_from_frame_needs_counts_for_claims():
+    claims = pd.DataFrame({"policy_id": [2], "claim_id": [1], "amount": [1000.0]})
+    frame = _data().to_frame().drop(columns="claim_count")
+    with pytest.raises(ValueError, match="claims must be None when claim_count is None"):
+        Dataset.from_frame(frame, claims=claims)
+
+
+@pytest.mark.parametrize(
+    ("dates", "row", "shown"),
+    [
+        (["2024-01-01", "2024-1-02"], 1, "'2024-1-02'"),
+        (["2024-02-30", "2024-01-01"], 0, "'2024-02-30'"),  # no such day
+        (["2024-01-01", None], 1, "None"),
+        (["2024-01-01", np.nan], 1, "nan"),
+        (["2024-01-01T00:00:00", "2024-01-01"], 0, "'2024-01-01T00:00:00'"),
+        (["2024-01-01", 20240101], 1, "20240101"),
+        ([" 2024-01-01", "2024-01-01"], 0, "' 2024-01-01'"),
+    ],
+)
+def test_from_frame_parses_text_dates_strictly(dates, row, shown):
+    frame = pd.DataFrame(
+        {"policy_id": [1, 2], "exposure": [1.0, 1.0], "start_date": pd.Series(dates, dtype=object)}
+    )
+    message = f"start_date must hold dates YYYY-MM-DD; row {row} holds {shown}"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        Dataset.from_frame(frame)
+
+
+@pytest.mark.parametrize("dtype", [object, "string"])
+def test_from_frame_parses_text_dates(dtype):
+    frame = pd.DataFrame(
+        {
+            "policy_id": [1, 2],
+            "exposure": [1.0, 1.0],
+            "start_date": pd.Series(["2024-02-29", "2025-12-31"], dtype=dtype),
+        }
+    )
+    data = Dataset.from_frame(frame)
+    assert data.start_date is not None
+    np.testing.assert_array_equal(
+        data.start_date, np.array(["2024-02-29", "2025-12-31"], dtype="datetime64[D]")
+    )
+
+
+def test_from_frame_takes_datetime_columns_of_any_unit():
+    for unit in ("s", "ms", "ns"):
+        frame = pd.DataFrame(
+            {
+                "policy_id": [1],
+                "exposure": [1.0],
+                "start_date": np.array(["2024-05-17"], dtype=f"datetime64[{unit}]"),
+            }
+        )
+        data = Dataset.from_frame(frame)
+        assert data.start_date is not None
+        assert data.start_date.tolist() == [np.datetime64("2024-05-17", "D").item()]
+
+
+_DAG = {
+    "features": {
+        "age": {"dtype": "int64"},
+        "fuel": {"dtype": "categorical", "categories": ["petrol", "diesel", "hybrid"]},
+        "area": {"dtype": "ordered categorical", "categories": ["A", "B", "C"]},
+        "density": {"dtype": "float64"},
+        "start_date": {"dtype": "datetime64[D]"},
+    }
+}
+
+
+def _features(**columns: object) -> pd.DataFrame:
+    base: dict[str, object] = {"policy_id": [1, 2], "exposure": [1.0, 0.5]}
+    base.update(columns)
+    return pd.DataFrame(base)
+
+
+def test_from_frame_types_the_features_by_feature_dag():
+    frame = _features(
+        age=["23", "41"],  # an object column of an undescribed dtype stays as given
+        fuel=["diesel", None],
+        area=["C", "A"],
+        density=[10, 20],
+        other=["x", "y"],
+    )
+    frame["age"] = [23, 41]
+    data = Dataset.from_frame(frame, feature_dag=_DAG)
+    assert data.X["age"].dtype == np.int64
+    assert isinstance(data.X["fuel"].dtype, pd.CategoricalDtype)
+    assert list(data.X["fuel"].cat.categories) == ["petrol", "diesel", "hybrid"]
+    assert not data.X["fuel"].cat.ordered
+    assert data.X["fuel"].isna().tolist() == [False, True]
+    assert data.X["area"].cat.ordered
+    assert list(data.X["area"].cat.categories) == ["A", "B", "C"]
+    assert data.X["density"].dtype == np.float64
+    assert data.X["other"].tolist() == ["x", "y"]
+    plain = Dataset.from_frame(frame)
+    assert not isinstance(plain.X["fuel"].dtype, pd.CategoricalDtype)
+    assert plain.X["density"].dtype == np.int64
+
+
+def test_from_frame_keeps_missing_integers_as_float():
+    frame = _features(age=[23.0, np.nan])
+    data = Dataset.from_frame(frame, feature_dag=_DAG)
+    assert data.X["age"].dtype == np.float64
+    assert np.isnan(data.X["age"].iloc[1])
+    nullable = _features(age=pd.array([23, None], dtype="Int64"))
+    data = Dataset.from_frame(nullable, feature_dag=_DAG)
+    assert data.X["age"].dtype == np.float64
+    assert data.X["age"].iloc[0] == 23.0
+    full = _features(age=pd.array([23, 41], dtype="Int64"))
+    assert Dataset.from_frame(full, feature_dag=_DAG).X["age"].dtype == np.int64
+
+
+@pytest.mark.parametrize(
+    ("columns", "error", "message"),
+    [
+        (
+            {"fuel": ["petrol", "electric"]},
+            ValueError,
+            "column 'fuel' has the label 'electric', which is not one of its 3 categories in "
+            "feature_dag",
+        ),
+        (
+            {"area": ["A", "Z"]},
+            ValueError,
+            "column 'area' has the label 'Z', which is not one of its 3 categories in feature_dag",
+        ),
+        (
+            {"fuel": [1, 2]},  # a numeric label: the repr of the value, not of a numpy scalar
+            ValueError,
+            "column 'fuel' has the label 1, which is not one of its 3 categories in feature_dag",
+        ),
+        (
+            {"age": [23.0, 41.5]},
+            ValueError,
+            "column 'age' is an integer feature in feature_dag but holds the non-integral value "
+            "41.5",
+        ),
+        (
+            {"age": [23.0, np.inf]},
+            ValueError,
+            "column 'age' is an integer feature in feature_dag but holds the non-integral value "
+            "inf",
+        ),
+        (
+            {"age": ["23", "41"]},
+            TypeError,
+            "column 'age' is an integer feature in feature_dag but has the dtype",
+        ),
+        (
+            {"density": ["a", "b"]},
+            TypeError,
+            "column 'density' is a float feature in feature_dag but has the dtype",
+        ),
+    ],
+)
+def test_from_frame_rejects_a_feature_against_feature_dag(columns, error, message):
+    with pytest.raises(error, match=re.escape(message)):
+        Dataset.from_frame(_features(**columns), feature_dag=_DAG)
+
+
+def test_from_frame_rejects_a_malformed_feature_dag():
+    with pytest.raises(TypeError, match="feature_dag must be a mapping with the mapping"):
+        Dataset.from_frame(_features(), feature_dag={"columns": []})
+
+
+def _parts(task):
+    train, test = task.split()
+    return {"data": task.data, "train": train, "test": test}
+
+
+@pytest.fixture(scope="module", params=[0, 1, 2, 3, 4])
+def round_trip_task(request: pytest.FixtureRequest):
+    return make_task(request.param, n_policies=2_000, dgp_seed=0, seed=0)
+
+
+def test_from_frame_round_trips_every_part_of_a_task(round_trip_task, tmp_path: Path):
+    # Spec §14.10.2: Dataset.from_frame(d.to_frame(), claims=d.claims, feature_dag=...) == d,
+    # directly, through Parquet and through CSV, at every level.
+    task = round_trip_task
+    card = task.card()
+    dag = card.feature_dag
+    missing = card.corruption["missing"]["dtypes"] if card.corruption else None
+    try:
+        import pyarrow  # noqa: F401
+    except ImportError:
+        parquet = False
+    else:
+        parquet = True
+    for name, part in _parts(task).items():
+        frame = part.to_frame()
+        assert Dataset.from_frame(frame, claims=part.claims, feature_dag=dag) == part, name
+        csv = tmp_path / f"{name}.csv"
+        frame.to_csv(csv, index=False)
+        read = pd.read_csv(csv, float_precision="round_trip", dtype=missing or None)
+        assert Dataset.from_frame(read, claims=part.claims, feature_dag=dag) == part, name
+        if parquet:
+            path = tmp_path / f"{name}.parquet"
+            frame.to_parquet(path)
+            read = pd.read_parquet(path)
+            assert Dataset.from_frame(read, claims=part.claims, feature_dag=dag) == part, name
+        unlabelled = Dataset.from_frame(frame.drop(columns="claim_count"), feature_dag=dag)
+        assert unlabelled == _unlabelled(part), name
+    if not parquet:
+        pytest.skip("Parquet needs pyarrow (the parquet extra); the CSV round trip passed")

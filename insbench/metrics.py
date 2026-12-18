@@ -215,9 +215,12 @@ class Calibration:
 
     Examples
     --------
-    >>> from insbench.metrics import calibration
-    >>> cal = calibration([0.05, 0.05, 0.3], lambda_true=[0.04, 0.08, 0.2],
-    ...                   exposure=[1.0, 1.0, 0.5])
+    The ``calibration`` of a report:
+
+    >>> from insbench import evaluate
+    >>> report = evaluate([0.05, 0.05, 0.3], lambda_true=[0.04, 0.08, 0.2],
+    ...                   exposure=[1.0, 1.0, 0.5], claim_count=[0, 1, 0])
+    >>> cal = report.calibration
     >>> round(cal.overall, 4)
     1.1364
     >>> [round(ratio, 4) for ratio in cal.by_decile]
@@ -251,9 +254,10 @@ class Calibration:
 
         Examples
         --------
-        >>> from insbench.metrics import calibration
-        >>> cal = calibration([0.1, 0.1], lambda_true=[0.1, 0.1], exposure=[1.0, 1.0])
-        >>> cal.to_dict()["by_decile"][:2]
+        >>> from insbench import evaluate
+        >>> report = evaluate([0.1, 0.1], lambda_true=[0.1, 0.1], exposure=[1.0, 1.0],
+        ...                   claim_count=[0, 0])
+        >>> report.calibration.to_dict()["by_decile"][:2]
         [1.0, None]
         """
         return {
@@ -1631,12 +1635,19 @@ def _check_claims_match(positions: IntArray, counts: npt.NDArray[np.int64]) -> N
 
 def evaluate(
     pred_rate: npt.ArrayLike,
+    /,
     *,
     lambda_true: npt.ArrayLike,
     exposure: npt.ArrayLike,
     claim_count: npt.ArrayLike,
 ) -> Report:
     """Evaluate predicted claim frequencies against the truth.
+
+    The task-free scorer, public as ``insbench.evaluate`` (spec §14.10.1).
+    Every array is taken by position: align the rows by ``policy_id`` first.
+    With the truth, the clean exposure and the claim counts of the policies
+    of a test part, it returns the report of ``task.evaluate(pred_rate,
+    on=test)``.
 
     Parameters
     ----------
@@ -1645,9 +1656,10 @@ def evaluate(
         data: a one-dimensional sequence, numpy array or pandas Series (taken
         by position, the index is ignored) of any real dtype. Values must be
         finite and strictly positive. Exposure is accounted for here: pass
-        frequencies per year, not expected counts.
+        frequencies per year, not expected counts. Positional only.
     lambda_true : array_like
-        True annual claim frequencies, finite and ``> 0``.
+        True annual claim frequencies, finite and ``> 0``. This and every
+        other data argument are keyword only.
     exposure : array_like
         Exposures in years, finite and ``> 0``.
     claim_count : array_like
@@ -1674,7 +1686,7 @@ def evaluate(
     Examples
     --------
     >>> import numpy as np
-    >>> from insbench.metrics import evaluate
+    >>> from insbench import evaluate
     >>> lam = np.array([0.05, 0.10, 0.15, 0.30])
     >>> data = {"lambda_true": lam, "exposure": np.array([1.0, 0.5, 1.0, 0.25]),
     ...         "claim_count": np.array([0, 0, 1, 0])}
@@ -1808,6 +1820,7 @@ def _tweedie_report(
 
 def evaluate_severity(
     pred_severity: npt.ArrayLike,
+    /,
     *,
     mu_true: npt.ArrayLike,
     lambda_true: npt.ArrayLike,
@@ -1826,15 +1839,20 @@ def evaluate_severity(
     ``mu_true`` per claim (also with heavy tails or amounts that depend on the
     number of claims). The observed deviances are per observed claim.
 
+    The task-free scorer, public as ``insbench.evaluate_severity`` (spec
+    §14.10.1); every array is taken by position, as in `evaluate`.
+
     Parameters
     ----------
     pred_severity : array_like
         Predicted mean claim amount of every policy, in the order of the data,
         also for policies without claims: a one-dimensional sequence, numpy
         array or pandas Series (taken by position, the index is ignored) of any
-        real dtype. Values must be finite and strictly positive.
+        real dtype. Values must be finite and strictly positive. Positional
+        only.
     mu_true : array_like
-        True mean claim amounts, finite and ``> 0``.
+        True mean claim amounts, finite and ``> 0``. This and every other
+        data argument are keyword only.
     lambda_true : array_like
         True annual claim frequencies, finite and ``> 0``.
     exposure : array_like
@@ -1876,7 +1894,7 @@ def evaluate_severity(
     Examples
     --------
     >>> import numpy as np
-    >>> from insbench.metrics import evaluate_severity
+    >>> from insbench import evaluate_severity
     >>> mu = np.array([1500.0, 2000.0, 2500.0, 4000.0])
     >>> data = {
     ...     "mu_true": mu,
@@ -1938,6 +1956,7 @@ def evaluate_severity(
 
 def evaluate_pure_premium(
     pred_premium: npt.ArrayLike,
+    /,
     *,
     pp_true: npt.ArrayLike,
     exposure: npt.ArrayLike,
@@ -1954,6 +1973,9 @@ def evaluate_pure_premium(
     oracle's, with ``S`` the total amount of a policy, for any distribution of
     ``S`` with mean ``e * pp_true``.
 
+    The task-free scorer, public as ``insbench.evaluate_pure_premium`` (spec
+    §14.10.1); every array is taken by position, as in `evaluate`.
+
     Parameters
     ----------
     pred_premium : array_like
@@ -1962,8 +1984,10 @@ def evaluate_pure_premium(
         array or pandas Series (taken by position, the index is ignored) of any
         real dtype. Values must be finite and strictly positive. Exposure is
         accounted for here: pass amounts per year, not expected totals.
+        Positional only.
     pp_true : array_like
-        True annual pure premiums, finite and ``> 0``.
+        True annual pure premiums, finite and ``> 0``. This and every other
+        data argument are keyword only.
     exposure : array_like
         Exposures in years, finite and ``> 0``.
     claim_count : array_like
@@ -2005,7 +2029,7 @@ def evaluate_pure_premium(
     Examples
     --------
     >>> import numpy as np
-    >>> from insbench.metrics import evaluate_pure_premium
+    >>> from insbench import evaluate_pure_premium
     >>> pp = np.array([100.0, 200.0, 300.0, 600.0])
     >>> data = {
     ...     "pp_true": pp,

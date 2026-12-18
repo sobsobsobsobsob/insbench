@@ -114,7 +114,7 @@ from insbench.corruption import has_defects
 from insbench.geography import postcode_table
 from insbench.missingness import INTEGER_COLUMNS
 from insbench.rng import check_seed
-from insbench.task import make_task
+from insbench.task import claim_counts, make_task
 
 __all__ = ["main"]
 
@@ -643,7 +643,7 @@ def _write_task(
         raise _OutputError(
             f"{prog}: error: cannot write {where}: {error.strerror or _one_line(error)}"
         ) from error
-    return len(data), int(data.claim_count.sum())
+    return len(data), int(claim_counts(data, "insbench generate").sum())  # data has counts
 
 
 def _other_tables(out: Path, file_format: str, *, postcodes: bool, clean: bool) -> list[Path]:

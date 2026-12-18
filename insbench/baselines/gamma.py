@@ -35,10 +35,11 @@ from scipy import linalg
 from insbench.baselines._base import (
     FloatArray,
     check_column_names,
-    check_dataset,
+    check_training_data,
     claim_totals,
     extra_numeric_columns,
     optional_import,
+    quiet_matmul,
 )
 from insbench.baselines._regression import (
     MAX_ITERATIONS,
@@ -49,7 +50,7 @@ from insbench.baselines._regression import (
     column_names,
 )
 from insbench.baselines.glm import _LinearDesign
-from insbench.task import Dataset
+from insbench.task import Dataset, claim_counts
 
 __all__ = [
     "NEWTON_DECREMENT",
@@ -151,8 +152,7 @@ def clustered_covariance(
     scores = design * (counts * (mean_amount - fitted) / fitted)[:, None]
     half = linalg.solve_triangular(upper, scores.T, trans="T")
     influence = linalg.solve_triangular(upper, half)
-    covariance: FloatArray = influence @ influence.T
-    return covariance
+    return quiet_matmul(influence, influence.T)  # D-194
 
 
 def _gamma_deviance(log_ratio: FloatArray, counts: FloatArray) -> float:
@@ -244,7 +244,7 @@ def newton_gamma(
         ]
     else:
         params = np.array(start, dtype=np.float64)
-    log_ratio = log_mean - design @ params
+    log_ratio = log_mean - quiet_matmul(design, params)  # D-194
     deviance = _gamma_deviance(log_ratio, counts)
     converged = False
     iteration = 0
@@ -253,7 +253,7 @@ def newton_gamma(
         bounded = np.clip(log_ratio, -_MAX_LOG_RATIO, _MAX_LOG_RATIO)
         with np.errstate(over="ignore"):
             root_weight = np.sqrt(counts * np.exp(bounded))
-            gradient = design.T @ (counts * np.expm1(bounded))
+            gradient = quiet_matmul(design.T, counts * np.expm1(bounded))  # D-194
         working = -np.expm1(-bounded)
         step = np.linalg.lstsq(design * root_weight[:, None], working * root_weight, rcond=None)[0]
         decrement = float(step @ gradient)
@@ -261,7 +261,7 @@ def newton_gamma(
             params = params + step
             converged = True
             break
-        shift = design @ step
+        shift = quiet_matmul(design, step)  # D-194
         size = 1.0
         while size >= 2.0**-40:
             trial = _gamma_deviance(log_ratio - size * shift, counts)
@@ -431,7 +431,10 @@ def fit_gamma(
         estimate, converged, n_iter = newton_gamma(
             exog, weight, mean_amount, maxiter=MAX_ITERATIONS
         )
-    with np.errstate(over="ignore"):
+    # A non-finite product or mean raises the RuntimeError below, so no flag of the product
+    # and the exponential carries information here; D-194: the Accelerate builds of numpy 2.1
+    # and 2.2 set the three flags of matmul on finite input.
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
         fitted = np.exp(exog @ estimate)
     if not (np.isfinite(estimate).all() and np.isfinite(fitted).all() and (fitted > 0.0).all()):
         raise RuntimeError(
@@ -610,11 +613,11 @@ class GammaGLM(Regression):
             converge (see `converged`).
         """
         name = type(self).__name__
-        dataset = check_dataset(data, f"{name}.fit")
+        dataset = check_training_data(data, f"{name}.fit")
         if len(dataset) == 0:
             raise ValueError(f"{name}.fit needs at least one policy, but the dataset is empty")
         totals = claim_totals(dataset, name)
-        counts = dataset.claim_count.astype(np.float64)
+        counts = claim_counts(dataset, f"{name}.fit").astype(np.float64)
         if not counts.any():
             raise ValueError(
                 f"{name}.fit needs at least one claim, but the {len(dataset):,} policies of "

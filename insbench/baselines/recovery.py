@@ -30,7 +30,7 @@ from insbench.baselines.gamma import GammaGLM
 from insbench.baselines.glm import PoissonGLM
 from insbench.config import DEFECT_KNOBS
 from insbench.portfolio import DESIGN_COLUMNS
-from insbench.task import Task
+from insbench.task import Task, unlabelled_error
 
 __all__ = ["CoefficientRecovery", "coefficient_recovery"]
 
@@ -141,7 +141,9 @@ def coefficient_recovery(
         defects (a ``missing_rate``, ``error_rate``, ``duplicate_rate`` or
         ``exposure_error_rate`` above 0), or the covariance of the model is
         not available (a rank-deficient design). The task is checked before a
-        model is fitted, so these errors need no statsmodels.
+        model is fitted, so these errors need no statsmodels. Also if the
+        training part to fit on has no claim counts (an unlabelled part,
+        spec §14.10.2; the parts of ``task.split()`` always have them).
     RuntimeError
         If `model` is not fitted.
     ImportError
@@ -317,6 +319,8 @@ def coefficient_recovery(
     expected: type[PoissonGLM] | type[GammaGLM] = PoissonGLM if target == "frequency" else GammaGLM
     if model is None:
         train, _ = task.split()
+        if train.claim_count is None:  # spec §14.10.2; a split part of a task has counts
+            raise unlabelled_error("coefficient_recovery")
         model = expected().fit(train)
     elif not isinstance(model, expected):
         where = "" if target == "frequency" else f" for target={target!r}"

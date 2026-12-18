@@ -10,7 +10,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from insbench.portfolio import FEATURES, HIGH_CARDINALITY_FEATURES
-from insbench.task import Dataset
+from insbench.task import Dataset, claim_counts, unlabelled_error
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -287,6 +287,44 @@ def check_dataset(data: object, where: str) -> Dataset:
     return data
 
 
+def check_training_data(data: object, where: str) -> Dataset:
+    """Return `data` if it is a `Dataset` with claim counts, otherwise raise.
+
+    The first check of every ``fit`` (spec §14.10.2): the type of the dataset,
+    then its claim counts, before any other check.
+
+    Parameters
+    ----------
+    data : object
+        The argument of ``fit``.
+    where : str
+        ``"<Model>.fit"``, for the error messages.
+
+    Raises
+    ------
+    TypeError
+        If `data` is not a `Dataset`.
+    ValueError
+        If the dataset has no claim counts (an unlabelled part).
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from insbench import Dataset
+    >>> from insbench.baselines._base import check_training_data
+    >>> part = Dataset(np.array([1, 2]), pd.DataFrame({"a": [1, 2]}), np.ones(2), None)
+    >>> check_training_data(part, "PoissonGLM.fit")
+    Traceback (most recent call last):
+    ...
+    ValueError: PoissonGLM.fit needs claim counts; this dataset has none (an unlabelled part)
+    """
+    dataset = check_dataset(data, where)
+    if dataset.claim_count is None:
+        raise unlabelled_error(where)
+    return dataset
+
+
 def capped_exposure(exposure: npt.ArrayLike) -> FloatArray:
     """Return ``min(exposure, 1)``, the exposure every baseline reads (spec §13.9, rule 5).
 
@@ -326,13 +364,14 @@ def training_arrays(data: Dataset, model: str) -> tuple[FloatArray, FloatArray]:
     Raises
     ------
     ValueError
-        If the dataset has no policies or no claims: the frequency is then not
-        estimable (the Poisson likelihood grows as the rate falls to 0, so its
-        maximum-likelihood estimate does not exist).
+        If the dataset has no claim counts (an unlabelled part), no policies
+        or no claims: the frequency is then not estimable (the Poisson
+        likelihood grows as the rate falls to 0, so its maximum-likelihood
+        estimate does not exist).
     """
+    counts = claim_counts(data, f"{model}.fit").astype(np.float64)
     if len(data) == 0:
         raise ValueError(f"{model}.fit needs at least one policy, but the dataset is empty")
-    counts = data.claim_count.astype(np.float64)
     if not counts.any():
         raise ValueError(
             f"{model}.fit needs at least one claim, but the {len(data):,} policies of the "
@@ -435,6 +474,33 @@ def numeric_values(
             f"values (first at row {int(np.argmax(bad))}); {model} needs {need}"
         )
     return values
+
+
+def quiet_matmul(a: FloatArray, b: FloatArray) -> FloatArray:
+    """Return ``a @ b`` without the spurious floating-point warnings of Accelerate (D-194).
+
+    The Accelerate builds of numpy 2.1 and 2.2 on macOS set the flags
+    "divide by zero", "overflow" and "invalid value" in ``matmul`` on finite
+    input (numpy 2.3 and later do not). A product divides nothing, and a real
+    overflow or invalid operation leaves an infinity or a NaN in the result,
+    since a non-finite partial sum never becomes finite again. So the product
+    is computed with the three flags ignored and, only when the result is not
+    finite, computed again under the caller's error state, which then warns
+    exactly as a plain ``a @ b`` does. The value is that of ``a @ b`` bit for
+    bit.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from insbench.baselines._base import quiet_matmul
+    >>> quiet_matmul(np.array([[1.0, 2.0], [3.0, 4.0]]), np.array([1.0, -1.0]))
+    array([-1., -1.])
+    """
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        product = np.asarray(a @ b, dtype=np.float64)
+    if not np.isfinite(product).all():
+        product = np.asarray(a @ b, dtype=np.float64)  # warns as a plain product would
+    return product
 
 
 def rate_from_log(log_rate: FloatArray) -> FloatArray:

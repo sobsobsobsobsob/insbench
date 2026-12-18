@@ -4,7 +4,12 @@ from typing import Final, Self
 
 import numpy as np
 
-from insbench.baselines._base import FloatArray, check_dataset, check_target
+from insbench.baselines._base import (
+    FloatArray,
+    check_dataset,
+    check_target,
+    check_training_data,
+)
 from insbench.task import Dataset, Task
 
 __all__ = ["Oracle"]
@@ -103,9 +108,11 @@ class Oracle:
         TypeError
             If `data` is not a `Dataset`.
         ValueError
-            If `data` does not belong to the oracle's task.
+            If `data` has no claim counts (an unlabelled part: there is
+            nothing to fit on, spec §14.10.2) or does not belong to the
+            oracle's task.
         """
-        self._task.truth(check_dataset(data, "Oracle.fit"))
+        self._task.truth(check_training_data(data, "Oracle.fit"))
         return self
 
     def predict(self, data: Dataset) -> FloatArray:
@@ -115,7 +122,7 @@ class Oracle:
         ----------
         data : Dataset
             A dataset of the oracle's task: the policies are identified by
-            ``policy_id``.
+            ``policy_id``. An unlabelled part of the task works too.
 
         Returns
         -------
