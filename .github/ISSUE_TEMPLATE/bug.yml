@@ -1,0 +1,43 @@
+name: Bug report
+description: Something in insbench fails, crashes or behaves differently from its documentation.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Thanks for reporting. If generated data differ between two environments or two
+        versions, use the form "Reproducibility" instead. A security or benchmark-integrity
+        problem goes through the Security tab (SECURITY.md), not into an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal example
+      description: >-
+        The shortest code or command that shows the problem, for example a `make_task` call
+        with its level, `n_policies`, `dgp_seed`, `seed` and overrides.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or traceback
+      render: text
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: >-
+        The output of `python -c "import insbench, numpy, scipy, pandas, platform, sys;
+        print(insbench.__version__, numpy.__version__, scipy.__version__, pandas.__version__,
+        platform.platform(), platform.machine(), sys.version)"`.
+      render: text
+    validations:
+      required: true

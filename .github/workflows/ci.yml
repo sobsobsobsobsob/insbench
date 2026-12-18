@@ -1,16 +1,24 @@
 name: CI
 
-# The reduced matrix of the private repository (D-185; design of the freeze, section 2.5.2):
-# Linux for the fast suite, the golden snapshots on all three systems at both ends of the
-# supported range on every pull request (invariant 1), and the full suite on macOS and Windows
-# only outside pull requests until the repository is public. Actions are pinned to commit SHAs
-# and runners to fixed labels (D-181). Timeouts are provisional until the first measured run.
+# Spec §14.13.2 (D-181). The reduced matrix of the private repository (D-185, D-190): Linux
+# for the fast suite, the golden snapshots on all three systems at both ends of the supported
+# range on every pull request (invariant 1), and the full suite on macOS and Windows (test-os)
+# only outside pull requests until the repository is public; once it is public the same file
+# runs every job on every pull request. The job names are the required status checks of the
+# ruleset main (runbook step 9, docs/release.md); tests/test_release_files.py checks both.
+# Actions are pinned to commit SHAs and runners to fixed labels. Timeouts are provisional
+# until the first measured run.
 
 on:
   push:
     branches: [main]
   pull_request:
+    # A submission pull request is never merged and needs no code checks. No other path is
+    # ignored: a required check that never starts blocks a merge.
+    paths-ignore: ["leaderboard/submissions/**"]
   workflow_dispatch:
+  schedule:
+    - cron: "37 4 * * 1"  # Mondays 04:37 UTC: the weekly run of test-os while private
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -108,9 +116,10 @@ jobs:
 
   golden:
     # Invariant 1 on every pull request (gate G2, D-181): every golden snapshot, the stream
-    # tests and the frozen manifest of major 1 (D-177) on three systems at the lower bounds
-    # (Python 3.11, lowest direct dependencies) and the newest versions (Python 3.14). Core
-    # dependencies only: no LightGBM, so no OpenMP runtime on macOS.
+    # tests, the frozen manifest of major 1 (D-177) and the verified-numpy tests on three
+    # systems at the lower bounds (Python 3.11, lowest direct dependencies: numpy 2.1) and the
+    # newest versions (Python 3.14). Core dependencies only: no LightGBM, so no OpenMP runtime
+    # on macOS.
     name: Golden (${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.resolution }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -135,10 +144,12 @@ jobs:
       - run: uv pip install --resolution ${{ matrix.resolution }} -e ".[dev]"
       - name: Versions
         run: python -c "import platform, sys, numpy, scipy, pandas; print(sys.version, platform.machine()); print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__)"
-      - run: python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py
+      - run: python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py tests/test_reproducibility.py
 
   golden-numpy:
-    # The middle of the supported numpy range on Linux (the ends are in the job golden).
+    # The middle of the verified numpy range on Linux: the pairs of VERIFIED_NUMPY other than
+    # the first and the last, which the job golden covers (spec §14.11.4;
+    # tests/test_release_files.py checks the list).
     name: Golden (Linux, numpy ${{ matrix.numpy }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -161,8 +172,8 @@ jobs:
 
   test-os:
     # The full suite on macOS and Windows (gate G3), at the newest versions and at the lower
-    # bounds. While the repository is private it runs on pushes to main and by hand only, not
-    # on pull requests (macOS minutes cost ten times Linux minutes; D-185).
+    # bounds. While the repository is private it runs on pushes to main, by hand and weekly,
+    # not on pull requests (macOS minutes cost ten times Linux minutes; D-185).
     if: ${{ !github.event.repository.private || github.event_name != 'pull_request' }}
     name: Test (${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.resolution }})
     runs-on: ${{ matrix.os }}
@@ -194,3 +205,56 @@ jobs:
       - name: Versions
         run: python -c "import sys, numpy, scipy, pandas, statsmodels, patsy, lightgbm; print(sys.version); print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__, 'statsmodels', statsmodels.__version__, 'patsy', patsy.__version__, 'lightgbm', lightgbm.__version__)"
       - run: python -m pytest
+
+  docs:
+    # Gate G6: the documentation site builds without a warning, with the leaderboard page
+    # written from an empty results directory as pages.yml writes it (spec §14.9.9).
+    name: Documentation site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          python-version: "3.14"
+          activate-environment: true
+      - run: uv pip install -e ".[docs]"
+      - name: Leaderboard page from an empty results directory
+        # leaderboard/build_site.py arrives with package LB; until then the committed
+        # placeholder page is built as it is.
+        if: ${{ hashFiles('leaderboard/build_site.py') != '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          python -m leaderboard.build_site --results "$RUNNER_TEMP/results" --amendments leaderboard/amendments --rules leaderboard/rules --suite suite-2027.1 --out docs/leaderboard
+      - run: mkdocs build --strict
+
+  package:
+    # Gate G6: the build job of release.yml on every pull request (spec §14.13.6). The full
+    # history (fetch-depth 0) lets release_check verify the manifest commit of a complete suite.
+    name: Package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          python-version: "3.14"
+          activate-environment: true
+      - run: uv build
+      - run: uvx --from twine==7.0.0 twine check --strict dist/*
+      - run: python tools/release_check.py dist dist
+      - run: python tools/release_check.py source --dry-run
+      - name: Smoke test of the wheel in a clean environment
+        # Outside the checkout, so that `import insbench` cannot pick up the source tree.
+        run: |
+          uv venv "$RUNNER_TEMP/wheel-env"
+          uv pip install --python "$RUNNER_TEMP/wheel-env" dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/wheel-env/bin/python" -c "import insbench; print(insbench.__version__, len(insbench.make_task(0, n_policies=1000).data))"
+          "$RUNNER_TEMP/wheel-env/bin/python" -c "import insbench, pathlib, sys; sys.exit(0 if 'wheel-env' in pathlib.Path(insbench.__file__).parts else 'imported from ' + insbench.__file__)"
+          "$RUNNER_TEMP/wheel-env/bin/insbench" --version

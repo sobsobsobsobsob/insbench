@@ -1,0 +1,18 @@
+# Version updates for the pinned GitHub Actions only (D-181: a SHA changes only by a commit
+# that names the new release, which is what Dependabot's pull requests do). Python
+# dependencies are not updated by Dependabot: their lower bounds are deliberate and checked by
+# the job minimum-versions, and the weekly job prerelease watches upcoming releases.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "Actions"

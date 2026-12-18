@@ -13,7 +13,7 @@ license-files = ["LICENSE", "DATA_LICENSE"]
 authors = [{ name = "The insbench contributors" }]
 keywords = ["insurance", "actuarial", "benchmark", "synthetic data", "pricing", "GLM"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Education",
     "Operating System :: OS Independent",
@@ -79,6 +79,8 @@ include = [
     "insbench", "tests", "tools", "benchmarks", "notebooks", "docs", "conftest.py",
     "CHANGELOG.md", "README.md", "CONTRIBUTING.md", "LICENSE", "DATA_LICENSE",
 ]
+# The draft preprint stays out of the sdist (check D5 of tools/release_check.py).
+exclude = ["docs/paper"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["insbench"]

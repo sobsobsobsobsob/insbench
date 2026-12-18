@@ -2,13 +2,27 @@
 
 Requirements live in [docs/PROJECT_OVERVIEW.md](docs/PROJECT_OVERVIEW.md); the
 mathematics in [docs/spec.md](docs/spec.md); decisions and their reasons in
-[docs/decisions.md](docs/decisions.md).
+[docs/decisions.md](docs/decisions.md). Everyone taking part follows the
+[code of conduct](CODE_OF_CONDUCT.md). A security problem, or anything that
+could reveal the hidden truth of a suite, is reported privately as described in
+[SECURITY.md](SECURITY.md), never in a public issue or pull request. A
+leaderboard submission is not a code contribution: it follows
+`docs/leaderboard/submit.md` and touches only `leaderboard/submissions/`.
 
 ## Workflow
 
-- One roadmap task = one branch = one pull request with green CI.
-- Every pull request updates `CHANGELOG.md`. A change that alters generated
-  data for the same inputs goes under "Data changes".
+- One roadmap task = one branch = one pull request with green CI; the pull
+  request template lists the definition of done.
+- Every pull request updates `CHANGELOG.md` under `## [Unreleased]`. Within
+  major version 1 generated data do not change (invariant 8, D-177): the golden
+  tests and the frozen manifest `tests/golden/frozen_major_1.json`
+  (`tests/test_frozen.py`) must pass untouched. Before 1.0.0 the only permitted
+  data change is the repair of a platform difference found by gate G2, logged
+  under "Data changes" (spec §14.13.5).
+- A change of the public API rewrites its snapshot with
+  `python -m tests.test_public_api --write`, and the diff needs a CHANGELOG
+  entry; after 1.0.0 a removal or an incompatible change needs a new major
+  version (`docs/stability.md`).
 - A decision the overview leaves open goes into `docs/decisions.md`
   (date · decision · alternatives considered · rationale).
 - Changes to a hard invariant, the license, the name, core dependencies, or
@@ -29,14 +43,29 @@ command line. On macOS, LightGBM needs the OpenMP runtime: `brew install libomp`
 
 ```bash
 ruff check . && ruff format --check .   # both cover notebooks; format also Python blocks in Markdown
-mypy                       # strict, package only
+mypy                       # strict, insbench/ and tools/
 pytest --cov               # fast suite, coverage of the package must stay >= 90 %
-pytest --runslow           # also statistical tests and the acceptance protocols of v0.1 and v0.2 (nightly CI)
+pytest --runslow           # also statistical tests and the acceptance protocols of v0.1 and v0.2 (weekly job slow)
 pytest --runslow --runv03  # also the v0.3 acceptance on worlds 2000-2019, except the drift criterion
 pytest --runslow --runv03 --rundrift -m drift   # the drift criterion alone
+pytest --runslow --runv03 --rundrift -m v03_acceptance   # the v0.3 acceptance with drift (weekly job v03)
 pytest --runslow --runv04  # also the v0.4 acceptance on worlds 3000-3019
-pytest --runslow --runv04 -m v04_acceptance     # the v0.4 acceptance alone
+pytest --runslow --runv04 -m v04_acceptance     # the v0.4 acceptance alone (weekly job v04)
+pytest --runslow --runwide -m wide              # the wide-family acceptance (weekly job wide)
+python tools/release_check.py source --dry-run  # version, CITATION.cff, classifier, CHANGELOG (job package)
 ```
+
+`ci.yml` runs these jobs (spec §14.13.2): `lint`; `test` (Linux, Python
+3.11-3.14, with coverage); `core-only`; `minimum-versions`; `golden` (every
+golden snapshot and the frozen manifest on Linux, macOS and Windows at the
+lower bounds and the newest versions); `golden-numpy` (Linux, the middle of the
+verified numpy releases); `test-os` (the whole suite on macOS and Windows, not
+on pull requests while the repository is private); `docs` (`mkdocs build
+--strict`); and `package` (`uv build`, `twine check`, `tools/release_check.py`
+and a smoke test of the wheel). The weekly workflow `nightly.yml` runs the jobs
+`slow`, `v03`, `v04`, `wide` and `prerelease`. Every action is pinned to a full
+commit SHA with its release named in a comment (`tests/test_hygiene.py`,
+`tests/test_release_files.py`).
 
 The fast suite takes about 400 s in one process in v0.4 (4381 passed, 147
 skipped with `pytest -q`; 4372 passed in 384 s before the level-4 golden
@@ -50,10 +79,13 @@ worlds per level, 200,000 policies each, `seed = dgp_seed`) and v0.2 (§10.10:
 mean severity on 1,000,000 policies in three settings, severity coefficient
 recovery at level 0, frequency unchanged by the severity knobs), on the worlds
 `dgp_seed` 1000-1019. That part runs in a single process and took about 75
-seconds on a laptop in v0.2, with a peak memory of about 1.2 GB. The
-severity-recovery criterion currently fails in `dgp_seed` 1015 (D-071, an open
-owner decision). To skip the module, add `--ignore=tests/test_acceptance.py`.
-The whole `pytest --runslow` is not yet measured for v0.3 and v0.4.
+seconds on a laptop in v0.2, with a peak memory of about 1.2 GB. Since D-179
+(the owner's decision on D-071) the severity-recovery criterion runs on
+1,000,000 policies in the worlds 1000-1019 and in the fresh worlds 5000-5019;
+its one run passed in all 40 worlds (2026-12-17, 38 s and 1.36 GB peak for
+both tests on a laptop). To skip the module, add
+`--ignore=tests/test_acceptance.py`. The whole `pytest --runslow` is not yet
+measured for v0.3 and v0.4.
 
 The v0.3 acceptance protocol (§12.12) runs on the fresh worlds `dgp_seed`
 2000-2019 (D-090). Every test of it is marked `v03_acceptance` and skipped
@@ -79,8 +111,8 @@ the drift settings (D-107) are fixed before any acceptance run.
   an idle laptop, 27 min to about 1 h for 20 worlds and 4 levels, with a peak
   memory of 4.9 GB at level 2 (`PoissonGAM`). On the worlds 2000-2019 it took
   30 min with a peak resident set of 4.8 GB (memory footprint 5.9 GB), on a
-  10-core laptop running other jobs. The nightly CI runs it in its own job,
-  `drift`.
+  10-core laptop running other jobs. The weekly CI runs it with the rest of
+  the v0.3 acceptance in the job `v03`.
 
 The v0.4 acceptance protocol (§13.12) runs on the fresh worlds `dgp_seed`
 3000-3019 with `seed = dgp_seed` (D-129). `tests/test_acceptance_v04.py`
@@ -104,7 +136,8 @@ a level-4 benchmark process that fits `PoissonGAM` without the hc columns at
 200,000 policies (160,000 training rows), as the module does, peaked at about
 4.2 GB on a tuning world (D-155). On the worlds 3000-3019 the module took
 16 min 19 s on a 10-core laptop (959.7 s for the table of the twenty worlds,
-about 48 s per world), with a peak of 6.1 GB (2026-12-17, D-154). The nightly CI runs it in its own job, `v04`.
+about 48 s per world), with a peak of 6.1 GB (2026-12-17, D-154). The weekly CI
+runs it in its own job, `v04`.
 
 Set `HYPOTHESIS_PROFILE=ci` to run property tests derandomized, as CI does.
 
@@ -269,7 +302,27 @@ When a change is meant to alter data (and only then):
 A golden failure you did not intend is a reproducibility bug: fix the code, do
 not update the files.
 
+The `meta` line of a golden file names the insbench version that wrote it and
+is never compared: a file stamped `0.1.0.dev0` that still passes is the evidence
+that its data have not changed since. From version 1.0 the data are frozen for
+the major version (D-177): `tests/golden/frozen_major_1.json` holds the column
+digests of every golden task and `tests/test_frozen.py` rebuilds and compares
+them, so a snapshot rewritten with other data still fails there. New snapshots
+are added to the manifest by the commit that adds them.
+
+## Releases
+
+Releases are cut by the owner with the runbook `docs/release.md`; the gates
+G1-G7 and the release workflow are specified in [docs/spec.md](docs/spec.md)
+§14.13. `tools/release_check.py` holds the checks that `release.yml` and the
+job `package` run (version, `CITATION.cff`, classifier, CHANGELOG, the built
+wheel and sdist, the manifest commit of a suite). A version bump changes
+`insbench/__init__.py`, the classifier in `pyproject.toml`, `CITATION.cff` and
+the first section of `CHANGELOG.md` together; `tests/test_release_files.py`
+checks that they agree. No release candidate is tagged; only the owner tags
+`vX.Y.Z`.
+
 ## Definition of done
 
 Code is covered by tests, public objects have numpydoc docstrings with an
-example, CHANGELOG is updated, CI is green.
+example, the public API snapshot and CHANGELOG are updated, CI is green.

@@ -1,9 +1,13 @@
 name: Weekly
 
-# Weekly since v1.0 (D-181, D-185; the file keeps its name): after the data freeze only a
-# dependency can change, and a week is early enough. Statistical tests (marked slow), the drift
-# acceptance criterion, the v0.4 acceptance criteria, and an early warning for upcoming numpy,
-# scipy and pandas releases that could change generated data.
+# Spec §14.13.3 (D-181, D-185; the file keeps its name nightly.yml, which other documents
+# cite). After the data freeze only a dependency can change, and a week is early enough. Gate
+# G4 is the jobs slow, v03, v04 and wide green in one run started by workflow_dispatch on the
+# release commit (gate G7 reads the D-071 criterion from slow); prerelease is the early warning
+# for upcoming numpy, scipy and pandas releases.
+# Memory: the drift criterion (5.9 GB footprint) and v04 (6.1 GB peak, D-154) fit the 8 GB of
+# a private Linux runner only just; wide is unmeasured (prov.). A job that exceeds its timeout
+# or memory on its first run is split into a matrix over levels; no test is changed.
 
 on:
   schedule:
@@ -19,19 +23,14 @@ env:
 
 jobs:
   slow:
-    # Includes the acceptance protocols of docs/spec.md sections 9 and 10.10
-    # (tests/test_acceptance.py, about 75 s in v0.2, plus about 50 s (prov.) since D-179 runs
-    # the severity-coefficient criterion on 1,000,000 policies in the worlds 1000-1019 and
-    # 5000-5019, peak about 1 GB). The v0.3 criteria of section 12.12 on the
-    # pre-registered worlds 2000-2019 (level 3, the frequency check and the unchanged-data
-    # checks) are marked v03_acceptance and run with --runv03, since the level-3 preset (D-098)
-    # and the drift settings (D-107, D-125) are fixed and recorded. The whole module took
-    # 4.5 min on a 10-core laptop (2.2 GB peak).
-    # The drift criterion (marked drift) and the v0.4 criteria (marked v04_acceptance, which need
-    # --runv04) run in the jobs below.
-    name: Full suite incl. statistical and acceptance tests
+    # The fast suite, the statistical tests and the acceptance protocols of v0.1 and v0.2 on
+    # the worlds 1000-1019 (spec sections 9 and 10.10), including the D-071 criterion on
+    # 1,000,000 policies in the worlds 1000-1019 and 5000-5019 (D-179, two tests of
+    # tests/test_acceptance.py; about 2 min, peak about 1 GB). The v0.3, v0.4 and wide-family
+    # acceptance tests need --runv03, --runv04 and --runwide and run in the jobs below.
+    name: Slow suite (acceptance of v0.1 and v0.2, D-071)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
         with:
@@ -41,21 +40,18 @@ jobs:
           python-version: "3.14"
           activate-environment: true
       - run: uv pip install -e ".[dev,baselines,parquet]"
-      - run: python -m pytest --runslow --runv03
+      - run: python -m pytest --runslow
 
-  drift:
-    # The drift criterion of the v0.3 acceptance protocol (docs/spec.md section 12.12,
-    # tests/test_acceptance_drift.py, D-107): every baseline scores lower out of time than at
-    # random in twenty worlds per level 0-3. Marked drift as well as slow, so the job above
-    # skips it.
-    # Measured on tuning worlds on a 10-core laptop, in one process: 27 min to about 1 h for
-    # twenty worlds and four levels, with a peak of 4.9 GB (PoissonGAM at level 2); a 4-vCPU
-    # runner may need longer, so the timeout leaves room.
-    # Watch the wall time and memory of the first real run; if needed, split the job by level
-    # (a matrix over the four levels of the parametrised tests).
-    name: Drift acceptance criterion
+  v03:
+    # The v0.3 acceptance protocol on the pre-registered worlds 2000-2019 (spec section 12.12,
+    # D-090): the level-3 criteria, the frequency check, the unchanged-data checks and the drift
+    # criterion (tests/test_acceptance_drift.py, whose tests carry v03_acceptance and drift).
+    # Measured on a 10-core laptop: the module of tests/test_acceptance.py 4.5 min (2.2 GB),
+    # the drift criterion 30 min (4.8 GB resident, 5.9 GB footprint); a 2-vCPU runner needs
+    # longer, so the timeout leaves room.
+    name: v0.3 acceptance (drift included)
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
         with:
@@ -65,23 +61,13 @@ jobs:
           python-version: "3.14"
           activate-environment: true
       - run: uv pip install -e ".[dev,baselines,parquet]"
-      - run: python -m pytest --runslow --runv03 --rundrift -m drift
+      - run: python -m pytest --runslow --runv03 --rundrift -m v03_acceptance
 
   v04:
-    # The v0.4 acceptance protocol (docs/spec.md section 13.12, tests/test_acceptance_v04.py,
-    # D-129): A2, A3, L4.1-L4.3 and the frequency check at level 4 on the pre-registered worlds
-    # 3000-3019, each world against its twin without defects. Marked v04_acceptance as well as
-    # slow and skipped without --runv04, so the jobs above skip it. It checks the level-4 preset
-    # recorded by the tuning rule (D-139, D-140); the worlds 3000-3019 are never used for tuning.
-    # Runtime: an estimate from the designs, not a measurement: about 70-110 s per world, 25-40
-    # min for the twenty worlds. Memory: the designs estimate a peak of about 3 GB (PoissonGLMM
-    # and the flat PoissonGAM at 160,000 training rows); a level-4 benchmark process that fits
-    # PoissonGAM without the hc columns at 200,000 policies (160,000 training rows), as this
-    # module does, peaked at about 4.2 GB on a tuning world (D-155). The timeout of 120 min
-    # (spec section 13.12) leaves room for a slower 4-vCPU runner. Measured on the worlds
-    # 3000-3019 (2026-12-17, D-154): 16 min 19 s on a 10-core laptop, about 48 s per world,
-    # with a peak of 6.1 GB (resident set).
-    name: v0.4 acceptance criteria
+    # The v0.4 acceptance protocol on the pre-registered worlds 3000-3019 (spec section 13.12,
+    # D-129). Measured on a 10-core laptop (2026-12-17, D-154): 16 min 19 s, peak 6.1 GB
+    # resident.
+    name: v0.4 acceptance
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -95,9 +81,45 @@ jobs:
       - run: uv pip install -e ".[dev,baselines,parquet]"
       - run: python -m pytest --runslow --runv04 -m v04_acceptance
 
+  wide:
+    # W2, W3 and W5 of the wide family on the reserved worlds 4000-4019 and 10000-10999 (spec
+    # section 14.14), exactly as registered by the entry of D-174 step 5. Until
+    # tests/test_acceptance_wide.py exists (and under the no-go outcome of D-174) the job is
+    # green and empty. Runtime and memory are unmeasured (prov.).
+    name: Wide-family acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          python-version: "3.14"
+          activate-environment: true
+      - run: uv pip install -e ".[dev,baselines,parquet]"
+      - name: No registered wide-family tests yet
+        if: ${{ hashFiles('tests/test_acceptance_wide.py') == '' }}
+        run: |
+          echo "wide: tests/test_acceptance_wide.py does not exist; nothing to run" >> "$GITHUB_STEP_SUMMARY"
+      - name: Wide-family acceptance (W2, W3, W5)
+        if: ${{ hashFiles('tests/test_acceptance_wide.py') != '' }}
+        # pytest exits 5 when no test is selected: then no test carries the marker wide. That
+        # leaves the job green with a warning on the run page; a run with this warning is not
+        # evidence for gate G4 (docs/release.md).
+        run: |
+          status=0
+          python -m pytest --runslow --runwide -m wide || status=$?
+          if [ "$status" -eq 5 ]; then
+            echo "::warning title=No wide tests::pytest selected no test marked wide (exit status 5)"
+            echo "wide: no test is marked wide (pytest exit status 5)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$status"
+
   prerelease:
-    # Non-blocking: a failure here means an upcoming dependency release changes a
-    # golden snapshot or breaks a test, before users see it.
+    # Non-blocking: a failure here means an upcoming dependency release changes a golden
+    # snapshot or breaks a test, before users see it (spec section 14.11.4).
     name: Pre-release dependencies
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -113,7 +135,7 @@ jobs:
       - run: uv pip install --prerelease allow -e ".[dev,baselines,parquet]"
       - name: Versions
         run: python -c "import numpy, scipy, pandas, pyarrow; print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__, 'pyarrow', pyarrow.__version__)"
-      # The acceptance protocols run in the jobs above (the drift module is skipped here
-      # without --rundrift, and the v0.4 module without --runv04); here the question is whether
-      # upcoming releases change data or break tests.
+      # The acceptance protocols run in the jobs above (the v0.3, v0.4 and wide-family modules
+      # are skipped here without their options); here the question is whether upcoming
+      # releases change data or break tests.
       - run: python -m pytest --runslow --ignore=tests/test_acceptance.py
