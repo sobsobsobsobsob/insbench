@@ -7175,8 +7175,10 @@ entry is marked owner-approved in `docs/decisions.md`):
   this decision (§14.12).
 - **O7.** The leaderboard rules `2027.1-r1` as drafted, the prediction files
   licensed by the submitter under CC0-1.0, unattended scoring; the
-  leaderboard stays switched off (`LEADERBOARD_ENABLED` unset) until the
-  owner opens it (D-167; the licence field of D-166 and the pipeline of
+  leaderboard of `suite-2027.1` stays switched off (`LEADERBOARD_ENABLED`
+  unset) until the owner opens it, and the owner's practice round on
+  `suite-practice` (runbook step 13) is the owner's own switch-on (D-202;
+  D-167; the licence field of D-166 and the pipeline of
   D-168; §14.7–§14.9).
 - **O8.** D-071 (D-179). The criterion "Severity coefficients" of §10.10 runs on
   1 000 000 policies. The decision was taken after the failure of world
@@ -7489,7 +7491,11 @@ and only under `"wide"`.
   `test_zero_weight_components_use_no_streams`) pass unchanged.
 - **Under `"wide"`** every v0.4 world stream that the narrow world of the same
   knobs reads is read with the same number of draws, except `inter/pairs` and
-  `sev_inter/pairs`, which are not read. One call changes its arguments, not
+  `sev_inter/pairs`, which are not read, and the term streams
+  `inter/term_<kk>` and `sev_inter/term_<kk>`, which are read as §5.4 reads
+  them for the pair the wide selection picked (one uniform, one normal per
+  level of each categorical factor, one more uniform), so their draw counts
+  follow that pair (D-195). One call changes its arguments, not
   its draw: the magnitude of a numeric `lin` feature is read as
   `uniform(0.0, 1.0)` (the one 53-bit double that v0.4 maps by
   `uniform(0.3, 1.0)`; `uniform(0.0, 1.0)` equals `random()` bit for bit).
@@ -8770,8 +8776,10 @@ def keyed_entropy(seed: int, key: tuple[int, ...]) -> int:
 - `check_seed(value, name)`: validation and messages unchanged; it returns
   `value` itself when `type(value) is KeyedSeed`, otherwise `int(value)`
   as today.
-- `sample_stream(seed, name, *path)`: `key = spawn_key(Domain.SAMPLE, name,
-  *path)`; `checked = check_seed(seed, "seed")`; the entropy is
+- `sample_stream(seed, name, *path)`: `checked = check_seed(seed, "seed")`,
+  then `key = spawn_key(Domain.SAMPLE, name, *path)` (the order of v0.4, so
+  a call with a bad seed and a bad name raises what it raised in v0.4,
+  D-198); the entropy is
   `keyed_entropy(checked, key)` if `type(checked) is KeyedSeed`, else
   `checked`; then `_generator(entropy, key)`.
 - `world_stream(dgp_seed, ...)` raises `TypeError("dgp_seed must not be a
@@ -8808,7 +8816,7 @@ Practice key, computed with Python's `hmac` and `hashlib` and numpy 2.5.3
 (a probe of the design; the same code reproduces the vectors of the
 earlier draft of this design under its older descriptor). They are final for the
 definition of `suite-practice` in §14.4 and are pinned in
-`tests/suite/vectors.json` (SUITE-A) and `tests/golden/keyed_streams.json`
+`tests/suite/vectors.json` (SUITE-A) and `tests/golden/data/keyed_streams.json`
 (KEYED).
 
 | Quantity | Value |
@@ -8917,7 +8925,7 @@ computation short of breaking HMAC-SHA-256.
 `docs/suite.md` (package DOCS) lists the three residuals in these words.
 
 **Tests.** KEYED (`tests/test_rng.py`, `tests/suite/test_keyed.py`,
-`tests/golden/keyed_streams.json`): the $E$ vectors above;
+`tests/golden/data/keyed_streams.json`): the $E$ vectors above;
 `check_seed` keeps the type; `sample_stream(KeyedSeed(s), ...)` equals the
 direct construction; `world_stream` raises `TypeError`; a spy on
 `_generator` shows that every sample stream of a keyed task at levels 0–4
@@ -10370,9 +10378,12 @@ provisional.
   declarations, more than one account, out-of-bounds behaviour. A rescore
   after a defect applies to every entry.
 - **Mode of operation** (owner-approved, O7): scoring is unattended (the
-  environment `suite-2027-1` has no required reviewer); the leaderboard
-  stays switched off (`LEADERBOARD_ENABLED` unset) until the owner
-  switches it on (runbook step 25).
+  environment `suite-2027-1` has no required reviewer); the leaderboard of
+  `suite-2027.1` stays switched off (`LEADERBOARD_ENABLED` unset) until the
+  owner switches it on (runbook step 25). The owner's practice round on
+  `suite-practice` (runbook step 13, before rc1, for X10) sets the same
+  switch with `LEADERBOARD_SUITE` and `LEADERBOARD_ENV` naming the practice
+  suite, and step 25 switches it off before changing the suite (D-202).
 - Disclaimer on the page: synthetic data; a rank says nothing about real
   tariffs.
 
@@ -11088,16 +11099,18 @@ fallback written but commented out:
 
 `permissions: {}`; `concurrency: {group: pages, cancel-in-progress:
 false}`. Job `build` (`ubuntu-24.04`, `contents: read`, `pages: read`):
-checkout of `main`; checkout of `leaderboard-data` at `ledger` with
+checkout of the event's ref (`main` for push and `workflow_run`; a dispatch from another branch builds it and `deploy` is skipped, D-205); checkout of `leaderboard-data` at `ledger` with
 `continue-on-error: true`; on a `workflow_run` event a step reads the
 deployed `leaderboard/leaderboard.json` (the URL from `GET
 /repos/{o}/{r}/pages`, field `html_url`) and sets `skip=true` when its
-`ledger_commit` equals `git -C ledger rev-parse HEAD`; any failure of
+`ledger_commit` equals `git -C ledger rev-parse --verify -q HEAD`; any failure of
 that step means "deploy". Unless `skip`: install, `python -m
 leaderboard.build_site --results ledger/leaderboard/results/$LB_SUITE
 --amendments leaderboard/amendments --rules leaderboard/rules --suite
 "$LB_SUITE" --out docs/leaderboard --ledger-commit "$(git -C ledger
-rev-parse HEAD 2>/dev/null)"` with `LB_SUITE: ${{ vars.LEADERBOARD_SUITE
+rev-parse --verify -q HEAD 2>/dev/null)"` (empty when the ledger branch does
+not exist yet; plain `rev-parse HEAD` prints the word `HEAD` in an empty
+checkout) with `LB_SUITE: ${{ vars.LEADERBOARD_SUITE
 || 'suite-2027.1' }}`, `mkdocs build --strict`, upload of the Pages
 artifact. Job `deploy` (`pages: write`, `id-token: write`, environment
 `github-pages`) runs if `build` did not skip and the guard of §14.9.1
@@ -11573,11 +11586,16 @@ _UPGRADERS: Final[Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]]] = {4
   `SCHEMA_VERSION - 1` is upgraded by applying `_UPGRADERS[v]` until it is
   `SCHEMA_VERSION`; the result is validated exactly as a schema-5 card
   (strict top-level keys, strict knob set, world consistent with `knobs`
-  and `dgp_seed`). The constructor accepts only `SCHEMA_VERSION`.
+  and `dgp_seed`). The strict knob set is checked by the constructor after
+  the world checks: `ValueError("knobs must be the 30 knobs of
+  schema_version 5 (missing: ...; unexpected: ...)")`, names as a set (D-209).
+  The constructor accepts only `SCHEMA_VERSION`.
 - **`_upgrade_4_to_5(data)`**, a pure function: a deep copy of `data` in
   which `knobs["world_structure"] = "narrow"` is appended, the same is
   appended to `world["knobs"]` when `world` is a mapping with a mapping
-  `knobs`, and `schema_version` is 5. Nothing else changes, in particular
+  `knobs` that lacks it (one that holds it is left alone, so that a
+  contradiction is reported by the world check, not repaired; D-209), and
+  `schema_version` is 5. Nothing else changes, in particular
   not `insbench_version`, `numpy_version` or a seed. A schema-4 mapping
   whose `knobs` already holds `world_structure` raises
   `ValueError("the card has schema_version 4 but its knobs hold
@@ -12026,7 +12044,7 @@ Row *n* is the *n*-th top-level bullet of §11, in the order of §11.
 | 67 | Cards of schema 3 refused | v0.4 | answered (D-178) | As row 30: cards are read from schema 4 on; schemas 1–3 stay refused. |
 | 68 | The frequency check of §13.12 | v0.4 | deferred to 1.x, additive | The level-4 frequency check compares the claim draw with the period truth, not the calibration of β₀; a β₀ check (the $\tau = 0$ truth on $R$ against `target_freq`) may be added as a test. |
 | 69 | L4.2 for `GammaGLM` | v0.4 | stale (no longer applies) | The tuning rule ran (D-140): `missing_rate` 0.10 at its cap and `error_rate` 0.045, with `GammaGLM` confirmed at 4.02 sd against 4; L4.2 holds for `GammaGLM` in 20 of 20 acceptance worlds (§13.12). |
-| 70 | Citations quoted from memory | v0.4 | answered (D-180) | Only verified references enter the documentation and the preprint: each bibliography entry carries a dated verification note, a test refuses a citation key without one, and an unverified reference is dropped. |
+| 70 | Citations quoted from memory | v0.4 | answered (D-180) | Only verified references enter the documentation and the preprint: each bibliography entry carries a dated verification record (the BibTeX field `verified`, D-207), a test refuses a citation key without one, and an unverified reference is dropped. |
 
 Counts: answered 11 (rows 4, 5, 7, 8, 13, 30, 33, 34, 63, 67, 70); frozen
 by default 29; deferred to 1.x, additive 25; post-1.0 track 1 (row 51);
@@ -12172,7 +12190,7 @@ recorded in §14.2, with the count of `WorldError`.
 | --- | --- | --- |
 | The hidden half of `suite-2027.1`, its manifest, and the clause "generation of the whole suite is reproduced in CI" (gate G5) | it needs the owner's master key, which the lead never creates (D-186), and runners (D-185) | the owner's release steps: hidden build at the merge of "Release 1.0.0", the manifest commit, G5, then the tag (D-164); checklist X11 (§14.14) |
 | Gates G1–G4 and G6 on runners, including the cross-platform run of the golden snapshots of v0.3 and v0.4 (G2) | Actions refuses jobs until the owner repairs billing (D-185); rc1 is verified locally (L1–L3, macOS arm64 only) and reported "accepted locally" | X9 (§14.14) |
-| A live leaderboard | built and rehearsed with `LocalForge` and the practice key; the leaderboard stays off (`LEADERBOARD_ENABLED` unset) until the owner switches it on at runbook step 25 (D-167, D-186) | X13 |
+| A live leaderboard | built and rehearsed with `LocalForge` and the practice key; the leaderboard of `suite-2027.1` stays off (`LEADERBOARD_ENABLED` unset) until the owner switches it on at runbook step 25; only the owner's practice round on `suite-practice` runs before (D-167, D-186, D-202) | X13 |
 | Baseline results on the hidden cells | scored by the leaderboard workflow like any entry, after the hidden build and the publication of the suite; the stage commits the table of the 48 open tasks (D-182) | the reference entries when the leaderboard opens |
 | An outside participant on `suite-2027.1` | the real suite exists only after the release; the clause "an external participant submits a result without help" is shown on the practice leaderboard by an outside person whom the owner finds | X10; on `suite-2027.1` by the first submission after the release |
 | Learning curves on suite cells | a cell has one size (200 000 policies, D-158); curves over $n$ for levels 0–4 exist from §9, §10.10, §12.12 and §13.12 (D-182) | — |
@@ -12410,8 +12428,9 @@ no Linux and no Windows run is possible locally (no container runtime).
 
 #### 14.13.6 `tools/release_check.py`
 
-A script of the repository (`tools/` is checked by ruff and mypy, not in
-the wheel or the sdist). It reads files and runs read-only `git` commands;
+A script of the repository (`tools/` is checked by ruff and mypy; it is not
+in the wheel, and it is in the sdist because `tests/test_frozen.py` loads
+`tools/frozen_manifest.py`, D-188, D-200). It reads files and runs read-only `git` commands;
 it imports no insbench module (versions are read from the files with
 regular expressions). Exit status 0 if every check holds, 1 if one fails
 (one line per failed check on stderr: `release_check: <id>: <text>`), 2
@@ -12443,7 +12462,7 @@ python tools/release_check.py notes vX.Y.Z
 | D2 | `dist` | the wheel holds only `insbench/**` and `insbench-<version>.dist-info/**`, among them `insbench/py.typed` and `insbench/suite/data/<suite>/definition.json` and `manifest.json` for every suite directory of the source tree |
 | D3 | `dist` | the metadata `Version` equals `__version__`; `Requires-Dist` names `numpy>=2.1,<3` |
 | D4 | `dist` | `LICENSE` and `DATA_LICENSE` are in both files |
-| D5 | `dist` | every top-level entry of the sdist is `PKG-INFO`, `pyproject.toml` or in the `include` list of `[tool.hatch.build.targets.sdist]` (which gains `exclude = ["docs/paper"]`); no path lies under `docs/paper/`, `leaderboard/`, `tools/`, `.github/`, `site/` or `dist/`; no file is named `*.key`, `*.truth.npz` or `.env` |
+| D5 | `dist` | every top-level entry of the sdist is `PKG-INFO`, `pyproject.toml` or in the `include` list of `[tool.hatch.build.targets.sdist]` (which gains `exclude = ["docs/paper"]`); no path lies under `docs/paper/`, `leaderboard/`, `.github/`, `site/` or `dist/` (`tools/` ships, D-200); no file is named `*.key`, `*.truth.npz` or `.env` |
 | M1 | `manifest-commit` | with B = the `generator.commit` of the suite's manifest at HEAD (the builder commit X) and E = the first commit after B on the first-parent line of HEAD (`git rev-list --first-parent --reverse B..HEAD`, first line; X+1): `git diff --name-only B E` lists only `insbench/suite/data/<suite>/manifest.json` and `CHANGELOG.md` |
 | M2 | `manifest-commit` | the manifest at B has `status` `open-only` and at E `complete` |
 | M3 | `manifest-commit` | every open-task entry of the manifest at E equals that at B (JSON equality) |

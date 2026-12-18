@@ -7020,3 +7020,319 @@ Implements D-157.
 - **Rationale:** the warnings carry no information about the data, and a
   products-only suppression keeps the supported range; if the fix turns
   out to hide a real warning, the floor question goes to the owner.
+- **Implementation:** by package API in wave 1 rather than REL (the trigger
+  sites are baseline files), at seven product sites rather than three; see
+  D-196.
+
+## D-195 · 2026-12-17 · The wide family as implemented
+
+Implements D-171 and D-172 (package WIDE-A).
+
+- **Decision:**
+  - Draw counts under `"wide"`: every v0.4 world stream is read draw for
+    draw as in the narrow world, except `inter/pairs` and
+    `sev_inter/pairs` (not read) and the term streams `inter/term_<kk>`
+    and `sev_inter/term_<kk>`, whose standard normals follow the
+    categorical factors of the pair the wide selection picked (spec §14.2.2
+    amended). The tests check every other stream draw for draw and each term
+    stream against the v0.4 layout of its own pair.
+  - The magnitude of a numeric `lin` feature: `uniform(0.0, 1.0)` equals
+    `random()` bit for bit, which is what the wide path relies on; v0.4's
+    `uniform(0.3, 1.0)` and `0.3 + 0.7·random()` differ by up to one ulp on
+    arm64 (6 of 18 cases, dgp_seed 0–2; numpy uses a fused multiply-add
+    there), so the test checks that mapping within one ulp. No library
+    change.
+  - Card parameter names of the monotone shape families: `power` (convex,
+    concave), `centre` and `width` (sigmoid), `start` (hinge), `end` (cap),
+    none (anchor); the valley keeps `tau`, `onset`, `power`, `rise`
+    (`shapes.PARAMETERS`; `AnchorSpec` refuses other names).
+  - Step B (behind `_WIDE_FORMS`): a threshold or hump factor also records
+    its location and the mean and sd of h(v) on R, so that
+    `World.from_dict` rebuilds the world from the card alone; spec §14.2.6
+    gains these keys if step B is adopted. `_FORM_EDGES = (0.4, 0.7)` is
+    written out (0.4 + 0.3 ≠ 0.7 in floating point) and a test ties it to
+    `FORM_PROBABILITIES` within 1e-12.
+  - A wide `inter` component whose terms are all categorical × categorical
+    (3 of the 35 pairs) has `basis` of shape (n, 0); narrow whitelists
+    always hold a numeric factor, so no data change.
+  - Structure consistency: `World`, `SeverityWorld` and the drift world
+    refuse components drawn by the other family, and a wide world refuses a
+    drift world whose structure differs from its own, so a hand-edited card
+    fails at load.
+- **Measured** (shared laptop): the four new test modules 245 tests in about
+  16 s; the margin of the candidate rule on dgp_seed 0–199 is 5.2e-4 at
+  least (slow test, 59 s); `build_world` narrow/wide at levels 0–4 about
+  0.2–1.3 s, no systematic difference (one run each).
+- **Rationale:** the spec's wording assumed one draw layout for every pair;
+  the code follows §5.4, which is what the narrow family already does.
+
+## D-196 · 2026-12-17 · D-194 as implemented
+
+- **Decision:** products in the baselines go through
+  `insbench.baselines._base.quiet_matmul(a, b)`: `a @ b` under
+  `np.errstate(divide, over, invalid = "ignore")`; only when the product is
+  not finite is it recomputed under the caller's error state, so a real
+  overflow or invalid operation warns as a plain product would, and the
+  value is that of `a @ b` bit for bit. `fit_gamma`'s `np.exp(exog @
+  estimate)` runs under the same error state, because a non-finite
+  estimate raises `RuntimeError` there. Sites (each fix uncovered the next
+  one in the same test): `gamma.newton_gamma` (initial product, gradient,
+  Newton shift), `gamma.clustered_covariance`, `gamma.fit_gamma`,
+  `_sparse._weighted_gram`, `_sparse._robust_covariance`.
+  `tests/conftest.py` ignores the three matmul messages only when
+  `sys.platform == "darwin"` and numpy < 2.3. A test checks that
+  `quiet_matmul` hides the flags of a finite product only.
+- **Verified** with Python 3.11.17 and the lowest direct versions (numpy
+  2.1.0 with Accelerate, scipy 1.14.1, pandas 2.2.3, statsmodels 0.14.4,
+  lightgbm 4.5.0): the 117 failing ids of L1, `tests/golden` and
+  `tests/test_rng.py`, 379 passed. The numpy floor is unchanged.
+- **Alternatives:** wrapping only the three named lines (the next product
+  then fails the same test); a global error state in the tests (hides real
+  warnings).
+
+## D-197 · 2026-12-17 · Public interface details
+
+Implements D-175 and spec §14.10 (package API).
+
+- **Decision:**
+  - The unlabelled-data error has one source,
+    `insbench.task.unlabelled_error(subject)`, with `claim_counts(data,
+    subject)` for typed readers and `baselines._base.check_training_data` as
+    the first check of every `fit`.
+  - The API snapshot (`tests/api/public_api.json`, `python -m
+    tests.test_public_api --write`): annotations as written in the module
+    (`npt.NDArray[np.int64] | None`); covered constructors recorded under
+    the class path; an extra key `properties` per class (name → getter
+    annotation); `cli.program` for the options of the program itself; the
+    members that §14.10.3 marks "not covered" are left out; the card
+    fields `schema_version`, `data_license` and `disclaimer` recorded as
+    class attributes. The 1.0 compatibility rule also reports a removed
+    member, a changed property annotation, changed equality, lost
+    hashability, a removed stable command and old card schemas no longer
+    readable; a parameter without a default may gain one.
+  - `tests/test_deprecation.py`: the deprecation table of
+    `docs/stability.md` equals the registry; each registry entry needs a call
+    recipe that warns with the exact text and still works;
+    `test_nothing_is_deprecated_at_1_0` goes with the first deprecation.
+- **Rationale:** the snapshot must record everything the compatibility
+  rule of §14.10.5 compares.
+
+## D-198 · 2026-12-17 · Keyed streams as implemented
+
+Implements D-160 and spec §14.5.5 (package KEYED).
+
+- **Decision:**
+  - `KeyedSeed` is `@typing.final` and its `__init_subclass__` raises
+    `TypeError`, so `type(x) is KeyedSeed` and `isinstance` agree (a
+    subclass would otherwise pass `check_seed` as a plain `int` and get
+    plain streams). `world_stream` tests for a `KeyedSeed` before any
+    validation, so an out-of-range keyed seed also gets the `TypeError`.
+  - `sample_stream` calls `check_seed` before `spawn_key`, the order of
+    v0.4 (spec §14.5.5 amended), so a plain seed runs exactly the v0.4
+    code.
+  - The golden case `keyed_streams` (`tests/golden/data/keyed_streams.json`,
+    spec amended): the first 16 raw words of every sample root and of
+    `features/density` and `corruption/errors/fuel` under three keyed
+    seeds; an addition, no other golden file changes.
+  - The rule "no cache or mapping keyed by a seed" is kept by a static AST
+    scan of the package (`tests/test_rng.py`): `cache`/`lru_cache` on a
+    function with a seed parameter, and a seed-named value used as a key or
+    a membership operand. It must find at least nine memoised functions,
+    so it cannot pass vacuously. A seed under another name is not detected.
+  - `Task.__repr__` prints `seed=<keyed>` (lead, after the package).
+- **Rationale:** exact checks of the spec, and the v0.4 path untouched for
+  plain seeds.
+
+## D-199 · 2026-12-17 · Which commit each release gate must be green on
+
+- **Decision:** the tag of 1.0.0 goes on the manifest commit X+1 (D-164).
+  G1, G2, G3 and G6 (`ci.yml`) and G5 (the suite workflows) must be green
+  on X+1: the run of the push of X+1 to `main`, or a dispatch while `main`
+  is at X+1. G4 and G7 (weekly) may run on X+1 or on X, because X..X+1
+  changes only the suite manifest and `CHANGELOG.md` (rule M1). Runs on
+  `stage/v1.0` or on a release candidate are progress, not gate evidence.
+  The record names each run with its head commit.
+- **Alternatives:** the head of `main` (that is the record commit, which T3
+  and T4 refuse); G4 on X+1 only (one more weekly run before the tag).
+
+## D-200 · 2026-12-17 · `tools/` ships in the sdist
+
+- **Decision:** D-188 holds over the first draft of spec §14.13.6:
+  `tests/test_frozen.py` loads `tools/frozen_manifest.py`, so the sdist
+  ships `tools/` and check D5 does not forbid it (spec amended). D5 accepts
+  the `.gitignore` that hatchling writes into the sdist; D1 ignores the
+  `.gitignore` that `uv build` writes into its output directory.
+
+## D-201 · 2026-12-17 · Release tooling details
+
+- **Decision:**
+  - `PRE_1_0_HISTORY_SHA256` and `PUBLIC_API_1_0_0_SHA256` in
+    `tools/release_check.py` are SHA-256 of the text with CRLF turned into
+    LF. While a constant is `None` its check fails and prints the hash it
+    found; `PUBLIC_API_1_0_0_SHA256` stays `None` exactly while
+    `tests/api/public_api_1.0.0.json` is absent.
+  - The weekly job `wide` treats pytest exit status 5 (no test selected,
+    before `tests/test_acceptance_wide.py` exists) as a warning, and a run
+    with that warning is no evidence for G4 after the registration of
+    D-174.
+  - `ci.yml` and `release.yml`: the `docs` job builds the leaderboard page
+    only once `leaderboard/build_site.py` exists; the wheel smoke test runs
+    outside the checkout and asserts where insbench is imported from; every
+    `setup-uv` of `release.yml` has `enable-cache: false`; twine pinned at
+    7.0.0; new pins upload-artifact v7.0.2 `cf430e03…`, download-artifact
+    v8.0.2 `9000827c…`, pypa/gh-action-pypi-publish v1.14.3 (commit
+    `7245906f…`), all verified with read-only `gh api` calls.
+  - zizmor (auditor persona) findings left: five template-injection notes on
+    `${{ matrix.* }}` literals of the same file, and concurrency limits on
+    the weekly workflow (a concurrency group would queue a manual G4 run
+    behind a scheduled one).
+
+## D-202 · 2026-12-17 · The practice round and the switch `LEADERBOARD_ENABLED`
+
+- **Decision:** O7 asked that the leaderboard stay switched off until the
+  owner confirms. The leaderboard of `suite-2027.1` stays off until runbook
+  step 25. The practice round of runbook step 13 (for X10) is the owner's
+  own action and sets `LEADERBOARD_ENABLED=true` with `LEADERBOARD_SUITE`
+  and `LEADERBOARD_ENV` naming `suite-practice`; step 25 switches it off,
+  changes suite and environment, scores the reference rows, checks that no
+  `family_informative` mark is null, and switches it on. Spec §14 preamble,
+  §14.8 and §14.12.8 amended.
+- **Alternatives:** a second switch for the practice suite (more workflow
+  logic for the same owner action).
+
+## D-203 · 2026-12-17 · Community files
+
+- **Decision:** `SECURITY.md` has two report classes (software
+  vulnerabilities, benchmark integrity) and one channel, GitHub's private
+  vulnerability reporting; until it is available (private repository) an
+  issue without details. A compromised key leads to retirement with the
+  date of the leak (spec §14.5.7). `CODE_OF_CONDUCT.md` is in the project's
+  own words (no CC-BY text, invariant 6) with the same channel.
+  `CITATION.cff`: authors "The insbench contributors" (D-002), MIT, no url
+  until Pages exists and no release date until the release pull request.
+  `CODEOWNERS` names only the owner's public handle; `/leaderboard/submissions/`
+  has no owner. Dependabot covers only the pinned actions (weekly, 7-day
+  cooldown), because Python lower bounds are deliberate. Issue forms: bug,
+  reproducibility, leaderboard dispute; blank issues disabled.
+- **Rationale:** no personal data in the repository; reports never in public
+  first.
+
+## D-204 · 2026-12-17 · Documentation site and its tests
+
+Implements D-180 (package DOCS).
+
+- **Decision:**
+  - `mkdocs.yml` at the root, material theme without web fonts or remote
+    scripts, mkdocstrings (numpy docstrings, no source, private names
+    filtered, inherited members shown), GitHub-style heading slugs so that
+    links work on GitHub and on the site; `exclude_docs` holds the overview
+    and `paper/`; a page outside the nav fails the strict build, generated
+    pages are listed under `not_in_nav`. Formulas stay TeX source until the
+    final DOCS decides on a vendored MathJax.
+  - `tests/test_docs.py`: the strict build (skipped without the `docs`
+    extra, naming the install command); the fenced `pycon` blocks run with
+    `doctest.DocTestParser`, one session per page; README links resolve
+    inside the repository (inline, reference, autolinks, bare URLs and HTML
+    links); every stable public object has an Examples section, with the
+    exact allow-list `MISSING_EXAMPLES` (41 entries) for package DOCSTR;
+    references from public docstrings into internal modules are listed;
+    the limitations page names every frozen, deferred and post-1.0 row of
+    §14.12.2; the calibration statuses; one `:::` directive per exported
+    name; a static check of `pages.yml`.
+
+## D-205 · 2026-12-17 · `pages.yml` beyond the letter of spec §14.9.9
+
+- **Decision:** the build job checks out the event's ref (main for push and
+  `workflow_run`; a dispatch from another branch builds it and the deploy
+  is skipped by its guard); `build_site` runs only once
+  `leaderboard/build_site.py` exists; the skip step runs only on
+  `workflow_run`; the ledger head is read with `git rev-parse --verify -q
+  HEAD`, which prints nothing in the empty checkout left when the ledger
+  branch does not exist yet (plain `rev-parse HEAD` prints `HEAD`); Python
+  3.14 through setup-uv without cache; timeouts 20 and 10 min *(prov.)*;
+  pins checkout v7.0.1, setup-uv v10.2.0, upload-pages-artifact v5.0.1
+  `184611a9…`, deploy-pages v5.0.1 `368f8252…`. Spec §14.9.9 amended.
+
+## D-206 · 2026-12-17 · Calibration statuses
+
+Implements D-177 and O6.
+
+- **Decision:** every status cell of `docs/calibration.md` except one
+  pointer row is `sourced` (2), `frozen, no source` (74: 64 formerly
+  provisional and 10 formerly "needs source", the current generator value
+  being the frozen one) or `not calibrated` (3); qualifiers after a
+  semicolon are kept (for example `frozen, no source; tuned (D-140)`). A
+  sourced replacement needs a new major version and a new suite. No number
+  and no source changed (all numerals and URLs compared with HEAD).
+
+## D-207 · 2026-12-17 · The draft preprint and its checks
+
+Implements D-180 (package PAPER).
+
+- **Decision:**
+  - `docs/paper/paper.md` (pandoc Markdown, citations `[@key]`),
+    `references.bib`, `tables/<name>.md` (generated, none yet) and a README
+    with the build command; build outputs are not committed.
+  - Each bibliography entry carries the field `verified = {date: what was
+    read and what it confirmed}` (not `note`, which styles print); 37
+    references, each checked on 2026-12-17.
+  - Every decimal, percentage and "n of m" count of the prose sits in a span
+    `[text]{.measured src=...}` or `{.fixed src=...}` whose text appears
+    verbatim in the named spec section, decision or generated table;
+    integers, section numbers and versions are exempt.
+  - Tables that later runs produce are comment-delimited blocks naming their
+    producer (BASE, WIDE-T, LB); once the file exists the block must equal
+    it.
+  - A must-not-claim list of regular expressions (leaderboard open or with
+    participants, released or on PyPI, unbreakable hidden worlds, realism
+    beyond the calibration sources, unmeasured results), each with a
+    sentence it must catch and one it must pass; extended, never weakened.
+  - The authors line is a placeholder for the owner; no e-mail address.
+    `docs/paper` is excluded from the site and the sdist.
+- **Alternatives:** the `note` field; a test that runs pandoc (a CI
+  dependency); checking numbers by review only.
+
+## D-208 · 2026-12-17 · CHANGELOG for 1.0
+
+- **Decision** (DF §2.4.2): `[Unreleased]` holds only the changes of the
+  stage v1.0 against 9b877de; the record of 0.1.0.dev0 to 0.4.0.dev0 moved
+  verbatim, its four headings one level deeper, into "Development history
+  before 1.0 (versions 0.1.0.dev0 to 0.4.0.dev0, never released)" at the
+  end, pinned by `PRE_1_0_HISTORY_SHA256`. The release pull request renames
+  `[Unreleased]` to `[1.0.0] - <date>` and writes its summary. The
+  classifier is `Development Status :: 4 - Beta` from 1.0.0.dev0.
+- **Rationale:** the pre-1.0 data-change record (invariant 8) stays in the
+  same file, unedited.
+
+## D-209 · 2026-12-17 · Card schema 5 as implemented
+
+Implements D-178 and spec §14.10.6 (package CARD5).
+
+- **Decision:**
+  - `SCHEMA_VERSION` 5, `MIN_READABLE_SCHEMA` 4; `from_dict` and
+    `from_json` upgrade a schema-4 card with the pure `_upgrade_4_to_5`
+    (on a deep copy; `_UPGRADERS` is a read-only mapping); the constructor
+    accepts schema 5 only.
+  - The "strict knob set" of the spec is a new constructor check: the knob
+    names must be exactly `KNOB_NAMES`, compared as a set, after the
+    world/knobs and world/dgp_seed checks, with `ValueError("knobs must be
+    the 30 knobs of schema_version 5 (missing: ...; unexpected: ...)")`.
+    0.4 had no such check; without it an upgrader that forgot a knob would
+    pass silently.
+  - The upgrader appends `world_structure = "narrow"` to `world["knobs"]`
+    only when that mapping lacks it; a mapping that holds it is left alone
+    and the world check reports a contradiction.
+  - `dgp_seed` and `seed` must have type exactly `int` (`TypeError
+    "<name> must be an int, got <type>"`, `dgp_seed` first): bool, numpy
+    integers and every int subclass, `KeyedSeed` included, are refused, so
+    `Task.card()` of a hidden task raises. numpy integers were accepted
+    before.
+  - Fixtures `tests/golden/cards_schema4/schema4_l{0..4}_d0.json`
+    (`make_task(level, n_policies=2_000, dgp_seed=0, seed=0).card()`)
+    written once by the code of 9b877de from `git archive`; each upgraded
+    fixture equals the current card (JSON digest, and exactly on the writing
+    platform), and the world rebuilt from it equals the current world.
+  - The public-API snapshot changes in `card.schema_version` only.
+- **No-go path** (D-174): if the knob is removed before rc1, schema 5, its
+  fixtures and tests go with it, and the refusal message needs a case for
+  `MIN_READABLE_SCHEMA == SCHEMA_VERSION`.
