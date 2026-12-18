@@ -144,6 +144,34 @@ def _check_knobs(knobs: object) -> Knobs:
     return knobs
 
 
+def _structure_of(component: object) -> str | None:
+    """Return the family that drew a ``lin``, ``nonlin`` or ``inter`` component, else ``None``."""
+    if isinstance(component, LinComponent | NonlinComponent):
+        return "narrow" if component.wide is None else "wide"
+    if isinstance(component, InterComponent):
+        return "wide" if component.pairs == "wide" else "narrow"
+    return None
+
+
+def _check_structure(knobs: Knobs, components: Mapping[str, object], *, owner: str) -> None:
+    """Check that ``lin``, ``nonlin`` and ``inter`` were drawn by the knob's family (spec §14.2).
+
+    A wide ``lin`` or ``nonlin`` component carries its structure (``wide``), a wide
+    ``inter`` component the pair list ``"wide"``; a narrow one neither. Shared by the
+    frequency and severity parts and the drift world (`insbench.world`).
+    """
+    wrong = [
+        name
+        for name, component in components.items()
+        if (family := _structure_of(component)) is not None and family != knobs.world_structure
+    ]
+    if wrong:
+        raise ValueError(
+            f"{owner} has world_structure {knobs.world_structure!r}, but its components "
+            f"{wrong} were drawn by the other family"
+        )
+
+
 def _check_parts(
     knobs: Knobs, components: Mapping[str, _Component | None], *, target: str, owner: str
 ) -> None:
@@ -175,6 +203,7 @@ def _check_parts(
                 f"the {target} needs {target} components; its {name} component is for the "
                 f"{part.target}"
             )
+    _check_structure(knobs, components, owner=owner)
     vehicle_model, postcode = components["vehicle_model"], components["postcode"]
     if (
         isinstance(vehicle_model, VehicleModelComponent)
@@ -890,9 +919,18 @@ def build_severity(
         )
     view = reference.view
     w_lin, w_nonlin, w_inter = knobs.weights
-    lin = build_lin(seed, reference, target=_TARGET) if w_lin > 0.0 else None
+    # The knob world_structure picks the family of the severity's own structure, drawn from
+    # the sev_ sub-streams (spec §14.2.7); with "narrow" every call is that of v0.4.
+    structure = knobs.world_structure
+    lin = (
+        build_lin(seed, reference, target=_TARGET, world_structure=structure)
+        if w_lin > 0.0
+        else None
+    )
     nonlin = (
-        build_nonlin(seed, reference, knobs.step_share, target=_TARGET) if w_nonlin > 0.0 else None
+        build_nonlin(seed, reference, knobs.step_share, target=_TARGET, world_structure=structure)
+        if w_nonlin > 0.0
+        else None
     )
     inter = (
         build_inter(
@@ -901,6 +939,7 @@ def build_severity(
             order=knobs.interaction_order,
             n_terms=knobs.n_interactions,
             target=_TARGET,
+            world_structure=structure,
         )
         if w_inter > 0.0
         else None

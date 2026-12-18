@@ -255,6 +255,7 @@ from insbench.rng import check_seed, world_stream
 from insbench.severity import (
     SeverityWorld,
     _check_parts,
+    _check_structure,
     _Component,
     _correlation,
     _high_cardinality_from_dict,
@@ -889,8 +890,44 @@ class Timeline:
         return self.to_dict() == other.to_dict()
 
 
-def _check_timeline(knobs: Knobs, timeline: object, inter: InterComponent | None) -> None:
-    """Check that the timeline of a world matches its knobs and its ``inter`` (spec §12.8)."""
+def _same_structure(
+    drift: ConceptDrift,
+    lin: LinComponent | None,
+    nonlin: NonlinComponent | None,
+    inter: InterComponent | None,
+) -> bool:
+    """Whether the drift world of a wide world has the base world's structure (spec §14.2.7)."""
+    if drift.lin is not None and lin is not None:
+        assert drift.lin.wide is not None
+        assert lin.wide is not None
+        if drift.lin.wide.to_dict() != lin.wide.to_dict():
+            return False
+    if drift.nonlin is not None and nonlin is not None:
+        assert drift.nonlin.wide is not None
+        assert nonlin.wide is not None
+        ours, theirs = drift.nonlin.wide.to_dict(), nonlin.wide.to_dict()
+        if (ours["candidate"], ours["anchors"]) != (theirs["candidate"], theirs["anchors"]):
+            return False
+    if drift.inter is not None and inter is not None:
+        forms = [(term.to_dict().get("forms"), term.combine) for term in drift.inter.terms]
+        if forms != [(term.to_dict().get("forms"), term.combine) for term in inter.terms]:
+            return False
+    return True
+
+
+def _check_timeline(
+    knobs: Knobs,
+    timeline: object,
+    inter: InterComponent | None,
+    *,
+    lin: LinComponent | None = None,
+    nonlin: NonlinComponent | None = None,
+) -> None:
+    """Check that the timeline of a world matches its knobs and its components (spec §12.8).
+
+    `lin`, `nonlin` and `inter` are the world's own: the drift world of a wide world must
+    have their structure (spec §14.2.7).
+    """
     if not isinstance(timeline, Timeline):
         raise TypeError(
             f"timeline must be an insbench.world.Timeline, got {type(timeline).__name__}"
@@ -929,6 +966,17 @@ def _check_timeline(knobs: Knobs, timeline: object, inter: InterComponent | None
             "the drift inter component must have the terms of the world's inter component "
             "(the same whitelist positions in the same order; spec §12.8)"
         )
+    _check_structure(
+        knobs,
+        {"lin": drift.lin, "nonlin": drift.nonlin, "inter": drift.inter},
+        owner="the drift world",
+    )
+    if knobs.world_structure == "wide" and not _same_structure(drift, lin, nonlin, inter):
+        raise ValueError(
+            "the drift world of a wide world must have the structure of the world: the same "
+            "lin activity and level scales, nonlin candidate and anchors, and inter forms "
+            "(spec §14.2.7)"
+        )
     if drift.shared != _shared(knobs):
         raise ValueError(
             f"the drift world shares the high-cardinality components {_shared(knobs)} of the "
@@ -944,20 +992,45 @@ def _build_drift(
     eta_0: FloatArray,
     beta_0: float,
     inter: InterComponent | None,
+    *,
+    lin: LinComponent | None = None,
+    nonlin: NonlinComponent | None = None,
 ) -> ConceptDrift:
-    """Build the drift world of spec §12.8 on the reference sample (only for concept_drift > 0)."""
+    """Build the drift world of spec §12.8 on the reference sample (only for concept_drift > 0).
+
+    `lin`, `nonlin` and `inter` are the base world's components: the drift world of a
+    wide world copies their structure (spec §14.2.7).
+    """
     view = reference.view
     exposure = reference.exposure
     w_lin, w_nonlin, _ = knobs.weights
     zeta = knobs.concept_drift
     s = knobs.signal_strength
+    structure = knobs.world_structure
+    wide = structure == "wide"
     # The builders of the base world with the target "drift": the frequency's directions,
     # the streams drift_lin, drift_nonlin and drift_inter (D-104). A zero weight creates no
-    # stream; the drift inter takes the base world's terms and selects nothing.
-    lin = build_lin(seed, reference, target=DRIFT_TARGET) if w_lin > 0.0 else None
-    nonlin = None
+    # stream; the drift inter takes the base world's terms and selects nothing. With "wide"
+    # the base world's structure is passed as `base` and copied (no new stream).
+    drift_lin = None
+    if w_lin > 0.0:
+        drift_lin = build_lin(
+            seed,
+            reference,
+            target=DRIFT_TARGET,
+            world_structure=structure,
+            base=lin if wide else None,
+        )
+    drift_nonlin = None
     if w_nonlin > 0.0:
-        nonlin = build_nonlin(seed, reference, knobs.step_share, target=DRIFT_TARGET)
+        drift_nonlin = build_nonlin(
+            seed,
+            reference,
+            knobs.step_share,
+            target=DRIFT_TARGET,
+            world_structure=structure,
+            base=nonlin if wide else None,
+        )
     drift_inter = None
     if inter is not None:
         drift_inter = build_inter(
@@ -967,7 +1040,10 @@ def _build_drift(
             n_terms=knobs.n_interactions,
             target=DRIFT_TARGET,
             positions=inter.positions,
+            world_structure=structure,
+            base=inter if wide else None,
         )
+    lin, nonlin = drift_lin, drift_nonlin
     shared = _shared(knobs)
     own = evaluate_components(view, {"lin": lin, "nonlin": nonlin, "inter": drift_inter})
     eta_1 = combine(_drift_parts(own, base_parts, shared), combine_weights(knobs))
@@ -1150,7 +1226,7 @@ class World:
             )
         if self.severity.knobs != knobs:
             raise ValueError("the severity part of a world must have the knobs of the world")
-        _check_timeline(knobs, self.timeline, self.inter)
+        _check_timeline(knobs, self.timeline, self.inter, lin=self.lin, nonlin=self.nonlin)
 
     # --- evaluation ------------------------------------------------------------------
 
@@ -1776,6 +1852,13 @@ class World:
         policy; for a feature in a term it is the direction of the additive
         part only.
 
+        In a world with ``world_structure = "wide"`` (spec §14.2.9) the
+        direction of the main effect is guaranteed for ``driver_age`` (down to
+        a minimum, then up) and ``bonus_malus`` (non-decreasing) only; any
+        other feature may have no effect. Every active monotone shape still
+        has its class and every active ``lin`` coefficient its sign; an
+        inactive feature has a zero effect.
+
         Examples
         --------
         >>> import numpy as np
@@ -2017,15 +2100,22 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
 
     parts: dict[str, FloatArray] = {}
     lin = nonlin = inter = None
+    # The knob world_structure picks the family of the structure (spec §14.2); with
+    # "narrow" every call is that of v0.4, bit for bit.
+    structure = knobs.world_structure
     if w_lin > 0.0:
-        lin = build_lin(seed, reference)
+        lin = build_lin(seed, reference, world_structure=structure)
         parts["lin"] = lin(view)
     if w_nonlin > 0.0:
-        nonlin = build_nonlin(seed, reference, knobs.step_share)
+        nonlin = build_nonlin(seed, reference, knobs.step_share, world_structure=structure)
         parts["nonlin"] = nonlin(view)
     if w_inter > 0.0:
         inter = build_inter(
-            seed, reference, order=knobs.interaction_order, n_terms=knobs.n_interactions
+            seed,
+            reference,
+            order=knobs.interaction_order,
+            n_terms=knobs.n_interactions,
+            world_structure=structure,
         )
         parts["inter"] = inter(view)
     # The high-cardinality parts come after inter (spec §12.6): without them eta is the sum
@@ -2101,7 +2191,9 @@ def build_world(knobs: Knobs, dgp_seed: int, *, n_ref: int = N_REF) -> World:
     # depends on it (spec §12.3, step 2).
     drift = None
     if knobs.concept_drift > 0.0:
-        drift = _build_drift(knobs, seed, reference, parts, eta / sd_eta, beta_0, inter)
+        drift = _build_drift(
+            knobs, seed, reference, parts, eta / sd_eta, beta_0, inter, lin=lin, nonlin=nonlin
+        )
     return World(
         knobs=knobs,
         dgp_seed=seed,

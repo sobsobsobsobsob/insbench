@@ -12,24 +12,31 @@ be regenerated, its observed records included.
 The JSON form is strict (no ``NaN`` or ``Infinity`` tokens), deterministic (the
 same task gives the same bytes) and round-trips exactly: Python writes floats
 with the shortest text that reads back to the same number.
+
+A card carries the version of its layout (`SCHEMA_VERSION`, 5 since insbench
+1.0). `Card.from_dict` and `Card.from_json` also read the cards of insbench 0.4
+(schema 4, `MIN_READABLE_SCHEMA`) and upgrade them to the current layout; older
+and newer layouts are refused with a message that says what to do (spec
+§14.10.6).
 """
 
 import copy
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
+from types import MappingProxyType
 from typing import Any, Final, NoReturn
 
 import numpy as np
 
-from insbench.config import DEFECT_KNOBS
+from insbench.config import DEFECT_KNOBS, KNOB_NAMES
 from insbench.rng import check_seed
 
-__all__ = ["DATA_LICENSE", "DISCLAIMER", "SCHEMA_VERSION", "Card"]
+__all__ = ["DATA_LICENSE", "DISCLAIMER", "MIN_READABLE_SCHEMA", "SCHEMA_VERSION", "Card"]
 
-SCHEMA_VERSION: Final[int] = 4
-"""Version of the layout of a card; raised whenever a key changes its meaning or goes away.
+SCHEMA_VERSION: Final[int] = 5
+"""Version of the card layout; raised when a knob is added, or a key changes meaning or goes away.
 
 Version 1 is the frequency-only layout of insbench 0.1; version 2 adds the
 severity: the six severity knobs, ``world["severity"]`` and the severity and
@@ -41,7 +48,27 @@ in the frequency and the severity parts of ``world``, the calendar in
 of the dates in ``calibration["achieved"]``. Version 4 (insbench 0.4, spec
 §13.11) has the 29 knobs (the five data-quality knobs), the observation model
 of the data defects in ``corruption`` and their statistics in
-``calibration["achieved"]["observed"]``.
+``calibration["achieved"]["observed"]``. Version 5 (insbench 1.0, spec
+§14.10.6) adds the knob ``world_structure``: 30 knobs, the new one last, in
+``knobs`` and in ``world["knobs"]``. No top-level key is added. A narrow world
+(``world_structure = "narrow"``, the default) has exactly the ``world`` keys of
+version 4; a wide world adds the keys of spec §14.2.8 inside ``world``: a key
+``"wide"`` in the components ``lin`` and ``nonlin`` and ``"pairs": "wide"`` in
+the component ``inter``, of the frequency, of the severity and of the drift
+world (``world["timeline"]["concept_drift"]``) when there is one.
+"""
+
+MIN_READABLE_SCHEMA: Final[int] = 4
+"""The oldest layout that `Card.from_dict` and `Card.from_json` read (spec §14.10.6, D-178).
+
+A card of a version from `MIN_READABLE_SCHEMA` to ``SCHEMA_VERSION - 1`` is
+upgraded on reading, one version at a time, to `SCHEMA_VERSION`: a card of
+version 4 (insbench 0.4) gains ``world_structure = "narrow"``, the value that
+insbench 1.0 writes for the same task. An upgrade adds exactly what the newer
+writer produces and changes nothing else (the versions of insbench and numpy
+and the seeds included). Versions 1 to 3 and versions above `SCHEMA_VERSION`
+are refused. Within major version 1 every release reads every card written by
+an earlier 1.x release, and cards of insbench 0.4.
 """
 
 DATA_LICENSE: Final[str] = "CC0-1.0"
@@ -170,21 +197,81 @@ def _positive(value: object) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and value > 0
 
 
-def _check_version(version: int) -> None:
-    if version == SCHEMA_VERSION:
-        return
-    if version < SCHEMA_VERSION:
+def _check_readable(version: int) -> None:
+    """Refuse a schema version outside `MIN_READABLE_SCHEMA` to `SCHEMA_VERSION` (spec §14.10.6)."""
+    readable = (
+        f"this version of insbench reads schema_version {MIN_READABLE_SCHEMA} to {SCHEMA_VERSION}"
+    )
+    if version < MIN_READABLE_SCHEMA:
         layout = _OLD_LAYOUTS.get(version, "an older layout")
         raise ValueError(
-            f"the card has schema_version {version}; this version of insbench reads "
-            f"schema_version {SCHEMA_VERSION}. Version {version} is {layout}; "
+            f"the card has schema_version {version}; {readable}. Version {version} is {layout}; "
             "regenerate the card with this version of insbench: make_task with the card's "
             "level, n_policies, dgp_seed, seed and knobs, then Task.card()"
         )
+    if version > SCHEMA_VERSION:
+        raise ValueError(
+            f"the card has schema_version {version}; {readable}: the card was written by a "
+            "newer insbench"
+        )
+
+
+def _check_version(version: int) -> None:
+    """Refuse every schema version but `SCHEMA_VERSION` (the constructor; spec §14.10.6)."""
+    if version == SCHEMA_VERSION:
+        return
+    _check_readable(version)
     raise ValueError(
-        f"the card has schema_version {version}; this version of insbench reads "
-        f"schema_version {SCHEMA_VERSION}: the card was written by a newer insbench"
+        f"the card has schema_version {version}; construct it with Card.from_dict or "
+        f"Card.from_json, which upgrade it to schema_version {SCHEMA_VERSION}"
     )
+
+
+def _upgrade_4_to_5(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Upgrade the mapping of a card of schema 4 to schema 5 (spec §14.10.6, D-178).
+
+    A pure function: a deep copy of `data` in which ``knobs`` gains
+    ``world_structure = "narrow"`` as its last key, ``world["knobs"]`` the same
+    (when ``world`` is a mapping with a mapping ``knobs`` that lacks the knob),
+    and ``schema_version`` is 5: what insbench 1.0 writes for the same task.
+    Nothing else changes, in particular not the versions of insbench and numpy
+    or a seed. A missing or malformed key is left as it is, for the validation
+    of `Card` to report.
+
+    Raises
+    ------
+    ValueError
+        If ``knobs`` already holds ``world_structure``.
+    """
+    out = copy.deepcopy(dict(data))
+    knobs = out.get("knobs")
+    if isinstance(knobs, Mapping):
+        if "world_structure" in knobs:
+            raise ValueError(
+                "the card has schema_version 4 but its knobs hold world_structure, a knob of "
+                "schema_version 5"
+            )
+        out["knobs"] = {**knobs, "world_structure": "narrow"}
+    world = out.get("world")
+    if isinstance(world, Mapping):
+        inner = world.get("knobs")
+        if isinstance(inner, Mapping) and "world_structure" not in inner:
+            out["world"] = {**world, "knobs": {**inner, "world_structure": "narrow"}}
+    out["schema_version"] = 5
+    return out
+
+
+_UPGRADERS: Final[Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]]] = MappingProxyType(
+    {4: _upgrade_4_to_5}
+)
+"""The upgrader of every readable older schema ``n``: it returns the mapping of schema ``n + 1``."""
+
+
+def _upgraded(data: Mapping[str, Any], version: int) -> Mapping[str, Any]:
+    """Apply the upgraders from `version` to `SCHEMA_VERSION`, each once and in order."""
+    for step in range(version, SCHEMA_VERSION):
+        data = _UPGRADERS[step](dict(data))
+    return data
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -197,13 +284,16 @@ class Card:
 
     Parameters
     ----------
-    schema_version : int, default 4
+    schema_version : int, default 5
         Version of the layout of the card (`SCHEMA_VERSION`), keyword only.
-        The first key of `to_dict` and of the JSON form; a card with another
-        version is refused, so a reader never misreads a key whose meaning
-        changed. Cards of version 1 (insbench 0.1, frequency only), 2
-        (insbench 0.2) and 3 (insbench 0.3) are refused too: regenerate them
-        with this version.
+        The first key of `to_dict` and of the JSON form. The constructor
+        accepts version 5 only, so a reader never misreads a key whose
+        meaning changed. `from_dict` and `from_json` also read a card of
+        version 4 (insbench 0.4) and upgrade it: its knobs gain
+        ``world_structure = "narrow"``. Cards of version 1 (insbench 0.1,
+        frequency only), 2 (insbench 0.2) and 3 (insbench 0.3) are refused:
+        regenerate them with this version. A card of a newer version is
+        refused too: it was written by a newer insbench.
     insbench_version : str
         Version of insbench that generated the task.
     numpy_version : str
@@ -215,13 +305,17 @@ class Card:
     n_policies : int
         Number of policies of the task.
     dgp_seed : int
-        The seed of the world.
+        The seed of the world. A plain ``int``: a ``bool``, a numpy integer
+        and every subclass of ``int`` are refused.
     seed : int
         The seed of the sample: start dates, features, exposure, claim
-        counts, claim dates, claim amounts and random split.
+        counts, claim dates, claim amounts and random split. A plain ``int``,
+        as `dgp_seed`; in particular the keyed sample seed of a hidden suite
+        task is refused, so no card of a hidden task can be written.
     knobs : mapping
-        All 29 resolved knobs (the level preset with the overrides applied),
-        by name. Passing them as ``overrides`` to `insbench.make_task`
+        All 30 resolved knobs (the level preset with the overrides applied),
+        by name, exactly the knobs of schema 5: the knob ``world_structure``
+        is the last. Passing them as ``overrides`` to `insbench.make_task`
         reproduces the knobs for any level.
     feature_dag : mapping
         How the features, the high-cardinality columns ``vehicle_model`` and
@@ -250,6 +344,15 @@ class Card:
         its five components, ``gamma_0``, the constants of the claim-size
         distribution, its linear coefficients, see
         `severity_linear_coefficients`, and reference statistics).
+        ``world["knobs"]`` equals ``knobs``. A world of the wide family
+        (``knobs["world_structure"] == "wide"``, spec §14.2.8) also records
+        its structure: the components ``lin`` and ``nonlin`` of the
+        frequency, of the severity and of the drift world (when there is
+        one) have a key ``"wide"`` (the active features and the level scales
+        of ``lin``; the accepted candidate, its nonlinear share and the
+        anchor of every feature of ``nonlin``), and ``inter`` has ``"pairs":
+        "wide"``. A narrow world has none of these keys: its ``world`` has
+        the keys of insbench 0.4.
     calibration : mapping
         ``"targets"``: what the knobs aim at, namely ``frequency`` (the knob
         ``target_freq``), ``sd_log_lambda`` (``signal_strength``),
@@ -346,13 +449,15 @@ class Card:
     Raises
     ------
     TypeError
-        If a field has the wrong type or a nested value is not a plain JSON
-        value.
+        If a field has the wrong type (a seed whose type is not exactly
+        ``int`` included) or a nested value is not a plain JSON value.
     ValueError
         If a number is not finite, a seed or count is out of range, the
-        schema version is not `SCHEMA_VERSION`, the world description
-        contradicts ``knobs`` or ``dgp_seed``, or ``corruption`` is ``None``
-        while a defect knob of ``knobs`` is positive, or the other way round.
+        schema version is not `SCHEMA_VERSION` (an older readable card is
+        read with `from_dict` or `from_json`), the world description
+        contradicts ``knobs`` or ``dgp_seed``, ``knobs`` are not the 30
+        knobs of schema 5, or ``corruption`` is ``None`` while a defect knob
+        of ``knobs`` is positive, or the other way round.
 
     Notes
     -----
@@ -371,7 +476,9 @@ class Card:
       dgp_seed=card.dgp_seed, seed=card.seed, overrides=card.knobs)``.
 
     Seeds may be as large as ``2**128 - 1``. Python reads and writes such
-    integers exactly; JSON parsers that store numbers as doubles do not.
+    integers exactly; JSON parsers that store numbers as doubles do not. JSON
+    integers are read as plain ``int``, so every seed of a card read from
+    JSON has the required type.
 
     Examples
     --------
@@ -402,7 +509,9 @@ class Card:
     >>> Card.from_json(card.to_json()) == card
     True
     >>> card.data_license, card.schema_version
-    ('CC0-1.0', 4)
+    ('CC0-1.0', 5)
+    >>> len(card.knobs), list(card.knobs)[-1], card.knobs["world_structure"]
+    (30, 'world_structure', 'narrow')
 
     A task with data defects describes them (spec §13.11):
 
@@ -440,14 +549,31 @@ class Card:
             put(self, name, _text(getattr(self, name), name))
         put(self, "level", _count(self.level, "level", minimum=0))
         put(self, "n_policies", _count(self.n_policies, "n_policies", minimum=1))
-        put(self, "dgp_seed", check_seed(self.dgp_seed, "dgp_seed"))
-        put(self, "seed", check_seed(self.seed, "seed"))
+        for name in ("dgp_seed", "seed"):
+            # Exactly int (D-178): not a bool, a numpy integer or a subclass, such as the keyed
+            # sample seed of a hidden suite task (spec §14.5.5), whose task has no card.
+            value = getattr(self, name)
+            if type(value) is not int:
+                raise TypeError(f"{name} must be an int, got {type(value).__name__}")
+            put(self, name, check_seed(value, name))
         for name in ("knobs", "feature_dag", "world", "calibration"):
             put(self, name, _mapping(getattr(self, name), name))
         if "knobs" in self.world and self.world["knobs"] != self.knobs:
             raise ValueError("the card is inconsistent: world['knobs'] differs from knobs")
         if "dgp_seed" in self.world and self.world["dgp_seed"] != self.dgp_seed:
             raise ValueError("the card is inconsistent: world['dgp_seed'] differs from dgp_seed")
+        if set(self.knobs) != set(KNOB_NAMES):  # the strict knob set of the schema
+            problems = []
+            missing = [name for name in KNOB_NAMES if name not in self.knobs]
+            unexpected = [name for name in self.knobs if name not in KNOB_NAMES]
+            if missing:
+                problems.append(f"missing: {', '.join(missing)}")
+            if unexpected:
+                problems.append(f"unexpected: {', '.join(unexpected)}")
+            raise ValueError(
+                f"knobs must be the {len(KNOB_NAMES)} knobs of schema_version {SCHEMA_VERSION} "
+                f"({'; '.join(problems)})"
+            )
         if self.corruption is not None:
             put(self, "corruption", _mapping(self.corruption, "corruption"))
         positive = [name for name in DEFECT_KNOBS if _positive(self.knobs.get(name))]
@@ -582,17 +708,22 @@ class Card:
         Returns
         -------
         Card
-            A card equal to the one that produced `data`.
+            A card equal to the one that produced `data`. A card of schema
+            version 4 (insbench 0.4) is upgraded to version 5 first: its
+            knobs, and those of its world, gain ``world_structure =
+            "narrow"``, what this version writes for the same task; nothing
+            else changes.
 
         Raises
         ------
         TypeError
             If `data` is not a mapping or a value has the wrong type.
         ValueError
-            If ``schema_version`` is not `SCHEMA_VERSION` (checked first, so
-            a card of an older layout is refused with how to regenerate it,
-            whatever its other keys), keys are missing or unexpected, or a
-            value is invalid.
+            If ``schema_version`` is below 4 or above `SCHEMA_VERSION`
+            (checked first, so a card of an older layout is refused with how
+            to regenerate it, whatever its other keys), keys are missing or
+            unexpected, or a value is invalid. The upgraded mapping is
+            validated as a card of the current version.
 
         Examples
         --------
@@ -600,11 +731,22 @@ class Card:
         >>> card = make_task(0, n_policies=1_000).card()
         >>> Card.from_dict(card.to_dict()) == card
         True
+
+        The same card as insbench 0.4 wrote it (schema 4, without the knob
+        ``world_structure``) is read and upgraded:
+
+        >>> old = card.to_dict()
+        >>> old["schema_version"] = 4
+        >>> del old["knobs"]["world_structure"], old["world"]["knobs"]["world_structure"]
+        >>> Card.from_dict(old) == card
+        True
         """
         if not isinstance(data, Mapping):
             raise TypeError(f"a card must be a mapping, got {type(data).__name__}")
-        if "schema_version" in data:  # an older layout lacks keys: refuse it on its version
-            _check_version(_count(data["schema_version"], "schema_version", minimum=1))
+        if "schema_version" in data:  # an older layout lacks keys: read its version first
+            version = _count(data["schema_version"], "schema_version", minimum=1)
+            _check_readable(version)
+            data = _upgraded(data, version)
         names = [field.name for field in fields(cls)]
         missing = [name for name in names if name not in data]
         unexpected = [str(key) for key in data if key not in names]
@@ -630,7 +772,8 @@ class Card:
         Returns
         -------
         Card
-            A card equal to the one that produced `text`.
+            A card equal to the one that produced `text`; a card of schema
+            version 4 (insbench 0.4) is upgraded as by `from_dict`.
 
         Raises
         ------
@@ -638,7 +781,8 @@ class Card:
             If `text` is not a string or bytes, or a value has the wrong type.
         ValueError
             If `text` is not strict JSON (``NaN`` and ``Infinity`` are
-            rejected), is not a JSON object, or does not describe a card.
+            rejected), is not a JSON object, or does not describe a card of a
+            readable schema version (see `from_dict`).
 
         Examples
         --------

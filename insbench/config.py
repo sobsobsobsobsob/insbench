@@ -18,11 +18,11 @@ Coercion rules
   one-dimensional numpy array) and is stored as a tuple of three floats.
 * ``bool`` is never a number here, ``NaN`` and infinities are rejected, and
   strings are not parsed.
-* ``severity_family`` and ``missing_mechanism``, the two string knobs, accept
-  ``str`` (a ``numpy.str_`` is a ``str``) and are stored as a plain Python
-  ``str``; each must be exactly one of its values (`SEVERITY_FAMILIES`,
-  `MISSING_MECHANISMS`), with the case as given. Another string raises a
-  ``ValueError`` that names the closest value.
+* ``severity_family``, ``missing_mechanism`` and ``world_structure``, the
+  three string knobs, accept ``str`` (a ``numpy.str_`` is a ``str``) and are
+  stored as a plain Python ``str``; each must be exactly one of its values
+  (`SEVERITY_FAMILIES`, `MISSING_MECHANISMS`, `WORLD_STRUCTURES`), with the case
+  as given. Another string raises a ``ValueError`` that names the closest value.
 
 A value of the wrong type raises ``TypeError``; a value of the right type
 outside its valid range raises ``ValueError``. Messages name the knob, the
@@ -32,7 +32,10 @@ The knobs of v0.3 (spec §12.1) are checked after those of v0.1 and v0.2: first
 the six real knobs in knob order, then the two counts, then the two
 cross-constraints that a positive ``vehicle_model_weight`` (``postcode_weight``)
 needs a positive ``n_vehicle_models`` (``n_postcodes``). The five observation
-knobs of v0.4 (spec §13.1) come last, in knob order, with no cross-constraint.
+knobs of v0.4 (spec §13.1) follow, in knob order, with no cross-constraint.
+The knob ``world_structure`` of v1.0 (spec §14.2.1) comes last, with its
+cross-constraint: ``"wide"`` needs ``interaction_order`` 2. `resolve_knobs`
+then refuses ``"wide"`` at a level outside `WIDE_LEVELS`.
 """
 
 import difflib
@@ -55,6 +58,8 @@ __all__ = [
     "MAX_NOISE_FEATURES",
     "MISSING_MECHANISMS",
     "SEVERITY_FAMILIES",
+    "WIDE_LEVELS",
+    "WORLD_STRUCTURES",
     "Knobs",
     "LevelPreset",
     "check_copy_ids",
@@ -75,6 +80,20 @@ SEVERITY_FAMILIES: Final[tuple[str, ...]] = ("gamma", "lognormal")
 
 MISSING_MECHANISMS: Final[tuple[str, ...]] = ("MCAR", "MAR", "MNAR")
 """Valid values of ``missing_mechanism``: how missingness depends on the policy (spec §13.6)."""
+
+WORLD_STRUCTURES: Final[tuple[str, ...]] = ("narrow", "wide")
+"""Valid values of ``world_structure``: the family that draws the structure of a world.
+
+``"narrow"`` is the family of v0.1-v0.4 (spec §5, §10.3, §12), the default at
+every level; ``"wide"`` the family of spec §14.2.4-§14.2.7.
+"""
+
+WIDE_LEVELS: Final[frozenset[int]] = frozenset({0, 1, 2, 3, 4})  # (prov.)
+"""Levels at which ``world_structure`` may be ``"wide"`` (spec §14.2.1; provisional).
+
+The registration entry of spec §14.2.11, step 5, narrows it to the candidate
+levels, and the acceptance (spec §14.14) to the accepted levels.
+"""
 
 COPY_ID_OFFSET: Final[int] = 10**9
 """Offset of the ids of duplicate records: the copy of policy ``i`` has the id
@@ -282,6 +301,11 @@ def _as_mechanism(value: object) -> str:
     return _as_choice("missing_mechanism", value, MISSING_MECHANISMS, upper=True)
 
 
+def _as_world_structure(value: object) -> str:
+    """Check ``world_structure``: a ``str`` that is exactly one of `WORLD_STRUCTURES`."""
+    return _as_choice("world_structure", value, WORLD_STRUCTURES, upper=False)
+
+
 # --- knobs ---------------------------------------------------------------------------
 
 
@@ -407,6 +431,12 @@ class Knobs:
         Observation knob ``epsilon`` in ``[0, 1]``: the probability that a
         policy's recorded exposure is an artefact (spec §13.5); 0 switches it
         off.
+    world_structure : str
+        The family that draws the structure of the world (spec §14.2):
+        ``"narrow"`` (the family of v0.1-v0.4, the default at every level)
+        or ``"wide"`` (see `WORLD_STRUCTURES`; case-sensitive). ``"wide"``
+        requires ``interaction_order`` 2, and `resolve_knobs` accepts it only
+        at a level in `WIDE_LEVELS`.
 
     The five observation knobs change only the observed records of a task;
     the world, the clean portfolio, the truth and the claims do not depend on
@@ -445,6 +475,12 @@ class Knobs:
     Traceback (most recent call last):
         ...
     ValueError: freq_sev_dependence must be > -1/(2 frailty_var) = -0.05 when frailty_var > 0, ...
+    >>> knobs.world_structure, resolve_knobs(2, {"world_structure": "wide"}).world_structure
+    ('narrow', 'wide')
+    >>> resolve_knobs(2, {"world_structure": "wide", "interaction_order": 3})
+    Traceback (most recent call last):
+        ...
+    ValueError: world_structure 'wide' requires interaction_order 2, got interaction_order = 3
     """
 
     target_freq: float
@@ -476,6 +512,7 @@ class Knobs:
     error_rate: float
     duplicate_rate: float
     exposure_error_rate: float
+    world_structure: str
 
     def __post_init__(self) -> None:
         put = object.__setattr__  # the dataclass is frozen
@@ -535,6 +572,14 @@ class Knobs:
                 low, high, low_open = _V04_INTERVALS[name]
                 value = _in_interval(name, getattr(self, name), low, high, low_open=low_open)
                 put(self, name, value)
+        # v1.0 (spec §14.2.1): the structure and its cross-constraint. Order-3 terms are not
+        # widened (spec §14.2.7).
+        put(self, "world_structure", _as_world_structure(self.world_structure))
+        if self.world_structure == "wide" and self.interaction_order != 2:
+            raise ValueError(
+                f"world_structure 'wide' requires interaction_order 2, got interaction_order = "
+                f"{self.interaction_order}"
+            )
 
     @property
     def w_lin(self) -> float:
@@ -620,14 +665,15 @@ KNOB_NAMES: Final[tuple[str, ...]] = tuple(field.name for field in fields(Knobs)
 The ten frequency knobs of v0.1 come first, then the six severity knobs of v0.2
 (``target_sev`` to ``freq_sev_dependence``), then the eight knobs of v0.3
 (``n_vehicle_models`` to ``inflation``, spec §12.1), then the five observation
-knobs of v0.4 (``missing_rate`` to ``exposure_error_rate``, spec §13.1).
+knobs of v0.4 (``missing_rate`` to ``exposure_error_rate``, spec §13.1), then
+``world_structure`` of v1.0 (spec §14.2.1): 30 knobs.
 """
 
 _INTEGER_KNOBS: Final[frozenset[str]] = frozenset(
     {"n_interactions", "interaction_order", "n_noise_features", *_COUNTS}
 )
 _OBJECT_KNOBS: Final[frozenset[str]] = frozenset(
-    {"weights", "severity_family", "missing_mechanism"}
+    {"weights", "severity_family", "missing_mechanism", "world_structure"}
 )
 
 FUTURE_KNOBS: Final[Mapping[str, str]] = MappingProxyType({})
@@ -718,6 +764,10 @@ _V04_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType(
     }
 )
 
+# The knob of v1.0 at its default (spec §14.2.1): every level is "narrow", so every preset is
+# that of v0.4 plus this value, and every world of the presets is that of v0.4, bit for bit.
+_V10_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType({"world_structure": "narrow"})
+
 # Preset values of spec §7, tuned on dgp_seed 0-99 against the ceiling criteria of
 # spec §9 (D-023); this table is the only place where they live. Every level uses
 # target_freq 0.10, dependence_strength 1.0 and full_year_share 0.25, and the severity
@@ -754,6 +804,7 @@ _LEVEL_3_KNOBS: Final[Knobs] = Knobs(
     concept_drift=0.0,
     inflation=0.0,
     **_V04_DEFAULTS,
+    **_V10_DEFAULTS,
 )
 
 # Level 4 (spec §13.10): level 3's knobs plus a heavy severity tail, moderate drift and the
@@ -790,6 +841,7 @@ _LEVEL_4_KNOBS: Final[Knobs] = Knobs(
     error_rate=0.045,
     duplicate_rate=0.01,
     exposure_error_rate=0.0124,
+    **_V10_DEFAULTS,
 )
 
 # Levels whose preset this version exposes: adding a level here is the only change that
@@ -830,6 +882,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             freq_sev_dependence=0.0,
             **_V03_DEFAULTS,
             **_V04_DEFAULTS,
+            **_V10_DEFAULTS,
         ),
     ),
     LevelPreset(
@@ -863,6 +916,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             freq_sev_dependence=0.0,
             **_V03_DEFAULTS,
             **_V04_DEFAULTS,
+            **_V10_DEFAULTS,
         ),
     ),
     LevelPreset(
@@ -896,6 +950,7 @@ _PRESETS: Final[tuple[LevelPreset, ...]] = (
             freq_sev_dependence=0.0,
             **_V03_DEFAULTS,
             **_V04_DEFAULTS,
+            **_V10_DEFAULTS,
         ),
     ),
     LevelPreset(
@@ -1086,7 +1141,9 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     knobs of future versions; then the values and their cross-constraints:
     those of spec §5.7 and §10.1, the six real knobs of v0.3 in knob order,
     the two counts of v0.3, the two cross-constraints of v0.3 (spec §12.1),
-    and the five observation knobs of v0.4 in knob order (spec §13.1).
+    the five observation knobs of v0.4 in knob order (spec §13.1), and
+    ``world_structure`` with its cross-constraint (spec §14.2.1); last, that
+    ``"wide"`` is available at the level (`WIDE_LEVELS`).
 
     Parameters
     ----------
@@ -1108,7 +1165,8 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
     ValueError
         If `level` is out of range, a key is unknown (the message names the
         closest valid knob and lists all of them), a value is outside its range,
-        or a cross-constraint of spec §5.7, §10.1 or §12.1 fails.
+        a cross-constraint of spec §5.7, §10.1, §12.1 or §14.2.1 fails, or
+        ``world_structure`` is ``"wide"`` at a level outside `WIDE_LEVELS`.
     NotImplementedError
         If the level, or a knob in `overrides`, belongs to a later version. A
         future knob (`FUTURE_KNOBS`, empty since v0.4) is rejected whenever it
@@ -1145,7 +1203,8 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
         ...
     ValueError: missing_rate must be in [0, 0.5], got 0.7
     """
-    preset = LEVELS[check_level(level)].knobs
+    number = check_level(level)
+    preset = LEVELS[number].knobs
     assert preset is not None  # check_level accepts implemented levels only
     if overrides is None:
         return preset
@@ -1168,7 +1227,14 @@ def resolve_knobs(level: int, overrides: Mapping[str, object] | None = None) -> 
             )
     values: dict[str, Any] = {name: getattr(preset, name) for name in KNOB_NAMES}
     values.update(overrides)
-    return Knobs(**values)
+    knobs = Knobs(**values)
+    # Knobs does not know the level, so the level check of spec §14.2.1 lives here, last.
+    if knobs.world_structure == "wide" and number not in WIDE_LEVELS:
+        raise ValueError(
+            f"world_structure 'wide' is not available at level {number}; "
+            f"it is available at levels {', '.join(map(str, sorted(WIDE_LEVELS)))}"
+        )
+    return knobs
 
 
 def list_levels() -> pd.DataFrame:
@@ -1185,8 +1251,8 @@ def list_levels() -> pd.DataFrame:
           true frequency) and ``description``;
         * one column per knob, named as in ``overrides``: the level's preset
           value. ``weights`` holds ``(lin, nonlin, inter)`` tuples,
-          ``severity_family`` and ``missing_mechanism`` strings (all three
-          ``object`` dtype); integer knobs
+          ``severity_family``, ``missing_mechanism`` and ``world_structure``
+          strings (all four ``object`` dtype); integer knobs
           (including the counts ``n_vehicle_models`` and ``n_postcodes``) use
           the nullable ``Int64`` dtype and the other knobs ``float64``.
           Knob values are missing (``isna``) for levels that are not available

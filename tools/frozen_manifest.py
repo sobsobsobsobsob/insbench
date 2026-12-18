@@ -64,6 +64,8 @@ DESCRIPTION = "Write or check the frozen manifest of the generated data (D-177).
 """Help text of the command line."""
 VERSION_FIELDS = ("insbench_version", "numpy_version")
 """Card fields left out of the card digest: provenance, not data (DF §2.4.5)."""
+FROZEN_SCHEMA_VERSION = 4
+"""The card schema of the manifest of major 1; later cards are mapped back to it (D-193)."""
 DRIFT = {"covariate_drift": 1.0, "concept_drift": 1.0, "inflation": 0.1}
 """Knobs of the drift timeline snapshots (``tests/golden/test_golden_timeline.py``)."""
 
@@ -191,10 +193,20 @@ def cell_columns(task: Task, cell: Cell) -> dict[str, Any]:
 
 
 def card_document(task: Task) -> dict[str, Any]:
-    """Return ``task.card().to_dict()`` without the version fields."""
+    """Return ``task.card().to_dict()`` without the version fields, mapped back to schema 4.
+
+    The mapping of D-193: the knob ``world_structure`` of v1.0 is dropped where it has
+    its default ``"narrow"`` (at ``/knobs`` and ``/world/knobs``), and ``schema_version``
+    is set to 4, so the card of a narrow task is compared with the card that the manifest
+    of major 1 recorded.
+    """
     document = task.card().to_dict()
     for name in VERSION_FIELDS:
         document.pop(name)
+    for knobs in (document["knobs"], document["world"]["knobs"]):
+        if knobs.get("world_structure") == "narrow":
+            del knobs["world_structure"]
+    document["schema_version"] = FROZEN_SCHEMA_VERSION
     return document
 
 

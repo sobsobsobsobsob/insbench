@@ -134,8 +134,22 @@ or ``drift_inter/triples`` stream), and term ``kk`` draws its weight, scores
 and sign from ``drift_inter/term_<kk>`` in the order of ``inter/term_<kk>``.
 The additive basis is the base world's, since the features and the reference
 sample are the same, so a feature in no term is in no term of either world.
+
+The wide family (``world_structure = "wide"``, spec §14.2.6) selects pairs
+from `WIDE_PAIRS`, the 35 pairs of the nine truth features except
+``(driver_age, licence_years)``, with ``random(35)`` from ``inter/pairs_wide``
+instead of ``inter/pairs``; every term is then drawn as above (the youth
+prior holds for ``(driver_age, vehicle_power)``, position 2 of `WIDE_PAIRS`).
+The component records the list in its field ``pairs``. Order 3 is not
+widened. Behind the private flag ``_WIDE_FORMS`` (step B of spec §14.2.6,
+off until the step-B rule is measured) a wide term also draws, from
+``inter/term_<kk>/wide``, a form for each numeric factor (`FactorForm`:
+linear, threshold or hump, with an orientation) and how the two factors
+combine (product or minimum). The drift world of a wide world reuses the
+base world's positions and copies its forms.
 """
 
+import itertools
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -165,6 +179,12 @@ from insbench.components._numerics import (
     spread,
     stream_root,
 )
+from insbench.components.shapes import (
+    check_base,
+    check_world_structure,
+    log_uniform_at,
+    uniform_at,
+)
 from insbench.portfolio import (
     CATEGORICAL_FEATURES,
     CATEGORIES,
@@ -176,13 +196,23 @@ from insbench.portfolio import (
 from insbench.rng import world_stream
 
 __all__ = [
+    "ALL_PAIRS",
+    "EXCLUDED_PAIRS",
+    "FORM_PROBABILITIES",
+    "HUMP_WIDTH_RANGE",
     "N_BASIS_KNOTS",
     "PAIRS",
+    "PAIR_LISTS",
     "PRIOR_FEATURES",
+    "PRODUCT_PROBABILITY",
     "SATURATED_MAX",
+    "THRESHOLD_QUANTILE_RANGE",
+    "THRESHOLD_SLOPE_RANGE",
     "TRIPLES",
     "WEIGHT_RANGE",
     "WHITELISTS",
+    "WIDE_PAIRS",
+    "FactorForm",
     "InterComponent",
     "InterTerm",
     "additive_basis",
@@ -229,9 +259,69 @@ N_BASIS_KNOTS: Final[int] = 5
 
 _STREAM: Final[Mapping[int, str]] = MappingProxyType({2: "pairs", 3: "triples"})
 
+ALL_PAIRS: Final[tuple[tuple[str, ...], ...]] = tuple(
+    itertools.combinations((*NUMERIC_FEATURES, *CATEGORICAL_FEATURES), 2)
+)
+"""Every pair of the nine truth features, factors in the order of the linear design (36)."""
+
+EXCLUDED_PAIRS: Final[frozenset[tuple[str, ...]]] = frozenset({("driver_age", "licence_years")})
+"""Pairs that the wide family never selects (licence years are nearly age minus 18)."""
+
+WIDE_PAIRS: Final[tuple[tuple[str, ...], ...]] = tuple(
+    pair for pair in ALL_PAIRS if pair not in EXCLUDED_PAIRS
+)
+"""The pair list of ``world_structure = "wide"`` (35 pairs; spec §14.2.6)."""
+
+PAIR_LISTS: Final[tuple[str, ...]] = ("whitelist", "wide")
+"""Values of `InterComponent.pairs`: the list that the term positions refer to."""
+
+FORM_PROBABILITIES: Final[Mapping[str, float]] = MappingProxyType(
+    {"linear": 0.4, "threshold": 0.3, "hump": 0.3}
+)
+"""Probabilities of the factor forms of step B (spec §14.2.6; prov.)."""
+
+THRESHOLD_QUANTILE_RANGE: Final[tuple[float, float]] = (0.2, 0.8)
+"""Range of the quantile level :math:`q` of the location of a threshold or hump (prov.)."""
+
+THRESHOLD_SLOPE_RANGE: Final[tuple[float, float]] = (2.0, 6.0)
+r"""Range of the slope :math:`\kappa` of a threshold (log-uniform; prov.)."""
+
+HUMP_WIDTH_RANGE: Final[tuple[float, float]] = (0.5, 1.5)
+"""Range of the width :math:`w` of a hump (uniform; prov.)."""
+
+PRODUCT_PROBABILITY: Final[float] = 0.6
+"""Probability that the two factors of a step-B term combine by their product (prov.)."""
+
+# Step B of spec §14.2.6 is adopted only if the step-B rule holds (§14.2.11, step 1f); until
+# then it is off, and `wide_tuning.py stepb` sets this flag in its own process.
+_WIDE_FORMS: bool = False
+
+# Explicit edges of the forms: 0.4 + 0.3 is not 0.7 in floating point.
+_FORM_EDGES: Final[tuple[float, float]] = (0.4, 0.7)
+_FORMS: Final[tuple[str, ...]] = ("linear", "threshold", "hump")
+_FORM_UNIFORMS: Final[int] = 9  # x_0, then (x_form, x_p1, x_p2, x_or) for each of two factors
+
+
+def _wide_order(order: int) -> None:
+    """Refuse a wide selection of an order other than 2 (the knob's cross-constraint)."""
+    if order != 2:
+        raise ValueError(
+            f"world_structure 'wide' requires interaction_order 2, got interaction_order = {order}"
+        )
+
+
+def _term_list(pairs: str, order: int) -> tuple[tuple[str, ...], ...]:
+    """Return the list that the term positions refer to."""
+    return WIDE_PAIRS if pairs == "wide" else WHITELISTS[order]
+
 
 def select_terms(
-    dgp_seed: int, order: int, n_terms: int, *, target: str = "frequency"
+    dgp_seed: int,
+    order: int,
+    n_terms: int,
+    *,
+    target: str = "frequency",
+    world_structure: str = "narrow",
 ) -> tuple[int, ...]:
     """Return the whitelist positions of the interaction terms of a world.
 
@@ -239,29 +329,38 @@ def select_terms(
     ----------
     dgp_seed : int
         World seed; the stream ``inter/pairs`` or ``inter/triples`` is used
-        (``sev_inter/...`` for the severity).
+        (``sev_inter/...`` for the severity); under ``"wide"``
+        ``inter/pairs_wide`` instead.
     order : int
-        2 or 3.
+        2 or 3; ``"wide"`` requires 2.
     n_terms : int
-        Number of terms, from 0 to the size of the whitelist.
+        Number of terms, from 0 to the size of the whitelist (of
+        `WIDE_PAIRS` under ``"wide"``).
     target : str, default "frequency"
         ``"frequency"`` or ``"severity"``: the stream root. The drift world
         selects nothing: it reuses the terms of the base world (spec §12.8).
+    world_structure : str, default "narrow"
+        The knob ``world_structure``: ``"narrow"`` selects from
+        ``WHITELISTS[order]`` as in v0.4, ``"wide"`` from `WIDE_PAIRS`.
 
     Returns
     -------
     tuple of int
-        Zero-based positions in the whitelist, in order of selection. The
-        selection is the start of one fixed permutation per world, so the
-        terms for ``n_terms`` are the first terms for any larger number.
+        Zero-based positions in the whitelist (in `WIDE_PAIRS` under
+        ``"wide"``), in order of selection. The selection is the start of one
+        fixed permutation per world, so the terms for ``n_terms`` are the
+        first terms for any larger number.
 
     Examples
     --------
-    >>> from insbench.components.inter import select_terms
+    >>> from insbench.components.inter import WIDE_PAIRS, select_terms
     >>> select_terms(7, 2, 5)[:3] == select_terms(7, 2, 3)
     True
     >>> sorted(select_terms(7, 3, 4))
     [0, 1, 2, 3]
+    >>> wide = select_terms(7, 2, 3, world_structure="wide")
+    >>> all(0 <= position < len(WIDE_PAIRS) for position in wide)
+    True
     """
     if target == DRIFT_TARGET:
         raise ValueError(
@@ -269,12 +368,16 @@ def select_terms(
             "(build_inter with positions; spec §12.8)"
         )
     target = check_target(target)
+    structure = check_world_structure(world_structure)
     if order not in WHITELISTS:
         raise ValueError(f"interaction_order must be 2 or 3, got {order!r}")
-    size = len(WHITELISTS[order])
+    if structure == "wide":
+        _wide_order(order)
+    size = len(_term_list("wide" if structure == "wide" else "whitelist", order))
     if not 0 <= n_terms <= size:
         raise ValueError(f"n_interactions must be from 0 to {size}, got {n_terms!r}")
-    ranks = world_stream(dgp_seed, stream_root("inter", target), _STREAM[order]).random(size)
+    name = "pairs_wide" if structure == "wide" else _STREAM[order]
+    ranks = world_stream(dgp_seed, stream_root("inter", target), name).random(size)
     return tuple(int(index) for index in np.argsort(ranks, kind="stable")[:n_terms])
 
 
@@ -323,6 +426,123 @@ def additive_basis(reference: Reference, feature: str) -> tuple[int, FloatArray]
     return 3, np.concatenate(([points[0]] * 4, inner, [points[-1]] * 4))
 
 
+def _real(name: str, value: object) -> float:
+    """Check a finite real parameter and return it as a float."""
+    if isinstance(value, bool) or not isinstance(value, int | float | np.floating):
+        raise TypeError(f"inter: {name} must be a real number, got {value!r}")
+    if not math.isfinite(float(value)):
+        raise ValueError(f"inter: {name} must be finite, got {value!r}")
+    return float(value)
+
+
+_FORM_PARAMETERS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
+    {
+        "linear": (),
+        "threshold": ("q", "kappa", "location", "mean", "sd"),
+        "hump": ("q", "width", "location", "mean", "sd"),
+    }
+)
+
+
+@dataclass(frozen=True, eq=False)
+class FactorForm:
+    r"""The form of one numeric factor of a step-B term (spec §14.2.6).
+
+    With :math:`v = (t_j - c_j)/\sigma_j` the standardised feature, the factor
+    is :math:`o \operatorname{sat}(v)` for the form ``"linear"`` and
+    :math:`o \operatorname{sat}((h(v) - \text{mean}) / \text{sd})` otherwise,
+    with :math:`h(v) = \tanh(\kappa (v - v_0))` (``"threshold"``) or
+    :math:`h(v) = \exp(-(v - v_0)^2 / (2 w^2))` (``"hump"``).
+
+    Parameters
+    ----------
+    form : str
+        ``"linear"``, ``"threshold"`` or ``"hump"``.
+    orientation : int
+        :math:`o`, +1 or -1.
+    q : float or None
+        The quantile level of the location (threshold and hump).
+    kappa : float or None
+        :math:`\kappa > 0` (threshold only).
+    width : float or None
+        :math:`w > 0` (hump only).
+    location : float or None
+        :math:`v_0`, the standardised value of :math:`Q_q` on ``R``.
+    mean, sd : float or None
+        Moments of :math:`h(v)` on ``R`` (threshold and hump; ``sd > 0``).
+
+    Raises
+    ------
+    TypeError, ValueError
+        If a field has the wrong type or value, or a parameter of another
+        form is given.
+    """
+
+    form: str
+    orientation: int
+    q: float | None = None
+    kappa: float | None = None
+    width: float | None = None
+    location: float | None = None
+    mean: float | None = None
+    sd: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.form not in _FORMS:
+            raise ValueError(f"inter: the form must be one of {_FORMS}, got {self.form!r}")
+        if isinstance(self.orientation, bool) or self.orientation not in (-1, 1):
+            raise ValueError(f"inter: the orientation must be +1 or -1, got {self.orientation!r}")
+        object.__setattr__(self, "orientation", int(self.orientation))
+        needed = _FORM_PARAMETERS[self.form]
+        for name in ("q", "kappa", "width", "location", "mean", "sd"):
+            value = getattr(self, name)
+            if name in needed:
+                if value is None:
+                    raise ValueError(f"inter: the form {self.form!r} needs {name}")
+                object.__setattr__(self, name, _real(name, value))
+            elif value is not None:
+                raise ValueError(f"inter: the form {self.form!r} has no {name}")
+        positive = [name for name in ("kappa", "width", "sd") if name in needed]
+        if any(not getattr(self, name) > 0.0 for name in positive):
+            raise ValueError(f"inter: {positive} of a {self.form} factor must be positive")
+
+    def h(self, v: FloatArray) -> FloatArray:
+        """Return :math:`h(v)` (``v`` itself for the linear form)."""
+        if self.form == "linear":
+            return v
+        assert self.location is not None
+        if self.form == "threshold":
+            assert self.kappa is not None
+            return np.tanh(self.kappa * (v - self.location))
+        assert self.width is not None
+        return np.exp(-((v - self.location) ** 2) / (2.0 * self.width**2))
+
+    def factor(self, v: FloatArray) -> FloatArray:
+        r"""Return the factor :math:`\phi` for standardised values `v` (before a youth reversal)."""
+        if self.form == "linear":
+            out = saturate(v)
+        else:
+            assert self.mean is not None
+            assert self.sd is not None
+            out = saturate((self.h(v) - self.mean) / self.sd)
+        return out if self.orientation == 1 else -out
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the card entry of the factor (inverse: `from_dict`)."""
+        values = {name: getattr(self, name) for name in _FORM_PARAMETERS[self.form]}
+        return {"form": self.form, **values, "orientation": self.orientation}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "FactorForm":
+        """Rebuild the form from `to_dict` output."""
+        names = ("q", "kappa", "width", "location", "mean", "sd")
+        return cls(
+            form=data["form"],
+            orientation=int(data["orientation"]),
+            **{name: data[name] for name in names if name in data},
+        )
+
+
 @dataclass(frozen=True, eq=False)
 class InterTerm:
     r"""One interaction term.
@@ -355,6 +575,14 @@ class InterTerm:
     centre, scale : float
         Mean and standard deviation, on the reference sample, of the saturated
         standardised product.
+    forms : mapping of str to FactorForm or None, default None
+        Step B of spec §14.2.6 only: the form of every numeric factor, in
+        factor order; ``None`` for the factor :math:`\operatorname{sat}(v)`
+        of spec §5.4. The youth term has monotone forms (no hump) with
+        orientation +1.
+    combine : str, default "product"
+        Step B only: ``"product"`` or ``"minimum"`` of the two factors (the
+        youth term always uses the product).
     """
 
     index: int
@@ -367,8 +595,38 @@ class InterTerm:
     sd: float
     centre: float
     scale: float
+    forms: Mapping[str, FactorForm] | None = None
+    combine: str = "product"
 
     def __post_init__(self) -> None:
+        self._check_term()
+        self._check_forms()
+
+    def _check_forms(self) -> None:
+        """Check the step-B fields (spec §14.2.6)."""
+        if self.combine not in ("product", "minimum"):
+            raise ValueError(f"inter: combine must be 'product' or 'minimum', got {self.combine!r}")
+        if self.forms is None:
+            if self.combine != "product":
+                raise ValueError("inter: only a term with factor forms combines by the minimum")
+            return
+        numeric = tuple(name for name in self.features if name not in CATEGORIES)
+        if not isinstance(self.forms, Mapping) or tuple(self.forms) != numeric:
+            raise ValueError(f"inter: forms must hold the numeric factors {numeric}, in order")
+        if not all(isinstance(form, FactorForm) for form in self.forms.values()):
+            raise TypeError("inter: every factor form must be a FactorForm")
+        if len(tuple(self.features)) != 2:
+            raise ValueError("inter: factor forms are for pairs only")
+        if self.youth and (
+            self.combine != "product"
+            or any(form.form == "hump" or form.orientation != 1 for form in self.forms.values())
+        ):
+            raise ValueError(
+                "inter: the youth term has the product of monotone factors with orientation +1"
+            )
+        object.__setattr__(self, "forms", MappingProxyType(dict(self.forms)))
+
+    def _check_term(self) -> None:
         features = tuple(self.features)
         known = (*NUMERIC_FEATURES, *CATEGORICAL_FEATURES)
         if len(features) not in WHITELISTS or any(name not in known for name in features):
@@ -421,11 +679,24 @@ class InterTerm:
             "sd": self.sd,
             "centre": self.centre,
             "scale": self.scale,
+            **self._form_entries(),
         }
+
+    def _form_entries(self) -> dict[str, Any]:
+        """Return the step-B keys: ``forms`` if any, ``combine`` only off the product."""
+        if self.forms is None:
+            return {}
+        entries: dict[str, Any] = {
+            "forms": {name: form.to_dict() for name, form in self.forms.items()}
+        }
+        if self.combine != "product":
+            entries["combine"] = self.combine
+        return entries
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "InterTerm":
         """Rebuild the term from `to_dict` output."""
+        forms = data.get("forms")
         return cls(
             index=int(data["index"]),
             features=tuple(data["features"]),
@@ -440,7 +711,26 @@ class InterTerm:
             sd=float(data["sd"]),
             centre=float(data["centre"]),
             scale=float(data["scale"]),
+            forms=None
+            if forms is None
+            else {name: FactorForm.from_dict(form) for name, form in forms.items()},
+            combine=data.get("combine", "product"),
         )
+
+    def factor(self, name: str, v: FloatArray) -> FloatArray:
+        r"""Return the factor of the numeric feature `name` for standardised values `v`.
+
+        :math:`\operatorname{sat}(v)`, or its step-B form; reversed for the
+        driver-age factor of the youth term.
+        """
+        factor = saturate(v) if self.forms is None else self.forms[name].factor(v)
+        return -factor if self.youth and name == "driver_age" else factor
+
+    def combined(self, product: FloatArray | None, factor: FloatArray) -> FloatArray:
+        """Combine the factors so far with the next one (product or minimum)."""
+        if product is None:
+            return factor
+        return np.minimum(product, factor) if self.combine == "minimum" else product * factor
 
 
 @dataclass(frozen=True, eq=False)
@@ -475,14 +765,20 @@ class InterComponent:
         ``"frequency"``, ``"severity"`` or ``"drift"`` (the concept-drift
         world, spec §12.8); the construction is the same for all three, only
         the streams differ.
+    pairs : str, default "whitelist"
+        The list that the term indices refer to: ``"whitelist"`` for
+        ``WHITELISTS[order]`` (v0.4) or ``"wide"`` for `WIDE_PAIRS` (the wide
+        family, spec §14.2.6; requires ``order == 2``). Only a wide component
+        may have terms with factor forms.
 
     Raises
     ------
     ValueError
-        If a parameter is invalid, or `fit` has a non-zero coefficient on a
-        column of ``t_j`` or of a categorical feature in no term: the additive
-        fit uses the features of the terms only, so that ``z_inter`` depends
-        on nothing else.
+        If a parameter is invalid, a term is not the entry of `pairs` at its
+        index, or `fit` has a non-zero coefficient on a column of ``t_j`` or
+        of a categorical feature in no term: the additive fit uses the
+        features of the terms only, so that ``z_inter`` depends on nothing
+        else.
 
     Examples
     --------
@@ -511,15 +807,20 @@ class InterComponent:
     sd: float
     condition: float
     target: str = "frequency"
+    pairs: str = "whitelist"
 
     def __post_init__(self) -> None:
         put = object.__setattr__
         put(self, "target", check_target(self.target, drift=True))
         if self.order not in WHITELISTS:
             raise ValueError(f"inter: order must be 2 or 3, got {self.order!r}")
+        if self.pairs not in PAIR_LISTS:
+            raise ValueError(f"inter: pairs must be one of {PAIR_LISTS}, got {self.pairs!r}")
+        if self.pairs == "wide" and self.order != 2:
+            raise ValueError(f"inter: the wide pair list requires order 2, got {self.order}")
         put(self, "terms", tuple(self.terms))
         put(self, "splines", tuple(self.splines))
-        whitelist = WHITELISTS[self.order]
+        whitelist = _term_list(self.pairs, self.order)
         positions = [term.index for term in self.terms]
         if (
             not self.terms
@@ -529,9 +830,12 @@ class InterComponent:
                 for term in self.terms
             )
         ):
+            named = "wide pair list" if self.pairs == "wide" else "whitelist"
             raise ValueError(
-                f"inter: the terms must be distinct entries of the order-{self.order} whitelist"
+                f"inter: the terms must be distinct entries of the order-{self.order} {named}"
             )
+        if self.pairs != "wide" and any(term.forms is not None for term in self.terms):
+            raise ValueError("inter: only a wide component has terms with factor forms")
         for name, size in (
             ("centre", len(NUMERIC_FEATURES)),
             ("scale", len(NUMERIC_FEATURES)),
@@ -570,8 +874,9 @@ class InterComponent:
     def positions(self) -> tuple[int, ...]:
         """Zero-based whitelist positions of the terms, in order of selection (`select_terms`).
 
-        The drift world's ``inter`` has the positions of the base world's
-        (spec §12.8); `build_inter` takes them as ``positions``.
+        Positions in the list that `pairs` names (`WIDE_PAIRS` for a wide
+        component). The drift world's ``inter`` has the positions of the base
+        world's (spec §12.8); `build_inter` takes them as ``positions``.
         """
         return tuple(term.index - 1 for term in self.terms)
 
@@ -595,6 +900,18 @@ class InterComponent:
         total = np.zeros(view.n, dtype=np.float64)
         for term in self.terms:
             product: FloatArray | None = None
+            if term.forms is not None:  # step B (spec §14.2.6): a form per numeric factor
+                for name in term.features:
+                    if name in term.scores:
+                        factor = saturate(term.scores[name])[view.codes(name)]
+                    else:
+                        index = NUMERIC_FEATURES.index(name)
+                        centre, scale = float(self.centre[index]), float(self.scale[index])
+                        factor = term.factor(name, (view.t(name) - centre) / scale)
+                    product = term.combined(product, factor)
+                assert product is not None  # a term has at least two factors
+                total += term.value(product)
+                continue
             for name in term.features:
                 if name in term.scores:
                     factor = saturate(term.scores[name])[view.codes(name)]
@@ -640,12 +957,15 @@ class InterComponent:
             Shape ``(n, number of basis functions)``: every basis function of
             every numeric feature of the terms (including the ones dropped from
             the least-squares design, so the columns of one feature sum to
-            one).
+            one). No columns when the terms have no numeric feature (a wide
+            component whose pairs are all categorical, spec §14.2.6).
         """
         blocks = [
             spline_basis(spline.knots, spline.degree, view.t(spline.feature))
             for spline in self.splines
         ]
+        if not blocks:
+            return np.empty((view.n, 0), dtype=np.float64)
         return np.concatenate(blocks, axis=1)
 
     def to_dict(self) -> dict[str, Any]:
@@ -663,10 +983,12 @@ class InterComponent:
             coefficient per design column, zero outside the intercept and the
             level columns of the categorical features of the terms) and
             ``splines`` (one per numeric feature of the terms); ``mean``,
-            ``sd`` and ``condition``.
+            ``sd`` and ``condition``; ``pairs`` only for a wide component
+            (``"wide"``), whose terms also carry ``forms`` and ``combine``
+            under step B.
         """
         head = {} if self.target == "frequency" else {"target": self.target}
-        return head | {
+        data = head | {
             "order": self.order,
             "terms": [term.to_dict() for term in self.terms],
             "numeric": {
@@ -681,6 +1003,9 @@ class InterComponent:
             "sd": self.sd,
             "condition": self.condition,
         }
+        if self.pairs != "whitelist":
+            data["pairs"] = self.pairs
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "InterComponent":
@@ -698,7 +1023,67 @@ class InterComponent:
             sd=float(data["sd"]),
             condition=float(data["condition"]),
             target=data.get("target", "frequency"),
+            pairs=data.get("pairs", "whitelist"),
         )
+
+
+def _location(reference: Reference, feature: str, level: float) -> float:
+    r"""Return :math:`v_0 = (t_j(Q_q) - c_j)/\sigma_j` for the quantile level :math:`q`.
+
+    :math:`Q_q = \min\{v_i : C(v_i) \ge q\, n_R\}` on the distinct raw values (spec §14.2.6).
+    """
+    values, counts = reference.distinct(feature)
+    index = int(np.searchsorted(np.cumsum(counts), level * reference.n, side="left"))
+    index = min(index, len(values) - 1)
+    point = float(transform(feature, values[index : index + 1])[0])
+    centre, scale = reference.moments(feature)
+    return (point - centre) / scale
+
+
+def _draw_forms(
+    reference: Reference, features: tuple[str, ...], youth: bool, uniforms: FloatArray
+) -> tuple[dict[str, FactorForm], str]:
+    """Turn the nine uniforms of ``term_<kk>/wide`` into factor forms and a combination."""
+    x = [float(value) for value in uniforms]
+    combine = "product" if youth or x[0] < PRODUCT_PROBABILITY else "minimum"
+    forms: dict[str, FactorForm] = {}
+    for position, name in enumerate(features):
+        x_form, x_p1, x_p2, x_or = x[1 + 4 * position : 5 + 4 * position]
+        if name in CATEGORIES:
+            continue  # drawn and unused: the factor is the saturated score
+        if x_form < _FORM_EDGES[0]:
+            form = "linear"
+        elif x_form < _FORM_EDGES[1] or youth:  # the youth term's factors are monotone
+            form = "threshold"
+        else:
+            form = "hump"
+        orientation = 1 if youth or x_or < 0.5 else -1
+        if form == "linear":
+            forms[name] = FactorForm(form=form, orientation=orientation)
+            continue
+        level = uniform_at(*THRESHOLD_QUANTILE_RANGE, x_p1)
+        location = _location(reference, name, level)
+        shape = (
+            {"kappa": log_uniform_at(*THRESHOLD_SLOPE_RANGE, x_p2)}
+            if form == "threshold"
+            else {"width": uniform_at(*HUMP_WIDTH_RANGE, x_p2)}
+        )
+        draft = FactorForm(
+            form=form,
+            orientation=orientation,
+            q=level,
+            location=location,
+            mean=0.0,
+            sd=1.0,
+            **shape,
+        )
+        mean, sd = spread(
+            draft.h(reference.standardised(name)),
+            scale=1.0,
+            what=f"the {form} factor of {name!r} in the interaction {features!r}",
+        )
+        forms[name] = replace(draft, mean=mean, sd=sd)
+    return forms, combine
 
 
 def _draw_term(
@@ -708,8 +1093,19 @@ def _draw_term(
     position: int,
     features: tuple[str, ...],
     target: str,
+    *,
+    wide_forms: bool = False,
+    copy: InterTerm | None = None,
 ) -> InterTerm:
-    stream = world_stream(dgp_seed, stream_root("inter", target), f"term_{number:02d}")
+    root = stream_root("inter", target)
+    stream = world_stream(dgp_seed, root, f"term_{number:02d}")
+    forms: Mapping[str, FactorForm] | None = None
+    combine = "product"
+    if copy is not None:  # the drift world of a wide world: the base term's forms
+        forms, combine = copy.forms, copy.combine
+    elif wide_forms:
+        uniforms = world_stream(dgp_seed, root, f"term_{number:02d}", "wide").random(_FORM_UNIFORMS)
+        forms, combine = _draw_forms(reference, features, set(features) >= PRIOR_FEATURES, uniforms)
     weight = float(stream.uniform(*WEIGHT_RANGE))
     youth = set(features) >= PRIOR_FEATURES
     scores: dict[str, FloatArray] = {}
@@ -725,11 +1121,18 @@ def _draw_term(
             )
             scores[name] = frozen((drawn - mean) / sd)
             factor = saturate(scores[name])[codes]
+        elif forms is not None:
+            factor = forms[name].factor(reference.standardised(name))
+            if youth and name == "driver_age":
+                factor = -factor
         else:
             factor = saturate(reference.standardised(name))
             if youth and name == "driver_age":
                 factor = -factor
-        product = factor if product is None else product * factor
+        if product is not None and combine == "minimum":
+            product = np.minimum(product, factor)
+        else:
+            product = factor if product is None else product * factor
     assert product is not None
     # Drawn for every term, so the positions in the stream do not depend on the prior.
     drawn_sign = 1 if float(stream.random()) < 0.5 else -1
@@ -751,14 +1154,18 @@ def _draw_term(
         sd=sd,
         centre=centre,
         scale=scale,
+        forms=forms,
+        combine=combine,
     )
 
 
-def _check_positions(positions: Sequence[int], order: int, n_terms: int) -> tuple[int, ...]:
+def _check_positions(
+    positions: Sequence[int], order: int, n_terms: int, pairs: str = "whitelist"
+) -> tuple[int, ...]:
     """Validate given whitelist positions of the terms (zero-based, in order of selection)."""
     if order not in WHITELISTS:
         raise ValueError(f"interaction_order must be 2 or 3, got {order!r}")
-    size = len(WHITELISTS[order])
+    size = len(_term_list(pairs, order))
     if isinstance(positions, str | bytes) or not isinstance(positions, Sequence):
         raise TypeError(f"positions must be a sequence of int, got {type(positions).__name__}")
     chosen = tuple(positions)
@@ -771,8 +1178,9 @@ def _check_positions(positions: Sequence[int], order: int, n_terms: int) -> tupl
         or not all(0 <= value < size for value in values)
     ):
         raise ValueError(
-            f"positions must be {n_terms} distinct positions in the order-{order} whitelist "
-            f"(0 to {size - 1}), got {values!r}"
+            f"positions must be {n_terms} distinct positions in the order-{order} "
+            f"{'wide pair list' if pairs == 'wide' else 'whitelist'} (0 to {size - 1}), "
+            f"got {values!r}"
         )
     return values
 
@@ -800,6 +1208,8 @@ def build_inter(
     n_terms: int,
     target: str = "frequency",
     positions: Sequence[int] | None = None,
+    world_structure: str = "narrow",
+    base: InterComponent | None = None,
 ) -> InterComponent:
     r"""Draw the ``inter`` component of a world and orthogonalise it on the reference sample.
 
@@ -808,7 +1218,9 @@ def build_inter(
     dgp_seed : int
         World seed; the streams ``inter/pairs`` or ``inter/triples`` and
         ``inter/term_<kk>`` are used (``sev_inter/...`` for the severity,
-        ``drift_inter/term_<kk>`` for the drift world).
+        ``drift_inter/term_<kk>`` for the drift world); under ``"wide"``
+        ``inter/pairs_wide`` instead of ``inter/pairs``, and under step B
+        also ``inter/term_<kk>/wide``.
     reference : Reference
         The reference sample.
     order : int
@@ -823,6 +1235,14 @@ def build_inter(
         positions. Required for the target ``"drift"``, which reuses the base
         world's terms (`InterComponent.positions`, spec §12.8) and draws only
         their weights, scores and signs, from ``drift_inter/term_<kk>``.
+        Positions in `WIDE_PAIRS` under ``"wide"``.
+    world_structure : str, default "narrow"
+        The knob ``world_structure``: ``"narrow"`` is the component of v0.4,
+        bit for bit; ``"wide"`` that of spec §14.2.6 (requires `order` 2).
+    base : InterComponent or None, default None
+        The base world's wide component, required exactly for the drift world
+        of a wide world; `positions` must be its positions, and its terms'
+        factor forms (step B) are copied (spec §14.2.7).
 
     Returns
     -------
@@ -836,8 +1256,14 @@ def build_inter(
 
     Raises
     ------
+    TypeError
+        If `world_structure` is not a ``str`` or `base` is not a wide
+        `InterComponent`.
     ValueError
-        If `positions` is invalid, or missing for the target ``"drift"``.
+        If `positions` is invalid, or missing for the target ``"drift"``;
+        if `world_structure` is invalid or ``"wide"`` with `order` 3; if
+        `base` is given where it is not required, missing where it is, or
+        has other positions.
     WorldError
         If a factor or product is (almost) constant, the additive design is
         ill-conditioned, or (almost) nothing of the products is left after the
@@ -860,22 +1286,49 @@ def build_inter(
     (True, 'drift')
     >>> drift.terms[0].weight == base.terms[0].weight
     False
+    >>> wide = build_inter(7, reference, order=2, n_terms=3, world_structure="wide")
+    >>> wide.pairs, [term.features for term in wide.terms] == [
+    ...     WIDE_PAIRS[position] for position in wide.positions
+    ... ]
+    ('wide', True)
     """
     target = check_target(target, drift=True)
+    structure = check_world_structure(world_structure)
+    required = check_base(base, target=target, world_structure=structure)
+    if required and (not isinstance(base, InterComponent) or base.pairs != "wide"):
+        raise TypeError("base must be the wide inter component of the base world")
+    pairs = "wide" if structure == "wide" else "whitelist"
+    if structure == "wide" and order in WHITELISTS:
+        _wide_order(order)
     if positions is None:
         if target == DRIFT_TARGET:
             raise ValueError(
                 "the drift inter reuses the base world's terms: pass their whitelist "
                 "positions (spec §12.8)"
             )
-        chosen = select_terms(dgp_seed, order, n_terms, target=target)
+        chosen = select_terms(dgp_seed, order, n_terms, target=target, world_structure=structure)
     else:
-        chosen = _check_positions(positions, order, n_terms)
+        chosen = _check_positions(positions, order, n_terms, pairs)
     if not chosen:
         raise ValueError("the inter component needs at least one term")
-    whitelist = WHITELISTS[order]
+    if base is not None and chosen != base.positions:
+        raise ValueError(
+            f"the drift world of a wide world has the base world's positions {base.positions}, "
+            f"got {chosen}"
+        )
+    whitelist = _term_list(pairs, order)
+    wide_forms = structure == "wide" and _WIDE_FORMS
     terms = tuple(
-        _draw_term(dgp_seed, reference, number, position, whitelist[position], target)
+        _draw_term(
+            dgp_seed,
+            reference,
+            number,
+            position,
+            whitelist[position],
+            target,
+            wide_forms=wide_forms and base is None,
+            copy=None if base is None else base.terms[number - 1],
+        )
         for number, position in enumerate(chosen, start=1)
     )
     view = reference.view
@@ -898,6 +1351,7 @@ def build_inter(
         sd=1.0,
         condition=1.0,
         target=target,
+        pairs=pairs,
     )
     products = draft.raw(view)
 

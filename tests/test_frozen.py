@@ -193,6 +193,24 @@ def test_a_changed_card_float_is_detected():
     assert all(line.startswith("floats/") for line in problems)
 
 
+def test_the_card_is_mapped_back_to_schema_4():
+    # D-193: the knob world_structure of v1.0 is dropped where it has its default "narrow"
+    # (both copies of the knobs), and the schema version is 4; the manifest is not rewritten.
+    task = tool.build_task(next(cell for cell in tool.CELLS if cell.label == "severity_targets"))
+    card = task.card().to_dict()
+    assert card["knobs"]["world_structure"] == card["world"]["knobs"]["world_structure"] == "narrow"
+    document = tool.card_document(task)
+    assert "world_structure" not in document["knobs"]
+    assert "world_structure" not in document["world"]["knobs"]
+    assert document["schema_version"] == tool.FROZEN_SCHEMA_VERSION == 4
+    wide = insbench.make_task(
+        level=0, n_policies=500, dgp_seed=0, seed=0, overrides={"world_structure": "wide"}
+    )
+    document = tool.card_document(wide)
+    assert document["knobs"]["world_structure"] == "wide"
+    assert document["world"]["knobs"]["world_structure"] == "wide"
+
+
 # --- the digest -------------------------------------------------------------------------
 
 

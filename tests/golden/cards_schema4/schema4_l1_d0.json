@@ -1,0 +1,1749 @@
+{
+  "schema_version": 4,
+  "insbench_version": "0.4.0.dev0",
+  "numpy_version": "2.5.3",
+  "level": 1,
+  "n_policies": 2000,
+  "dgp_seed": 0,
+  "seed": 0,
+  "knobs": {
+    "target_freq": 0.1,
+    "signal_strength": 0.6,
+    "weights": [
+      0.1,
+      0.9,
+      0.0
+    ],
+    "n_interactions": 0,
+    "interaction_order": 2,
+    "step_share": 0.0,
+    "frailty_var": 0.3,
+    "n_noise_features": 0,
+    "dependence_strength": 1.0,
+    "full_year_share": 0.25,
+    "target_sev": 2000.0,
+    "sev_signal_strength": 0.3,
+    "severity_family": "gamma",
+    "tail_prob": 0.0,
+    "tail_alpha": 2.5,
+    "freq_sev_dependence": 0.0,
+    "n_vehicle_models": 0,
+    "vehicle_model_weight": 0.0,
+    "n_postcodes": 0,
+    "spatial_range": 0.15,
+    "postcode_weight": 0.0,
+    "covariate_drift": 0.0,
+    "concept_drift": 0.0,
+    "inflation": 0.0,
+    "missing_rate": 0.0,
+    "missing_mechanism": "MCAR",
+    "error_rate": 0.0,
+    "duplicate_rate": 0.0,
+    "exposure_error_rate": 0.0
+  },
+  "feature_dag": {
+    "dependence_strength": "d in [0, 1] is the share of policies whose coupled features follow their parents. For each coupled feature, policy i uses its actual parent if u_i < d, u_i ~ U[0, 1) from the stream couple_<feature>, and otherwise a ghost parent drawn from the parent's own marginal (stream ghost_<parent>); the definitions are evaluated with the parent value used. The marginal of every feature does not depend on d, and for each edge the covariance of child and parent is proportional to d. At d = 1 the coupling and ghost streams are not used; at d = 0 the coupling streams are not used. The logical constraints (licence_years <= driver_age - 18, area derived from density) and the delay between the 18th birthday and the licence are not couplings: corr(driver_age, licence_years) = 0.98 at every d.",
+    "columns": [
+      "driver_age",
+      "licence_years",
+      "bonus_malus",
+      "vehicle_age",
+      "vehicle_power",
+      "vehicle_brand",
+      "fuel",
+      "region",
+      "density",
+      "area"
+    ],
+    "features": {
+      "driver_age": {
+        "dtype": "int64",
+        "range": [
+          18,
+          90
+        ],
+        "parents": [],
+        "definition": "min(90, 18 + floor(73 * B)), B ~ Beta(a, b)",
+        "parameters": {
+          "a": 2.0,
+          "b": 3.2
+        },
+        "coupling": null,
+        "stream": "driver_age",
+        "drift": {
+          "rule": "A = min(90, 18 + floor(73 * B ** exp(-0.03 * xi * tau)))",
+          "rates": {
+            "rate": 0.03
+          },
+          "ghosts": "Ghost parents get the same transport with the policy's own tau: the ghost ages inside ghost_driver_age, ghost_licence_years and ghost_vehicle_power use B' ** exp(-0.03 * xi * tau)"
+        }
+      },
+      "licence_years": {
+        "dtype": "int64",
+        "range": [
+          0,
+          72
+        ],
+        "parents": [
+          "driver_age"
+        ],
+        "definition": "max(0, driver_age - 18 - floor(E)), E ~ Exponential(mean)",
+        "parameters": {
+          "mean": 3.0
+        },
+        "coupling": null,
+        "stream": "licence_years"
+      },
+      "bonus_malus": {
+        "dtype": "int64",
+        "range": [
+          50,
+          230
+        ],
+        "parents": [
+          "licence_years"
+        ],
+        "definition": "T[min(13, licence_years), K], K = min(8, Poisson(claim_rate + novice_extra_rate * [licence_years < 3])); T[l, k]: start at 100, apply b <- max(50, floor(95 * b / 100)) l times, then b <- min(230, floor(125 * b / 100)) k times",
+        "parameters": {
+          "start": 100,
+          "bonus_percent": 95,
+          "malus_percent": 125,
+          "max_bonus_years": 13,
+          "max_claims": 8,
+          "claim_rate": 0.2,
+          "novice_extra_rate": 0.15,
+          "novice_years": 3,
+          "table": [
+            [
+              100,
+              125,
+              156,
+              195,
+              230,
+              230,
+              230,
+              230,
+              230
+            ],
+            [
+              95,
+              118,
+              147,
+              183,
+              228,
+              230,
+              230,
+              230,
+              230
+            ],
+            [
+              90,
+              112,
+              140,
+              175,
+              218,
+              230,
+              230,
+              230,
+              230
+            ],
+            [
+              85,
+              106,
+              132,
+              165,
+              206,
+              230,
+              230,
+              230,
+              230
+            ],
+            [
+              80,
+              100,
+              125,
+              156,
+              195,
+              230,
+              230,
+              230,
+              230
+            ],
+            [
+              76,
+              95,
+              118,
+              147,
+              183,
+              228,
+              230,
+              230,
+              230
+            ],
+            [
+              72,
+              90,
+              112,
+              140,
+              175,
+              218,
+              230,
+              230,
+              230
+            ],
+            [
+              68,
+              85,
+              106,
+              132,
+              165,
+              206,
+              230,
+              230,
+              230
+            ],
+            [
+              64,
+              80,
+              100,
+              125,
+              156,
+              195,
+              230,
+              230,
+              230
+            ],
+            [
+              60,
+              75,
+              93,
+              116,
+              145,
+              181,
+              226,
+              230,
+              230
+            ],
+            [
+              57,
+              71,
+              88,
+              110,
+              137,
+              171,
+              213,
+              230,
+              230
+            ],
+            [
+              54,
+              67,
+              83,
+              103,
+              128,
+              160,
+              200,
+              230,
+              230
+            ],
+            [
+              51,
+              63,
+              78,
+              97,
+              121,
+              151,
+              188,
+              230,
+              230
+            ],
+            [
+              50,
+              62,
+              77,
+              96,
+              120,
+              150,
+              187,
+              230,
+              230
+            ]
+          ]
+        },
+        "coupling": {
+          "parent": "licence_years",
+          "indicator_stream": "couple_bonus_malus",
+          "ghost_stream": "ghost_licence_years",
+          "ghost": "max(0, A' - 18 - floor(E')), A' = min(90, 18 + floor(73 * B')), B' ~ Beta(a, b) of driver_age, E' ~ Exponential(mean) of licence_years; the stream spawns two child generators: the first draws B', the second E'"
+        },
+        "stream": "bonus_malus"
+      },
+      "vehicle_age": {
+        "dtype": "int64",
+        "range": [
+          0,
+          30
+        ],
+        "parents": [],
+        "definition": "min(30, floor(G)), G ~ Gamma(shape, scale)",
+        "parameters": {
+          "shape": 1.6,
+          "scale": 4.5
+        },
+        "coupling": null,
+        "stream": "vehicle_age",
+        "drift": {
+          "rule": "V = min(30, floor(G * exp(0.04 * xi * tau)))",
+          "rates": {
+            "rate": 0.04
+          },
+          "ghosts": "Ghost parents get the same transport with the policy's own tau: the ghost vehicle age uses G' * exp(0.04 * xi * tau)"
+        }
+      },
+      "vehicle_power": {
+        "dtype": "int64",
+        "range": [
+          4,
+          15
+        ],
+        "parents": [
+          "driver_age"
+        ],
+        "definition": "4 + Binomial(trials, p), logit(p) = logit(base_p) + age_slope * (driver_age - 45) / 14",
+        "parameters": {
+          "trials": 11,
+          "base_p": 0.22,
+          "age_slope": 0.25,
+          "age_centre": 45.0,
+          "age_scale": 14.0
+        },
+        "coupling": {
+          "parent": "driver_age",
+          "indicator_stream": "couple_vehicle_power",
+          "ghost_stream": "ghost_driver_age",
+          "ghost": "min(90, 18 + floor(73 * B')), B' ~ Beta(a, b) of driver_age"
+        },
+        "stream": "vehicle_power"
+      },
+      "vehicle_brand": {
+        "dtype": "categorical",
+        "categories": [
+          "B01",
+          "B02",
+          "B03",
+          "B04",
+          "B05",
+          "B06",
+          "B07",
+          "B08",
+          "B09",
+          "B10",
+          "B11",
+          "B12"
+        ],
+        "parents": [
+          "vehicle_power"
+        ],
+        "definition": "Pr(b | power) proportional to share_b * exp(power_slope_b * (power - 6.4) / 2)",
+        "parameters": {
+          "share": [
+            12.0,
+            10.0,
+            9.0,
+            8.0,
+            7.0,
+            6.0,
+            5.0,
+            4.0,
+            3.0,
+            3.0,
+            2.0,
+            1.0
+          ],
+          "power_slope": [
+            -0.6,
+            -0.4,
+            -0.3,
+            -0.2,
+            -0.1,
+            0.0,
+            0.0,
+            0.1,
+            0.2,
+            0.3,
+            0.5,
+            0.8
+          ],
+          "power_centre": 6.4,
+          "power_scale": 2.0
+        },
+        "coupling": {
+          "parent": "vehicle_power",
+          "indicator_stream": "couple_vehicle_brand",
+          "ghost_stream": "ghost_vehicle_power",
+          "ghost": "4 + Binomial(trials, p(A')) as for vehicle_power, A' = min(90, 18 + floor(73 * B')), B' ~ Beta(a, b) of driver_age; the stream spawns two child generators: the first draws B', the second the binomial"
+        },
+        "stream": "vehicle_brand"
+      },
+      "fuel": {
+        "dtype": "categorical",
+        "categories": [
+          "petrol",
+          "diesel",
+          "hybrid"
+        ],
+        "parents": [
+          "vehicle_age"
+        ],
+        "definition": "multinomial logit relative to petrol: diesel = intercept + slope * (vehicle_age - centre), hybrid likewise",
+        "parameters": {
+          "diesel": {
+            "intercept": 0.1,
+            "slope": 0.04,
+            "centre": 7.0
+          },
+          "hybrid": {
+            "intercept": -2.0,
+            "slope": -0.3,
+            "centre": 3.0
+          }
+        },
+        "coupling": {
+          "parent": "vehicle_age",
+          "indicator_stream": "couple_fuel",
+          "ghost_stream": "ghost_vehicle_age",
+          "ghost": "min(30, floor(G')), G' ~ Gamma(shape, scale) of vehicle_age"
+        },
+        "stream": "fuel",
+        "drift": {
+          "rule": "logits relative to petrol: diesel 0.1 + 0.04 (V - 7) - 0.30 * xi * tau, hybrid -2.0 - 0.30 (V - 3) + 0.50 * xi * tau * exp(-V / 5)",
+          "rates": {
+            "diesel_rate": 0.3,
+            "hybrid_rate": 0.5,
+            "hybrid_age_scale": 5.0
+          },
+          "ghosts": "Ghost parents get the same transport with the policy's own tau: V is the vehicle age used (actual or ghost, both transported), so an uncoupled policy uses V' and its own tau"
+        }
+      },
+      "region": {
+        "dtype": "categorical",
+        "categories": [
+          "R01",
+          "R02",
+          "R03",
+          "R04",
+          "R05",
+          "R06",
+          "R07",
+          "R08",
+          "R09",
+          "R10",
+          "R11",
+          "R12",
+          "R13",
+          "R14",
+          "R15",
+          "R16",
+          "R17",
+          "R18",
+          "R19",
+          "R20"
+        ],
+        "parents": [],
+        "definition": "Pr(r) proportional to r ** exponent, r = 1..20",
+        "parameters": {
+          "exponent": -0.8
+        },
+        "coupling": null,
+        "stream": "region"
+      },
+      "density": {
+        "dtype": "float64",
+        "range": [
+          1.0,
+          30000.0
+        ],
+        "parents": [
+          "region"
+        ],
+        "definition": "clip(exp(m_r + log_sd * Z), 1, 30000), Z ~ N(0, 1), m_r = log(region_median[r]), r = region",
+        "parameters": {
+          "region_median": [
+            1200.0,
+            45.0,
+            300.0,
+            90.0,
+            2500.0,
+            150.0,
+            60.0,
+            700.0,
+            35.0,
+            220.0,
+            400.0,
+            80.0,
+            1600.0,
+            120.0,
+            55.0,
+            500.0,
+            260.0,
+            70.0,
+            900.0,
+            180.0
+          ],
+          "log_sd": 1.1
+        },
+        "coupling": {
+          "parent": "region",
+          "indicator_stream": "couple_density",
+          "ghost_stream": "ghost_region",
+          "ghost": "inverse CDF of Pr(r) of region with one uniform per policy"
+        },
+        "stream": "density",
+        "drift": {
+          "rule": "log density = m_r + 1.1 Z + 0.04 * xi * tau, clipped to [1, 30000]",
+          "rates": {
+            "rate": 0.04
+          },
+          "ghosts": "Ghost parents get the same transport with the policy's own tau; m_r is that of the region the density uses (actual or ghost). Neither the region (actual or ghost) nor Z is transported"
+        }
+      },
+      "area": {
+        "dtype": "ordered categorical",
+        "categories": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "E",
+          "F"
+        ],
+        "parents": [
+          "density"
+        ],
+        "definition": "A < 50 <= B < 200 <= C < 500 <= D < 2000 <= E < 10000 <= F (density)",
+        "parameters": {
+          "thresholds": [
+            50.0,
+            200.0,
+            500.0,
+            2000.0,
+            10000.0
+          ]
+        },
+        "coupling": null,
+        "stream": null
+      },
+      "start_date": {
+        "dtype": "datetime64[D]",
+        "range": [
+          "2021-01-01",
+          "2025-12-31"
+        ],
+        "parents": [],
+        "definition": "ORIGIN + min(K - 1, floor(K * u)) days, u ~ U(0, 1)",
+        "parameters": {
+          "origin": "2021-01-01",
+          "start_days": 1826
+        },
+        "coupling": null,
+        "stream": "timeline/start"
+      }
+    },
+    "noise_features": {
+      "dtype": "float64",
+      "columns": "aux_01, aux_02, ...",
+      "definition": "aux_j = rho_j * u_j + sqrt(1 - rho_j ** 2) * eps_j, eps_j ~ N(0, 1), u_j = (transform(base feature) - mean) / sd, base feature (j - 1) mod 5",
+      "parameters": {
+        "correlation": 0.5,
+        "bases": [
+          {
+            "feature": "driver_age",
+            "transform": "x",
+            "mean": 45.58,
+            "sd": 14.27
+          },
+          {
+            "feature": "bonus_malus",
+            "transform": "x",
+            "mean": 57.4,
+            "sd": 14.16
+          },
+          {
+            "feature": "vehicle_age",
+            "transform": "x",
+            "mean": 6.68,
+            "sd": 5.593
+          },
+          {
+            "feature": "density",
+            "transform": "log(x)",
+            "mean": 5.586,
+            "sd": 1.745
+          },
+          {
+            "feature": "vehicle_power",
+            "transform": "x",
+            "mean": 6.473,
+            "sd": 1.463
+          }
+        ]
+      },
+      "coupling": "rho_j = correlation * d for odd j, 0 for even j",
+      "stream": "aux_<jj>"
+    },
+    "exposure": {
+      "dtype": "float64",
+      "range": [
+        0.0027397260273972603,
+        1.0
+      ],
+      "parents": [],
+      "definition": "days / 365; days = 365 with probability full_year_share, otherwise 1 + min(363, floor(364 * B)), B ~ Beta(a, b)",
+      "parameters": {
+        "a": 0.9,
+        "b": 1.3
+      },
+      "coupling": null,
+      "stream": [
+        "full",
+        "partial"
+      ]
+    }
+  },
+  "world": {
+    "dgp_seed": 0,
+    "n_ref": 200000,
+    "knobs": {
+      "target_freq": 0.1,
+      "signal_strength": 0.6,
+      "weights": [
+        0.1,
+        0.9,
+        0.0
+      ],
+      "n_interactions": 0,
+      "interaction_order": 2,
+      "step_share": 0.0,
+      "frailty_var": 0.3,
+      "n_noise_features": 0,
+      "dependence_strength": 1.0,
+      "full_year_share": 0.25,
+      "target_sev": 2000.0,
+      "sev_signal_strength": 0.3,
+      "severity_family": "gamma",
+      "tail_prob": 0.0,
+      "tail_alpha": 2.5,
+      "freq_sev_dependence": 0.0,
+      "n_vehicle_models": 0,
+      "vehicle_model_weight": 0.0,
+      "n_postcodes": 0,
+      "spatial_range": 0.15,
+      "postcode_weight": 0.0,
+      "covariate_drift": 0.0,
+      "concept_drift": 0.0,
+      "inflation": 0.0,
+      "missing_rate": 0.0,
+      "missing_mechanism": "MCAR",
+      "error_rate": 0.0,
+      "duplicate_rate": 0.0,
+      "exposure_error_rate": 0.0
+    },
+    "sd_eta": 1.1847244450606913,
+    "beta_0": -2.535128773272521,
+    "log_clip": 300.0,
+    "components": {
+      "lin": {
+        "numeric": {
+          "driver_age": {
+            "coefficient": -0.7193776543665075,
+            "centre": 45.56612,
+            "scale": 14.260985875653898
+          },
+          "licence_years": {
+            "coefficient": -0.48582249316017206,
+            "centre": 25.100485,
+            "scale": 14.456940470402962
+          },
+          "bonus_malus": {
+            "coefficient": 0.8938096202649131,
+            "centre": -0.5776067590733419,
+            "scale": 0.19840168424171647
+          },
+          "vehicle_age": {
+            "coefficient": -0.5860493760154165,
+            "centre": 6.676345,
+            "scale": 5.611395765847834
+          },
+          "vehicle_power": {
+            "coefficient": 0.7798185167687897,
+            "centre": 6.47451,
+            "scale": 1.4621833879168509
+          },
+          "density": {
+            "coefficient": 0.8017135121982655,
+            "centre": 5.591978476040725,
+            "scale": 1.7396810977557764
+          }
+        },
+        "levels": {
+          "vehicle_brand": {
+            "B01": 0.32652980759221845,
+            "B02": -0.07481356653327262,
+            "B03": 0.14748428481028072,
+            "B04": -0.026293766454246605,
+            "B05": -0.01301231008361352,
+            "B06": 0.18616056397060904,
+            "B07": 0.48855178222361756,
+            "B08": 0.22690471089434663,
+            "B09": 0.2537273452262299,
+            "B10": 0.23166694439317628,
+            "B11": -0.07504653877115938,
+            "B12": -0.23510210399178066
+          },
+          "fuel": {
+            "petrol": -0.06606450944225131,
+            "diesel": -0.06002684857102362,
+            "hybrid": 0.030428261073111175
+          },
+          "region": {
+            "R01": -0.30097730373028303,
+            "R02": 0.31186937305823265,
+            "R03": 0.03891387930697323,
+            "R04": -0.44268558368741384,
+            "R05": 0.18713137803973173,
+            "R06": 0.07379666689653454,
+            "R07": 0.3340560179341673,
+            "R08": -0.5351135051543275,
+            "R09": 0.4738200888154583,
+            "R10": -0.1934231146513189,
+            "R11": 0.22201136022776852,
+            "R12": 0.2656057644824002,
+            "R13": 0.0405838257101866,
+            "R14": 0.12129815322880921,
+            "R15": -0.17886006015772946,
+            "R16": -0.2794125640173592,
+            "R17": -0.36826555840281855,
+            "R18": 0.28266628007342565,
+            "R19": -0.0015918205165909242,
+            "R20": -0.00341303097069344
+          }
+        },
+        "mean": 0.051108132701077294,
+        "sd": 2.007886474968848
+      },
+      "nonlin": {
+        "step_share": 0.0,
+        "smooth": {
+          "shapes": [
+            {
+              "spline": {
+                "feature": "driver_age",
+                "transform": "x",
+                "degree": 3,
+                "knots": [
+                  18.0,
+                  18.0,
+                  18.0,
+                  18.0,
+                  39.67827366640613,
+                  41.75560641278816,
+                  55.211833030575235,
+                  63.20248276090997,
+                  78.71778632502986,
+                  86.03770657433155,
+                  90.0,
+                  90.0,
+                  90.0,
+                  90.0
+                ],
+                "coefficients": [
+                  1.0506313748011715,
+                  0.37358025286745145,
+                  0.11353215981981134,
+                  0.06857774649445357,
+                  0.08549821647384817,
+                  0.18593920728572688,
+                  0.3218024695821534,
+                  0.4957108941189318,
+                  0.6017341472391693,
+                  0.7620956952679885
+                ]
+              },
+              "mean": 0.19626582053921338,
+              "sd": 0.16609484575423333,
+              "saturated": {
+                "feature": "driver_age",
+                "transform": "x",
+                "degree": 3,
+                "knots": [
+                  18.0,
+                  18.0,
+                  18.0,
+                  18.0,
+                  39.67827366640613,
+                  41.75560641278816,
+                  55.211833030575235,
+                  63.20248276090997,
+                  78.71778632502986,
+                  86.03770657433155,
+                  90.0,
+                  90.0,
+                  90.0,
+                  90.0
+                ],
+                "coefficients": [
+                  2.8116335385295677,
+                  1.0246594931824673,
+                  -0.49358351083597957,
+                  -0.752369113758099,
+                  -0.6561214158856554,
+                  -0.062164090891063783,
+                  0.740217725194755,
+                  1.613179860952407,
+                  2.0149258445083493,
+                  2.4387364764123776
+                ]
+              },
+              "centre": -0.12389745501886595,
+              "scale": 0.7016931827291203,
+              "weight": 2.1123001369741603,
+              "condition": 12.093293475194681
+            },
+            {
+              "spline": {
+                "feature": "vehicle_age",
+                "transform": "x",
+                "degree": 3,
+                "knots": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  2.3561512810395193,
+                  4.439206257899258,
+                  10.507190167364401,
+                  13.077888156643729,
+                  14.605585679943266,
+                  16.874655447598272,
+                  30.0,
+                  30.0,
+                  30.0,
+                  30.0
+                ],
+                "coefficients": [
+                  -0.04400066257435598,
+                  -0.06421402369896739,
+                  -0.7821463745467063,
+                  -0.7876883337165752,
+                  -0.9057893972279559,
+                  -1.001420162168939,
+                  -1.0505258611098058,
+                  -1.0643007733588032,
+                  -1.073579139605984,
+                  -1.3242030329258103
+                ]
+              },
+              "mean": -0.733182161714086,
+              "sd": 0.2808586105071124,
+              "saturated": {
+                "feature": "vehicle_age",
+                "transform": "x",
+                "degree": 3,
+                "knots": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  2.3561512810395193,
+                  4.439206257899258,
+                  10.507190167364401,
+                  13.077888156643729,
+                  14.605585679943266,
+                  16.874655447598272,
+                  30.0,
+                  30.0,
+                  30.0,
+                  30.0
+                ],
+                "coefficients": [
+                  2.0218510528112335,
+                  1.9819328018721478,
+                  -0.17414160326927505,
+                  -0.19379953037035474,
+                  -0.6061146982543201,
+                  -0.924055504598517,
+                  -1.079345255974336,
+                  -1.1217889221924526,
+                  -1.150087806218378,
+                  -1.8158531271823417
+                ]
+              },
+              "centre": -0.057249576475035875,
+              "scale": 0.8642499284570343,
+              "weight": 1.344894948137946,
+              "condition": 6.354264700591168
+            },
+            {
+              "spline": {
+                "feature": "bonus_malus",
+                "transform": "log(x / 100)",
+                "degree": 3,
+                "knots": [
+                  -0.6931471805599453,
+                  -0.6931471805599453,
+                  -0.6931471805599453,
+                  -0.6931471805599453,
+                  -0.284106243107392,
+                  -0.1322088101425043,
+                  -0.06266639403265928,
+                  0.006984932760516482,
+                  0.16704501216547074,
+                  0.43252357356719606,
+                  0.8329091229351039,
+                  0.8329091229351039,
+                  0.8329091229351039,
+                  0.8329091229351039
+                ],
+                "coefficients": [
+                  -0.31239234503831337,
+                  0.06716272565542517,
+                  0.1421860616501566,
+                  0.34385914382647464,
+                  0.8269823461347555,
+                  0.88081358754589,
+                  0.9641168591646797,
+                  1.2063813264178775,
+                  2.160981011968208,
+                  2.2183384487057842
+                ]
+              },
+              "mean": -0.12710400428964938,
+              "sd": 0.30687204528179257,
+              "saturated": {
+                "feature": "bonus_malus",
+                "transform": "log(x / 100)",
+                "degree": 3,
+                "knots": [
+                  -0.6931471805599453,
+                  -0.6931471805599453,
+                  -0.6931471805599453,
+                  -0.6931471805599453,
+                  -0.284106243107392,
+                  -0.1322088101425043,
+                  -0.06266639403265928,
+                  0.006984932760516482,
+                  0.16704501216547074,
+                  0.43252357356719606,
+                  0.8329091229351039,
+                  0.8329091229351039,
+                  0.8329091229351039,
+                  0.8329091229351039
+                ],
+                "coefficients": [
+                  -0.5957738784920272,
+                  0.6238225446598845,
+                  0.8533320475336941,
+                  1.413511695736344,
+                  2.329335388998911,
+                  2.39590207488929,
+                  2.4873613717149183,
+                  2.68617008424766,
+                  2.958659939451893,
+                  2.9634736864198423
+                ]
+              },
+              "centre": -0.05258855508681816,
+              "scale": 0.8380000487690362,
+              "weight": 1.1792752645179543,
+              "condition": 7.29378309915286
+            },
+            {
+              "spline": {
+                "feature": "density",
+                "transform": "log(x)",
+                "degree": 3,
+                "knots": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.1610636213481147,
+                  2.1358480611239417,
+                  2.628377414269041,
+                  3.3532509411884996,
+                  4.874339415925682,
+                  6.144071137679803,
+                  10.308952660644293,
+                  10.308952660644293,
+                  10.308952660644293,
+                  10.308952660644293
+                ],
+                "coefficients": [
+                  -0.9629825976571489,
+                  -0.8793605887219613,
+                  -0.8403759919076015,
+                  -0.7483639539806481,
+                  -0.44699434838691915,
+                  -0.3279654118268215,
+                  -0.2077670108012451,
+                  -0.18841126013706275,
+                  -0.07592098263513046,
+                  -0.013710859636618278
+                ]
+              },
+              "mean": -0.23348502169945437,
+              "sd": 0.11742283689774943,
+              "saturated": {
+                "feature": "density",
+                "transform": "log(x)",
+                "degree": 3,
+                "knots": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.1610636213481147,
+                  2.1358480611239417,
+                  2.628377414269041,
+                  3.3532509411884996,
+                  4.874339415925682,
+                  6.144071137679803,
+                  10.308952660644293,
+                  10.308952660644293,
+                  10.308952660644293,
+                  10.308952660644293
+                ],
+                "coefficients": [
+                  -2.9061187267932733,
+                  -2.850494799141869,
+                  -2.8146007476995245,
+                  -2.693894116497742,
+                  -1.6241241748417927,
+                  -0.7858630857152868,
+                  0.2186322223254069,
+                  0.38177735681056635,
+                  1.2589914759385188,
+                  1.6614764106067228
+                ]
+              },
+              "centre": 0.05124372645278665,
+              "scale": 0.7831196752169555,
+              "weight": 0.6181969069309392,
+              "condition": 6.078327071761619
+            }
+          ],
+          "mean": -5.3717030823463573e-17,
+          "sd": 3.3559352439663996
+        },
+        "steps": null,
+        "mean": -1.3500311979441904e-17,
+        "sd": 0.9999999999999998
+      },
+      "inter": null,
+      "vehicle_model": null,
+      "postcode": null
+    },
+    "timeline": {
+      "origin": "2021-01-01",
+      "start_days": 1826,
+      "year_days": 365,
+      "horizon_years": 6.0,
+      "concept_drift": null,
+      "inflation": {
+        "rate": 0.0,
+        "log_rate": 0.0
+      }
+    },
+    "linear_coefficients": {
+      "intercept": -2.509620789187227,
+      "driver_age": -0.004023482717073045,
+      "licence_years": -0.0026803775522313213,
+      "bonus_malus": 0.3593307771026627,
+      "vehicle_age": -0.008330250363564015,
+      "vehicle_power": 0.04253891849298123,
+      "density": 0.03675735942985677,
+      "vehicle_brand[B02]": -0.0320118552136099,
+      "vehicle_brand[B03]": -0.01428098661010496,
+      "vehicle_brand[B04]": -0.02814183040378851,
+      "vehicle_brand[B05]": -0.02708247802432293,
+      "vehicle_brand[B06]": -0.011196098385951888,
+      "vehicle_brand[B07]": 0.012923158391800891,
+      "vehicle_brand[B08]": -0.00794627338269442,
+      "vehicle_brand[B09]": -0.005806852771725591,
+      "vehicle_brand[B10]": -0.007566429241526986,
+      "vehicle_brand[B11]": -0.03203043749010635,
+      "vehicle_brand[B12]": -0.04479675159991142,
+      "fuel[diesel]": 0.00048157447736557244,
+      "fuel[hybrid]": 0.007696433523110903,
+      "region[R02]": 0.04888173158020475,
+      "region[R03]": 0.027110320093061076,
+      "region[R04]": -0.011302902285211157,
+      "region[R05]": 0.038932409145596196,
+      "region[R06]": 0.029892632740422708,
+      "region[R07]": 0.0506513774974739,
+      "region[R08]": -0.01867511628062298,
+      "region[R09]": 0.06179920623854998,
+      "region[R10]": 0.008578711772469605,
+      "region[R11]": 0.041714498029185434,
+      "region[R12]": 0.04519166458304636,
+      "region[R13]": 0.02724351796281696,
+      "region[R14]": 0.03368143505019894,
+      "region[R15]": 0.009740286678078807,
+      "region[R16]": 0.0017200416648549212,
+      "region[R17]": -0.005367029842830301,
+      "region[R18]": 0.04655244138958876,
+      "region[R19]": 0.023879514050969938,
+      "region[R20]": 0.023734251093789505
+    },
+    "reference": {
+      "n": 200000,
+      "total_exposure": 111259.54520547946,
+      "mean_exposure": 0.5562977260273972,
+      "mean_lambda_weighted": 0.10000000000000002,
+      "mean_lambda": 0.10023093251406993,
+      "sd_log_lambda": 0.5999999999999999,
+      "min_lambda": 0.018447205208453044,
+      "max_lambda": 1.6612324841388932,
+      "lambda_quantiles": {
+        "0.01": 0.031843404712931164,
+        "0.25": 0.05282126190185532,
+        "0.5": 0.06869333791506102,
+        "0.75": 0.10095743716343447,
+        "0.99": 0.5480922305201471
+      },
+      "expected_claim_share": 0.05091303697819061,
+      "largest_policy_share": 0.00014931145737391333,
+      "shares": {
+        "linear": 0.8333413806669181,
+        "nonlinear": 0.1666586193330819,
+        "vehicle_model": 0.0,
+        "postcode": 0.0,
+        "interaction": 0.0
+      },
+      "main_effects": {
+        "driver_age": {
+          "log_range": 1.4142895830978772,
+          "argmin": 48.0,
+          "argmax": 20.0
+        },
+        "licence_years": {
+          "log_range": 0.15814227558164795,
+          "argmin": 59.0,
+          "argmax": 0.0
+        },
+        "bonus_malus": {
+          "log_range": 0.9262727163521971,
+          "argmin": 50.0,
+          "argmax": 118.0
+        },
+        "vehicle_age": {
+          "log_range": 0.9717073011766185,
+          "argmin": 26.0,
+          "argmax": 0.0
+        },
+        "vehicle_power": {
+          "log_range": 0.2552335109578874,
+          "argmin": 4.0,
+          "argmax": 10.0
+        },
+        "density": {
+          "log_range": 0.7231633510487498,
+          "argmin": 6.479607617339009,
+          "argmax": 11800.206222523135
+        }
+      },
+      "n_clipped": 0
+    },
+    "severity": {
+      "components": {
+        "lin": {
+          "target": "severity",
+          "numeric": {
+            "driver_age": {
+              "coefficient": -0.33153498608098575,
+              "centre": 45.56612,
+              "scale": 14.260985875653898
+            },
+            "licence_years": {
+              "coefficient": -0.9569191342834109,
+              "centre": 25.100485,
+              "scale": 14.456940470402962
+            },
+            "bonus_malus": {
+              "coefficient": 0.8164287862747328,
+              "centre": -0.5776067590733419,
+              "scale": 0.19840168424171647
+            },
+            "vehicle_age": {
+              "coefficient": -0.9447345614653861,
+              "centre": 6.676345,
+              "scale": 5.611395765847834
+            },
+            "vehicle_power": {
+              "coefficient": 0.7787074562558863,
+              "centre": 6.47451,
+              "scale": 1.4621833879168509
+            },
+            "density": {
+              "coefficient": -0.558777296279047,
+              "centre": 5.591978476040725,
+              "scale": 1.7396810977557764
+            }
+          },
+          "levels": {
+            "vehicle_brand": {
+              "B01": -0.11170503936250839,
+              "B02": 0.05892329558786089,
+              "B03": -0.16718480053372953,
+              "B04": 0.02170533130000784,
+              "B05": -0.29225558215348363,
+              "B06": -0.2789836571277411,
+              "B07": 0.2171601156040117,
+              "B08": -0.24755956240367985,
+              "B09": 0.14014475517107225,
+              "B10": 0.3700981156927682,
+              "B11": -0.10349018364644959,
+              "B12": -0.51310911554243
+            },
+            "fuel": {
+              "petrol": -0.32814897032139306,
+              "diesel": 0.10347238251767006,
+              "hybrid": -0.1785590684451499
+            },
+            "region": {
+              "R01": 0.09927863842896055,
+              "R02": -0.07715714248580546,
+              "R03": 0.01627669779586645,
+              "R04": 0.17283568316885206,
+              "R05": 0.031826537267782944,
+              "R06": -0.00552596497793993,
+              "R07": -0.5252737937766497,
+              "R08": -0.24458745826714912,
+              "R09": -0.7602435301936428,
+              "R10": -0.6337054543815251,
+              "R11": 0.08756069139445764,
+              "R12": -0.11868353640199474,
+              "R13": 0.009709147950163444,
+              "R14": 0.5299601411438325,
+              "R15": 0.27228346851956,
+              "R16": -0.2370293201930492,
+              "R17": -0.16339765574144122,
+              "R18": 0.27725837108672596,
+              "R19": -0.05566955275158987,
+              "R20": -0.14162578591107128
+            }
+          },
+          "mean": -0.2198757891226594,
+          "sd": 2.0961565964594144
+        },
+        "nonlin": {
+          "target": "severity",
+          "step_share": 0.0,
+          "smooth": {
+            "shapes": [
+              {
+                "spline": {
+                  "feature": "driver_age",
+                  "transform": "x",
+                  "degree": 3,
+                  "knots": [
+                    18.0,
+                    18.0,
+                    18.0,
+                    18.0,
+                    23.023020355429523,
+                    38.54970457680291,
+                    50.38119207950417,
+                    57.06183249290584,
+                    70.63952448927483,
+                    80.79677902001879,
+                    90.0,
+                    90.0,
+                    90.0,
+                    90.0
+                  ],
+                  "coefficients": [
+                    0.9105153084610952,
+                    0.6203501099371926,
+                    0.46055715294577154,
+                    -0.0624648350914328,
+                    -0.02219027972989135,
+                    0.12573187751828413,
+                    0.3162497906875729,
+                    0.5311410983213625,
+                    0.8670619353410327,
+                    1.141078546382424
+                  ]
+                },
+                "mean": 0.15952269195639812,
+                "sd": 0.18020330358374875,
+                "saturated": {
+                  "feature": "driver_age",
+                  "transform": "x",
+                  "degree": 3,
+                  "knots": [
+                    18.0,
+                    18.0,
+                    18.0,
+                    18.0,
+                    23.023020355429523,
+                    38.54970457680291,
+                    50.38119207950417,
+                    57.06183249290584,
+                    70.63952448927483,
+                    80.79677902001879,
+                    90.0,
+                    90.0,
+                    90.0,
+                    90.0
+                  ],
+                  "coefficients": [
+                    2.6489565518121725,
+                    2.076996934750913,
+                    1.5168923575263222,
+                    -1.1670077293317485,
+                    -0.9611106864695966,
+                    -0.13233385438173206,
+                    0.7517635556431534,
+                    1.7474174557628255,
+                    2.4421080158359825,
+                    2.8452073155361495
+                  ]
+                },
+                "centre": -0.049373889183466524,
+                "scale": 0.85527759087943,
+                "weight": 2.4831801652482084,
+                "condition": 8.622088367670305
+              },
+              {
+                "spline": {
+                  "feature": "vehicle_age",
+                  "transform": "x",
+                  "degree": 3,
+                  "knots": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    8.827149885934007,
+                    13.329242922116755,
+                    15.136131401084494,
+                    23.918793458589246,
+                    24.623397808140577,
+                    28.498681829979677,
+                    30.0,
+                    30.0,
+                    30.0,
+                    30.0
+                  ],
+                  "coefficients": [
+                    -0.2054380668881169,
+                    -0.8312749976096314,
+                    -0.8944756732789432,
+                    -0.9321882472949296,
+                    -0.9339523672952001,
+                    -0.9991435559070498,
+                    -1.0582238683256884,
+                    -1.1008718462351048,
+                    -1.1101303403760912,
+                    -1.3837927763981932
+                  ]
+                },
+                "mean": -0.742514616945284,
+                "sd": 0.21895552855536127,
+                "saturated": {
+                  "feature": "vehicle_age",
+                  "transform": "x",
+                  "degree": 3,
+                  "knots": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    8.827149885934007,
+                    13.329242922116755,
+                    15.136131401084494,
+                    23.918793458589246,
+                    24.623397808140577,
+                    28.498681829979677,
+                    30.0,
+                    30.0,
+                    30.0,
+                    30.0
+                  ],
+                  "coefficients": [
+                    2.0213403869747824,
+                    -0.40293142660124315,
+                    -0.6819051942627737,
+                    -0.8429660403259798,
+                    -0.8503812694062332,
+                    -1.115855832955368,
+                    -1.3402420848130532,
+                    -1.4915454088469238,
+                    -1.5231542516657264,
+                    -2.254338080933397
+                  ]
+                },
+                "centre": -0.0792857738103891,
+                "scale": 0.8591821968336458,
+                "weight": 0.5512906049777309,
+                "condition": 12.45905200777036
+              },
+              {
+                "spline": {
+                  "feature": "bonus_malus",
+                  "transform": "log(x / 100)",
+                  "degree": 3,
+                  "knots": [
+                    -0.6931471805599453,
+                    -0.6931471805599453,
+                    -0.6931471805599453,
+                    -0.6931471805599453,
+                    -0.60819160758993,
+                    -0.4913731782044598,
+                    -0.020511516155623744,
+                    0.36645051550712415,
+                    0.5368062523438305,
+                    0.6840215030687092,
+                    0.8329091229351039,
+                    0.8329091229351039,
+                    0.8329091229351039,
+                    0.8329091229351039
+                  ],
+                  "coefficients": [
+                    -0.5143454178466071,
+                    -0.29458328129750405,
+                    0.04468744524128272,
+                    0.299635156440924,
+                    0.7622249094726893,
+                    0.7692702738414776,
+                    1.7724445581238644,
+                    1.8313416351709644,
+                    2.0939787673413446,
+                    2.7930660312062683
+                  ]
+                },
+                "mean": -0.22753598701648917,
+                "sd": 0.4143789059451496,
+                "saturated": {
+                  "feature": "bonus_malus",
+                  "transform": "log(x / 100)",
+                  "degree": 3,
+                  "knots": [
+                    -0.6931471805599453,
+                    -0.6931471805599453,
+                    -0.6931471805599453,
+                    -0.6931471805599453,
+                    -0.60819160758993,
+                    -0.4913731782044598,
+                    -0.020511516155623744,
+                    0.36645051550712415,
+                    0.5368062523438305,
+                    0.6840215030687092,
+                    0.8329091229351039,
+                    0.8329091229351039,
+                    0.8329091229351039,
+                    0.8329091229351039
+                  ],
+                  "coefficients": [
+                    -0.6801181801692633,
+                    -0.1616451952344829,
+                    0.646640109489343,
+                    1.2010490736190667,
+                    1.9856876899009117,
+                    1.9952053316009921,
+                    2.768955437288011,
+                    2.789108803844823,
+                    2.8600913434555464,
+                    2.953838519503161
+                  ]
+                },
+                "centre": -0.038996674561131005,
+                "scale": 0.9080283076959279,
+                "weight": 0.7315334184417126,
+                "condition": 9.12335918876192
+              },
+              {
+                "spline": {
+                  "feature": "density",
+                  "transform": "log(x)",
+                  "degree": 3,
+                  "knots": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.3476052373190837,
+                    3.8800412954379504,
+                    4.627737030797668,
+                    4.859419802799929,
+                    7.0212433205955485,
+                    7.316860668848322,
+                    10.308952660644293,
+                    10.308952660644293,
+                    10.308952660644293,
+                    10.308952660644293
+                  ],
+                  "coefficients": [
+                    1.0657389934064627,
+                    0.9246558320127867,
+                    0.6748079051912594,
+                    0.32161984453952214,
+                    0.27370524730136725,
+                    0.18923978580494877,
+                    0.11967204812149229,
+                    0.048903348541498165,
+                    0.038370564418482155,
+                    -0.14657763997410755
+                  ]
+                },
+                "mean": 0.2052362762786237,
+                "sd": 0.13381264015045613,
+                "saturated": {
+                  "feature": "density",
+                  "transform": "log(x)",
+                  "degree": 3,
+                  "knots": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.3476052373190837,
+                    3.8800412954379504,
+                    4.627737030797668,
+                    4.859419802799929,
+                    7.0212433205955485,
+                    7.316860668848322,
+                    10.308952660644293,
+                    10.308952660644293,
+                    10.308952660644293,
+                    10.308952660644293
+                  ],
+                  "coefficients": [
+                    2.918649958092318,
+                    2.83794734911877,
+                    2.4725511552610575,
+                    0.84617450106961,
+                    0.5067733141049582,
+                    -0.1194807089405836,
+                    -0.6299226067803922,
+                    -1.1126123720417473,
+                    -1.1798292196625355,
+                    -2.1138100744639705
+                  ]
+                },
+                "centre": -0.0497965802445501,
+                "scale": 0.8244678029653909,
+                "weight": 0.5702484998032193,
+                "condition": 7.188162938153384
+              }
+            ],
+            "mean": -3.410605131648481e-18,
+            "sd": 3.0408756734331273
+          },
+          "steps": null,
+          "mean": -1.8474111129762603e-18,
+          "sd": 1.0
+        },
+        "inter": null,
+        "vehicle_model": null,
+        "postcode": null
+      },
+      "sd_eta": 1.1394707224755205,
+      "gamma_0": 7.293915173659953,
+      "log_clip": 300.0,
+      "gamma_shape": 1.0,
+      "lognormal_sigma": 0.8325546111576977,
+      "tail_threshold": null,
+      "tail_normaliser": 1.0,
+      "theta_moment": 1.0,
+      "dependence_factor": 1.0,
+      "linear_coefficients": {
+        "intercept": 7.470621497189996,
+        "driver_age": -0.0009233666295992214,
+        "licence_years": -0.0026290158574622945,
+        "bonus_malus": 0.16344337217070584,
+        "vehicle_age": -0.006687029869653659,
+        "vehicle_power": 0.021152750522837323,
+        "density": -0.012757438015215753,
+        "vehicle_brand[B02]": 0.006777125256946175,
+        "vehicle_brand[B03]": -0.002203580611580074,
+        "vehicle_brand[B04]": 0.005298878365181709,
+        "vehicle_brand[B05]": -0.007171221849289992,
+        "vehicle_brand[B06]": -0.006644079048966598,
+        "vehicle_brand[B07]": 0.013062076404258419,
+        "vehicle_brand[B08]": -0.005395956771426647,
+        "vehicle_brand[B09]": 0.01000313109769662,
+        "vehicle_brand[B10]": 0.019136565635193184,
+        "vehicle_brand[B11]": 0.0003262828894841201,
+        "vehicle_brand[B12]": -0.015943223636984832,
+        "fuel[diesel]": 0.01714341274333909,
+        "fuel[hybrid]": 0.00594150732634453,
+        "region[R02]": -0.007007789107326659,
+        "region[R03]": -0.003296724125003668,
+        "region[R04]": 0.002921585713639173,
+        "region[R05]": -0.002679105662881087,
+        "region[R06]": -0.004162696219240081,
+        "region[R07]": -0.024806372656797963,
+        "region[R08]": -0.013657893395048084,
+        "region[R09]": -0.03413905081809384,
+        "region[R10]": -0.02911313065189687,
+        "region[R11]": -0.0004654209093125497,
+        "region[R12]": -0.008657160960607427,
+        "region[R13]": -0.0035575782671279123,
+        "region[R14]": 0.01710608317544374,
+        "region[R15]": 0.0068715164097552794,
+        "region[R16]": -0.01335769443657868,
+        "region[R17]": -0.010433144929539735,
+        "region[R18]": 0.007069112769402075,
+        "region[R19]": -0.006154331285441405,
+        "region[R20]": -0.00956839588911065
+      },
+      "reference": {
+        "mean_mu_weighted": 2000.0000000000005,
+        "mean_mu": 1546.2750770242678,
+        "sd_log_mu": 0.3,
+        "min_mu": 725.4898772363358,
+        "max_mu": 5267.652006712435,
+        "mu_quantiles": {
+          "0.01": 938.2904835818333,
+          "0.25": 1185.408115909142,
+          "0.5": 1367.3201581146004,
+          "0.75": 1702.849122255776,
+          "0.99": 3450.4209335443757
+        },
+        "mean_pp_weighted": 200.0000000000001,
+        "corr_log_lambda_log_mu": 0.8577556087313016,
+        "shares": {
+          "linear": 0.710088084186958,
+          "nonlinear": 0.289911915813042,
+          "vehicle_model": 0.0,
+          "postcode": 0.0,
+          "interaction": 0.0
+        },
+        "main_effects": {
+          "driver_age": {
+            "log_range": 0.7627006292307843,
+            "argmin": 45.0,
+            "argmax": 20.0
+          },
+          "licence_years": {
+            "log_range": 0.15511193559027536,
+            "argmin": 59.0,
+            "argmax": 0.0
+          },
+          "bonus_malus": {
+            "log_range": 0.3180020006474993,
+            "argmin": 50.0,
+            "argmax": 118.0
+          },
+          "vehicle_age": {
+            "log_range": 0.3525355118576351,
+            "argmin": 26.0,
+            "argmax": 0.0
+          },
+          "vehicle_power": {
+            "log_range": 0.12691650313702396,
+            "argmin": 4.0,
+            "argmax": 10.0
+          },
+          "density": {
+            "log_range": 0.29991937563372745,
+            "argmin": 11800.206222523135,
+            "argmax": 6.479607617339009
+          }
+        },
+        "n_clipped": 0
+      }
+    }
+  },
+  "corruption": null,
+  "calibration": {
+    "targets": {
+      "frequency": 0.1,
+      "sd_log_lambda": 0.6,
+      "full_year_share": 0.25,
+      "severity": 2000.0,
+      "sd_log_mu": 0.3
+    },
+    "achieved": {
+      "n_claims": 116,
+      "total_exposure": 1113.0328767123287,
+      "observed_frequency": 0.10421974267520313,
+      "expected_frequency": 0.10699616337769767,
+      "claim_share": 0.052,
+      "sd_log_lambda": 0.6333523202366556,
+      "oracle_gini": 0.41080216964180905,
+      "mean_exposure": 0.5565164383561644,
+      "full_year_share": 0.252,
+      "total_amount": 215029.609560001,
+      "observed_severity": 1853.7035306896637,
+      "expected_severity": 2131.5491922258916,
+      "observed_pure_premium": 193.19250496459227,
+      "expected_pure_premium": 228.06758561900097,
+      "sd_log_mu": 0.3115004732203535,
+      "largest_claim_share": 0.06257704866927274,
+      "vehicle_models_with_policies": null,
+      "vehicle_models_with_claims": null,
+      "postcodes_with_policies": null,
+      "postcodes_with_claims": null,
+      "first_start_date": "2021-01-02",
+      "last_start_date": "2025-12-31",
+      "by_start_year": [
+        {
+          "year": 2021,
+          "n_policies": 409,
+          "total_exposure": 222.27123287671233,
+          "n_claims": 24,
+          "observed_frequency": 0.10797618607403024,
+          "expected_frequency": 0.10910581766505725,
+          "observed_severity": 2381.888039655354,
+          "expected_severity": 2128.8105293473354
+        },
+        {
+          "year": 2022,
+          "n_policies": 398,
+          "total_exposure": 224.0794520547945,
+          "n_claims": 25,
+          "observed_frequency": 0.1115675702111531,
+          "expected_frequency": 0.10183510875535759,
+          "observed_severity": 1517.8081112799916,
+          "expected_severity": 2107.499231159957
+        },
+        {
+          "year": 2023,
+          "n_policies": 410,
+          "total_exposure": 221.6767123287671,
+          "n_claims": 24,
+          "observed_frequency": 0.10826577021949774,
+          "expected_frequency": 0.1002200493941592,
+          "observed_severity": 2171.3518515482597,
+          "expected_severity": 2068.625860173387
+        },
+        {
+          "year": 2024,
+          "n_policies": 362,
+          "total_exposure": 206.586301369863,
+          "n_claims": 19,
+          "observed_frequency": 0.09197124820964406,
+          "expected_frequency": 0.10722017373091206,
+          "observed_severity": 1487.4884848757008,
+          "expected_severity": 2059.677594343584
+        },
+        {
+          "year": 2025,
+          "n_policies": 421,
+          "total_exposure": 238.4191780821918,
+          "n_claims": 24,
+          "observed_frequency": 0.10066304310354733,
+          "expected_frequency": 0.11598621212101459,
+          "observed_severity": 1647.682007353175,
+          "expected_severity": 2261.9175475872244
+        }
+      ],
+      "observed": null
+    }
+  },
+  "data_license": "CC0-1.0",
+  "disclaimer": "Synthetic data generated by insbench. It reflects the assumptions of the generator, not real insurance risk, and must not be used to set real premiums."
+}

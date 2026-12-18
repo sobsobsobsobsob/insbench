@@ -41,6 +41,7 @@ V04_KNOBS = [
     "duplicate_rate",
     "exposure_error_rate",
 ]
+V10_KNOBS = ["world_structure"]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")  # argparse colours its help on Python 3.14
 
 
@@ -1416,9 +1417,12 @@ def test_levels_prints_every_value_of_list_levels(capsys):
     assert (blocks[3]["n_vehicle_models"], blocks[3]["vehicle_model_weight"]) == ("400", "0.15")
     assert (blocks[3]["n_postcodes"], blocks[3]["spatial_range"]) == ("2000", "0.15")
     assert (blocks[3]["postcode_weight"], blocks[3]["inflation"]) == ("0.15", "0.0")
-    assert all(list(fields)[-13:-5] == V03_KNOBS for fields in blocks)
+    assert all(list(fields)[-14:-6] == V03_KNOBS for fields in blocks)
     # Spec §13.1: every level prints the five v0.4 knob lines after inflation.
-    assert all(list(fields)[-5:] == V04_KNOBS for fields in blocks)
+    assert all(list(fields)[-6:-1] == V04_KNOBS for fields in blocks)
+    # Spec §14.2.1: then the knob world_structure of v1.0, "narrow" at every level.
+    assert all(list(fields)[-1:] == V10_KNOBS for fields in blocks)
+    assert [fields["world_structure"] for fields in blocks] == ["narrow"] * 5
     # Rows 0-3 hold the defaults, row 4 the level-4 preset: every defect knob positive.
     assert [fields["missing_mechanism"] for fields in blocks[:4]] == ["MCAR"] * 4
     for name in ("missing_rate", "error_rate", "duplicate_rate", "exposure_error_rate"):
