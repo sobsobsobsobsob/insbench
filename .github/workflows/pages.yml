@@ -1,0 +1,132 @@
+name: Site
+
+# The documentation site and the leaderboard table on GitHub Pages (spec §14.9.1 and §14.9.9;
+# D-169, D-180). Job build writes docs/leaderboard/ from the ledger branch leaderboard-data
+# with python -m leaderboard.build_site and builds the site with mkdocs --strict; job deploy
+# publishes it, on main only and only once the repository is public. The workflow names no
+# key environment and reads no secret; a failed site build does not turn a scoring run red.
+# Actions are pinned to commit SHAs (tag in the trailing comment) and runners to fixed
+# labels. Timeouts are provisional until the first measured run.
+
+on:
+  push:
+    branches: [main]
+    # The API reference is built from the docstrings, and the rules file carries the marks.
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "insbench/**"
+      - "leaderboard/amendments/**"
+      - "leaderboard/rules/**"
+  workflow_run:
+    workflows: ["Leaderboard scoring"]
+    types: [completed]
+  workflow_dispatch:
+  # schedule:                        # fallback if workflow_run does not fire after a
+  #   - cron: "11 6 * * *"           # scheduled or event-started sweep
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      skip: ${{ steps.skip.outputs.skip || 'false' }}
+    env:
+      LB_SUITE: ${{ vars.LEADERBOARD_SUITE || 'suite-2027.1' }}
+    steps:
+      # The default ref: main for push and workflow_run events; a dispatch from another
+      # branch builds that branch, and job deploy then does not run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          persist-credentials: false
+      # The ledger. Before the first scoring run the branch does not exist and the table is
+      # empty, so a failed checkout is not an error.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        continue-on-error: true
+        with:
+          ref: leaderboard-data
+          path: ledger
+          persist-credentials: false
+      - name: Skip when the deployed table is at the ledger head
+        # Only after a scoring run: if the deployed leaderboard.json names the ledger commit
+        # checked out above, nothing changed. Any failure here means "deploy".
+        id: skip
+        if: ${{ github.event_name == 'workflow_run' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          skip=false
+          head="$(git -C ledger rev-parse --verify -q HEAD 2>/dev/null || true)"
+          site="$(gh api "repos/$REPOSITORY/pages" --jq .html_url 2>/dev/null || true)"
+          if [ -n "$head" ] && [ -n "$site" ]; then
+            deployed="$(curl --fail --silent --show-error --location --max-time 30 \
+              "${site%/}/leaderboard/leaderboard.json" 2>/dev/null \
+              | python3 -c 'import json, sys; print(json.load(sys.stdin).get("ledger_commit") or "")' \
+              2>/dev/null || true)"
+            if [ "$deployed" = "$head" ]; then
+              skip=true
+            fi
+          fi
+          echo "deployed ledger commit: ${deployed:-unknown}; ledger head: ${head:-none}; skip: $skip"
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        if: ${{ steps.skip.outputs.skip != 'true' }}
+        with:
+          python-version: "3.14"
+          activate-environment: true
+          enable-cache: false
+      - name: Install
+        if: ${{ steps.skip.outputs.skip != 'true' }}
+        run: uv pip install -e ".[docs]"
+      - name: Leaderboard table
+        # leaderboard/build_site.py arrives with package LB; until then the committed
+        # placeholder page is built as it is (as in job docs of ci.yml).
+        if: ${{ steps.skip.outputs.skip != 'true' && hashFiles('leaderboard/build_site.py') != '' }}
+        run: |
+          python -m leaderboard.build_site \
+            --results "ledger/leaderboard/results/$LB_SUITE" \
+            --amendments leaderboard/amendments \
+            --rules leaderboard/rules \
+            --suite "$LB_SUITE" \
+            --out docs/leaderboard \
+            --ledger-commit "$(git -C ledger rev-parse --verify -q HEAD 2>/dev/null)"
+      - name: Site
+        if: ${{ steps.skip.outputs.skip != 'true' }}
+        run: mkdocs build --strict --site-dir site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1 (tag v5)
+        if: ${{ steps.skip.outputs.skip != 'true' }}
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: site
+
+  deploy:
+    name: Deploy the site
+    needs: build
+    # The guard of spec §14.9.1: main only, and only once the repository is public (D-185);
+    # nothing is deployed when build found the deployed table at the ledger head.
+    if: ${{ needs.build.outputs.skip != 'true' && github.ref == 'refs/heads/main' && !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1 (tag v5)
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

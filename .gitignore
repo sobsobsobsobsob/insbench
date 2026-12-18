@@ -40,3 +40,12 @@ htmlcov/
 !leaderboard/practice.key
 *.truth.npz
 /suite-out/
+
+# Built documentation and preprint, and the leaderboard table that build_site writes
+# into docs/ on the runner (D-180, spec §14.9.9): never committed.
+/site/
+docs/leaderboard/leaderboard.csv
+docs/leaderboard/leaderboard.json
+docs/paper/*.pdf
+docs/paper/*.html
+docs/paper/*.tex
