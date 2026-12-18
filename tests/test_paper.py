@@ -1,0 +1,821 @@
+"""Checks of the draft preprint in ``docs/paper`` (D-180).
+
+The checks read the Markdown and the BibTeX file as text and need no pandoc:
+
+- every citation key of the paper resolves to an entry of ``references.bib``, every entry is
+  cited, and every entry records the check of its source in the field ``verified``;
+- every decimal number, percentage and "n of m" count of the prose sits in a span
+  ``[text]{.measured src="..."}`` or ``[text]{.fixed src="..."}`` whose text appears verbatim in
+  the cited section of ``docs/spec.md``, entry of ``docs/decisions.md`` or generated table of
+  ``docs/paper/tables``;
+- every pending table block names its producer, and a generated table, once it exists, is the
+  block's content;
+- no sentence of the must-not-claim list (``MUST_NOT_CLAIM``) occurs in any Markdown file of
+  ``docs/paper``, and each pattern of the list is itself tested on a sentence it must catch and
+  one it must let pass;
+- the authors are the owner's placeholder and no e-mail address appears;
+- the draft stays out of the documentation site and the source distribution.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import NamedTuple
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PAPER_DIR = ROOT / "docs" / "paper"
+PAPER = PAPER_DIR / "paper.md"
+README = PAPER_DIR / "README.md"
+BIB = PAPER_DIR / "references.bib"
+TABLES = PAPER_DIR / "tables"
+SPEC = ROOT / "docs" / "spec.md"
+DECISIONS = ROOT / "docs" / "decisions.md"
+MKDOCS = ROOT / "mkdocs.yml"
+
+if not PAPER_DIR.is_dir() and not (ROOT / ".git").exists():
+    # The source distribution ships the tests but not the draft (check D5 of
+    # tools/release_check.py); in a checkout of the repository a missing draft fails below.
+    pytest.skip("docs/paper is not part of the source distribution", allow_module_level=True)
+
+AUTHORS_PLACEHOLDER = "Authors: to be filled by the owner"
+
+# Sections the draft must keep, in this order (level-1 headings of paper.md).
+REQUIRED_SECTIONS = (
+    "Introduction",
+    "Related work",
+    "The generator with known truth",
+    "The oracle-relative Score and class ceilings",
+    "Levels 0-4 and their pre-registered criteria",
+    "Widening the family and measuring family risk",
+    "The suite with hidden worlds",
+    "The leaderboard and its rules",
+    "Results",
+    "Reproducibility and versioning",
+    "Limitations",
+    "Availability",
+    "References",
+)
+
+# Packages that may produce a table of the paper (spec §14, notation: package names).
+KNOWN_PRODUCERS = frozenset({"BASE", "WIDE-T", "LB", "REL", "PAPER"})
+# Tables the results must wait for: the open baseline results (BASE, D-182), the wide family
+# and family risk (WIDE-T, D-174, D-173), and the hidden cells (after the leaderboard opens).
+REQUIRED_TABLES = {
+    "base_open": "BASE",
+    "wide_measurements": "WIDE-T",
+    "wide_acceptance": "WIDE-T",
+    "family_risk": "WIDE-T",
+    "hidden": "LB",
+}
+
+# --- BibTeX -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BibEntry:
+    kind: str
+    key: str
+    fields: dict[str, str]
+
+
+_ENTRY_HEAD = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,")
+_FIELD_HEAD = re.compile(r"(\w+)\s*=\s*")
+_SEPARATORS = re.compile(r"[\s,]*")
+_BARE_VALUE = re.compile(r"[\w.-]+")
+
+
+def _braced(text: str, start: int) -> tuple[str, int]:
+    """Return the content of the balanced braces opening at ``start`` and the next offset."""
+    depth = 0
+    for pos in range(start, len(text)):
+        if text[pos] == "{":
+            depth += 1
+        elif text[pos] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1 : pos], pos + 1
+    raise ValueError(f"unbalanced braces from offset {start}")
+
+
+def parse_bib(text: str) -> list[BibEntry]:
+    """Parse the entries of a BibTeX file; a line starting with ``%`` is a comment."""
+    entries: list[BibEntry] = []
+    pos = 0
+    while (at := text.find("@", pos)) >= 0:
+        line_start = text.rfind("\n", 0, at) + 1
+        if text[line_start:at].lstrip().startswith("%"):
+            newline = text.find("\n", at)
+            pos = newline if newline >= 0 else len(text)
+            continue
+        head = _ENTRY_HEAD.match(text, at)
+        if head is None:
+            raise ValueError(f"malformed entry at offset {at}")
+        kind, key = head.group(1).lower(), head.group(2)
+        pos = head.end()
+        fields: dict[str, str] = {}
+        while True:
+            separators = _SEPARATORS.match(text, pos)
+            assert separators is not None  # the pattern also matches the empty string
+            pos = separators.end()
+            if pos >= len(text):
+                raise ValueError(f"entry {key} is not closed")
+            if text[pos] == "}":
+                pos += 1
+                break
+            field = _FIELD_HEAD.match(text, pos)
+            if field is None:
+                raise ValueError(f"malformed field in entry {key} at offset {pos}")
+            name = field.group(1).lower()
+            pos = field.end()
+            if text[pos] == "{":
+                value, pos = _braced(text, pos)
+            elif text[pos] == '"':
+                end = text.index('"', pos + 1)
+                value, pos = text[pos + 1 : end], end + 1
+            else:
+                bare = _BARE_VALUE.match(text, pos)
+                if bare is None:
+                    raise ValueError(f"malformed value of {name} in entry {key}")
+                value, pos = bare.group(0), bare.end()
+            if name in fields:
+                raise ValueError(f"field {name} twice in entry {key}")
+            fields[name] = " ".join(value.split())
+        entries.append(BibEntry(kind, key, fields))
+    return entries
+
+
+# --- Markdown helpers -----------------------------------------------------------------------
+
+_FENCED = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.S | re.M)
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_INLINE_CODE = re.compile(r"`[^`\n]*`")
+_LINK_TARGET = re.compile(r"\]\([^)\s]*\)")
+_CITATION_GROUP = re.compile(r"\[[^\[\]]*@[^\[\]]*\]")
+# Pandoc citation keys: a letter, digit or _ first; internal punctuation allowed (pandoc manual).
+_CITATION_KEY = re.compile(r"(?<![\w@.])-?@([A-Za-z0-9_](?:[\w]|[:.#$%&+?<>~/-](?=\w))*)")
+_SPAN = re.compile(r'\[([^\[\]]+)\]\{\.(measured|fixed) src="([^"]+)"\}')
+_SPAN_START = re.compile(r"\{\.(?:measured|fixed)\b")
+_EMAIL = re.compile(r"[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+# A number that reads as a result or a constant: a decimal (not a section number such as §14.2,
+# not part of a version such as v0.4 or 1.0.0, not inside an identifier such as suite-2027.1;
+# a sign before it, as in -0.02, does not hide it; a leading point, as in .05, counts), a number
+# in scientific notation, a percentage, or a count "n of m". Integers alone are not checked.
+_PERCENT_SIGN = r"\s?(?:%|percent\b|per cent\b)"
+_NUMBER = re.compile(
+    r"(?<![\w.§/\\])(?<![\w.]-)"
+    r"(?:\d+\.\d+(?:[eE][-+\u2212]?\d+)?|\d+[eE][-+\u2212]?\d+|\.\d+)"
+    rf"(?![\w.]*\d)(?!{_PERCENT_SIGN})"
+)
+_PERCENT = re.compile(rf"(?<![\w.])\d+(?:\.\d+)?{_PERCENT_SIGN}")
+_N_OF_M = re.compile(r"\b\d+ of \d+\b")
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _blank(match: re.Match[str]) -> str:
+    """Replace a removed part by its line breaks, so that line numbers stay those of the file."""
+    return "\n" * match.group(0).count("\n") or " "
+
+
+def _without_code_and_comments(text: str) -> str:
+    text = _FENCED.sub(_blank, text)
+    text = _COMMENT.sub(_blank, text)
+    return _INLINE_CODE.sub(_blank, text)
+
+
+def _normalise(text: str) -> str:
+    """Collapse white space and unify the minus sign, for verbatim comparison."""
+    text = text.replace("\u2212", "-")
+    return " ".join(text.split())
+
+
+def _line_of(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
+
+
+def _front_matter(text: str) -> str:
+    match = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    assert match is not None, "paper.md must start with a YAML metadata block"
+    return match.group(1)
+
+
+def _section(path: Path, number: str) -> str:
+    """Return the text of section ``number`` of ``path`` up to the next heading of its level."""
+    lines = _read(path).splitlines()
+    heading = re.compile(rf"^(#{{2,6}})\s+{re.escape(number)}\.?\s")
+    any_heading = re.compile(r"^(#{1,6})\s")
+    in_fence = False
+    start: int | None = None
+    level = 0
+    for index, line in enumerate(lines):
+        if line.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if start is None:
+            match = heading.match(line)
+            if match:
+                start, level = index, len(match.group(1))
+        else:
+            other = any_heading.match(line)
+            if other and len(other.group(1)) <= level:
+                return "\n".join(lines[start:index])
+    if start is None:
+        raise KeyError(f"no section {number} in {path.name}")
+    return "\n".join(lines[start:])
+
+
+def _decision(entry: str) -> str:
+    text = _read(DECISIONS)
+    match = re.search(rf"^## {re.escape(entry)} \u00b7.*?(?=^## D-|\Z)", text, re.S | re.M)
+    if match is None:
+        raise KeyError(f"no decision {entry}")
+    return match.group(0)
+
+
+def _source_text(src: str) -> str:
+    kind, _, ref = src.partition(":")
+    if kind == "spec":
+        return _section(SPEC, ref)
+    if kind == "decisions":
+        return _decision(ref)
+    if kind == "table":
+        table = TABLES / f"{ref}.md"
+        if not table.is_file():
+            raise KeyError(f"generated table {table.name} does not exist")
+        return _read(table)
+    raise KeyError(f"unknown source kind {kind!r} (spec:, decisions:, table:)")
+
+
+def _contains_number_text(source: str, quoted: str) -> bool:
+    pattern = rf"(?<![\w.]){re.escape(_normalise(quoted))}(?!\w|\.\d)"
+    return re.search(pattern, _normalise(source)) is not None
+
+
+class Span(NamedTuple):
+    text: str
+    kind: str
+    src: str
+    line: int
+
+
+def _spans(text: str) -> list[Span]:
+    prose = _without_code_and_comments(text)
+    return [
+        Span(m.group(1), m.group(2), m.group(3), _line_of(prose, m.start()))
+        for m in _SPAN.finditer(prose)
+    ]
+
+
+class TableBlock(NamedTuple):
+    name: str
+    producer: str
+    source: str
+    body: str
+
+
+_TABLE_START = re.compile(
+    r"<!-- table: (?P<name>[a-z0-9_]+) \| producer: (?P<producer>[A-Z][A-Z-]*) "
+    r"\| source: (?P<source>[^>]+?) -->"
+)
+_TABLE_END = re.compile(r"<!-- end table: (?P<name>[a-z0-9_]+) -->")
+_TABLE_BLOCK = re.compile(
+    r"<!-- table: (?P<name>[a-z0-9_]+) \|.*?<!-- end table: (?P=name) -->", re.S
+)
+
+
+def _without_generated_tables(text: str, generated: frozenset[str]) -> str:
+    """Blank every table block whose generated file exists: its numbers are read from that file,
+    which ``test_table_blocks_are_pending_or_generated`` compares with the block."""
+
+    def blank(match: re.Match[str]) -> str:
+        return _blank(match) if match.group("name") in generated else match.group(0)
+
+    return _TABLE_BLOCK.sub(blank, text)
+
+
+def _generated_tables() -> frozenset[str]:
+    return frozenset(path.stem for path in TABLES.glob("*.md") if path.name != "README.md")
+
+
+def _table_blocks(text: str) -> list[TableBlock]:
+    starts = list(_TABLE_START.finditer(text))
+    ends = list(_TABLE_END.finditer(text))
+    assert len(starts) == len(ends), "every '<!-- table: ... -->' needs one '<!-- end table -->'"
+    assert text.count("<!-- table:") == len(starts), "a table marker is malformed"
+    blocks = []
+    for start, end in zip(starts, ends, strict=True):
+        assert start.group("name") == end.group("name"), f"table {start.group('name')} ends wrong"
+        assert start.end() < end.start(), f"table {start.group('name')} ends before it starts"
+        blocks.append(
+            TableBlock(
+                start.group("name"),
+                start.group("producer"),
+                start.group("source"),
+                text[start.end() : end.start()].strip(),
+            )
+        )
+    return blocks
+
+
+# --- Must-not-claim list --------------------------------------------------------------------
+
+_NEGATION = r"(?:not|no|never|nor|neither|cannot|without|none)"
+
+
+def _gap(width: int) -> str:
+    """Up to ``width`` characters inside one clause, without crossing a negation.
+
+    A point between two digits (a version such as 1.0.0) does not end the clause.
+    """
+    return rf"(?:(?!\b{_NEGATION}\b)(?:[^.;:!?]|(?<=\d)\.(?=\d))){{0,{width}}}?"
+
+
+@dataclass(frozen=True)
+class Claim:
+    """A statement the draft must not make, with a sentence it must catch and one it must pass."""
+
+    name: str
+    pattern: str
+    reason: str
+    catches: str
+    passes: str
+
+
+MUST_NOT_CLAIM: tuple[Claim, ...] = (
+    Claim(
+        "leaderboard-open",
+        rf"\bleaderboard\b{_gap(30)}\b(?:is|are|has been|was) (?:now )?"
+        r"(?:open|live|launched|online|running|accepting)\b"
+        rf"|\bleaderboard\b{_gap(30)}\b(?:has |have )?(?:opened|launched|went live|gone live)\b"
+        r"|\b(?:opened|launched) (?:the|our|its|a public) leaderboard\b",
+        "the leaderboard stays switched off until the owner opens it (D-167, runbook step 25)",
+        "The leaderboard is now open for entries.",
+        "The leaderboard is switched off until the owner opens it.",
+    ),
+    Claim(
+        "leaderboard-participants",
+        rf"\b(?:participants?|teams?|entrants?|users?)\b{_gap(20)}\b(?:have|has) "
+        r"(?:submitted|entered|taken part|joined|competed)\b"
+        rf"|\b(?:has|have) (?:received|attracted|collected)\b{_gap(20)}"
+        r"\b(?:submissions|entries|participants)\b"
+        r"|\b(?:top|leading|best) (?:entry|team|participant) (?:is|was)\b"
+        rf"|\bleaderboard\b{_gap(20)}\b(?:has|had|lists?|shows?) "
+        r"(?:\d+|several|many|some|its first) (?:entries|submissions|participants|teams)\b",
+        "no participant has used the real suite and the leaderboard has no entries (spec §14.12.8)",
+        "Five teams have submitted predictions to the leaderboard.",
+        "Submissions are pull requests that are never merged.",
+    ),
+    Claim(
+        "released",
+        r"\b(?:insbench|the package|the library|the suite|the benchmark|the preprint|this paper"
+        r"|this draft|v1\.0|version 1\.0(?:\.0)?|suite-2027\.1|the hidden half|the release)\b"
+        rf"{_gap(40)}\b(?:is|are|has been|have been|was|were) (?:now )?"
+        r"(?:released|published|uploaded|tagged|public|publicly available"
+        r"|available for download)\b"
+        r"|\bwe (?:have )?(?:now )?(?:release[ds]?|publish(?:ed|es)?|upload(?:ed|s)?) "
+        r"(?:insbench|the package|the library|the suite|the benchmark|the code|the data)\b",
+        "the stage creates no release, tag, upload or anything public; publication is the owner's "
+        "(spec §14.1, D-157)",
+        "The suite has been released with its manifest.",
+        "No release, no tag and no upload to a package index exists.",
+    ),
+    Claim(
+        "pypi",
+        r"\b(?:available|installable|installed|downloadable) (?:on|from|via|through) PyPI\b"
+        r"|\bpip install insbench\b"
+        r"|\b(?:is|are|was|were|has been|now) (?:on|in) PyPI\b"
+        r"|(?<!not )(?<!never )\b(?:uploaded|published|released|pushed) (?:to|on) PyPI\b",
+        "the package is not uploaded to PyPI; the upload is the owner's (runbook step 23)",
+        "insbench is available on PyPI.",
+        "No upload to a package index exists.",
+    ),
+    Claim(
+        "hidden-unbreakable",
+        r"\bunbreakable\b"
+        r"|\b(?:provably|perfectly|fully|completely|absolutely) "
+        r"(?:secure|safe|secret|hidden|protected)\b"
+        r"|\b(?:cannot|can never|could never|will never) be "
+        r"(?:broken|cracked|recovered|reverse[- ]engineered|reconstructed|inferred)\b"
+        r"|\bimpossible to (?:recover|infer|reconstruct|reverse|break|crack)\b"
+        r"|\b(?:guarantees?|ensures?) (?:the )?(?:secrecy|that no\b|no leak)",
+        "the protection is a protocol with a stated threat model and residual channels, not a "
+        "proof (spec §14.5.8, §14.8.7)",
+        "The hidden worlds cannot be recovered by any participant.",
+        "The protection of the truth is a protocol whose effect is estimated, not proven.",
+    ),
+    Claim(
+        "family-fitting",
+        r"\b(?:hidden (?:worlds?|seeds?|tasks?|cells?)|widening|the wide family|world_structure)\b"
+        rf"{_gap(60)}\b(?:prevents?|eliminates?|removes?|closes?|stops?|rules? out)\b"
+        rf"{_gap(40)}\b(?:fitting|tuning|overfitting|advantage|gap|family)\b",
+        "hidden seeds hide a world, not the family; no constant of the wide family can meet "
+        "R-FR2 (D-173)",
+        "Hidden worlds prevent fitting to the generator family.",
+        "Hidden seeds hide a world, not the family, and the widening does not remove it.",
+    ),
+    Claim(
+        "realistic",
+        rf"\b(?:is|are|looks?|resembles?|seems?|appears?)\s+(?:(?!{_NEGATION}\b)\w+\s+){{0,2}}"
+        r"realistic\b"
+        r"|\brealistic (?:portfolios?|data|claims|insurance data|markets?|tariffs?)\b"
+        r"|\bindistinguishable from real\b"
+        r"|\bmatch(?:es|ing)? real(?:-world)? (?:portfolios?|data|markets?|claims)\b"
+        r"|\bcalibrated to (?:a |the )?(?:real |actual )?(?:markets?|portfolios?|insurers?)\b"
+        r"|\brepresentative of (?:real|actual)\b"
+        r"|\bsuitable for (?:setting )?(?:real )?(?:tariffs|premiums|pricing)\b"
+        r"|\b(?:mirrors?|reproduces?|replicates?) (?:the )?(?:real|actual)(?:-world)? "
+        r"(?:portfolios?|data|markets?|claims)\b",
+        "the generator is calibrated only to nine freMTPL2 aggregates; every other constant is "
+        "frozen without a source (D-132, D-177)",
+        "The generated portfolios are realistic.",
+        "Nine aggregates of one public portfolio are the only targets taken from data.",
+    ),
+    Claim(
+        "transfer-to-real",
+        rf"\b(?:rankings?|results?|scores?|conclusions?)\b{_gap(60)}"
+        r"\b(?:carr(?:y|ies) over|transfers?|generali[sz]es?|appl(?:y|ies)|extends?) to real\b",
+        "a ranking on insbench is a ranking on its family (spec §14.8.8)",
+        "A ranking on insbench carries over to real portfolios.",
+        "A ranking on insbench is a ranking on this family, not on real portfolios.",
+    ),
+    Claim(
+        "comparable",
+        r"\b(?:is|are) (?:directly |fully )?comparable (?:across|between) "
+        r"(?:levels|sample sizes|suites|targets)\b",
+        "Scores depend on the level, the sample size and the target (spec §9, §14.8.3)",
+        "Scores are comparable across levels.",
+        "Scores are not comparable across levels, sample sizes, targets or suites.",
+    ),
+    Claim(
+        "first-or-only",
+        r"\b(?:the|a) first\b(?:\s+\w+){0,3}\s+(?:benchmark|generator|leaderboard)\b"
+        r"|\bthe only\b(?:\s+\w+){0,3}\s+(?:benchmark|generator|leaderboard)\b"
+        r"|\bfirst[- ]of[- ]its[- ]kind\b|\bunprecedented\b|\bnovel benchmark\b",
+        "the search of prior art was not systematic: the wording is 'we are not aware of'",
+        "insbench is the first pricing benchmark with hidden worlds.",
+        "We are not aware of a pricing benchmark that combines these parts.",
+    ),
+    Claim(
+        "unmeasured-results",
+        r"\b(?:TabPFN|neural (?:networks?|nets?)|deep learning|transformers?|foundation models?"
+        r"|LightGBM\w*|PoissonGLM\w*|PoissonGAM|GammaGLM|GLMM|gradient boosting"
+        r"|boosted (?:trees?|models?)|the GLM|the GAM|the baselines?)\b"
+        rf"{_gap(50)}\b(?:outperforms?|beats?|wins?|dominates?|is best|scores? best"
+        r"|ranks? first)\b",
+        "baseline results on the suite come from package BASE and are not yet measured; no model "
+        "outside the baselines was run",
+        "LightGBM outperforms the GLM at level 2.",
+        "The ranking among the baselines is a result, not a criterion.",
+    ),
+    Claim(
+        "tuned-or-state-of-the-art",
+        r"\bstate[- ]of[- ]the[- ]art\b"
+        r"|\b(?:carefully |well[- ])?(?:tuned|optimi[sz]ed) baselines?\b"
+        r"|\bbaselines? (?:are|were|have been) (?:carefully |extensively )?(?:tuned|optimi[sz]ed)\b"
+        r"|\bstrongest baselines?\b",
+        "the baselines use fixed library settings (spec §8.6)",
+        "The baselines were carefully tuned.",
+        "The baselines use fixed settings of the library; they are reference points.",
+    ),
+    Claim(
+        "cross-platform",
+        r"\b(?:identical|reproduced|reproducible|reproduces|match(?:es|ed)?|pass(?:es|ed)?"
+        rf"|verified|green)\b{_gap(40)}\b(?:on|across) (?:all |every |each )?"
+        r"(?:three |several |multiple )?(?:operating systems|platforms|systems)\b"
+        r"|\bcross-platform (?:identical|reproducib\w*|verified)\b",
+        "gate G2 has not run on runners (D-185)",
+        "The golden snapshots pass on all three operating systems.",
+        "The cross-platform gate has not run.",
+    ),
+    Claim(
+        "actuaries",
+        r"\b(?:reviewed|validated|checked|endorsed|approved|vetted) by (?:\w+ ){0,2}"
+        r"actuar(?:y|ies)\b"
+        r"|\bactuar(?:y|ies) (?:have |has )?(?:reviewed|validated|endorsed|approved|vetted)\b",
+        "no review by practising actuaries took place (spec §14.12.8)",
+        "The generator was reviewed by practising actuaries.",
+        "No review of the generator by practising actuaries has taken place.",
+    ),
+    Claim(
+        "sourced-constants",
+        r"\b(?:all|every|each) (?:\w+ ){0,2}constants? (?:is|are|has|have)(?: been)? "
+        r"(?:sourced|calibrated|estimated)\b"
+        r"|\bfully calibrated\b|\bconstants (?:all )?have (?:a )?sources?\b",
+        "74 rows of the calibration record are frozen without a source (spec §14.12.6)",
+        "Every constant is calibrated.",
+        "Most constants are design choices with the status frozen, no source.",
+    ),
+    Claim(
+        "fremtpl2-licence",
+        r"freMTPL2[^.]{0,80}\b(?:licen[cs]ed?|licen[cs]es|CC0|GPL|public domain)\b"
+        r"|\b(?:licen[cs]ed?|licen[cs]es|CC0|GPL|public domain)\b[^.]{0,80}freMTPL2",
+        "the sources of freMTPL2 state different licences; the text says only 'aggregates "
+        "computed locally' (D-132)",
+        "freMTPL2 is available under CC0.",
+        "The only targets taken from data are nine aggregates of freMTPL2, computed locally.",
+    ),
+    Claim(
+        "outside-participant",
+        r"\b(?:an?|one|the) (?:outside|external|independent) (?:participant|person|user|team)\b"
+        rf"{_gap(40)}\b(?:submitted|has submitted|entered|took part|has taken part)\b",
+        "the acceptance clause X10 is pending (spec §14.14.3)",
+        "An external participant submitted a result without help.",
+        "The clause asks for an outside person who submits to the practice leaderboard.",
+    ),
+    Claim(
+        "leaderboard-secure",
+        r"\b(?:leaderboard|scorer|scoring|pipeline|protocol|suite"
+        rf"|hidden (?:worlds?|seeds?|tasks?|truth|half))\b{_gap(30)}\b(?:is|are) "
+        r"(?:\w+ )?(?:secure|tamper[- ]proof|leak[- ]proof|cheat[- ]proof|attack[- ]proof)\b",
+        "the leaderboard is secure only within its stated threat model (spec §14.9.11)",
+        "The scoring pipeline is fully secure.",
+        "The protection is a protocol whose effect is estimated, not proven.",
+    ),
+    Claim(
+        "hidden-results",
+        rf"\bhidden (?:cells?|tasks?|worlds?|half|part)\b{_gap(60)}"
+        r"\b(?:scored|reached|achieved|averaged|obtained) (?:a |an )?(?:Score|mean|value)s? of\b",
+        "no hidden-cell result exists before the leaderboard opens (D-182)",
+        "On the hidden cells LightGBM reached a mean of 0.9.",
+        "No hidden-cell result exists before the leaderboard opens.",
+    ),
+)
+
+
+# Further sentences each pattern must catch (close variants of its example), and negated
+# sentences it must let pass; the list is extended, never shortened.
+MORE_CATCHES: dict[str, tuple[str, ...]] = {
+    "leaderboard-open": (
+        "The leaderboard opened on 1 March.",
+        "The leaderboard has opened.",
+        "We opened the leaderboard in March.",
+        "The leaderboard went live.",
+    ),
+    "leaderboard-participants": ("The leaderboard has 12 entries.",),
+    "released": ("insbench 1.0.0 was released in 2027.", "We release the suite under CC0."),
+    "pypi": ("insbench is on PyPI.", "The package was uploaded to PyPI."),
+    "hidden-unbreakable": ("The hidden seeds can never be recovered.",),
+    "realistic": ("The generator mirrors real portfolios.", "It reproduces real claims."),
+    "leaderboard-secure": ("Hidden worlds are secure.",),
+}
+MORE_PASSES: dict[str, tuple[str, ...]] = {
+    "leaderboard-open": (
+        "The leaderboard has not opened.",
+        "It stays off until the owner opens it.",
+    ),
+    "pypi": ("insbench is not on PyPI.", "The package was not uploaded to PyPI."),
+    "realistic": ("Generative models that imitate a real portfolio pursue another aim.",),
+}
+
+
+def _claim_text(text: str) -> str:
+    """The text as it reads: comments and emphasis markers removed, white space collapsed."""
+    text = _COMMENT.sub(" ", text)
+    text = text.replace("*", "")
+    return " ".join(text.split())
+
+
+def _markdown_files() -> list[Path]:
+    return sorted(PAPER_DIR.rglob("*.md"))
+
+
+# --- Tests: files and front matter ---------------------------------------------------------
+
+
+def test_paper_files_exist() -> None:
+    for path in (PAPER, README, BIB):
+        assert path.is_file(), f"{path.relative_to(ROOT)} is missing"
+
+
+def test_authors_are_the_owners_placeholder() -> None:
+    front = _front_matter(_read(PAPER))
+    authors = re.search(r"^author:\s*\n((?:\s+- .*\n?)+)", front, re.M)
+    assert authors is not None, "the metadata block needs an author list"
+    items = [line.strip()[2:].strip().strip('"') for line in authors.group(1).splitlines()]
+    assert items == [AUTHORS_PLACEHOLDER]
+    assert not re.search(r"^(?:affiliation|institute|email|orcid):", front, re.M | re.I)
+
+
+def test_no_email_address_in_the_paper_directory() -> None:
+    for path in sorted(PAPER_DIR.rglob("*")):
+        if path.is_file():
+            found = _EMAIL.findall(_read(path))
+            assert not found, f"{path.relative_to(ROOT)} holds an e-mail address"
+
+
+def test_draft_stays_out_of_the_site_and_the_sdist() -> None:
+    # D-180: publication is the owner's, so neither the site nor the sdist carries the draft.
+    config = tomllib.loads(_read(ROOT / "pyproject.toml"))
+    sdist = config["tool"]["hatch"]["build"]["targets"]["sdist"]
+    assert "docs/paper" in sdist.get("exclude", []), "pyproject: sdist must exclude docs/paper"
+    block = re.search(r"^exclude_docs:\s*\|\s*\n((?:[ \t]+\S.*(?:\n|$))+)", _read(MKDOCS), re.M)
+    assert block is not None, "mkdocs.yml needs an exclude_docs block"
+    assert "paper/" in block.group(1).split(), "mkdocs.yml: exclude_docs must list paper/"
+
+
+def test_readme_marks_the_draft_and_gives_the_build_command() -> None:
+    text = _read(README)
+    assert "not published" in text
+    assert "pandoc paper.md --citeproc" in text
+
+
+def test_required_sections_in_order() -> None:
+    body = _FENCED.sub(" ", _read(PAPER))
+    headings = [
+        m.group(1).strip() for m in re.finditer(r"^# (.+?)(?:\s+\{[^}]*\})?\s*$", body, re.M)
+    ]
+    assert headings == list(REQUIRED_SECTIONS)
+
+
+# --- Tests: citations ----------------------------------------------------------------------
+
+
+def _entries() -> list[BibEntry]:
+    return parse_bib(_read(BIB))
+
+
+def _cited_keys() -> set[str]:
+    text = _without_code_and_comments(_read(PAPER))
+    return set(_CITATION_KEY.findall(text))
+
+
+def test_bib_parses_with_unique_keys() -> None:
+    keys = [entry.key for entry in _entries()]
+    assert keys, "references.bib has no entry"
+    assert len(keys) == len(set(keys)), "a citation key occurs twice"
+    for key in keys:
+        assert re.fullmatch(r"[a-z][a-z0-9]*", key), f"key {key!r}: lower-case letters and digits"
+
+
+def test_every_bib_entry_records_its_verification() -> None:
+    for entry in _entries():
+        verified = entry.fields.get("verified", "")
+        match = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2}): (.{20,})", verified)
+        assert match, f"{entry.key}: needs verified = {{YYYY-MM-DD: what was checked}}"
+        assert "note" not in entry.fields, f"{entry.key}: record the check in 'verified'"
+
+
+def test_every_bib_entry_can_be_found() -> None:
+    for entry in _entries():
+        fields = entry.fields
+        assert {"author", "title"} <= fields.keys(), f"{entry.key}: author and title"
+        assert fields.keys() & {"doi", "url", "eprint"}, f"{entry.key}: doi, url or eprint"
+        if "doi" in fields:
+            assert re.fullmatch(r"10\.\d{4,9}/\S+", fields["doi"]), f"{entry.key}: doi format"
+        if "eprint" in fields:
+            assert fields.get("archiveprefix") == "arXiv", f"{entry.key}: archiveprefix"
+            assert re.fullmatch(r"\d{4}\.\d{4,5}", fields["eprint"]), f"{entry.key}: arXiv id"
+        if entry.kind in {"article", "inproceedings", "book", "techreport"}:
+            assert re.fullmatch(r"\d{4}", fields.get("year", "")), f"{entry.key}: year"
+
+
+def test_every_citation_resolves_and_every_entry_is_cited() -> None:
+    cited = _cited_keys()
+    keys = {entry.key for entry in _entries()}
+    assert cited, "the paper cites nothing"
+    assert not cited - keys, f"cited without a verified entry: {sorted(cited - keys)}"
+    assert not keys - cited, f"entries never cited: {sorted(keys - cited)}"
+
+
+def test_parse_bib_reads_nested_braces_and_comments() -> None:
+    text = (
+        "% a comment with @misc{not, an = {entry}}\n"
+        "@article{abc2020x,\n  title = {A {Nested} Title},\n  year = 2020,\n"
+        '  author = "Doe, Jane",\n}\n'
+    )
+    (entry,) = parse_bib(text)
+    assert entry == BibEntry(
+        "article", "abc2020x", {"title": "A {Nested} Title", "year": "2020", "author": "Doe, Jane"}
+    )
+
+
+# --- Tests: numbers ------------------------------------------------------------------------
+
+
+def test_spans_are_well_formed() -> None:
+    prose = _without_code_and_comments(_read(PAPER))
+    assert len(_SPAN_START.findall(prose)) == len(_SPAN.findall(prose)), (
+        'a span must read [text]{.measured src="kind:ref"} or [text]{.fixed src="kind:ref"}'
+    )
+
+
+@pytest.mark.parametrize("span", _spans(_read(PAPER)), ids=lambda s: f"line{s.line}:{s.text}")
+def test_span_text_appears_in_its_source(span: Span) -> None:
+    source = _source_text(span.src)
+    assert _contains_number_text(source, span.text), (
+        f"line {span.line}: {span.text!r} is not in {span.src}"
+    )
+
+
+def test_every_number_of_the_prose_has_a_source() -> None:
+    text = _without_generated_tables(_read(PAPER), _generated_tables())
+    prose = _without_code_and_comments(text)
+    prose = _LINK_TARGET.sub("]", prose)
+    prose = _CITATION_GROUP.sub(_blank, prose)
+    prose = _SPAN.sub(_blank, prose)
+    problems = [
+        f"line {_line_of(prose, m.start())}: {m.group(0)!r}"
+        for regex in (_NUMBER, _PERCENT, _N_OF_M)
+        for m in regex.finditer(prose)
+    ]
+    assert not problems, "numbers without a source span: " + "; ".join(problems)
+
+
+def test_number_patterns() -> None:
+    def numbers(text: str) -> list[str]:
+        return [m.group(0) for r in (_NUMBER, _PERCENT, _N_OF_M) for m in r.finditer(text)]
+
+    assert numbers("p = 0.331 and 1.06e-4, 6.5 %, in 20 of 20 worlds") == [
+        "0.331",
+        "1.06e-4",
+        "6.5 %",
+        "20 of 20",
+    ]
+    assert numbers("§14.2, v0.4, numpy 2.5.3, D-179, 1.0.0rc1, levels 0-4, 200 000") == []
+    assert numbers("FR2 above -0.02, p=.05, 7 percent, 0.01-0.02") == [
+        "0.02",
+        ".05",
+        "0.01",
+        "7 percent",
+    ]
+    assert numbers("suite-2027.1, §14.3.4, D-1.5") == []
+    assert _contains_number_text("p = 0.331 (W = 42.29)", "0.331")
+    assert not _contains_number_text("p = 0.3312", "0.331")
+    assert _contains_number_text("FR2 \u2264 \u22120.02", "-0.02")
+
+
+# --- Tests: generated tables ---------------------------------------------------------------
+
+
+def test_table_blocks_name_their_producer() -> None:
+    blocks = _table_blocks(_read(PAPER))
+    names = [block.name for block in blocks]
+    assert len(names) == len(set(names)), "a table name occurs twice"
+    producers = {block.name: block.producer for block in blocks}
+    for name, producer in REQUIRED_TABLES.items():
+        assert producers.get(name) == producer, f"table {name} from {producer} is required"
+    for block in blocks:
+        assert block.producer in KNOWN_PRODUCERS, f"table {block.name}: unknown producer"
+
+
+def test_generated_table_blocks_are_left_out_of_the_number_check() -> None:
+    text = (
+        "Before.\n<!-- table: base_open | producer: BASE | source: x -->\n| 0.9 |\n"
+        "<!-- end table: base_open -->\n<!-- table: hidden | producer: LB | source: y -->\n"
+        "Pending: 0.5, generated by package LB.\n<!-- end table: hidden -->\nAfter.\n"
+    )
+    left = _without_generated_tables(text, frozenset({"base_open"}))
+    assert "0.9" not in left
+    assert "Pending: 0.5" in left
+    assert left.count("\n") == text.count("\n")
+
+
+def test_table_blocks_are_pending_or_generated() -> None:
+    for block in _table_blocks(_read(PAPER)):
+        generated = TABLES / f"{block.name}.md"
+        if generated.is_file():
+            assert block.body == _read(generated).strip(), (
+                f"table {block.name}: the block must be the content of {generated.name}"
+            )
+        else:
+            assert block.body.startswith("Pending:"), f"table {block.name}: pending text"
+            assert block.producer in block.body, f"table {block.name}: name the producer"
+
+
+# --- Tests: claims -------------------------------------------------------------------------
+
+
+def test_must_not_claim_list_is_consistent() -> None:
+    names = [claim.name for claim in MUST_NOT_CLAIM]
+    assert len(names) == len(set(names))
+    for claim in MUST_NOT_CLAIM:
+        regex = re.compile(claim.pattern, re.I)
+        assert regex.search(_claim_text(claim.catches)), f"{claim.name}: misses its example"
+        assert not regex.search(_claim_text(claim.passes)), f"{claim.name}: catches its pass case"
+    assert set(MORE_CATCHES) | set(MORE_PASSES) <= set(names)
+    for claim in MUST_NOT_CLAIM:
+        regex = re.compile(claim.pattern, re.I)
+        for sentence in MORE_CATCHES.get(claim.name, ()):
+            assert regex.search(_claim_text(sentence)), f"{claim.name}: misses {sentence!r}"
+        for sentence in MORE_PASSES.get(claim.name, ()):
+            assert not regex.search(_claim_text(sentence)), f"{claim.name}: catches {sentence!r}"
+
+
+@pytest.mark.parametrize("claim", MUST_NOT_CLAIM, ids=lambda c: c.name)
+def test_paper_does_not_claim(claim: Claim) -> None:
+    regex = re.compile(claim.pattern, re.I)
+    for path in _markdown_files():
+        found = regex.search(_claim_text(_read(path)))
+        assert found is None, (
+            f"{path.relative_to(ROOT)} says {found.group(0)!r} ({claim.name}): {claim.reason}"
+        )
