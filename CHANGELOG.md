@@ -178,6 +178,23 @@ Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
   `level4_tuning.py`, `learning_curves.py` and `realism.py`. With it the
   acceptance worlds 1000-1019, 2000-2019 and 3000-3019 are refused; without it
   the tools are unchanged.
+- `insbench.suite` (provisional, spec §14.4-§14.6): `list_suites`,
+  `get_suite`, `TaskSpec`, `SuiteDefinition`, `open_task`, `load_part` and
+  `verify`: frozen task lists, reading a published part as a `Dataset` (the
+  test part of a hidden task is unlabelled), and checking suite files against
+  their manifest (D-212, D-213).
+- The practice suites `suite-tiny` (12 tasks of 2,000 policies) and
+  `suite-practice` (12 tasks of 200,000 policies) as package data, with
+  definitions and complete manifests. They use the public practice key.
+- (internal) the derivation of hidden seeds with HMAC-SHA-256, the descriptor
+  check, relabelling, key handling, suite building with stored archives,
+  column-digest manifests and the truth gate. Vectors in
+  `tests/suite/vectors.json`.
+- (internal) `insbench.suite._submission` and `insbench.suite._scoring`: the
+  submission format of spec §14.7 (byte-exact header, every message E101 to
+  E309, no numpy.load or pickle) and the scoring of rules 2027.1-r1 (D-214).
+- Tests: `tests/suite/`; the rebuild of `suite-practice` is marked slow.
+  `tests/api/public_api.json` gains the provisional `insbench.suite` entries.
 
 ### Changed
 

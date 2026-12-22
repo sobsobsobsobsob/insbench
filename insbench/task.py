@@ -2256,11 +2256,16 @@ class Task:
         knobs = self.knobs
         preset = LEVELS.get(self._level)
         name = f" {preset.name!r}" if preset is not None else ""
-        # A keyed sample seed of a hidden suite task is never printed (spec §14.5.5).
-        seed = "<keyed>" if isinstance(self._seed, KeyedSeed) else str(self._seed)
+        if isinstance(self._seed, KeyedSeed):
+            # A hidden suite task: neither seed is printed, and no total of its data, from
+            # which the published training part would give those of the test part (spec §14.5.5).
+            return (
+                f"Task(level={self._level}{name}, n_policies={self.n_policies:,}, "
+                "dgp_seed=<hidden>, seed=<keyed>)"
+            )
         lines = [
             f"Task(level={self._level}{name}, n_policies={self.n_policies:,}, "
-            f"dgp_seed={self.dgp_seed}, seed={seed})"
+            f"dgp_seed={self.dgp_seed}, seed={self._seed})"
         ]
         if preset is not None and preset.knobs is not None:
             defaults = preset.knobs.to_dict()

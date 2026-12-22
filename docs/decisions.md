@@ -7411,3 +7411,97 @@ change afterwards (invariant 9).
   limit. No constant of §14.2.10 was changed before or after; the digest of
   the constants is `119f71526ad2`. For "after the first measurement" in
   D-173, these constants are those of the first measurement.
+
+## D-212 · 2026-12-22 · The suite library as implemented
+
+Implements D-158 to D-164 and D-187 (package SUITE-A; spec §14.4-§14.6).
+
+- **Definitions.** `load_definition` and `get_suite` share one validator,
+  which reports the first broken rule as `definition of <suite>: <problem>`.
+  It does not check the range of `level` or the values of `overrides`: they
+  fail when a task is built, so `list_suites` and `get_suite` work at any
+  version. `TaskSpec` and `SuiteDefinition` can be hashed, pickled and copied
+  (a process pool over the tasks of a suite needs it).
+- **Building.** `_build.build_suite` holds every check and the all-or-nothing
+  write of the command `build`; the command only parses, reports and maps
+  errors to exit statuses. A failed rename restores every entry. The refusal
+  of D-164 raises if the packaged manifest breaks a rule, instead of treating
+  it as absent. `clean_policies` is written exactly in the cells with data
+  defects (L4, L4T).
+- **Reading.** Every reader raises `ValueError` for any content. A gzip file
+  or ZIP member may unpack to at most max(16 MiB, 64 times its compressed
+  size); the largest ratio in the practice suites is 6.99. `extract_archive`
+  needs the paths and sizes of the manifest, and `download` stops at the first
+  byte beyond the expected size and follows redirects to https only.
+- **Verification.** Everything that can be refused is refused before the
+  first task. Unlisted `.zip` and `.npz` files and unlisted task folders at
+  the top level are reported (kind `rows`); other entries are the user's own.
+  Mode `full` with `tasks=None` compares the files of every task and rebuilds
+  those that it can; the draft left the hidden files out of the strictest
+  mode.
+- **Practice suites.** Both manifests are committed with status `complete`,
+  built on macOS arm64 with numpy 2.5.3. Tests compare a build with them by
+  digest, never by bytes. All 12 hidden tasks build at `world_attempt` 0. Cost
+  of one build: suite-tiny 9.8 s and 0.70 GB, suite-practice 67 s and 1.07 GB.
+
+## D-213 · 2026-12-22 · What a hidden task may show, and which manifest is trusted
+
+Found by the security review of package SUITE-A; amends spec §14.5.5,
+§14.5.7 and §14.6.4-§14.6.8. The published hidden files themselves showed no
+leak beyond the residuals of spec §14.5.8. No key exists yet, so nothing was
+exposed.
+
+- **Repr of a hidden task.** `repr(Task)` with a keyed seed is one line with
+  `dgp_seed=<hidden>, seed=<keyed>`. Before, it printed `dgp_seed`, from which
+  the reviewer recomputed the truth of every published test row exactly, and
+  the claim total, which gave the number of test claims. `repr(BuiltTask)`
+  names the suite and the task; `repr(TruthTable)` gives the row count.
+- **Failures.** Every step that handles unpublished values of a hidden task
+  reports `RuntimeError("task <label>: <class>")` without the original
+  exception, also not in `__context__`. `SuiteMismatch` passes, because its
+  text holds names only. A traceback that prints local variables would still
+  show the keys, so the workflows must not use one (package WF).
+- **Key arguments.** An argument that looks like a key is never repeated in a
+  message.
+- **Manifest path.** An explicit manifest path that does not exist is an
+  error. The draft fell through to the manifest of the directory being
+  checked, so a typo turned "compare with the trusted manifest" into "compare
+  the download with itself".
+- **Names in a manifest** that become paths are restricted for every suite; a
+  manifest could name `../` paths before.
+- **Agreement with the packaged manifest.** When the package holds a complete
+  or retired manifest of the suite, `verify` with a manifest found beside the
+  files also compares the task commitment, the world attempt and every digest
+  of the selected tasks with the packaged one, and reports each difference.
+  The data of a suite name never change, so a true manifest cannot differ;
+  a forged one, a false "revealed" key included, can. Package CLI implements
+  it with the commands.
+- **Truth files** are written to a new file and renamed, never through an
+  existing file or link.
+
+## D-214 · 2026-12-22 · Submission files and scoring as implemented
+
+Implements D-166 to D-168 (package SUBMIT; spec §14.7, §14.8.1-§14.8.3).
+
+- **Size limit.** `submission.json` may have 131,072 bytes. The 32,768 of the
+  draft made a complete entry impossible: its 360 files need 50 KB (measured),
+  and at most 93 KB with the longest metadata. The cost of a hostile file at
+  the new limit is at most 0.033 s and about 4 MB (measured).
+- **Nesting limit.** At most 100 nested arrays and objects: the recursion
+  limit of `json.loads` differs between Python 3.11 and 3.14, and the error
+  codes must be the same locally and in CI.
+- **Order.** Problems are sorted by code and file name, and the 20th ends the
+  checks. A file of the wrong size is never read. The full skipping rules are
+  in spec §14.7.4.
+- **`directory_name`** is a new keyword of `read_submission` for a mapping
+  source; without it E105 and E208 are skipped, so the bot always passes it.
+- **Truth of the right task.** `score_submission` compares the `policy_id` of
+  each truth table with the digest in the manifest. Every task has as many
+  test rows, so a mixed-up truth source would otherwise be scored without an
+  error.
+- **float32 predictions** are compared with the float32 images of the bounds:
+  `float32(1e-9)` lies below `1e-9`, and the writer refused a float32 model
+  that was clipped at the bound.
+- **One world per cell** (practice suites): the spread is 0.0.
+- `sketch` and the automatic part of `derived_from` belong to package LB
+  (spec §14.9.6), not to SUBMIT as SYNTHESIS §6.4 has it.

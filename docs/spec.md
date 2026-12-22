@@ -8567,7 +8567,7 @@ public practice key `000102…1f` (§14.5) and carry `"practice": true`.
 | `knob_names` | the 29 names of §13.1 | the same |
 | `build`, `generator` | 1, `"1.0.0"` | the same |
 | `key_commitment` | `28edc3e966301270f64d663c6cb1890bbdf5977fc72462ee3725b5d90133e154` | `655d74962af6584f160e87ea3ec08dcb1b685a2862253d94caa3bac3dda5c0ef` |
-| used by | the slow suite, `suite-open.yml`, the practice round (§14.9) | the fast suite (about 10 s *(prov.)*) |
+| used by | the slow suite, `suite-open.yml`, the practice round (§14.9) | the fast suite (9.8 s and 0.70 GB for one build) |
 
 - The practice key is refused for every suite with `"practice": false`, and
   every other key is refused for a suite with `"practice": true` (§14.5).
@@ -8822,7 +8822,11 @@ def keyed_entropy(seed: int, key: tuple[int, ...]) -> int:
   (17, 17, 27, 29 and 47 sample streams at levels 0–4, every one keyed);
   the world of a keyed task equals the plain task's (`dgp_seed` is a plain
   `int`). `Task.seed` returns the `KeyedSeed`; pickling keeps the class.
-- `Task.__repr__` prints `seed=<keyed>` for a `KeyedSeed` (package API). `Card.__post_init__` raises `TypeError` unless `type(dgp_seed) is int
+- `Task.__repr__` of a task with a `KeyedSeed` is one line that ends in
+  `dgp_seed=<hidden>, seed=<keyed>)`, without the lines on data, defects and
+  amounts: the world seed gives the truth of the published test rows, and a
+  total minus that of the published training part gives the total of the test
+  part (D-213). `Card.__post_init__` raises `TypeError` unless `type(dgp_seed) is int
   and type(seed) is int` (D-178, package CARD5), so `Task.card()` of a
   hidden task raises; a hidden task's `task.json` is built from the knobs
   and the published frames (§14.6).
@@ -8881,7 +8885,10 @@ definition of `suite-practice` in §14.4 and are pinned in
   `[0-9a-fA-F]`; anything else raises `ValueError("the key must be 64
   hexadecimal characters")`, a fixed text that never echoes the input. An
   unset variable raises `ValueError("environment variable NAME is not
-  set")`.
+  set")`. An argument that looks like a key (32 or more consecutive
+  hexadecimal characters) or is not a valid variable name is never repeated:
+  `ValueError("give the name of a variable or the path of a file, never the
+  key itself")` (D-213).
 - **Practice rules** (`check_key(key, definition)`, before any task is
   built; each failure is a `ValueError`, exit status 2):
   - practice suite, key ≠ `PRACTICE_KEY`: `"suite-tiny is a practice
@@ -9083,8 +9090,9 @@ categories) -> pd.DataFrame`.
 Written as `json.dumps(doc, indent=1, sort_keys=True, ensure_ascii=True,
 allow_nan=False) + "\n"` by `_build.task_document(spec, task, frames, *,
 world_attempt)`, one of the functions of C3 that receive the `Task`: it
-reads from `task` only `task.knobs` and the names of `task.X`; every other
-value comes from `spec`, the published frames and the recorded attempt.
+reads from `task` only `task.knobs`; every other value comes from `spec`,
+the published frames (the names of the feature columns are those between
+`policy_id` and `exposure` of `train_policies`) and the recorded attempt.
 Same keys for open and hidden tasks:
 
 | Key | Open task | Hidden task |
@@ -9220,7 +9228,8 @@ Statuses:
 - **`open-only`**: `tasks` holds exactly the open tasks. Written by `build
   --open`, or by `build --open --manifest-only` at any version, in which
   case every `bytes` and `sha256` is `null`, `generator` is `null` and
-  `archives` is empty. The committed manifest of `suite-2027.1` is of this
+  `archives` is empty. Its `key_commitment` is not compared with the
+  definition's, because it is written before the key exists. The committed manifest of `suite-2027.1` is of this
   kind from the package DATA until the hidden build (D-164, step 7a).
 - **`complete`**: every task of the definition; every `bytes`, `sha256`
   and `generator` filled; hidden entries carry `world_attempt` and
@@ -9234,14 +9243,24 @@ Statuses:
   revealed hidden task (§14.5); committed by the lead.
 
 **Where readers look** (D-161).
-`read_manifest(suite, *, root=None, path=None) -> Manifest` uses the first
-that exists of: `path`; `<root>/manifest.json` (for a `.zip` root, the
-`manifest.json` in the archive's directory); the package data
+`read_manifest(suite, *, root=None, path=None) -> Manifest` reads `path` if
+it is given and raises `ValueError("manifest <path> does not exist")` if
+there is no such file: a mistyped path never falls back to the manifest of
+the directory that is being checked (D-213). Otherwise it uses the first that
+exists of: `<root>/manifest.json` (for a `.zip` root, the `manifest.json` in
+the archive's directory); the package data
 `insbench/suite/data/<suite>/manifest.json`. A later suite therefore needs
 no package release, and a participant's fetched directory wins over an older
 installed wheel. The scoring job passes `path` = the manifest on `main`
 (§14.9). `read_manifest` refuses another schema or suite name and a
-document that breaks the status rules, with `ValueError`.
+document that breaks the status rules, with `ValueError`. Names that become
+paths are restricted for every suite: labels match `<cell>-O01` or
+`<cell>-H01`, `shared` holds only `postcodes-2000.csv.gz` and `README.txt`, an
+archive is named `<suite>-<cell>-<visibility>.zip` and lists the tasks of that
+group. With a packaged definition of the suite the task list, the cells and
+visibilities, the files of the file table and the six keys of `generator` are
+checked too; a hidden task lists exactly `task.json`, `train_policies`,
+`train_claims` and `test_policies` (D-213).
 
 ```python
 @dataclass(frozen=True)
@@ -9274,18 +9293,18 @@ class Manifest:
   archives must be hosted (nobody else can build them); open archives are
   hosted as the normative bytes of the open half and can also be built
   locally.
-- Sizes at 200 000 policies, all *(prov.)* (12 or 8 times the per-task
-  sizes measured for the design):
+- Sizes at 200 000 policies, all *(prov.)* until `suite-2027.1` is built (12
+  or 8 times the archives of one task, measured on `suite-practice`):
 
 | Cell | Hidden archive | Open archive |
 | --- | --- | --- |
-| `L0` | 66 MB | 93 MB |
-| `L1` | 66 MB | 93 MB |
-| `L2` | 298 MB | 246 MB |
-| `L3` | 311 MB | 256 MB |
-| `L4` | 286 MB | 446 MB |
-| `L4T` | 286 MB | 446 MB |
-| total | 1.31 GB | 1.58 GB |
+| `L0` | 66 MB | 100 MB |
+| `L1` | 66 MB | 100 MB |
+| `L2` | 297 MB | 254 MB |
+| `L3` | 310 MB | 265 MB |
+| `L4` | 286 MB | 453 MB |
+| `L4T` | 285 MB | 453 MB |
+| total | 1.31 GB | 1.62 GB |
 
 - `README.txt` (`_files.README_TEXT`, with the suite name filled in), UTF-8,
   LF: the suite name; `card.DISCLAIMER`; the data licence `CC0-1.0`; the
@@ -9293,7 +9312,9 @@ class Manifest:
   missing value, read floats with a correctly rounding parser such as
   `pandas.read_csv(..., float_precision="round_trip")`, dtypes and
   categories in `task.json`); that hidden test parts have no labels; the
-  command `insbench suite verify DIR`.
+  command `insbench suite verify DIR --suite <suite>`, which uses
+  `DIR/manifest.json` if it is present, and `--manifest PATH` to compare with
+  a trusted copy.
 - Suite files are never committed to git (a test asserts that no
   `*.csv.gz` or `*.zip` under a suite directory is tracked); package data
   holds only `definition.json` and `manifest.json` per suite.
@@ -9363,9 +9384,10 @@ TruthTable, target: str, *, power: float = 1.5) -> float` and
 rules=Rules())`, whose result is keyed `target -> cell label (str) ->
 CellScore` (§14.8.2).
 
-`write_truth` creates the file with `os.open(path, os.O_WRONLY |
-os.O_CREAT | os.O_TRUNC, 0o600)` and `numpy.savez` (not `savez_compressed`)
-into it. `scoring_table` (`_build.py`): `truth = task.truth(test)`,
+`write_truth` writes a new temporary file in the same directory (`O_CREAT |
+O_EXCL`, mode 0600, `numpy.savez`, not `savez_compressed`) and renames it onto
+`path`, so an existing file or link is replaced and never written through
+(D-213). `repr(TruthTable)` is `TruthTable(<n> rows)`. `scoring_table` (`_build.py`): `truth = task.truth(test)`,
 `exposure = task.clean_data(test).exposure`; `policy_id` = `test.policy_id`
 without a relabelling, else `published_id[test.policy_id - 1]`; the rows are
 then sorted by `policy_id` ascending, so they are those of `test_policies`.
@@ -9405,15 +9427,19 @@ Three modes, the same in `verify` (Python) and `insbench suite verify`:
 
 | Mode | Needs | Compares |
 | --- | --- | --- |
-| `files` | a directory (task folders or archives), a manifest with `bytes` | every file of every selected task and every archive present: exists, `bytes` and `sha256` equal; a file missing or not in the manifest |
+| `files` | a directory (task folders or archives) or one archive with its manifest beside it, a manifest with `bytes` | every file of every selected task, every shared file and every archive present: exists, `bytes` and `sha256` equal; a file missing or not in the manifest (at the top level: a `.zip` or `.npz` file or a folder with a `task.json`; other entries are the user's own) |
 | `regenerate` | the definition, a manifest with digests; for a hidden task a key or a revealed `task_key` | rebuilds each selected task in memory (recorded seeds or `world_attempt`), runs the descriptor check and the task commitment check (hidden), and compares every produced file with the manifest: rows and column names, every column digest, the `json_digest` of `task.json` and `card.json` after `strip_versions`; never bytes |
-| `full` | both | `files`, `regenerate`, and every regenerated column against the same column read from the file by the loader: exact columns value by value; float columns with identical NaN positions and `numpy.isclose(read, regenerated, rtol=1e-10, atol=0)`; JSON files equal after `strip_versions` with floats at the same tolerance |
+| `full` | both | `files`, `regenerate`, and every regenerated column against the same column read from the file by the loader: exact columns value by value; float columns with identical NaN positions and `numpy.isclose(read, regenerated, rtol=1e-10, atol=0)`; JSON files equal after `strip_versions` with floats at the same tolerance (`exact skeleton` or `float floats` otherwise). A hidden task that cannot be rebuilt (no key) gets the check of `files` only |
 
 `regenerate` is the cross-platform check of the open half ("Suite (open)",
 gate G5) and runs at any version; with a key it is also the check of the
 hidden half in the pinned environment (D-163; mode `verify` of
 `suite-hidden.yml`, §14.9.10); `files` checks a download; `full` checks a
-downloaded directory against both.
+downloaded directory against both. `regenerate` and `full` also rebuild the
+postcode table. An empty result says that the files belong to the manifest
+that was used, not that this manifest is the published one; when the package
+holds a complete or retired manifest of the suite, a manifest from `root` must
+agree with it (D-213, package CLI).
 
 ```python
 class SuiteMismatch(Exception):                    # insbench/suite/_manifest.py
@@ -9428,7 +9454,7 @@ class SuiteMismatch(Exception):                    # insbench/suite/_manifest.py
 
 | Kind | Raised when |
 | --- | --- |
-| `descriptor` | the descriptor check fails (§14.5); the recorded `world_attempt` raises `WorldError`; the task commitment of the derived $T$ differs from the manifest |
+| `descriptor` | the descriptor check fails (§14.5); the recorded `world_attempt`, or the recorded seeds of an open task, raise `WorldError`; the task commitment of the derived $T$ differs from the manifest |
 | `exact` | an exact digest differs (`sha256` or `n`); a JSON skeleton differs; an exact value differs in `full` mode |
 | `float` | a float digest differs; the floats of a JSON document differ; a float value or NaN position differs in `full` mode |
 | `rows` | a file is missing or not in the manifest; a row count differs; the column names or their order differ |
@@ -9470,7 +9496,10 @@ class BuiltTask:
     task_commitment: str | None                # None for an open task
 
 def build_task(spec: TaskSpec, *, key: bytes | None = None, task_key: bytes | None = None,
-               world_attempt: int | None = None) -> BuiltTask
+               world_attempt: int | None = None, commitment: str | None = None,
+               definition: SuiteDefinition | None = None) -> BuiltTask
+    # commitment: the recorded task commitment, compared before a world is generated;
+    # definition: get_suite(spec.suite) by default; used by the key check
     # open task: no key; hidden task: exactly one of key (check_key, then T) and task_key (retired);
     # world_attempt None searches (build only), an int is the recorded value
 def open_frames(task: Task, train: Dataset, test: Dataset) -> dict[str, pd.DataFrame]
@@ -9478,7 +9507,8 @@ def open_frames(task: Task, train: Dataset, test: Dataset) -> dict[str, pd.DataF
 def task_document(spec: TaskSpec, task: Task, frames: Mapping[str, pd.DataFrame], *,
                   world_attempt: int | None) -> dict[str, Any]
 def truth_table(spec: TaskSpec, manifest: Manifest, *, key: bytes | None = None,
-                task_key: bytes | None = None) -> TruthTable          # the gate, then scoring_table
+                task_key: bytes | None = None,
+                definition: SuiteDefinition | None = None) -> TruthTable   # the gate, then scoring_table
 def verify(root: str | os.PathLike[str] | None = None, *, suite: str = "suite-2027.1",
            tasks: Iterable[str] | None = None, mode: str = "files",
            manifest: str | os.PathLike[str] | None = None) -> list[str]
@@ -9487,9 +9517,11 @@ def verify(root: str | os.PathLike[str] | None = None, *, suite: str = "suite-20
 `verify` (public) returns one line per mismatch, `str(SuiteMismatch)`; an
 empty list means equal. `mode` is `"files"` (needs `root`), `"regenerate"`
 or `"full"` (needs `root`); it takes no key: in the last two modes a hidden
-task without a revealed `task_key` raises `ValueError("task L2-H01 is
-hidden: regenerating it needs the key")`; `tasks=None` selects every task
-of the manifest in mode `"files"` and every open or revealed task otherwise.
+task that `tasks` names and that has no revealed `task_key` raises
+`ValueError("task L2-H01 is hidden: regenerating it needs the key")`;
+`tasks=None` selects every task of the manifest in the modes `"files"` and
+`"full"` and every open or revealed task in mode `"regenerate"`. Everything
+that can be refused is refused before the first task.
 The key path is the command's.
 
 **Provisional public names of `insbench.suite`** (D-175, owner-approved
@@ -9633,8 +9665,8 @@ code is pinned by a vector shared with `tests/golden/_golden.py`. CLI
 key from a file and from a variable; `--help` says "Provisional"; no key
 value accepted as an argument; the exit statuses above; no line of any
 output contains a key or a hidden seed. Slow (`--runslow`):
-`suite-practice` built and verified against its committed manifest (under
-3 min and 1.5 GB *(prov.)*); the 48 open tasks of `suite-2027.1` regenerated
+`suite-practice` built and verified against its committed manifest (74 s; the
+build alone 67 s and 1.07 GB, 10-core Apple laptop, one process); the 48 open tasks of `suite-2027.1` regenerated
 against the committed open manifest (package DATA, about 8 min *(prov.)*).
 
 ### 14.7 Submission format and validation
@@ -9716,13 +9748,19 @@ float64 decimal would refuse a correctly rounded `1e-9`. `write_predictions`
 refuses inputs outside the decimal ranges $[10^{-9}, 10^3]$ and
 $[10^{-6}, 10^{12}]$ in float64 and then casts; rounding to float32 is
 monotone, so a value it writes is always inside the float32 range that
-`read_submission` checks. Constants in `_submission.py`:
+`read_submission` checks. An input array of dtype float32 is compared with
+the float32 images instead, so a float32 model clipped at `1e-9` is accepted
+(D-214). Constants in `_submission.py`:
 `FREQUENCY_RANGE = (1e-9, 1e3)`, `AMOUNT_RANGE = (1e-6, 1e12)` (decimal,
 for messages and the writer) and their float32 images for the reader.
 
 #### 14.7.2 `submission.json`, schema 1
 
-UTF-8, at most 32 768 bytes (E201), one JSON object (E202). Parsed by
+UTF-8, at most 131 072 bytes (E201), one JSON object (E202) with at most 100
+nested arrays and objects, the outermost included (E202, `nested too
+deeply`; the recursion limit of `json.loads` differs between Python
+versions). A complete entry of 360 files needs 50 KB with short metadata and
+at most 93 KB (D-214). Parsed by
 `json.loads` with an `object_pairs_hook` that refuses duplicate keys and a
 `parse_constant` hook that refuses `NaN`, `Infinity` and `-Infinity`
 (E202); a byte-order mark is refused (E202). Unknown keys are refused
@@ -9813,8 +9851,12 @@ Numbers that the code computes (`{n}`, `{size}`, `{count}`, `{row}`,
 `{value}` with `repr(float(v))`; `{low}`, `{high}` as the decimal bounds
 `1e-9`, `1e3`, `1e-6`, `1e12`; `{date}` as `YYYY-MM-DD` (UTC); `{sha7}` as
 the first seven hex digits of the head commit. Problems are collected in
-the order of the checks below, at most 20 per submission; a later check
-that needs the result of an earlier one that failed is skipped.
+the order of the checks below, at most 20 per submission: the 20th problem
+ends the checks. A later check that needs the result of an earlier one that
+failed is skipped: after an E202 the other E2xx checks and E304; for a file,
+E303, E305 and E306 after E302 (such a file is never read), with only the
+first failing one of E303, E305 and E306 reported; E304 is reported beside
+them. E3xx are ordered by code, then by file name.
 
 | Code | Raised by | Message |
 | --- | --- | --- |
@@ -9823,7 +9865,7 @@ that needs the result of an earlier one that failed is skipped.
 | E103 | `read_submission`, `plan` | `{n} files, at most {max} are allowed` |
 | E104 | `read_submission`, `validate` | `{name}: not a regular file (git mode {mode})` |
 | E105 | `read_submission`, `plan` | `directory name {dir} is not a valid submission id (3-40 characters: lower-case letters, digits, hyphens; first character a letter or digit)` |
-| E201 | `read_submission` | `submission.json: {size} bytes, at most 32768 are allowed` |
+| E201 | `read_submission` | `submission.json: {size} bytes, at most 131072 are allowed` |
 | E202 | `read_submission` | `submission.json: not a UTF-8 JSON object ({reason})` |
 | E203 | `read_submission` | `submission.json: unknown key {key}` |
 | E204 | `read_submission` | `submission.json: missing key {key}` |
@@ -9864,11 +9906,24 @@ that needs the result of an earlier one that failed is skipped.
   at most 1000 characters`, `null or an https URL of at most 200
   characters`, `"blind" or "open"`, `true or false`, `a list of at most 20
   distinct submission ids`, `the number of test policies of the task`, `a
-  version string`; `{key}` names the key with its path
-  (`declarations.uses_open_truth`, `files.L2-H07.frequency.npy.n`).
+  version string`, `a submission id (3-40 characters: lower-case letters,
+  digits, hyphens; first character a letter or digit)`, `an object`, `64
+  lower-case hexadecimal digits`; with `allow_reference=True` the track phrase
+  is `"blind", "open" or "reference"`. `{key}` names the key with its path
+  (`declarations.uses_open_truth`, `files.L2-H07.frequency.npy.n`,
+  `authors[1]`, counted from 0).
+- `suite` and `licence` are judged by value only: anything else is E207 or
+  E210, never E205.
+- E206 checks keys and values in document order; `{position}` counts code
+  points from 1; in a string that is not NFC it is the last character of the
+  shortest prefix that is not NFC. The Unicode tables are those of the running
+  Python: the scoring Python decides.
+- E104: the git mode is read with `lstat` (`100755` for an executable file,
+  `120000` for a link, `040000` for a directory). A link is never followed. A
+  mapping source has no E104.
 - `{reason}` of E202 is one of `not UTF-8`, `byte-order mark`, `invalid
   JSON at line {line} column {column}`, `duplicate key {key}`, `NaN or
-  Infinity`, `not an object`.
+  Infinity`, `not an object`, `nested too deeply`.
 - E106 to E199, E212 to E299, E301, E310 to E399, E406 to E498, E505 to
   E899 are unused. E406 of the design is withdrawn: the job `reserve`
   closes the pull request before scoring, so its head cannot move during
@@ -9893,7 +9948,7 @@ class Problem(NamedTuple):
 class SubmissionError(ValueError):
     problems: tuple[Problem, ...]          # 1 to 20, in check order; str() is one line per problem: "<code> <message>"
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)          # equality is identity: it holds arrays
 class Submission:
     suite: str
     submission_id: str
@@ -9915,8 +9970,11 @@ def finalize_submission(directory: str | os.PathLike[str], *, suite: str, submis
                         suite_dir: str | os.PathLike[str] | None = None) -> pathlib.Path
 
 def read_submission(source: str | os.PathLike[str] | Mapping[str, bytes], manifest: Manifest, *,
-                    allow_reference: bool = False) -> Submission
+                    allow_reference: bool = False, directory_name: str | None = None) -> Submission
 ```
+
+`directory_name` is for a mapping source only (`TypeError` with a path):
+without it E105 and E208 are skipped, so the bot always passes it.
 
 `Manifest` is the manifest type of §14.6; `TaskSpec` that of §14.4.
 
@@ -10102,7 +10160,8 @@ n_\text{floored} = \#\{w : S_w < \texttt{floor}\},
 $$
 
 with `floor` = 0 (rules `2027.1-r1`). Sums use `math.fsum`. $s_c$ is the
-spread over worlds, not a standard error. Published:
+spread over worlds, not a standard error; it is 0.0 for $H = 1$ (the practice
+suites). Published:
 
 | Part | `mean` | `sd` | `n_worlds` | `n_floored` | `per_world` |
 | --- | --- | --- | --- | --- | --- |
@@ -10145,8 +10204,11 @@ def score_submission(submission: Submission, manifest: Manifest, truth: TruthSou
 submission (§14.7.3): for each target in the order `frequency`,
 `severity`, `pure_premium` and each cell label in definition order, it
 calls `truth(task)` for every task of the cell (`TruthSource`, C2), checks
-that the length of the truth table equals the file length (else
-`ValueError`), and aggregates as above. The result has one key per
+that the length of the truth table equals the file length, that its
+`policy_id` ascends strictly and that its exact digest is that of the test
+policies of the task in the manifest (every task of `suite-2027.1` has 40,000
+test rows, so the length alone cannot tell two tasks apart), that the Score is
+finite (else `ValueError`, without a value), and aggregates as above. The result has one key per
 target present and, inside, one key per cell label present (`"L4"` and
 `"L4T"` are distinct keys); absent cells are absent, never zero.
 Any exception inside `score_submission` with `part="hidden"` is mapped by

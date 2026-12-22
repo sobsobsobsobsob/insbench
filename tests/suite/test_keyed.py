@@ -178,7 +178,7 @@ def test_a_keyed_world_seed_is_refused(level, dgp_seed, seed):
 
 
 def test_the_repr_of_a_keyed_task_hides_the_seed() -> None:
-    """``Task.__repr__`` prints ``seed=<keyed>`` and no digit of a keyed seed (spec §14.5.5)."""
+    """``Task.__repr__`` of a keyed task shows neither seed and no total (spec §14.5.5)."""
     secret = 137036052288502636482370491255370861971
     keyed = make_task(0, n_policies=200, dgp_seed=3, seed=KeyedSeed(secret))
     plain = make_task(0, n_policies=200, dgp_seed=3, seed=12345)
@@ -186,3 +186,18 @@ def test_the_repr_of_a_keyed_task_hides_the_seed() -> None:
     assert str(secret) not in repr(keyed)
     assert str(secret)[:12] not in repr(keyed)
     assert "seed=12345" in repr(plain)
+
+
+@pytest.mark.parametrize("level", [0, 4])
+def test_the_repr_of_a_keyed_task_is_one_line_without_world_or_totals(level: int) -> None:
+    """The world seed gives the truth, and a claim total minus the training part the test's."""
+    world = 73046221
+    keyed = make_task(level, n_policies=500, dgp_seed=world, seed=KeyedSeed(SEED))
+    text = repr(keyed)
+    assert "\n" not in text
+    assert text.endswith("n_policies=500, dgp_seed=<hidden>, seed=<keyed>)")
+    assert str(world) not in text
+    plain = repr(make_task(4, n_policies=500, dgp_seed=3, seed=1))
+    for word in ("claims", "policy-years", "amounts", "defects"):
+        assert word in plain
+        assert word not in text

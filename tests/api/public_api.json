@@ -717,6 +717,316 @@
     ]
    ],
    "return": "pd.DataFrame"
+  },
+  "insbench.suite.SuiteDefinition": {
+   "parameters": [
+    [
+     "suite",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "practice",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "bool"
+    ],
+    [
+     "n_policies",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "int"
+    ],
+    [
+     "test_size",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "targets",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "tuple[str, ...]"
+    ],
+    [
+     "knob_names",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "tuple[str, ...]"
+    ],
+    [
+     "build",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "int"
+    ],
+    [
+     "generator",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "key_commitment",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str | None"
+    ],
+    [
+     "cells",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "tuple[str, ...]"
+    ],
+    [
+     "tasks",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "tuple[TaskSpec, ...]"
+    ]
+   ],
+   "return": null
+  },
+  "insbench.suite.SuiteDefinition.select": {
+   "parameters": [
+    [
+     "cell",
+     "KEYWORD_ONLY",
+     "None",
+     "str | None"
+    ],
+    [
+     "visibility",
+     "KEYWORD_ONLY",
+     "None",
+     "str | None"
+    ]
+   ],
+   "return": "tuple[TaskSpec, ...]"
+  },
+  "insbench.suite.SuiteDefinition.task": {
+   "parameters": [
+    [
+     "label",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ]
+   ],
+   "return": "TaskSpec"
+  },
+  "insbench.suite.TaskSpec": {
+   "parameters": [
+    [
+     "suite",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "task",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "cell",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "world",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "visibility",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "level",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "int"
+    ],
+    [
+     "split_kind",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "test_size",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "n_policies",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "int"
+    ],
+    [
+     "overrides",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Mapping[str, object]"
+    ],
+    [
+     "targets",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "tuple[str, ...]"
+    ],
+    [
+     "sample_streams",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "knob_names",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "tuple[str, ...]"
+    ],
+    [
+     "build",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "int"
+    ],
+    [
+     "generator",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "dgp_seed",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "int | None"
+    ],
+    [
+     "seed",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "int | None"
+    ],
+    [
+     "descriptor_sha256",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str | None"
+    ]
+   ],
+   "return": null
+  },
+  "insbench.suite.TaskSpec.descriptor": {
+   "parameters": [],
+   "return": "dict[str, object]"
+  },
+  "insbench.suite.TaskSpec.knobs": {
+   "parameters": [],
+   "return": "dict[str, object]"
+  },
+  "insbench.suite.get_suite": {
+   "parameters": [
+    [
+     "name",
+     "POSITIONAL_OR_KEYWORD",
+     "'suite-2027.1'",
+     "str"
+    ]
+   ],
+   "return": "SuiteDefinition"
+  },
+  "insbench.suite.list_suites": {
+   "parameters": [],
+   "return": "tuple[str, ...]"
+  },
+  "insbench.suite.load_part": {
+   "parameters": [
+    [
+     "root",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str | os.PathLike[str]"
+    ],
+    [
+     "task",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "part",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ]
+   ],
+   "return": "Dataset"
+  },
+  "insbench.suite.open_task": {
+   "parameters": [
+    [
+     "task",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "suite",
+     "KEYWORD_ONLY",
+     "'suite-2027.1'",
+     "str"
+    ]
+   ],
+   "return": "Task"
+  },
+  "insbench.suite.verify": {
+   "parameters": [
+    [
+     "root",
+     "POSITIONAL_OR_KEYWORD",
+     "None",
+     "str | os.PathLike[str] | None"
+    ],
+    [
+     "suite",
+     "KEYWORD_ONLY",
+     "'suite-2027.1'",
+     "str"
+    ],
+    [
+     "tasks",
+     "KEYWORD_ONLY",
+     "None",
+     "Iterable[str] | None"
+    ],
+    [
+     "mode",
+     "KEYWORD_ONLY",
+     "'files'",
+     "str"
+    ],
+    [
+     "manifest",
+     "KEYWORD_ONLY",
+     "None",
+     "str | os.PathLike[str] | None"
+    ]
+   ],
+   "return": "list[str]"
   }
  },
  "card": {
@@ -1318,6 +1628,150 @@
     "random_effects": "dict[str, pd.Series]",
     "variance_components": "dict[str, float]"
    }
+  },
+  "insbench.suite.SuiteDefinition": {
+   "bases": [
+    "object"
+   ],
+   "equality": "value",
+   "fields": [
+    [
+     "suite",
+     "str"
+    ],
+    [
+     "practice",
+     "bool"
+    ],
+    [
+     "n_policies",
+     "int"
+    ],
+    [
+     "test_size",
+     "str"
+    ],
+    [
+     "targets",
+     "tuple[str, ...]"
+    ],
+    [
+     "knob_names",
+     "tuple[str, ...]"
+    ],
+    [
+     "build",
+     "int"
+    ],
+    [
+     "generator",
+     "str"
+    ],
+    [
+     "key_commitment",
+     "str | None"
+    ],
+    [
+     "cells",
+     "tuple[str, ...]"
+    ],
+    [
+     "tasks",
+     "tuple[TaskSpec, ...]"
+    ]
+   ],
+   "hashable": true,
+   "members": {
+    "select": "method",
+    "task": "method"
+   },
+   "properties": {}
+  },
+  "insbench.suite.TaskSpec": {
+   "bases": [
+    "object"
+   ],
+   "equality": "value",
+   "fields": [
+    [
+     "suite",
+     "str"
+    ],
+    [
+     "task",
+     "str"
+    ],
+    [
+     "cell",
+     "str"
+    ],
+    [
+     "world",
+     "str"
+    ],
+    [
+     "visibility",
+     "str"
+    ],
+    [
+     "level",
+     "int"
+    ],
+    [
+     "split_kind",
+     "str"
+    ],
+    [
+     "test_size",
+     "str"
+    ],
+    [
+     "n_policies",
+     "int"
+    ],
+    [
+     "overrides",
+     "Mapping[str, object]"
+    ],
+    [
+     "targets",
+     "tuple[str, ...]"
+    ],
+    [
+     "sample_streams",
+     "str"
+    ],
+    [
+     "knob_names",
+     "tuple[str, ...]"
+    ],
+    [
+     "build",
+     "int"
+    ],
+    [
+     "generator",
+     "str"
+    ],
+    [
+     "dgp_seed",
+     "int | None"
+    ],
+    [
+     "seed",
+     "int | None"
+    ],
+    [
+     "descriptor_sha256",
+     "str | None"
+    ]
+   ],
+   "hashable": true,
+   "members": {
+    "descriptor": "method",
+    "knobs": "method"
+   },
+   "properties": {}
   }
  },
  "cli": {
@@ -1377,6 +1831,15 @@
    "PoissonGLM",
    "PoissonGLMM",
    "coefficient_recovery"
+  ],
+  "insbench.suite": [
+   "list_suites",
+   "get_suite",
+   "TaskSpec",
+   "SuiteDefinition",
+   "open_task",
+   "load_part",
+   "verify"
   ]
  }
 }
