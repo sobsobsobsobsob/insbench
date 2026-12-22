@@ -39,7 +39,13 @@ from insbench.suite._build import (
     truth_table,
 )
 from insbench.suite._files import csv_gz_bytes, read_csv_gz, readme_text
-from insbench.suite._keys import PRACTICE_KEY, generate_key, task_key, world_seed
+from insbench.suite._keys import (
+    PRACTICE_KEY,
+    generate_key,
+    task_commitment,
+    task_key,
+    world_seed,
+)
 from insbench.suite._manifest import (
     FILE_ORDER,
     MANIFEST_SCHEMA,
@@ -1301,3 +1307,263 @@ def test_task_payloads_of_the_shared_build_are_those_of_the_manifest(tiny: TinyB
         "train_claims.csv.gz",
         "test_policies.csv.gz",
     ]
+
+
+# --- the manifest beside the files against the packaged one (D-213) -------------------------------
+
+
+def _record(document: dict[str, Any], path: str) -> dict[str, Any]:
+    label = path.partition("/")[0]
+    records: list[dict[str, Any]] = entry_of(document, label)["files"]
+    return next(record for record in records if record["path"] == path)
+
+
+def _digest(document: dict[str, Any], path: str, column: str) -> dict[str, Any]:
+    columns = _record(document, path)["columns"]
+    digest: dict[str, Any] = next(c for c in columns if c["name"] == column)["digest"]
+    return digest
+
+
+def _reveal(document: dict[str, Any], secret: bytes) -> None:
+    """Retire the manifest and reveal a task key with the commitment that belongs to it."""
+    _retire(document)
+    entry_of(document, "L0-H01").update(
+        task_key=secret.hex(), task_commitment=task_commitment(secret)
+    )
+
+
+POLICIES = "L0-H01/test_policies.csv.gz"
+UNTRUE: dict[str, tuple[Any, list[str]]] = {
+    "commitment": (
+        lambda d: entry_of(d, "L0-H01").update(task_commitment="0" * 64),
+        ["L0-H01: descriptor"],
+    ),
+    "attempt": (
+        lambda d: entry_of(d, "L0-H01").update(world_attempt=3),
+        ["L0-H01: descriptor"],
+    ),
+    "revealed key": (lambda d: _reveal(d, bytes(32)), ["L0-H01: descriptor"]),
+    "revealed key, true commitment": (
+        lambda d: (_retire(d), entry_of(d, "L0-H01").update(task_key="0" * 64)),
+        ["L0-H01: descriptor"],
+    ),
+    "float columns": (
+        lambda d: [_digest(d, POLICIES, name).update(sum=1.5) for name in ("exposure", "density")],
+        [f"{POLICIES}: float density", f"{POLICIES}: float exposure"],
+    ),
+    "exact column": (
+        lambda d: _digest(d, POLICIES, "policy_id").update(sha256="0" * 64),
+        [f"{POLICIES}: exact policy_id"],
+    ),
+    "rows": (lambda d: _record(d, POLICIES).update(rows=401), [f"{POLICIES}: rows"]),
+    "task and file": (
+        lambda d: (
+            entry_of(d, "L0-H01").update(world_attempt=1),
+            _record(d, POLICIES).update(rows=401),
+        ),
+        [f"{POLICIES}: rows", "L0-H01: descriptor"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", UNTRUE)
+def test_a_manifest_beside_the_files_must_agree_with_the_packaged_one(
+    copied: Path, case: str
+) -> None:
+    change, expected = UNTRUE[case]
+    document = json.loads((copied / "manifest.json").read_text(encoding="utf-8"))
+    change(document)
+    write_manifest(copied / "manifest.json", document)
+    assert sorted(verify(copied, suite=SUITE)) == expected  # sizes and SHA-256 all agree
+    assert verify(copied, suite=SUITE, tasks=["L0-O01", "L1-H01"]) == []  # selected tasks only
+    archive = copied / f"{SUITE}-L0-hidden.zip"  # and beside one archive
+    assert sorted(verify(archive, suite=SUITE)) == expected
+    # an explicit path is the caller's own choice of trust
+    assert verify(copied, suite=SUITE, manifest=copied / "manifest.json") == []
+
+
+def test_every_json_digest_is_compared_with_the_packaged_manifest(copied: Path) -> None:
+    document = json.loads((copied / "manifest.json").read_text(encoding="utf-8"))
+    digest = _record(document, "L0-H01/task.json")["json"]
+    digest["skeleton_sha256"] = "0" * 64
+    write_manifest(copied / "manifest.json", document)
+    assert verify(copied, suite=SUITE) == ["L0-H01/task.json: exact skeleton"]
+
+
+def test_an_untrue_manifest_is_reported_once_per_difference(copied: Path) -> None:
+    """Regenerated data differ from an untrue manifest at the same place: one line, not two."""
+    document = json.loads((copied / "manifest.json").read_text(encoding="utf-8"))
+    path = "L0-O01/test_policies.csv.gz"
+    _digest(document, path, "exposure").update(sum=1.5)
+    shared = next(r for r in document["shared"] if r["path"] == "postcodes-2000.csv.gz")
+    next(c for c in shared["columns"] if c["name"] == "x")["digest"]["sum"] *= 1.5
+    write_manifest(copied / "manifest.json", document)
+    reports: dict[str, list[str]] = {}
+    lines = run_verification(
+        copied, suite=SUITE, mode="full", tasks=["L0-O01"], report=reports.__setitem__
+    )
+    assert lines == ["suite-tiny/postcodes-2000.csv.gz: float x", f"{path}: float exposure"]
+    assert reports == {"L0-O01": [f"{path}: float exposure"]}
+
+
+def test_only_a_complete_packaged_manifest_is_compared(
+    copied: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = json.loads((copied / "manifest.json").read_text(encoding="utf-8"))
+    entry_of(document, "L0-H01").update(task_commitment="0" * 64)
+    write_manifest(copied / "manifest.json", document)
+    packaged = committed()
+
+    def package(change: Any) -> None:
+        changed = copy.deepcopy(packaged)
+        change(changed)
+        manifest = check_manifest(changed, SUITE, get_suite(SUITE))
+        monkeypatch.setattr(manifest_module, "packaged_manifest", lambda suite: manifest)
+
+    package(_retire)
+    assert verify(copied, suite=SUITE) == ["L0-H01: descriptor"]
+    package(_open_only)  # before the release is committed: nothing to compare with
+    assert verify(copied, suite=SUITE) == []
+    monkeypatch.setattr(manifest_module, "packaged_manifest", lambda suite: None)
+    assert verify(copied, suite=SUITE) == []
+
+
+def test_an_open_only_manifest_is_compared_too(copied: Path) -> None:
+    document = json.loads((copied / "manifest.json").read_text(encoding="utf-8"))
+    _open_only(document)
+    for label in HIDDEN:  # else they are files that the manifest does not list
+        shutil.rmtree(copied / label)
+        (copied / f"{SUITE}-{label.partition('-')[0]}-hidden.zip").unlink()
+    path = "L0-O01/truth.csv.gz"
+    write_manifest(copied / "manifest.json", document)
+    assert verify(copied, suite=SUITE) == []
+    _digest(document, path, "exposure").update(sum=1.5)
+    write_manifest(copied / "manifest.json", document)
+    assert verify(copied, suite=SUITE) == [f"{path}: float exposure"]
+
+
+# The content of a file for which only the manifest beside it vouches (D-213).
+
+
+def _vouch(root: Path, *paths: str) -> None:
+    """Record the size and the SHA-256 of files and archives; every digest stays as it is."""
+    document = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    records = [*document["shared"], *(r for e in document["tasks"] for r in e["files"])]
+    named = {r["path"]: r for r in records} | {r["name"]: r for r in document["archives"]}
+    for path in paths:
+        data = (root / path).read_bytes()
+        named[path].update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+    write_manifest(root / "manifest.json", document)
+
+
+def _pack_again(root: Path, archive: str, *extra: tuple[str, bytes]) -> None:
+    """Write an archive anew from the task folder, in another form, with further members."""
+    label = f"{archive.split('-')[2]}-{'O' if archive.endswith('open.zip') else 'H'}01"
+    with zipfile.ZipFile(root / archive, "w", zipfile.ZIP_DEFLATED) as opened:
+        for path in sorted((root / label).iterdir()):
+            opened.write(path, f"{label}/{path.name}")
+        for name, data in extra:
+            opened.writestr(name, data)
+
+
+def _swap_ids(data: bytes) -> bytes:
+    """Give the first two rows of a table each other's policy id."""
+    header, first, second, *rest = gzip.decompress(data).split(b"\n")
+    (a, x), (b, y) = first.split(b",", 1), second.split(b",", 1)
+    assert a != b
+    return gzip.compress(b"\n".join([header, b + b"," + x, a + b"," + y, *rest]))
+
+
+def test_a_true_directory_of_another_platform_agrees(copied: Path) -> None:
+    """Other compressed bytes, the same content: no line in any mode."""
+    paths = []
+    for path in sorted(copied.rglob("*.csv.gz")):
+        data = gzip.compress(gzip.decompress(path.read_bytes()), 1)
+        assert data != path.read_bytes()
+        path.write_bytes(data)
+        paths.append(str(path.relative_to(copied)))
+    archives = [path.name for path in sorted(copied.glob("*.zip"))]
+    for name in archives:
+        _pack_again(copied, name)
+    _vouch(copied, *paths, *archives)
+    assert verify(copied, suite=SUITE) == []
+    assert verify(copied, suite=SUITE, mode="full", tasks=["L4T-O01"]) == []
+    shutil.rmtree(copied / "L4-H01")  # its files come from the archive then
+    assert verify(copied, suite=SUITE, tasks=["L4-H01"]) == []
+    assert verify(copied / f"{SUITE}-L4-hidden.zip", suite=SUITE) == []
+
+
+FORGED: dict[str, tuple[Any, list[str]]] = {
+    "L0-H01/test_policies.csv.gz": (_swap_ids, ["exact policy_id"]),
+    "L4-O01/test_labels.csv.gz": (_swap_ids, ["exact policy_id"]),
+    "L4-H01/train_policies.csv.gz": (lambda data: b"junk", ["rows"]),
+    "L4-H01/train_claims.csv.gz": (
+        lambda data: gzip.compress(gzip.decompress(data).rsplit(b"\n", 2)[0] + b"\n"),
+        ["rows"],
+    ),
+    "L0-H01/task.json": (
+        lambda data: data.replace(b'"level": 0', b'"level": 1'),
+        ["exact skeleton"],
+    ),
+    "L1-H01/task.json": (lambda data: b'{"x": NaN}', ["exact skeleton", "float floats"]),
+    "postcodes-2000.csv.gz": (
+        lambda data: gzip.compress(gzip.decompress(data).replace(b",R01,", b",R02,", 1)),
+        ["exact region"],
+    ),
+}
+
+
+@pytest.mark.parametrize("path", FORGED)
+def test_other_content_behind_true_digests_is_found(copied: Path, path: str) -> None:
+    """The manifest agrees with the packaged one and with the files, but the files are not true."""
+    change, kinds = FORGED[path]
+    data = (copied / path).read_bytes()
+    changed = change(data)
+    assert changed != data
+    (copied / path).write_bytes(changed)
+    _vouch(copied, path)
+    owner, _, _ = path.rpartition("/")
+    name = path if owner else f"{SUITE}/{path}"
+    lines = verify(copied, suite=SUITE)
+    assert lines == [f"{name}: {kind}" for kind in kinds]
+    # an explicit path is the caller's own choice of trust
+    assert verify(copied, suite=SUITE, manifest=copied / "manifest.json") == []
+
+
+@pytest.mark.filterwarnings("ignore:Duplicate name:UserWarning")
+def test_other_content_in_an_archive_is_found(copied: Path) -> None:
+    archive = f"{SUITE}-L0-hidden.zip"
+    path = "L0-H01/test_policies.csv.gz"
+    true = (copied / path).read_bytes()
+    _pack_again(copied, archive, (path, true))  # twice: which one is read depends on the reader
+    _vouch(copied, archive)
+    assert verify(copied, suite=SUITE) == [f"{SUITE}/{archive}: rows"]
+    assert verify(copied / archive, suite=SUITE) == [f"{SUITE}/{archive}: rows"]
+
+    (copied / path).write_bytes(_swap_ids(true))
+    _pack_again(copied, archive)
+    (copied / path).write_bytes(true)  # the folder is true, the archive beside it is not
+    _vouch(copied, archive)
+    assert verify(copied, suite=SUITE) == [f"{SUITE}/{archive}: bytes"]
+
+    (copied / path).write_bytes(_swap_ids(true))
+    _vouch(copied, path)
+    shutil.rmtree(copied / "L0-H01")
+    found = [f"{path}: exact policy_id"]
+    assert verify(copied, suite=SUITE) == found
+    assert verify(copied / archive, suite=SUITE) == found
+    (copied / archive).write_bytes(b"PK junk")
+    _vouch(copied, archive)
+    assert f"{SUITE}/{archive}: bytes" in verify(copied, suite=SUITE)
+
+
+def test_files_that_the_packaged_manifest_knows_are_not_read_again(
+    copied: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A download costs no more than its hashes: its SHA-256 are the packaged ones."""
+    document = json.loads((copied / "manifest.json").read_text(encoding="utf-8"))
+    manifest = check_manifest(document, SUITE, get_suite(SUITE))
+    monkeypatch.setattr(manifest_module, "packaged_manifest", lambda suite: manifest)
+    monkeypatch.setattr(manifest_module, "_table_differences", never)
+    monkeypatch.setattr(manifest_module, "_archive_problem", never)
+    assert verify(copied, suite=SUITE) == []

@@ -938,6 +938,89 @@
    "parameters": [],
    "return": "dict[str, object]"
   },
+  "insbench.suite.finalize_submission": {
+   "parameters": [
+    [
+     "directory",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str | os.PathLike[str]"
+    ],
+    [
+     "suite",
+     "KEYWORD_ONLY",
+     null,
+     "str"
+    ],
+    [
+     "submission_id",
+     "KEYWORD_ONLY",
+     null,
+     "str"
+    ],
+    [
+     "method",
+     "KEYWORD_ONLY",
+     null,
+     "str"
+    ],
+    [
+     "authors",
+     "KEYWORD_ONLY",
+     null,
+     "Sequence[str]"
+    ],
+    [
+     "track",
+     "KEYWORD_ONLY",
+     null,
+     "str"
+    ],
+    [
+     "declarations",
+     "KEYWORD_ONLY",
+     null,
+     "Mapping[str, bool | Sequence[str]]"
+    ],
+    [
+     "licence",
+     "KEYWORD_ONLY",
+     null,
+     "str"
+    ],
+    [
+     "description",
+     "KEYWORD_ONLY",
+     "''",
+     "str"
+    ],
+    [
+     "team",
+     "KEYWORD_ONLY",
+     "None",
+     "str | None"
+    ],
+    [
+     "code_url",
+     "KEYWORD_ONLY",
+     "None",
+     "str | None"
+    ],
+    [
+     "paper_url",
+     "KEYWORD_ONLY",
+     "None",
+     "str | None"
+    ],
+    [
+     "suite_dir",
+     "KEYWORD_ONLY",
+     "None",
+     "str | os.PathLike[str] | None"
+    ]
+   ],
+   "return": "pathlib.Path"
+  },
   "insbench.suite.get_suite": {
    "parameters": [
     [
@@ -993,6 +1076,70 @@
    ],
    "return": "Task"
   },
+  "insbench.suite.read_submission": {
+   "parameters": [
+    [
+     "source",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str | os.PathLike[str] | Mapping[str, bytes]"
+    ],
+    [
+     "manifest",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "'Manifest'"
+    ],
+    [
+     "allow_reference",
+     "KEYWORD_ONLY",
+     "False",
+     "bool"
+    ],
+    [
+     "directory_name",
+     "KEYWORD_ONLY",
+     "None",
+     "str | None"
+    ]
+   ],
+   "return": "Submission"
+  },
+  "insbench.suite.score_submission": {
+   "parameters": [
+    [
+     "submission",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "Submission"
+    ],
+    [
+     "manifest",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "'Manifest'"
+    ],
+    [
+     "truth",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "TruthSource"
+    ],
+    [
+     "part",
+     "KEYWORD_ONLY",
+     null,
+     "Literal['hidden', 'open']"
+    ],
+    [
+     "rules",
+     "KEYWORD_ONLY",
+     "Rules(version='2027.1-r1', floor=0.0, hidden_decimals=2, open_decimals=4, pure_premium_power=1.5)",
+     "Rules"
+    ]
+   ],
+   "return": "dict[str, dict[str, CellScore]]"
+  },
   "insbench.suite.verify": {
    "parameters": [
     [
@@ -1027,6 +1174,53 @@
     ]
    ],
    "return": "list[str]"
+  },
+  "insbench.suite.write_predictions": {
+   "parameters": [
+    [
+     "directory",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str | os.PathLike[str]"
+    ],
+    [
+     "task",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "'str | TaskSpec'"
+    ],
+    [
+     "target",
+     "POSITIONAL_OR_KEYWORD",
+     null,
+     "str"
+    ],
+    [
+     "policy_id",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "prediction",
+     "KEYWORD_ONLY",
+     null,
+     "npt.ArrayLike"
+    ],
+    [
+     "suite",
+     "KEYWORD_ONLY",
+     "'suite-2027.1'",
+     "str"
+    ],
+    [
+     "suite_dir",
+     "KEYWORD_ONLY",
+     "None",
+     "str | os.PathLike[str] | None"
+    ]
+   ],
+   "return": "pathlib.Path"
   }
  },
  "card": {
@@ -1784,7 +1978,115 @@
   "program": [
    "--version"
   ],
-  "provisional": {},
+  "provisional": {
+   "suite": {
+    "build": [
+     "--all",
+     "--archives",
+     "--base-url",
+     "--commit",
+     "--hidden",
+     "--key-env",
+     "--key-file",
+     "--lock",
+     "--manifest-only",
+     "--open",
+     "--out",
+     "--overwrite",
+     "--quiet",
+     "--suite",
+     "--tasks"
+    ],
+    "check-submission": [
+     "--json",
+     "--score-open",
+     "--suite",
+     "--suite-dir"
+    ],
+    "fetch": [
+     "--all",
+     "--base-url",
+     "--cells",
+     "--hidden",
+     "--manifest",
+     "--open",
+     "--out",
+     "--overwrite",
+     "--suite"
+    ],
+    "finalize": [
+     "--author",
+     "--code-url",
+     "--declare",
+     "--derived-from",
+     "--description",
+     "--id",
+     "--licence",
+     "--method",
+     "--paper-url",
+     "--suite",
+     "--suite-dir",
+     "--team",
+     "--track"
+    ],
+    "keygen": [
+     "--out",
+     "--suite"
+    ],
+    "list": [
+     "--json",
+     "--suite"
+    ],
+    "pack": [
+     "--from-csv",
+     "--out",
+     "--suite",
+     "--suite-dir"
+    ],
+    "reveal": [
+     "--all-hidden",
+     "--confirm",
+     "--key-env",
+     "--key-file",
+     "--manifest",
+     "--out",
+     "--suite",
+     "--tasks"
+    ],
+    "score": [
+     "--key-env",
+     "--key-file",
+     "--out",
+     "--part",
+     "--suite",
+     "--suite-dir"
+    ],
+    "truth": [
+     "--key-env",
+     "--key-file",
+     "--manifest",
+     "--out",
+     "--overwrite",
+     "--quiet",
+     "--suite",
+     "--tasks"
+    ],
+    "verify": [
+     "--all",
+     "--files",
+     "--full",
+     "--hidden",
+     "--key-env",
+     "--key-file",
+     "--manifest",
+     "--open",
+     "--quiet",
+     "--regenerate",
+     "--suite",
+     "--tasks"
+    ]
+   }
+  },
   "stable": {
    "generate": [
     "--dgp-seed",
@@ -1839,7 +2141,11 @@
    "SuiteDefinition",
    "open_task",
    "load_part",
-   "verify"
+   "verify",
+   "write_predictions",
+   "finalize_submission",
+   "read_submission",
+   "score_submission"
   ]
  }
 }

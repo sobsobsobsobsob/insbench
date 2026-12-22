@@ -11,11 +11,16 @@ name through only if it stays inside the directory it is joined to.
 `SuiteMismatch` reports a difference with labels, file and column names and a
 kind only: never a data value, a digest, a seed or a key. `verify` checks a
 directory or a regenerated suite against a manifest: it shows that the files
-belong to that manifest, not where the manifest comes from.
+belong to that manifest, not where the manifest comes from. A manifest found
+beside the files must also agree with the packaged one, if the package holds a
+complete or retired manifest of the suite (`disagreements`, D-213), and so must
+the content of every file whose SHA-256 the packaged one does not record
+(`_content_differences`).
 """
 
 import copy
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -40,7 +45,7 @@ from insbench._digest import (
     float_digest,
     json_digest,
 )
-from insbench.suite._files import read_csv_gz, read_member
+from insbench.suite._files import _is_columns, read_csv_gz, read_member
 
 if TYPE_CHECKING:
     from insbench.suite._build import BuiltTask
@@ -59,7 +64,9 @@ __all__ = [
     "check_truth_gate",
     "compare_task",
     "csv_entry",
+    "disagreements",
     "json_entry",
+    "manifest_file",
     "manifest_text",
     "packaged_manifest",
     "read_manifest",
@@ -673,6 +680,32 @@ def _check_task_entry(suite: str, entry: Mapping[str, Any], status: str) -> None
             raise _problem(suite, f"{record['path']}: the file entry is not valid")
 
 
+def manifest_file(
+    root: str | os.PathLike[str] | None = None, path: str | os.PathLike[str] | None = None
+) -> Path | None:
+    """Return the file that `read_manifest` reads, or None for the package data.
+
+    Parameters
+    ----------
+    root, path
+        As for `read_manifest`.
+
+    Returns
+    -------
+    Path or None
+        `path` if it is given, whether or not it exists; else the
+        ``manifest.json`` of `root` (beside a ``.zip`` root) if there is one.
+    """
+    if path is not None:
+        return Path(path)
+    if root is None:
+        return None
+    base = Path(root)
+    folder = base.parent if base.suffix == ".zip" and not base.is_dir() else base
+    beside = folder / "manifest.json"
+    return beside if beside.is_file() else None
+
+
 def read_manifest(
     suite: str,
     *,
@@ -707,17 +740,11 @@ def read_manifest(
         If `path` does not exist, no manifest exists, or the manifest has
         another schema or suite name or breaks the status rules.
     """
-    if path is not None:
-        given = Path(path)
-        if not given.is_file():
-            raise ValueError(f"manifest {os.fspath(path)} does not exist")
-        return _parse_manifest(given.read_text(encoding="utf-8"), suite)
-    if root is not None:
-        base = Path(root)
-        folder = base.parent if base.suffix == ".zip" and not base.is_dir() else base
-        beside = folder / "manifest.json"
-        if beside.is_file():
-            return _parse_manifest(beside.read_text(encoding="utf-8"), suite)
+    file = manifest_file(root, path)
+    if file is not None:
+        if not file.is_file():
+            raise ValueError(f"manifest {os.fspath(file)} does not exist")
+        return _parse_manifest(file.read_text(encoding="utf-8"), suite)
     packaged = packaged_manifest(suite)
     if packaged is None:
         raise ValueError(f"no manifest of {suite} found")
@@ -775,31 +802,48 @@ def compare_file(
     -------
     SuiteMismatch or None
     """
+    return next(_file_differences(task, expected, actual), None)
+
+
+def _file_differences(
+    task: str, expected: Mapping[str, Any], actual: Mapping[str, Any]
+) -> Iterator[SuiteMismatch]:
+    """Yield every difference of the content of one file entry, in the order of `compare_file`.
+
+    Another row count or other column names end the comparison of a table: its
+    column digests then say nothing more.
+    """
     name = _file_name(expected)
     if "json" in expected or "json" in actual:
         if "json" not in expected or "json" not in actual:
-            return SuiteMismatch(task, "rows", name)
+            yield SuiteMismatch(task, "rows", name)
+            return
         problems = compare_json_digest(expected["json"], actual["json"])
-        if any(line.startswith("skeleton") for line in problems):
-            return SuiteMismatch(task, "exact", name, "skeleton")
-        if problems:
-            return SuiteMismatch(task, "float", name, "floats")
-        return None
-    if expected.get("rows") != actual.get("rows"):
-        return SuiteMismatch(task, "rows", name)
+        skeleton = [line for line in problems if line.startswith("skeleton")]
+        if skeleton:
+            yield SuiteMismatch(task, "exact", name, "skeleton")
+        if len(problems) > len(skeleton):
+            yield SuiteMismatch(task, "float", name, "floats")
+        return
     expected_columns = expected.get("columns") or []
     actual_columns = actual.get("columns") or []
-    if [c["name"] for c in expected_columns] != [c["name"] for c in actual_columns]:
-        return SuiteMismatch(task, "rows", name)
+    if expected.get("rows") != actual.get("rows") or (
+        [c["name"] for c in expected_columns] != [c["name"] for c in actual_columns]
+    ):
+        yield SuiteMismatch(task, "rows", name)
+        return
     for want, got in zip(expected_columns, actual_columns, strict=True):
         if compare_column_digest(want["digest"], got["digest"]):
             kind = "float" if want["digest"].get("kind") == "float" else "exact"
-            return SuiteMismatch(task, kind, name, str(want["name"]))
-    return None
+            yield SuiteMismatch(task, kind, name, str(want["name"]))
 
 
 def compare_task(
-    task: str, expected: Sequence[Mapping[str, Any]], actual: Sequence[Mapping[str, Any]]
+    task: str,
+    expected: Sequence[Mapping[str, Any]],
+    actual: Sequence[Mapping[str, Any]],
+    *,
+    every: bool = False,
 ) -> list[SuiteMismatch]:
     """Return, per file, the first difference between two lists of file entries of a task.
 
@@ -811,6 +855,8 @@ def compare_task(
         The file entries of the manifest.
     actual : sequence of mapping
         The entries of the produced files.
+    every : bool, default False
+        Return every difference of a file, not only its first.
 
     Returns
     -------
@@ -827,10 +873,74 @@ def compare_task(
         if (name in want) != (name in got):
             found.append(SuiteMismatch(task, "rows", name))
             continue
-        mismatch = compare_file(task, want[name], got[name])
-        if mismatch is not None:
-            found.append(mismatch)
+        differences = _file_differences(task, want[name], got[name])
+        found.extend(differences if every else itertools.islice(differences, 1))
     return found
+
+
+def disagreements(label: str, manifest: Manifest, trusted: Manifest) -> list[SuiteMismatch]:
+    """Return every difference of a task between a manifest and the trusted one (D-213).
+
+    The data of a suite name never change, so a true manifest has none. Sizes
+    and SHA-256 are left out: compressed files differ between platforms. What a
+    file with another SHA-256 holds is `_content_differences`' question.
+
+    Parameters
+    ----------
+    label : str
+        The task label.
+    manifest : Manifest
+        A manifest of unknown origin, found beside the files.
+    trusted : Manifest
+        The complete or retired manifest of the package data.
+
+    Returns
+    -------
+    list of SuiteMismatch
+        One of kind ``"descriptor"`` when the world attempt or the task
+        commitment differs or a revealed task key has another commitment than
+        the trusted one; then every difference of a row count, a column digest
+        or a JSON digest, as `compare_task` orders them.
+    """
+    from insbench.suite._keys import task_commitment
+
+    entry, reference = manifest.task(label), trusted.task(label)
+    revealed = entry["task_key"]
+    found: list[SuiteMismatch] = []
+    if (
+        entry["world_attempt"] != reference["world_attempt"]
+        or entry["task_commitment"] != reference["task_commitment"]
+        or (
+            revealed is not None
+            and task_commitment(bytes.fromhex(revealed)) != reference["task_commitment"]
+        )
+    ):
+        found.append(SuiteMismatch(label, "descriptor"))
+    found.extend(compare_task(label, reference["files"], entry["files"], every=True))
+    return found
+
+
+def _shared_disagreements(manifest: Manifest, trusted: Manifest) -> list[SuiteMismatch]:
+    """Return every difference of the shared tables (the postcodes) from the trusted manifest."""
+    tables = [
+        [record for record in source.document["shared"] if "columns" in record]
+        for source in (trusted, manifest)
+    ]
+    return compare_task(manifest.suite, *tables, every=True)
+
+
+def _merged(untrue: Sequence[SuiteMismatch], found: Sequence[str]) -> list[str]:
+    """Return the lines of an untrue manifest, then those of the data that say something else.
+
+    Where a manifest is untrue the regenerated data differ from it too: one line, not two.
+    """
+    return list(dict.fromkeys([*map(str, untrue), *found]))
+
+
+def _trusted_manifest(suite: str) -> Manifest | None:
+    """Return the packaged manifest if it lists every task of the suite, else None."""
+    packaged = packaged_manifest(suite)
+    return None if packaged is None or packaged.status == "open-only" else packaged
 
 
 def check_against_manifest(built: "BuiltTask", manifest: Manifest) -> None:
@@ -1120,6 +1230,143 @@ def _verify_task_files(source: _Source, manifest: Manifest, label: str) -> list[
     return lines
 
 
+def _content_differences(
+    source: _Source, label: str, manifest: Manifest, trusted: Manifest
+) -> list[SuiteMismatch]:
+    """Return how files that only `manifest` vouches for differ from the trusted digests (D-213).
+
+    A forged manifest can keep every true digest and record the size and the
+    SHA-256 of another file. A true one may record another SHA-256 as well,
+    because compressed bytes depend on the platform: so the content decides. A
+    file that differs from `manifest` itself has its line and is not read here.
+    """
+    reference = {record["path"]: record for record in trusted.task(label)["files"]}
+    doubtful = [
+        record
+        for record in manifest.task(label)["files"]
+        if record["path"] in reference
+        and record["sha256"] != reference[record["path"]]["sha256"]
+        and source.mismatch(label, record) is None
+    ]
+    if not doubtful:
+        return []
+    layout = _json_or_none(source.read(f"{label}/task.json"))
+    columns: Mapping[str, Any] = {}  # of the file: another one has its own line
+    categories: Mapping[str, Any] = {}
+    if isinstance(layout, Mapping) and _is_columns(layout.get("columns")):
+        columns = layout["columns"]
+        if isinstance(layout.get("categories"), Mapping):
+            categories = layout["categories"]
+    found: list[SuiteMismatch] = []
+    for record in doubtful:
+        path, name = str(record["path"]), _file_name(record)
+        data = source.read(path)
+        if name.endswith(".json"):
+            try:
+                actual = json_entry(path, _json_or_none(data), None)
+            except (TypeError, ValueError, RecursionError):  # what no suite document holds
+                found.append(SuiteMismatch(label, "exact", name, "skeleton"))
+                continue
+            found.extend(_file_differences(label, reference[path], actual))
+        else:
+            listed = columns.get(name.removesuffix(".csv.gz"))
+            found.extend(_table_differences(label, name, reference[path], data, listed, categories))
+    return found
+
+
+def _json_or_none(data: bytes | None) -> Any:
+    """Return a JSON document of unknown origin, or None if the bytes are not one."""
+    try:
+        return None if data is None else json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):  # not UTF-8, not JSON or nested too deeply
+        return None
+
+
+def _table_differences(
+    owner: str,
+    name: str,
+    expected: Mapping[str, Any],
+    data: bytes | None,
+    columns: Sequence[Sequence[str]] | None,
+    categories: Mapping[str, Mapping[str, Any]],
+) -> list[SuiteMismatch]:
+    """Return every difference between the bytes of a table and its trusted entry."""
+    if data is None or columns is None:
+        return [SuiteMismatch(owner, "rows", name)]
+    try:
+        actual = csv_entry(str(expected["path"]), read_csv_gz(data, columns, categories), None)
+    except ValueError:
+        return [SuiteMismatch(owner, "rows", name)]
+    return list(_file_differences(owner, expected, actual))
+
+
+def _shared_content_differences(
+    source: _Source, manifest: Manifest, trusted: Manifest
+) -> list[SuiteMismatch]:
+    """Do as `_content_differences` for the postcode table and the archives under a root.
+
+    The members of an archive must be the files of its tasks, each with the
+    SHA-256 of `manifest`, whose content is compared for the selected tasks.
+    ``README.txt`` holds no data and is not compared.
+    """
+    from insbench.suite._build import published_columns, shared_payloads
+
+    suite = manifest.suite
+    known = {
+        str(record.get("path", record.get("name"))): record
+        for record in (*trusted.document["shared"], *trusted.document["archives"])
+    }
+
+    def doubtful(name: str, local: Path, record: Mapping[str, Any]) -> bool:
+        return (
+            (name not in known or known[name]["sha256"] != record["sha256"])
+            and local.is_file()
+            and _bytes_mismatch(suite, name, record, local) is None
+        )
+
+    found: list[SuiteMismatch] = []
+    if not source.single:
+        for record in manifest.document["shared"]:
+            name = str(record["path"])
+            if "columns" in record and name in known and doubtful(name, source.root / name, record):
+                frame = shared_payloads(suite)[name][1]
+                assert frame is not None
+                columns, categories = published_columns({name: frame})
+                data = (source.root / name).read_bytes()
+                found.extend(
+                    _table_differences(suite, name, known[name], data, columns[name], categories)
+                )
+    records = manifest.document["archives"]
+    if source.single:
+        records = [] if source.record is None else [source.record]
+    for record in records:
+        name = str(record["name"])
+        local = source.root if source.single else source.root / name
+        if doubtful(name, local, record):
+            files = [file for label in record["tasks"] for file in manifest.task(label)["files"]]
+            problem = _archive_problem(local, files)
+            if problem is not None:
+                found.append(SuiteMismatch(suite, problem, name))
+    return found
+
+
+def _archive_problem(path: Path, files: Sequence[Mapping[str, Any]]) -> str | None:
+    """Return the kind of the first difference between an archive and the files it should hold."""
+    expected = {str(file["path"]): file for file in files}
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+            if sorted(member.filename for member in members) != sorted(expected):
+                return "rows"
+            for member in members:
+                data = read_member(archive, member)
+                if hashlib.sha256(data).hexdigest() != expected[member.filename]["sha256"]:
+                    return "bytes"
+    except (ValueError, zipfile.BadZipFile):
+        return "bytes"
+    return None
+
+
 def _values_mismatch(task: str, name: str, column: str, want: Any, got: Any) -> str | None:
     """Compare a regenerated column with the column read from a file (mode full)."""
     from insbench._digest import canonical_bytes, is_float_column
@@ -1224,8 +1471,14 @@ def verify(
 
     An empty result says that the files belong to the manifest that was used,
     not that this manifest is the published one: a directory that brings its
-    own ``manifest.json`` is compared with that. For a download from a source
-    you do not trust, pass a copy of the manifest that you do as `manifest`.
+    own ``manifest.json`` is compared with that. If the installed insbench
+    holds a complete manifest of the suite, the one of the directory must
+    agree with it: every difference between the two in a selected task (its
+    commitment, world attempt, row counts and digests) is a mismatch too, and
+    a file whose SHA-256 the complete manifest does not record is read and its
+    content compared with the digests there. Otherwise, for a download from a
+    source you do not trust, pass a copy of the manifest that you do as
+    `manifest`; it is taken as it is.
 
     Parameters
     ----------
@@ -1289,7 +1542,14 @@ def run_verification(
 
     The key passes `insbench.suite._keys.check_key` before anything is
     checked. `report`, if given, is called once per task with its label and
-    its mismatch lines (an empty list for an equal task).
+    its mismatch lines (an empty list for an equal task). The result holds the
+    lines of the suite level first, which `report` does not get.
+
+    A manifest found beside the files is compared with the packaged one, if
+    that is complete or retired (`disagreements`; D-213), and the modes that
+    read files compare the content of those that only the manifest found
+    vouches for (`_content_differences`). An explicit `manifest` is the
+    caller's own choice of trust and is not compared.
     """
     from insbench.suite._definition import get_suite
     from insbench.suite._keys import check_key
@@ -1305,6 +1565,8 @@ def run_verification(
         raise ValueError(f"the manifest of {suite} records no file bytes; use --regenerate")
     if key is not None:
         check_key(key, get_suite(suite))
+    beside = manifest is None and manifest_file(root) is not None
+    trusted = _trusted_manifest(suite) if beside else None
     given = None if root is None else _Source(Path(root), loaded)
     source = None if mode == "regenerate" else given
 
@@ -1329,16 +1591,25 @@ def run_verification(
                 raise ValueError(f"task {label} is hidden: regenerating it needs the key")
     lines: list[str] = []
     try:
+        untrue = [] if trusted is None else _shared_disagreements(loaded, trusted)
+        if trusted is not None and source is not None:
+            untrue.extend(_shared_content_differences(source, loaded, trusted))
+        found: list[str] = []
         if source is not None:
-            lines.extend(_verify_shared(source, loaded))
+            found.extend(_verify_shared(source, loaded))
         if mode in ("regenerate", "full"):
-            lines.extend(_regenerate_shared(loaded, source))
+            found.extend(_regenerate_shared(loaded, source))
+        lines.extend(_merged(untrue, found))
         for label in selected:
-            task_lines: list[str] = []
+            untrue = [] if trusted is None else disagreements(label, loaded, trusted)
+            if trusted is not None and source is not None:
+                untrue.extend(_content_differences(source, label, loaded, trusted))
+            found = []
             if source is not None:
-                task_lines.extend(_verify_task_files(source, loaded, label))
+                found.extend(_verify_task_files(source, loaded, label))
             if mode in ("regenerate", "full") and not needs_key(label):
-                task_lines.extend(_regenerate(label, loaded, key, source))
+                found.extend(_regenerate(label, loaded, key, source))
+            task_lines = _merged(untrue, found)
             if report is not None:
                 report(label, task_lines)
             lines.extend(task_lines)

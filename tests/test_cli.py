@@ -1444,6 +1444,20 @@ def test_help(capsys, argv):
     assert ANSI.sub("", stdout).startswith("usage: insbench")
 
 
+def test_the_suite_commands_are_registered_as_provisional(capsys):
+    """Their own tests are ``tests/suite/test_cli.py``; the stable commands know nothing of them."""
+    status, stdout, err = run(capsys, "--help")
+    assert (status, err) == (0, "")
+    text = " ".join(ANSI.sub("", stdout).split())
+    assert "suite provisional: build, check, fetch and score" in text
+    status, stdout, err = run(capsys, "suite", "--help")
+    assert (status, err) == (0, "")
+    assert "Provisional (spec §14):" in ANSI.sub("", stdout)
+    status, stdout, err = run(capsys, "suite")
+    assert (status, stdout) == (2, "")
+    assert_one_line_error(err, "insbench suite: error:", "COMMAND", "(see insbench suite --help)")
+
+
 def test_generate_help_names_every_option(capsys):
     stdout = ANSI.sub("", run(capsys, "generate", "--help")[1])
     for option in (

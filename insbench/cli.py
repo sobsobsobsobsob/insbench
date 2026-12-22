@@ -1,6 +1,6 @@
 r"""The ``insbench`` command line (spec §10.9, §12.11, §13.11).
 
-Two commands::
+Two stable commands::
 
     insbench generate --out DIR [--level L] [--n-policies N] [--dgp-seed D]
                       [--seed S] [--set KEY=VALUE ...] [--format csv|parquet]
@@ -36,7 +36,9 @@ rows of ``policies.<ext>``, records then, and the claims.
 ``levels`` prints `list_levels`, one block per level: its number and name,
 then one line per column, long text wrapped. ``insbench --version`` prints
 the version. ``python -m insbench`` is the same program. The parser is the
-standard library's `argparse` (D-070).
+standard library's `argparse` (D-070). A third command, ``insbench suite``, is
+provisional: the frozen benchmark suites (`insbench.suite._cli`; spec §14.6.10,
+§14.7.6), with an exit status 3 of its own.
 
 Files
 -----
@@ -114,6 +116,7 @@ from insbench.corruption import has_defects
 from insbench.geography import postcode_table
 from insbench.missingness import INTEGER_COLUMNS
 from insbench.rng import check_seed
+from insbench.suite import _cli as suite_cli
 from insbench.task import claim_counts, make_task
 
 __all__ = ["main"]
@@ -274,6 +277,7 @@ def _build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
     )
     levels.set_defaults(handler=_levels)
+    suite_cli.register(commands)
     return parser
 
 
@@ -746,10 +750,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     >>> Path("never-created").exists()
     False
     """
+    arguments = sys.argv[1:] if argv is None else list(argv)
     parser = _build_parser()
     try:
+        refusal = suite_cli.key_refusal(arguments)
+        if refusal is not None:  # before argparse, whose messages repeat an argument
+            raise _UsageError(refusal)
         try:
-            args = parser.parse_args(argv)
+            args = parser.parse_args(arguments)
         except SystemExit as stop:  # --help and --version
             return stop.code if isinstance(stop.code, int) else EXIT_OK
         status: int = args.handler(args)
