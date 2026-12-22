@@ -12547,7 +12547,7 @@ python tools/release_check.py notes vX.Y.Z
 | S5 | `source` | `tests/golden/frozen_major_1.json` exists and its `major` equals the major of the version; `tests/api/public_api.json` exists |
 | S6 | `source` | with a final version of major 1: `tests/api/public_api_1.0.0.json` exists and its SHA-256 equals the constant `PUBLIC_API_1_0_0_SHA256` (a string of 64 hex characters, set by the release pull request; `None` before it) |
 | S7 | `source` | the pairs of `VERIFIED_NUMPY` (read from `insbench/_numpy.py`) equal the line `Verified numpy releases: ...` of `docs/stability.md`; with a final version the line has no "CI pending" label |
-| S8 | `source` | for every suite whose `insbench/suite/data/<suite>/manifest.json` has status `complete`, M1-M4 hold |
+| S8 | `source` | for every suite whose `insbench/suite/data/<suite>/manifest.json` has status `complete` and whose `definition.json` does not say `"practice": true`, M1-M4 hold (practice suites are built at every version, §14.4) |
 | T1 | `source --tag` | the tag is `v` + `__version__`, and the version is final |
 | T2 | `source --tag` | the checked-out commit is an ancestor of `origin/main` (`git merge-base --is-ancestor HEAD origin/main`) |
 | T3 | `source --tag` | the release record `docs/release-records/<version>.md`, read from `origin/main` (`git show origin/main:<path>`), exists, names the checked-out commit as "Tagged commit", and has the seven gate rows of §14.13.8, each with at least one run URL matching `https://github\.com/[^/]+/[^/]+/actions/runs/\d+` and the result `green` (G1-G3, G5, G6), `green` or `green except the D-071 criterion (G7)` (G4), or a text that begins `run and reported` (G7) |

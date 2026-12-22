@@ -7441,7 +7441,9 @@ Implements D-158 to D-164 and D-187 (package SUITE-A; spec §14.4-§14.6).
   mode.
 - **Practice suites.** Both manifests are committed with status `complete`,
   built on macOS arm64 with numpy 2.5.3. Tests compare a build with them by
-  digest, never by bytes. All 12 hidden tasks build at `world_attempt` 0. Cost
+  digest, never by bytes, and check S8 of `tools/release_check.py` leaves
+  practice suites out: they are built at every version, so there is no builder
+  commit to compare. All 12 hidden tasks build at `world_attempt` 0. Cost
   of one build: suite-tiny 9.8 s and 0.70 GB, suite-practice 67 s and 1.07 GB.
 
 ## D-213 · 2026-12-22 · What a hidden task may show, and which manifest is trusted

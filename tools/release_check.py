@@ -381,11 +381,19 @@ def check_s7(root: Path, version: str | None) -> list[str]:
 
 
 def check_s8(root: Path, version: str | None) -> list[str]:
-    """Check M1-M4 for every suite whose packaged manifest is complete."""
+    """Check M1-M4 for every suite whose packaged manifest is complete.
+
+    A practice suite is left out: it is built at every version, so its manifest
+    names no builder commit (spec §14.4). Only ``"practice": true`` in its
+    ``definition.json`` says so; a missing or unreadable definition does not.
+    """
     problems = []
     for directory in suite_directories(root):
         text = read_text(directory / "manifest.json")
         if text is None or json.loads(text).get("status") != "complete":
+            continue
+        definition = read_text(directory / "definition.json")
+        if definition is not None and json.loads(definition).get("practice") is True:
             continue
         problems += [
             f"{directory.name}: {p.check}: {p.text}"

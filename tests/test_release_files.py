@@ -884,6 +884,24 @@ def test_manifest_commit_refuses(tmp_path, git, capsys, change, failed):
 
 
 @NEEDS_GIT
+@pytest.mark.parametrize(
+    ("definition", "checked"),
+    [
+        ('{"practice": true}', False),
+        ('{"practice": false}', True),
+        ('{"practice": "true"}', True),
+        ("{}", True),
+        (None, True),
+    ],
+)
+def test_s8_leaves_out_practice_suites_only(tmp_path, git, definition, checked):
+    repo = suite_repo(tmp_path, git, x_status="complete")  # breaks M2
+    if definition is not None:
+        write(repo, {f"insbench/suite/data/{SUITE}/definition.json": definition})
+    assert bool(tool.check_s8(repo, None)) is checked
+
+
+@NEEDS_GIT
 def test_manifest_commit_refuses_a_changed_manifest_after_x_plus_1(tmp_path, git, capsys):
     repo = suite_repo(tmp_path, git)
     document = json.loads((repo / MANIFEST).read_text(encoding="utf-8"))
