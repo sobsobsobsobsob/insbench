@@ -6,12 +6,10 @@ pull request is scored by the leaderboard workflows and then closed, never merge
 retrievable at `refs/pull/<N>/head`. Everything in a submission is public and permanent
 ([Rules](rules.md#licence-publicity-conduct)).
 
-!!! note "To be completed by the packages CLI and LB"
-    The commands that write, check and score a submission (`insbench suite …`) and the
-    functions of `insbench.suite` do not exist yet in this development version, and the
-    leaderboard is not switched on. The packages CLI and LB complete this page with the
-    commands, a worked example on the practice suite and the pull-request steps. The format
-    below is fixed by the specification.
+!!! note "Not complete yet"
+    The leaderboard is not switched on. The commands `insbench suite …` and the functions of
+    `insbench.suite` that write and check a submission exist and are provisional; this page still
+    lacks a worked example on the practice suite. The format below is fixed by the specification.
 
 ## Steps
 
@@ -19,10 +17,15 @@ retrievable at `refs/pull/<N>/head`. Everything in a submission is public and pe
    every task you predict ([Suite](../suite.md#published-files)).
 2. For each task, fit a model on its training part and predict its test part, for one or more
    of the three targets.
-3. Write one prediction file per task and target, and the metadata file `submission.json`.
-4. Check the directory locally: the checks are the same as those the leaderboard runs, and the
-   Scores of the open tasks are the numbers the leaderboard will show.
-5. Open a pull request against `main` that adds only your directory.
+3. Write one prediction file per task and target (`insbench.suite.write_predictions`, or
+   `insbench suite pack` from CSV files), and the metadata file `submission.json`
+   (`insbench suite finalize`).
+4. Check the directory locally with `insbench suite check-submission --score-open`: the checks
+   are the same as those the leaderboard runs, and the Scores of the open tasks are the numbers
+   the leaderboard will show.
+5. Open a pull request against `main` that adds only your directory. Your place in the queue is
+   the time of the first "Submission check" run of its current head commit, so every new commit
+   takes a new place ([Order of the queue](rules.md#accounts-and-quotas)).
 
 ## The directory
 
@@ -55,7 +58,7 @@ A row-order mistake is the most likely error: it gives an open-task Score near o
 
 ## `submission.json`
 
-One JSON object in UTF-8 of at most 32,768 bytes; unknown keys are refused and every key is
+One JSON object in UTF-8 of at most 131,072 bytes; unknown keys are refused and every key is
 required.
 
 | Key | Type | Rule |

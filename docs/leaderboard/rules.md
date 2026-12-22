@@ -6,11 +6,11 @@ changes only with a new rules version ([Rules versions](#rules-versions)), and t
 the probing analysis are re-measured before this page is final. The data are synthetic: a rank
 says nothing about real tariffs or portfolios.
 
-!!! note "To be completed by the packages LB and BASE"
+!!! note "Not final yet"
     The leaderboard is not switched on. The machine-readable rules file
-    `leaderboard/rules/suite-2027.1.json` (package LB) holds the same values; the probing
-    numbers below are re-measured with the fitted baselines on the open worlds of the suite
-    (package BASE) before this page is final, and are printed as provisional until then.
+    `leaderboard/rules/suite-2027.1.json` holds the limits of this page; the probing numbers
+    below are re-measured with the fitted baselines on the open worlds of the suite before this
+    page is final, and are printed as provisional until then.
 
 ## The number per task
 
@@ -88,10 +88,21 @@ their point.
 | `per_task_manual_tuning` | settings were chosen by hand per task after looking at that task's data |
 | `derived_from` | the predictions use predictions of the listed entries (averages, blends, edits) |
 
-The badge "derived" is shown when `derived_from` is not empty or when copy detection flags the
-entry: a prediction file that agrees, on a fixed sample of its rows, with the file of the same
-name of an earlier entry of another account. Averages of entries are not caught by copy
-detection; they must be declared in `derived_from`.
+The badge "derived" is shown when `derived_from` is not empty: it is what the submitter
+declared.
+
+The badge "similar" is a finding of the leaderboard: files of the entry agree with those of an
+entry of another account that was scored before. Every prediction file is compared at 64 fixed
+rows, and two files of the same name agree when at least 48 of the 64 predictions are the same
+within 0.1 %. A file with one constant prediction is not compared, nor is anything compared with
+a withdrawn entry. The comment and a note of the row say "n of m files agree with" that entry.
+
+"similar" is no accusation and changes no rank. Two people who fit the same model to the same
+training part get the same predictions, and nearly equal models often agree too: on 160,000
+training rows, a `PoissonGLM` with and one without a single useless column agreed in up to 64 of
+the 64 rows. Different kinds of models did not come near 48. The absence of the badge shows
+nothing either: averages of entries and copies with enough changes are not found. Whatever is
+built on predictions of other entries must be declared in `derived_from`.
 
 **The mark `family-informative`.** A cell is marked when knowing the family of worlds that the
 generator draws from, without any data of the task, already predicts its worlds well (rules
@@ -108,7 +119,8 @@ Every count is scoped to the suite.
 | --- | --- | --- |
 | E501 | at most 3 scored submissions per account in any 90 days | deferred until a slot opens |
 | E502 | at most 3 scored submissions per UTC day over all accounts *(prov.)* | deferred to the next UTC day |
-| E503 | at most 10 rejected submissions per account in any 7 days | deferred until the oldest leaves the window |
+| E503 | at most 10 rejected submissions per account in any 7 days | deferred until fewer than 10 lie in the last 7 days; until then the files of the pull request are not looked at |
+| E504 | the check "Submission check" of the current head commit has run and is completed, started by the author of the pull request | deferred until it has run; for a first contribution GitHub can ask a maintainer to approve the run |
 | E504 | the account was created at least 30 days *(prov.)* before the pull request was opened, or a maintainer adds the label `leaderboard:allow-new-account` | deferred until the label is added |
 
 Quotas defer a submission; they never reject it, so it need not be pushed again. A reservation
@@ -117,14 +129,29 @@ internal error (E900) does not count; withdrawn results keep counting, so a prob
 erased by withdrawing it. Reference rows and rescoring runs count against nothing. If the
 creation date of an account cannot be read, the label is required.
 
-A pull request whose last check rejected it, or that waits for the label of E504, is closed
-after 30 days *(prov.)* without a new commit; push a new commit and reopen it to try again.
+A pull request whose last check rejected it, or that waits because of E504, is closed after 30
+days *(prov.)* without a new commit; push a new commit and reopen it to try again.
+
+**Order of the queue.** The place of a pull request is the time of the first "Submission check"
+run of its current head commit. A new commit takes a new place; the time at which the pull
+request was opened gives none. A scoring run takes the first pull request of every account, then
+the second of every account, and so on. A pull request whose scoring failed with E900 goes
+behind the others until it has a new commit.
+
+If two pull requests in one scoring run have the same submission id or files that agree, the one
+with the earlier place is scored first, and the other one waits for the next run. There is no
+such priority between runs. While your pull request waits, for example for the approval of its
+first check run, its files are public, and another account can have the same files scored
+before. If that happens, open a dispute: a maintainer can withdraw the copy, and your files are
+then no longer compared with it. If your pull request was rejected with E405 by then, push a new
+commit.
 
 ## Rules versions
 
 A rules version is `<suite year>.<suite number>-r<k>`; a new version is an owner decision. A
-change of the floor, the decimals or the power makes a new version and a rescore of every entry
-under it; the old records are kept, the table shows the latest revision of each entry with a
+change of the floor, the decimals or the power makes a new version and a rescore under it of
+every entry that is not withdrawn (an entry whose files can no longer be fetched keeps its old
+result); the old records are kept, the table shows the latest revision of each entry with a
 footnote naming its rules, and each record names the rules under which it was scored. A change
 of a limit alone (quotas, account age, stale days, link hosts) also takes a new version string
 but needs no rescore. Writing the mark `family-informative` once, from "pending", is not a
@@ -160,8 +187,13 @@ until they are re-measured with the fitted baselines on the open worlds of the s
   hidden truth; automated or coordinated submissions; more than one account per team.
   Weaknesses are reported privately (private vulnerability reporting), not exploited.
 - **Disputes**: a public issue with the label `leaderboard-dispute`; maintainers answer in the
-  issue; the outcome is an amendment with a public note; the owner decides appeals. Grounds for
-  withdrawal: false declarations, more than one account, out-of-bounds behaviour. A rescore
-  after a defect applies to every entry.
+  issue; the outcome is an amendment, which the site shows; the owner decides appeals. Grounds
+  for withdrawal: false declarations, more than one account, out-of-bounds behaviour. A rescore
+  after a defect applies to every entry that is not withdrawn.
+- **Withdrawal**: you can also ask for it yourself, in an issue. The entry leaves the tables.
+  The site then shows only the number of the pull request, the date and a fixed reason, without
+  your method, your name or the submission id. The record stays in the public ledger, and so do
+  the pull request and its files; the submission id stays taken, and the submission still counts
+  for the quotas.
 - **Operation**: scoring is unattended; the leaderboard stays switched off until the owner
   switches it on.

@@ -193,7 +193,67 @@ Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
 - (internal) `insbench.suite._submission` and `insbench.suite._scoring`: the
   submission format of spec §14.7 (byte-exact header, every message E101 to
   E309, no numpy.load or pickle) and the scoring of rules 2027.1-r1 (D-214).
-- Tests: `tests/suite/`; the rebuild of `suite-practice` is marked slow.
+- The command group `insbench suite` (provisional) with `list`, `build`,
+  `verify`, `fetch`, `keygen`, `truth`, `reveal`, `pack`, `finalize`,
+  `check-submission` and `score`. A key is given only as a file
+  (`--key-file`) or as the name of a variable (`--key-env`), and no command
+  prints a key or a seed (D-218).
+- `insbench.suite` (provisional) exports `write_predictions`,
+  `finalize_submission`, `read_submission` and `score_submission`.
+- `insbench.suite.verify` (provisional) also compares a `manifest.json` found
+  beside the files with the complete manifest of the installed insbench, and
+  the content of every file whose SHA-256 that manifest does not record. A
+  manifest passed explicitly is taken as it is (D-213, D-218).
+- Leaderboard tooling in `leaderboard/`, not part of the package. The
+  leaderboard stays switched off.
+  - The ledger (schemas of events, results, rules and amendments,
+    append-only commits, the MAC of the results, copy detection), the quotas
+    E501 to E504, the comments of the bot, the rules files of
+    `suite-2027.1` and `suite-practice`, and the public practice key (D-219).
+  - `forge.py`, the only access to GitHub, with an offline form that keeps
+    everything in a directory; `sweep.py` and `record.py`, the steps of a
+    scoring run: choose and check the candidates, reserve their slots before
+    any Score exists, score them against the hidden tasks, and write the
+    outcome to the ledger before any comment. A pull request that the bot
+    closes is reserved or opened again (a failure to do so is named in the job
+    summary), an open reservation is completed and never decided twice, and
+    the requests and the transfer that one pull request can cause are bounded
+    (D-168, D-220).
+  - The queue: the place of a pull request is the time of the first check run
+    of its present head commit, the accounts take turns, and a head commit
+    whose scoring ended void comes after the others. An account at the limit
+    of rejections (E503) waits before its files are listed (D-223).
+  - Two prediction files agree when 48 of 64 kept predictions are equal within
+    0.1 %; constant files are not compared. The site and the comment say "n of
+    m files agree with" the earlier entry (badge `similar`); `derived` stands
+    only for what the submitter declared (D-223).
+  - A withdrawn result is shown with the number of its pull request, the date
+    and one of five fixed reasons only. No later entry is compared with it, and
+    mode `rescore` leaves it out, as it does the entries named in `LB_SKIP`
+    (D-223).
+  - `build_site.py`: the leaderboard page of the documentation site and the
+    same rows as CSV and JSON, from the ledger, the amendments and the rules
+    file. Text of participants is escaped, and only allowed hosts are linked
+    (D-169, D-221).
+  - `python -m leaderboard.rehearsal` rehearses a scoring round (suite build,
+    submissions, hostile cases, scoring run, site) on one machine with the
+    public practice key and checks Scores, decisions, ledger, comments, site
+    and the absence of secrets (D-222).
+  - `leaderboard/baselines/`: `python -m leaderboard.baselines.run` with `fit`,
+    `finalize`, `score` and `table` fits the seven reference rows from the
+    published files of a suite, writes and checks their submissions, scores the
+    open tasks and writes the page of these Scores (D-182, D-225).
+- The workflows `suite-open.yml`, `suite-hidden.yml`, `submission-check.yml`
+  and `leaderboard-score.yml`, and the action
+  `.github/actions/scoring-env`, which installs the scoring environment from
+  the lock files `leaderboard/env/suite-2027.1.txt` and `suite-practice.txt`.
+  The build back end of the wheel that runs beside the key is pinned by hash
+  in `leaderboard/env/build.txt`. None of them has run on GitHub yet (D-163,
+  D-168, D-224).
+- Tests: `tests/suite/`, `tests/leaderboard/`, `tests/test_workflows.py`
+  (22 rules for the workflows, each with a broken copy that it must notice) and
+  `tests/test_baseline_runner.py`; the rebuild of `suite-practice`, its
+  rehearsal and the fit of all reference rows on it are marked slow.
   `tests/api/public_api.json` gains the provisional `insbench.suite` entries.
 
 ### Changed

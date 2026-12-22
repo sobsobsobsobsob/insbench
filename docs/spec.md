@@ -9440,9 +9440,28 @@ hidden half in the pinned environment (D-163; mode `verify` of
 `suite-hidden.yml`, §14.9.10); `files` checks a download; `full` checks a
 downloaded directory against both. `regenerate` and `full` also rebuild the
 postcode table. An empty result says that the files belong to the manifest
-that was used, not that this manifest is the published one; when the package
-holds a complete or retired manifest of the suite, a manifest from `root` must
-agree with it (D-213, package CLI).
+that was used, not that this manifest is the published one.
+
+**Agreement check** (D-213, D-218), in all three modes: a manifest found
+beside the files, with no explicit `manifest`, is compared with the packaged
+one if that is `complete` or `retired`. An explicit manifest is the caller's
+own choice of trust and is taken as it is.
+
+- For each selected task a difference of `world_attempt`, of `task_commitment`
+  or of the commitment of a revealed `task_key` is one `descriptor` line. Then
+  every differing row count, column digest and JSON digest is a line of its
+  own kind; other column names end the comparison of a table. The shared
+  postcode table is compared in the same way.
+- `bytes` and `sha256` are not compared, because compressed bytes depend on
+  the platform. Instead, in the modes `files` and `full`, a file that agrees
+  with the manifest beside it, but whose SHA-256 is not the packaged one, is
+  read and its content compared with the packaged digests. An archive with
+  another SHA-256 must hold exactly the files of its tasks (`rows`), each with
+  the SHA-256 that the manifest beside it records (`bytes`). Without this step
+  a manifest with true digests and the SHA-256 of another file would pass.
+- `README.txt` holds no data and is not compared with the packaged manifest.
+- Equal lines are printed once. The lines of the suite level (shared files,
+  archives) come first in the result.
 
 ```python
 class SuiteMismatch(Exception):                    # insbench/suite/_manifest.py
@@ -9468,9 +9487,10 @@ class SuiteMismatch(Exception):                    # insbench/suite/_manifest.py
 exact claim_count"`. The text holds labels, file and column names and the
 kind only: never a data value, a digest, a seed or a key.
 `check_against_manifest(built, manifest)` raises the first mismatch of a
-task; `compare_task(...)` returns, per file, the first mismatch of that
-file; files are compared in the order of the file table, columns in column
-order.
+task; `compare_task(task, expected, actual, *, every=False)` returns, per
+file, the first mismatch of that file, or with `every=True` (the agreement
+check) all of them; files are compared in the order of the file table,
+columns in column order.
 
 #### 14.6.9 Module layout and names
 
@@ -9481,10 +9501,10 @@ order.
 | `insbench/suite/_keys.py` | SUITE-A | §14.5 |
 | `insbench/suite/_build.py` | SUITE-A | `BuiltTask`, `build_task`, `published_frames`, `open_frames`, `task_document`, `scoring_table`, `truth_table`, `open_task`, `write_task`, `build_suite` |
 | `insbench/suite/_files.py` | SUITE-A | `csv_gz_bytes`, `read_csv_gz`, `write_archive`, `README_TEXT`, `load_part`, `download` |
-| `insbench/suite/_manifest.py` | SUITE-A | `SuiteMismatch`, `Manifest`, `read_manifest`, `write_manifest`, `strip_versions`, `VERSION_FIELDS`, `compare_task`, `check_against_manifest`, `check_truth_gate`, `verify` |
+| `insbench/suite/_manifest.py` | SUITE-A | `SuiteMismatch`, `Manifest`, `read_manifest`, `write_manifest`, `manifest_file`, `packaged_manifest`, `strip_versions`, `VERSION_FIELDS`, `compare_task`, `disagreements`, `check_against_manifest`, `check_truth_gate`, `verify`, `run_verification` (`verify` with a key and a report per task, for the command) |
 | `insbench/suite/_truth.py` | SUITE-A | `TruthTable`, `TruthSource`, `write_truth`, `read_truth` (C2) |
 | `insbench/suite/_submission.py`, `_scoring.py` | SUBMIT | §14.7, §14.8 |
-| `insbench/suite/_cli.py` | CLI | the commands below, registered by `insbench/cli.py` |
+| `insbench/suite/_cli.py` | CLI | the commands below, registered by `insbench/cli.py` with `register`; `key_refusal` (an argument that looks like a key), `COMMANDS`, `REVEAL_SCHEMA`, `E900` |
 | `insbench/suite/data/<suite>/definition.json`, `manifest.json` | SUITE-A (practice suites), DATA (`suite-2027.1`) | package data (`pyproject.toml`: `insbench/suite/data/**`) |
 
 ```python
@@ -9543,8 +9563,9 @@ error lines and exit statuses follow D-081: `insbench suite <command>:
 error: <message> (see insbench suite <command> --help)`; status 0 success,
 1 a mismatch, a failed task, a download or output problem (existing files
 without `--overwrite`, write errors), 2 invalid arguments, an unknown suite,
-task or cell, a missing or refused key, a refusal of D-164, 130 Ctrl-C. The
-commands `pack`, `finalize` and `check-submission` are in §14.7.
+task or cell, a missing, unreadable or refused key, a refusal of D-164, 3 for
+`score` only (§14.7.6), 130 Ctrl-C. The commands `pack`, `finalize`,
+`check-submission` and `score` are in §14.7.
 
 ```text
 insbench suite list    [--suite NAME] [--json]
@@ -9602,45 +9623,78 @@ takes a path or a variable name, never the key.
   `--tasks`, within the tasks of the manifest; regenerating a hidden task
   needs a key option or a revealed `task_key` (exit 2 otherwise:
   `"regenerating hidden tasks needs --key-file or --key-env; use --open"`).
-  The manifest comes from `read_manifest(suite, root=DIR, path=--manifest)`.
-  Output: one line per mismatching file (`str(SuiteMismatch)`), `<label>
-  ok` per equal task unless `--quiet`, then `verified N tasks: M
-  mismatches`. Exit 0 iff no mismatch.
+  Exception: `--full` without a key checks the hidden tasks by their files
+  only, unless `--hidden` is given or `--tasks` names one. If DIR is one
+  archive, the selection is made among its own tasks.
+  The manifest comes from `read_manifest(suite, root=DIR, path=--manifest)`;
+  one found in DIR passes the agreement check of §14.6.8.
+  Output: first `manifest: packaged (<status>)` or `manifest: <path>
+  (<status>)`, also with `--quiet`; then, unless `--quiet`, `N hidden tasks
+  are checked by their files only: no key` where that holds; one line per
+  mismatch (`str(SuiteMismatch)`), `<label> ok` per equal task unless
+  `--quiet`, then `verified N tasks: M mismatches`. Exit 0 iff no mismatch.
 - **`fetch`.** Needs a manifest of status `complete` or `retired` (from
   `--manifest` or the package data; otherwise exit 2: `"suite-2027.1 has no
   published files yet (status open-only)"`) and a base URL (`--base-url`, or
-  the manifest's `base_url`; schemes `https` and `file`). Downloads with
-  `urllib.request` the archives of the selected cells (default all) and
-  visibilities (default `--all`) and the three suite-level files, each to a
-  temporary file whose `bytes` and `sha256` must equal the manifest's
-  (otherwise it is removed and the command exits 1 with `"<asset>: bytes"`);
-  extracts the archives into DIR, where every member must be a
-  `<task>/<file>` of the manifest (otherwise exit 1, `"unexpected member in
-  <archive>"`); keeps the archives in DIR; writes `DIR/manifest.json`. No
-  new dependency.
+  the manifest's `base_url`; `https` with a host, or `file`, without a query;
+  exit 2 otherwise). Existing entries of DIR need `--overwrite` (exit 1
+  otherwise). Downloads with `urllib.request` the archives of the selected
+  cells (default all) and visibilities (default `--all`) and the two shared
+  files (postcode table, `README.txt`); the `bytes` and `sha256` of each must
+  equal the manifest's (otherwise exit 1 with `"<asset>: bytes"`). Extracts
+  the archives: every member must be a `<task>/<file>` of the manifest
+  (otherwise exit 1, `"unexpected member in <archive>"`), and none of its
+  files may be missing (exit 1). Keeps the archives. `DIR/manifest.json` is
+  written from the manifest in use, not downloaded: a manifest does not record
+  itself. All or nothing: the command works in a new directory inside DIR and
+  moves the entries into place at the end; a failed run leaves DIR as it was,
+  and a link in DIR is replaced, never followed. Prints `<archive> ok` per
+  archive, then `fetched K archives (N tasks) to DIR`. No new dependency.
 - **`keygen`** (§14.5). Refuses a practice suite (exit 2, `"practice
   suites use the public practice key"`) and an existing file (exit 1).
-  Prints only `<suite> key commitment <64 hex>`.
+  Prints only `<suite> key commitment <64 hex>`; after any failure or Ctrl-C
+  before that line the new file is removed.
 - **`truth`.** For each selected task (default: every task of the
   manifest; a key is needed iff a hidden task of a non-retired manifest is
   selected) runs `truth_table` (the gate) and writes `DIR/<task>.truth.npz`
-  with `write_truth`; DIR is created with mode 0700 if absent. A task that
-  fails the gate gets the line `task <label>: SuiteMismatch <kind>`, no file,
-  and the command continues; exit 1 if any task failed. `--manifest` names
-  the committed manifest (the scoring job passes the one on `main`).
+  with `write_truth`; DIR is created with mode 0700 if absent. Exit 2 if DIR
+  holds a `manifest.json` or a task folder (`<label>/task.json`), or lies
+  below a directory with a task folder or a suite manifest: truth never goes
+  into a release directory (D-162). Exit 2 as well if a key is needed, the
+  suite is not a practice suite and `insbench.__version__` differs from the
+  definition's `generator` (§14.9.7; the message is that of `build`). Existing
+  files need `--overwrite` (exit 1 otherwise). A task that fails the gate gets
+  the line `task <label>: SuiteMismatch <kind>` and no file, a file of an
+  earlier run for it is deleted, and the command continues; exit 1 if any task
+  failed. Prints `<label> ok` per task unless `--quiet`, then `wrote N truth
+  tables to DIR`; Ctrl-C keeps the tables already written. `--manifest` names
+  the committed manifest (the default is the packaged one).
 - **`reveal`** (§14.5, retirement only). `--confirm` must repeat the suite
   name (exit 2 otherwise); needs status `complete` or `retired`. Derives
   $T$ of each chosen hidden task, checks `task_commitment(T)` against the
   manifest (exit 1 on a difference, nothing written), and writes, with
-  `O_EXCL`, `{"schema": "insbench.suite.reveal/1", "suite": ..., "tasks":
-  [{"task", "task_key", "task_commitment", "world_attempt"}]}`. It prints
+  `O_EXCL` and mode 0600 (an existing file is exit 1), `{"schema":
+  "insbench.suite.reveal/1", "suite": ..., "tasks": [{"task", "task_key",
+  "task_commitment", "world_attempt"}]}`. It prints
   only `wrote PATH: N task keys`; $K$ is never written.
 - **Secrecy rules for every command.** No command prints a seed (open
   seeds included), a key, a task key, an order key or a `Task`. While a key
   is loaded, any exception is reported as one line `insbench suite
   <command>: task <label>: <exception class>` (with the kind for
-  `SuiteMismatch`), never its message, and the status is 1; `--quiet`
-  leaves only error lines and the summary.
+  `SuiteMismatch`), never its message, and the status is 1; a warning is
+  shown by its class only, and `score` shows none. The warning filters stay as
+  they are, so `-W error` still turns a warning into a failure. Everything
+  that can be refused without the key is refused before it is read.
+  `--quiet` leaves only error lines, the manifest line of `verify` and the
+  summary.
+- **Keys in arguments** (§14.5.7, D-218). `insbench.cli.main` refuses, before
+  argparse runs, every argument, value or option name, that holds 32 or more
+  consecutive hexadecimal characters, with the fixed text of §14.5.7 and
+  without repeating it. Two exceptions: exactly 40
+  of them after `--commit`, `--code-url` or `--paper-url` (a git commit), and
+  a path whose hexadecimal part exists on disk, except after `--key-env`. A
+  new output path with such a name is therefore refused. The commands
+  `generate` and `levels` are not scanned.
 
 **Tests.** SUITE-A (`tests/suite/test_build.py`, `test_files.py`,
 `test_manifest.py`): on every `suite-tiny` task, open and hidden, levels 0–4:
@@ -9667,7 +9721,10 @@ code is pinned by a vector shared with `tests/golden/_golden.py`. CLI
 (`tests/suite/test_cli.py`): each command on `suite-tiny` with the practice
 key from a file and from a variable; `--help` says "Provisional"; no key
 value accepted as an argument; the exit statuses above; no line of any
-output contains a key or a hidden seed. Slow (`--runslow`):
+output contains a key or a hidden seed; a failed `build`, `fetch`, `keygen` or
+`reveal` leaves nothing behind; a forged directory whose manifest keeps the
+true digests is found, a true one with other compressed bytes is not
+reported. Slow (`--runslow`):
 `suite-practice` built and verified against its committed manifest (74 s; the
 build alone 67 s and 1.07 GB, 10-core Apple laptop, one process); the 48 open tasks of `suite-2027.1` regenerated
 against the committed open manifest (package DATA, about 8 min *(prov.)*).
@@ -9864,8 +9921,8 @@ them. E3xx are ordered by code, then by file name.
 | Code | Raised by | Message |
 | --- | --- | --- |
 | E101 | `read_submission` | `submission.json is missing` |
-| E102 | `read_submission` | `unexpected file {name}: a submission holds submission.json and <task>.<target>.npy files of suite {suite}` |
-| E103 | `read_submission`, `plan` | `{n} files, at most {max} are allowed` |
+| E102 | `read_submission`, `validate` | `unexpected file {name}: a submission holds submission.json and <task>.<target>.npy files of suite {suite}` |
+| E103 | `read_submission`, `plan`, `validate` | `{n} files, at most {max} are allowed` |
 | E104 | `read_submission`, `validate` | `{name}: not a regular file (git mode {mode})` |
 | E105 | `read_submission`, `plan` | `directory name {dir} is not a valid submission id (3-40 characters: lower-case letters, digits, hyphens; first character a letter or digit)` |
 | E201 | `read_submission` | `submission.json: {size} bytes, at most 131072 are allowed` |
@@ -9924,6 +9981,11 @@ them. E3xx are ordered by code, then by file name.
 - E104: the git mode is read with `lstat` (`100755` for an executable file,
   `120000` for a link, `040000` for a directory). A link is never followed. A
   mapping source has no E104.
+- The bot does not transfer a file of 204,800 bytes (200 × 1024) or more
+  (§14.9.2), so its size is not known: E201 and E302 then print `at least
+  204800 bytes` in place of `{size} bytes`.
+- E504 has two reasons, (check) and (age). Both are examined, and the comment
+  names every one that holds; the event has the code once.
 - `{reason}` of E202 is one of `not UTF-8`, `byte-order mark`, `invalid
   JSON at line {line} column {column}`, `duplicate key {key}`, `NaN or
   Infinity`, `not an object`, `nested too deeply`.
@@ -10045,9 +10107,9 @@ No command accepts a key as an argument value (D-165).
 
 ```text
 insbench suite pack     --from-csv CSVDIR --out SUBDIR [--suite NAME] [--suite-dir DIR]
-insbench suite finalize SUBDIR --id ID --method TEXT --author NAME [--author NAME ...]
-                        --track blind|open --licence CC0-1.0
-                        [--declare KEY=BOOL ...] [--derived-from ID ...] [--team TEXT]
+insbench suite finalize SUBDIR --licence CC0-1.0 [--id ID] [--method TEXT]
+                        [--author NAME ...] [--track blind|open]
+                        [--declare KEY=BOOL ...] [--derived-from [ID ...]] [--team TEXT]
                         [--description TEXT] [--code-url URL] [--paper-url URL]
                         [--suite NAME] [--suite-dir DIR]
 insbench suite check-submission SUBDIR [--suite NAME] [--suite-dir DIR] [--score-open] [--json]
@@ -10056,15 +10118,21 @@ insbench suite score    SUBDIR --out FILE [--part open|hidden|both] [--suite NAM
 ```
 
 - `--suite` defaults to `suite-2027.1`.
+- An `open-only` manifest has no hidden task: `finalize`,
+  `check-submission` and `score` refuse it (exit 2) with a message that names
+  `--suite-dir`; `pack` does so when it meets a file of a task that the
+  manifest does not list.
 - `pack` reads `CSVDIR/<task>.<target>.csv` or `.csv.gz` with exactly the
   columns `policy_id,prediction` (for users of R and other tools) and calls
   `write_predictions` for each; a file with another name is an error
-  (exit 2). It never writes `submission.json`.
+  (exit 2). It writes every file or none, and never `submission.json`.
 - `finalize` writes or refreshes `submission.json` through
-  `finalize_submission`. On the first call every one of the five boolean
-  declarations must be given once with `--declare KEY=true|false` (exit 2
-  naming the missing ones otherwise); on a refresh, values not given are
-  kept from the existing file. `--licence` is required.
+  `finalize_submission`. The first call needs `--id`, `--method`, `--author`
+  (once per author), `--track` and every one of the five boolean declarations
+  once with `--declare KEY=true|false` (exit 2 naming the missing ones
+  otherwise); on a refresh, values not given are kept from the existing file.
+  `''` removes `--team`, `--code-url` or `--paper-url`; `--derived-from`
+  without an ID means none. `--licence` is required at every call.
 - `check-submission` runs `read_submission` and prints one line per
   problem (`<code> <message>`) and exits 2, or prints `valid: <k> files,
   cells <list>` and exits 0. With `--score-open` it regenerates the open
@@ -10075,10 +10143,13 @@ insbench suite score    SUBDIR --out FILE [--part open|hidden|both] [--suite NAM
   prints one JSON object instead (`{"valid": bool, "problems": [[code,
   message], ...], "open": {...}}`).
 - `score` (maintainer) writes the `scores` block of the result record
-  (§14.9) to FILE. `--part hidden` and `both` need the key (`--key-file`
-  or `--key-env`), regenerate the hidden tasks and apply the truth gate
-  (D-162, §14.6); `--part open` needs none. Exit 3 prints only the E900
-  text.
+  (§14.9) to FILE, a new file: an existing one is exit 1 and never replaced.
+  `--part hidden` and `both` (default) need the key (`--key-file` or
+  `--key-env`), regenerate the hidden tasks and apply the truth gate (D-162,
+  §14.6); `--part open` needs none. Hidden tasks of a suite that is not a
+  practice suite need the generator version of its definition (exit 2
+  otherwise, §14.9.7). Exit 3 prints only the E900 text; its run id is the
+  variable `GITHUB_RUN_ID` if that is 1-20 digits, else `local`.
 
 ### 14.8 Scoring, rules 2027.1-r1 and tracks
 
@@ -10222,15 +10293,16 @@ the caller to E900 (§14.9).
 - **Per target one table**, frequency first; columns are the six suite
   cells `L0`, `L1`, `L2`, `L3`, `L4`, `L4T` with the hidden `mean ± sd`,
   an asterisk and the count when `n_floored` > 0, and the mark
-  `family-informative` (§14.3) on the header of each marked cell.
+  `family-informative` (§14.3) on the header of each marked cell. Every entry
+  is in every table; a cell that it does not enter shows a dash.
 - **Sort key** (frequency table): the mean of the six published hidden
   frequency cell means, computed exactly as $\big(\sum_c 100\,m_c\big)/6$
   over the integer hundredths, so its values are multiples of $0.01/6$;
   displayed to three decimals and labelled "sort key", not "Score". Rows
   with all six hidden frequency cells are ranked by it, descending, with
   competition ranks ("1, 2, 2, 4"); among equal keys the earlier
-  `scored_at` comes first. Rows that lack any of the six (cells not
-  entered) have no sort key and no rank and are listed after the ranked
+  `scored_at` (of the revision shown) comes first. Rows that lack any of the
+  six (cells not entered) have no sort key and no rank and are listed after the ranked
   rows, by the number of hidden frequency cells entered (descending), then
   `scored_at`. The severity and pure-premium tables are ordered by the same
   rule applied to their own six hidden cell means and show no rank.
@@ -10243,10 +10315,12 @@ the caller to E900 (§14.9).
   "open − hidden" is the mean over the cells that have both parts of
   $g_c = m_c^\text{open} - m_c^\text{hidden}$, shown with the standard
   error $\sqrt{\sum_c (s_c^{\text{open}\,2}/8 + s_c^{\text{hidden}\,2}/12)}/k$
-  over the $k$ such cells, both to 0.01. It is the transfer check
-  from open to hidden worlds.
-- **Reference rows** (track `reference`) are interleaved by sort key,
-  marked "ref", and not ranked.
+  over the $k$ such cells; all three to 0.01. The numbers 8 and 12 are the
+  `n_worlds` of the cells; the standard error is left out when one of them
+  has a single world (practice suites). It is the transfer check from open to
+  hidden worlds.
+- **Reference rows** (records of kind `reference`, §14.9.4) are interleaved
+  by sort key, marked "ref", and not ranked.
 - **Reading rules** printed under the tables: Score 1 is the oracle, 0
   the best constant; the floor; the grid; $s_c$ is a spread over worlds
   and the standard error of $m_c$ is about $s_c/\sqrt{12}$, while two
@@ -10282,13 +10356,23 @@ The declarations, as the rules page states them:
 | `per_task_manual_tuning` | settings were chosen by hand per task after looking at that task's data |
 | `derived_from` | the predictions use predictions of the listed entries (averages, blends, edits) |
 
-- The site shows the badge "derived" when `derived_from` is not empty or
-  the record has `derived_auto` (copy detection, §14.9.6).
+- The site shows the badge "derived" when `derived_from` is not empty: what the
+  submitter declares. The badge "similar" is what copy detection finds: the
+  record has `derived_auto` (§14.9.6). Neither is an accusation, and equal or
+  nearly equal models earn "similar" honestly.
 - Reference rows (D-170): `baseline-null`, `baseline-glm`, `baseline-gam`,
-  `baseline-lightgbm`, `baseline-glmm`, `family-prior`,
-  `family-dictionary`, all made by `leaderboard/baselines/run.py` from the
-  published files; the two family rows also use the generator code, which
-  is their point (§14.3).
+  `baseline-lightgbm`, `baseline-glmm`, `family-prior`, `family-dictionary`,
+  all made by `leaderboard/baselines/run.py` from the published files; the two
+  family rows also use the generator code, which is their point (§14.3).
+  `baseline-null` and `baseline-glm` predict frequency, severity and pure
+  premium (the pure premium of the GLM is the product of its two predictions),
+  `baseline-lightgbm` frequency (`LightGBMPoisson`) and pure premium
+  (`LightGBMTweedie`), the other four frequency only. Each row covers all six
+  cells of its targets. Every model has the library defaults, also for the
+  columns: at levels 3 and 4 the GLM and the GAM fit one coefficient per
+  vehicle model and postcode, and at levels 0 to 2 `baseline-glmm` equals
+  `baseline-glm` up to rounding. The runner: §14.14 and
+  `leaderboard/baselines/README.md` (D-182, D-225).
 - **The mark** `family-informative` is defined in §14.3 (rules R-FR1 and
   R-FR2 of D-173). It is stored in `leaderboard/rules/<suite>.json` under
   `cells.<label>.family_informative` (D-170), set once from the
@@ -10309,27 +10393,36 @@ decision that uses it cannot race.
 
 | Code | Rule (`2027.1-r1`) | Counted events | Outcome |
 | --- | --- | --- | --- |
-| E501 | at most 3 scored submissions per account in any window of 90 × 86 400 s | `reserved` events of the account in mode `sweep` that have no `void` event for the same pull request, head and run, with `at` in the window | deferred: the oldest pull request of the account is taken first when a slot opens |
+| E501 | at most 3 scored submissions per account in any window of 90 × 86 400 s | `reserved` events of the account in mode `sweep` that have no `void` event for the same pull request, head, run and attempt, with `at` in the window | deferred: of the account's pull requests the one with the earliest place in the queue (§14.9.2) is looked at first when a slot opens |
 | E502 | at most 3 scored submissions per UTC day over all accounts *(prov.)* | the same events of all accounts with `at` in the current UTC day | deferred to the next UTC day |
-| E503 | at most 10 rejected submissions per account in any window of 7 × 86 400 s | `rejected` events of the account (E1xx-E4xx, E499) | deferred until the oldest of them leaves the window |
+| E503 | at most 10 rejected submissions per account in any window of 7 × 86 400 s | `rejected` events of the account in mode `sweep` (E1xx-E4xx, E499) | deferred until fewer than 10 are in the window; the files of the pull request are not listed |
 | E504 (age) | the account was created at least 30 days *(prov.)* before the pull request was opened, or the pull request carries the label `leaderboard:allow-new-account` | `GET /users/{login}` → `created_at` | deferred until a maintainer adds the label |
 
+- An event is in a window of D days while less than D × 86 400 s have
+  passed since its `at`. The date in the message of E501 and E503 is the day
+  on which the count falls below the limit.
 - A reservation counts from the moment the job `reserve` writes it, before
   any Score exists. A `void` reservation (E900) does not count.
   Withdrawn results keep counting (a probe cannot be erased by
   withdrawing it). Reference rows and rescoring runs count against
   nothing.
-- E501, E502, E503 and E504 defer; they never reject, so the participant
-  need not push again.
+- E501, E502, E503 and E504 defer; they never reject, so the participant need
+  not push again.
+- E503 is asked before anything else, and the rejections that the same run of
+  `plan` has already decided count. The author hears of it only if there is a
+  check run for the head commit, because nothing else shows, without a list of
+  the files, that the pull request is a submission. `validate` rejects after
+  `plan` has chosen, so one run can take an account beyond 10 (D-223).
 - If the account's creation date cannot be read (API error), the label is
   required.
 - Results and prediction files of every scored entry are public, so every
   reader holds every (prediction, result) pair: E502, not E501, is the
   bound on what any actor can learn (§14.8.7).
 
-**Rules file** `leaderboard/rules/<suite>.json` (one per suite:
-`suite-2027.1`, `suite-practice`, `suite-tiny`), read by `plan`,
-`reserve`, `record` and `build_site`; canonical JSON, schema 1:
+**Rules file** `leaderboard/rules/<suite>.json` (one for `suite-2027.1` and
+one for `suite-practice`; the rehearsal makes that of `suite-tiny` from the
+latter, §14.9.12), read by every step of the pipeline but `truth`, and by
+`build_site`; canonical JSON, schema 1:
 
 ```json
 {"schema": 1, "suite": "suite-2027.1", "rules": "2027.1-r1", "licence": "CC0-1.0",
@@ -10354,13 +10447,14 @@ and `false` marks. `rules` must name an entry of `RULES` (§14.8.2) and
 A rules version is `<suite year>.<suite number>-r<k>`; `2027.1-r1` is
 owner-approved (O7); a new version is an owner decision.
 
-- Any change of a field of `Rules` (floor, decimals, power) makes a new
-  entry `RULES["2027.1-r2"]`; `RULES["2027.1-r1"]` is kept. Switching the
-  rules file to `r2` requires a run of `leaderboard-score.yml` in mode
-  `rescore` (§14.9.2), which writes for every result of the suite a new
-  revision `<submission_id>.r<K+1>.json` with `"supersedes": K` under the
-  new rules. Records of `r1` are kept; the site shows the highest revision
-  of each submission with a footnote naming the rules of each revision.
+- Any change of a field of `Rules` (floor, decimals, power) makes a new entry
+  `RULES["2027.1-r2"]`; `RULES["2027.1-r1"]` is kept. Switching the rules file
+  to `r2` requires a run of `leaderboard-score.yml` in mode `rescore`
+  (§14.9.2), which writes for every result of the suite, but the withdrawn ones
+  and those named in `LB_SKIP`, a new revision `<submission_id>.r<K+1>.json`
+  with `"supersedes": K` under the new rules. Records of `r1` are kept; the
+  site shows the highest revision of each submission with a footnote naming the
+  rules of each revision.
 - A change of the rules file alone (quotas, account age, stale days,
   candidates, link hosts) also takes a new version string, whose `Rules`
   entry equals the previous one field by field; it needs no rescore. The
@@ -10464,10 +10558,12 @@ provisional.
   are reported privately (`SECURITY.md`, private vulnerability reporting),
   not exploited.
 - **Disputes**: a public issue with the label `leaderboard-dispute`;
-  maintainers answer in the issue; the outcome is an amendment with a
-  public note; the owner decides appeals. Grounds for withdrawal: false
-  declarations, more than one account, out-of-bounds behaviour. A rescore
-  after a defect applies to every entry.
+  maintainers answer in the issue; the outcome is an amendment, which the site
+  shows (of a withdrawal the pull request, the date and one of the fixed
+  reasons of §14.9.5); the owner decides appeals. Grounds for withdrawal: false
+  declarations, more than one account, out-of-bounds behaviour. A rescore after
+  a defect applies to every entry that is not withdrawn (mode `rescore`,
+  §14.9.2).
 - **Mode of operation** (owner-approved, O7): scoring is unattended (the
   environment `suite-2027-1` has no required reviewer); the leaderboard of
   `suite-2027.1` stays switched off (`LEADERBOARD_ENABLED` unset) until the
@@ -10480,15 +10576,18 @@ provisional.
 
 ### 14.9 Scoring pipeline, ledger and site
 
-Decisions: D-168 (pipeline), D-169 (ledger, events, site), D-163 (the
-scoring environment), D-165 (key purposes), D-186 (owner-approved: key
-custody and home of the leaderboard, O4), D-185
-(owner-approved: CI during the stage, O3), D-167 (owner-approved:
-unattended scoring, O7), D-183 (PyYAML, workflow tests). Packages: LB
-(`leaderboard/**`, `tests/leaderboard/**`), WF (the four suite and
-leaderboard workflows, `.github/actions/scoring-env/action.yml`,
-`leaderboard/env/*.txt`, `tests/test_workflows.py`), REL (`ci.yml`,
-`nightly.yml`, `release.yml`), DOCS (`pages.yml`).
+Decisions: D-168 (pipeline), D-169 (ledger, events, site), D-163 (the scoring
+environment), D-165 (key purposes), D-186 (owner-approved: key custody and home
+of the leaderboard, O4), D-185 (owner-approved: CI during the stage, O3), D-167
+(owner-approved: unattended scoring, O7), D-183 (PyYAML, workflow tests), D-219
+to D-222 (what the code of `leaderboard/` adds), D-223 (queue and agreement of
+files), D-224 (workflows and lock files), D-225 (baseline runner). Packages: LB
+(`leaderboard/*.py`, its rules, amendments and submissions,
+`tests/leaderboard/**`), BASE (`leaderboard/baselines/**`,
+`tests/test_baseline_runner.py`), WF (the four suite and leaderboard workflows,
+`.github/actions/scoring-env/action.yml`, `leaderboard/env/*.txt`,
+`tests/test_workflows.py`), REL (`ci.yml`, `nightly.yml`, `release.yml`), DOCS
+(`pages.yml`).
 
 **Home and custody** (D-186, owner-approved). The leaderboard lives in
 this repository. The master key $K$ of `suite-2027.1` is an environment
@@ -10506,17 +10605,19 @@ available needs no code change). Nothing a participant sends is ever executed.
 
 #### 14.9.1 Workflows, environments, variables
 
-Every workflow file: top-level `permissions:` declared; every `uses:`
-pinned to a 40-hex commit SHA (the tag in a trailing comment); fixed
-runner labels (`ubuntu-24.04` in the four suite and leaderboard
-workflows); `timeout-minutes` on every job; no `pull_request_target`; no
-`${{ github.event.* }}`, `${{ github.head_ref }}` or other event text
-inside a `run:` block (values travel through `env:` or
-`GITHUB_EVENT_PATH`); artifact names end in `-${{ github.run_attempt }}`.
-A workflow that names a key environment uses no cache (`enable-cache:
-false`, no `actions/cache`, no `cache:` input), never checks out a
-pull-request ref, and installs Python packages only through the
-composite action of §14.9.7 (D-183; asserted by `tests/test_workflows.py`).
+Every workflow file: top-level `permissions:` declared; every `uses:` pinned to
+a 40-hex commit SHA (the tag in a trailing comment); fixed runner labels
+(`ubuntu-24.04` in the four suite and leaderboard workflows); `timeout-minutes`
+on every job; no `pull_request_target`; no `${{ github.event.* }}`, `${{
+github.head_ref }}` or other event text inside a `run:` block (values travel
+through `env:` or `GITHUB_EVENT_PATH`); artifact names end in `-${{
+github.run_attempt }}` (one exception: `dist` of `release.yml`, §14.13.4). The
+four suite and leaderboard workflows set `defaults: {run: {shell: bash}}`,
+which stops at a failure inside a pipe as well. A workflow that names a key
+environment uses no cache (`enable-cache: false`, no `actions/cache`, no
+`cache:` input), never checks out a pull-request ref, and installs Python
+packages only through the composite action of §14.9.7 (D-183; asserted by
+`tests/test_workflows.py`).
 
 | File | `name:` | Triggers | Permissions | Environment | Secrets | Guard |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -10526,37 +10627,50 @@ composite action of §14.9.7 (D-183; asserted by `tests/test_workflows.py`).
 | `pages.yml` (DOCS) | `Site` | `push` to `main` with `paths: ["docs/**", "mkdocs.yml", "insbench/**", "leaderboard/amendments/**", "leaderboard/rules/**"]` (the API reference is built from the docstrings, and the rules file carries the marks); `workflow_run` of `["Leaderboard scoring"]`, `types: [completed]`; `workflow_dispatch`; a commented fallback `schedule` (§14.9.9) | top `{}`; `build` `contents: read`, `pages: read`; `deploy` `pages: write`, `id-token: write` | `github-pages` (job `deploy`) | none | `deploy`: `github.ref == 'refs/heads/main' && !github.event.repository.private` and the ledger-head skip of §14.9.9 |
 | `suite-open.yml` (WF) | `Suite (open)` | `pull_request` with `paths: ["insbench/**", "pyproject.toml", ".github/workflows/suite-open.yml"]`; `push` to `main`; `schedule` `"41 2 * * 1"`; `workflow_dispatch` | `contents: read` | none | none (the public practice key is read from `leaderboard/practice.key`) | jobs §14.9.10 |
 | `suite-hidden.yml` (WF) | `Suite (hidden)` | `workflow_dispatch` with inputs `mode` (`build`, `verify`) and `suite` (`suite-2027.1`, `suite-practice`); `schedule` `"23 4 1 * *"` (verify of `suite-2027.1`; exit 0 with the line `manifest not complete` while its manifest is `open-only`). No input `sample_streams` (O5) | top `{}`; `wheel` `contents: read`; `generate` `contents: read`; `draft-release` `contents: write` | `generate`: `${{ inputs.suite == 'suite-practice' && 'suite-practice' \|\| (inputs.mode == 'build' && 'suite-2027-1-build' \|\| 'suite-2027-1') }}` | `INSBENCH_SUITE_KEY` in exactly one step of `generate` | every job: `github.ref == 'refs/heads/main'`; jobs §14.9.10 |
-| `submission-check.yml` (WF) | `Submission check` | `pull_request` with `types: [opened, synchronize, reopened, ready_for_review]` and `paths: ["leaderboard/submissions/**"]` | `contents: read` | none | none | job `check`: `vars.LEADERBOARD_ENABLED == 'true'` |
-| `leaderboard-score.yml` (WF) | `Leaderboard scoring` | `workflow_run` of `["Submission check"]`, `types: [completed]`; `schedule` `"41 5 * * *"`; `workflow_dispatch` with inputs `mode` (`sweep`, `reference`, `rescore`; default `sweep`) and `pr` (string, default `""`) | top `{}`; per job §14.9.2 | job `score`: exactly `${{ vars.LEADERBOARD_ENV }}` | `INSBENCH_SUITE_KEY` in exactly one step (`Truth tables`) of job `score` | every job: `github.ref == 'refs/heads/main' && (vars.LEADERBOARD_ENABLED == 'true' \|\| (github.event_name == 'workflow_dispatch' && inputs.mode != 'sweep'))` |
+| `submission-check.yml` (WF) | `Submission check` | `pull_request` with `types: [opened, synchronize, reopened, ready_for_review]` and `paths: ["leaderboard/submissions/**"]` | `contents: read` | none | none | job `check`: `vars.LEADERBOARD_ENABLED == 'true' \|\| github.event.pull_request.head.repo.fork` |
+| `leaderboard-score.yml` (WF) | `Leaderboard scoring` | `workflow_run` of `["Submission check"]`, `types: [completed]`; `schedule` `"41 5 * * *"`; `workflow_dispatch` with inputs `mode` (`sweep`, `reference`, `rescore`; default `sweep`), `pr` (string, default `""`) and `skip` (string, default `""`: submission ids, separated by spaces, that mode `rescore` leaves as they are) | top `{}`; per job §14.9.2 | job `score`: exactly `${{ vars.LEADERBOARD_ENV }}` | `INSBENCH_SUITE_KEY` in exactly one step (`Truth tables`) of job `score` | every job but `record`: `github.ref == 'refs/heads/main' && (vars.LEADERBOARD_ENABLED == 'true' \|\| (github.event_name == 'workflow_dispatch' && inputs.mode != 'sweep'))` |
 
-- The guard of `leaderboard-score.yml` lets a maintainer's dispatch in
-  mode `reference` or `rescore` run while the switch is off, so the
-  reference rows are scored and read before the owner opens the table
-  (runbook step 25); event-driven and scheduled sweeps do nothing until
-  `LEADERBOARD_ENABLED` is `true`. A skipped job never starts a runner.
-- `submission-check.yml` is feedback for the participant, not a control:
-  its workflow file and its code are the pull request's own (the merge
-  commit). Job `check` (`ubuntu-24.04`, 20 minutes): `actions/checkout`
-  (`persist-credentials: false`, `fetch-depth: 2`), `astral-sh/setup-uv`
+- The guard of `leaderboard-score.yml` lets a maintainer's dispatch in mode
+  `reference` or `rescore` run while the switch is off, so the reference rows
+  are scored and read before the owner opens the table (runbook step 25);
+  event-driven and scheduled sweeps do nothing until `LEADERBOARD_ENABLED` is
+  `true`. A skipped job never starts a runner. The job `record` asks for `main`
+  and a successful `validate` only, not for the switch: if the leaderboard is
+  switched off while a run is going on, the reserved pull requests would
+  otherwise stay closed without an outcome (D-224).
+- `submission-check.yml` is feedback for the participant, not a control: its
+  workflow file and its code are the pull request's own (the merge commit). Job
+  `check` (`ubuntu-24.04`, 20 minutes): `actions/checkout`
+  (`persist-credentials: false`, `fetch-depth: 2`), the step "Suite and lock
+  file" (outputs `suite` and `python`), `astral-sh/setup-uv`
   (`enable-cache: false`, `activate-environment: true`, Python of the lock
   header), `uv pip install --require-hashes -r
-  "leaderboard/env/$LB_SUITE.txt"`, then `python -m leaderboard.sweep
-  check-pr --summary "$GITHUB_STEP_SUMMARY"` with `LB_SUITE` from
-  `vars.LEADERBOARD_SUITE`; the checked-out `insbench/` is imported from
-  the working directory. `check-pr` finds the added directory from `git
-  diff --name-status --no-renames HEAD^1 HEAD` (E401-E403), runs
-  `read_submission` and the open-task Scores (§14.8.2), writes the table
-  or the problems to the step summary and exits 1 when invalid. Its
-  concurrency group is `submission-check-${{
-  github.event.pull_request.number }}` with `cancel-in-progress: true`.
+  "leaderboard/env/$LB_SUITE.txt"`, then `python -m leaderboard.sweep check-pr
+  --summary "$GITHUB_STEP_SUMMARY"`, both with `LB_SUITE` from the output
+  `suite`; the checked-out `insbench/` is imported from the
+  working directory. `check-pr` finds the added directory from `git diff
+  --name-status --no-renames HEAD^1 HEAD` (E401-E403), runs `read_submission`
+  and the open-task Scores (§14.8.2), writes the table or the problems to the
+  step summary and exits 1 when invalid. Its concurrency group is
+  `submission-check-${{ github.event.pull_request.number }}` with
+  `cancel-in-progress: true`. The job does not depend on repository variables,
+  because they are reported to be empty in a `pull_request` run of a fork
+  (GitHub's documentation is silent; D-224), and a skipped check would leave
+  every participant from outside at E504. It therefore runs for a fork whatever
+  the switch says, and the suite is `vars.LEADERBOARD_SUITE` or, if that is
+  empty, the key `suite` of the added `submission.json` when a lock file of
+  that name exists, else `suite-2027.1`. The scoring run, which has the
+  variables, compares the suite again (E207).
 - In each of the two workflows that name `INSBENCH_SUITE_KEY`, the secret
   appears in exactly one step of one job (`suite-hidden.yml`: one step
   "Hidden suite" that runs `build` or `verify --regenerate` by the mode
   passed through `env:`; `leaderboard-score.yml`: "Truth tables").
 
-**Environments** (D-164, D-186; created by the owner, runbook step 12; each with
-deployment branches "Selected branches and tags" → `main`, so a workflow
-on another branch cannot read the secret):
+**Environments** (D-164, D-186; created by the owner, runbook step 12; each
+with deployment branches "Selected branches and tags" → `main`, so a workflow
+on another branch cannot read the secret). They have to exist before the
+workflow files that name them reach `main`: GitHub creates a missing
+environment on first use, without a reviewer and without a branch rule.
 
 | Environment | Used by | Required reviewers | Secret |
 | --- | --- | --- | --- |
@@ -10571,7 +10685,7 @@ on another branch cannot read the secret):
 | Variable | Values | Read by |
 | --- | --- | --- |
 | `LEADERBOARD_SUITE` | `suite-practice` or `suite-2027.1` | both leaderboard workflows (rules file, lock file, suite of every check and record), `pages.yml` (`build_site --suite`; `suite-2027.1` when unset) |
-| `LEADERBOARD_ENV` | `suite-practice` or `suite-2027-1` | `jobs.score.environment` of `leaderboard-score.yml` |
+| `LEADERBOARD_ENV` | `suite-practice` or `suite-2027-1` | `jobs.score.environment` of `leaderboard-score.yml`; `plan`, through `LB_ENV` (the pair check below) |
 | `LEADERBOARD_ENABLED` | `true` switches the leaderboard on; unset or any other value switches it off | the guards above |
 
 `plan` exits with status 1 and the line `LEADERBOARD_SUITE and
@@ -10591,32 +10705,41 @@ wheel ──▶ validate ──▶ reserve ──▶ score ──▶ record
 
 | Job | Needs | Runs if | Token permissions | Secret | May | May not |
 | --- | --- | --- | --- | --- | --- | --- |
-| `wheel` | — | the guard | `contents: read` | none | check out `main`; `uv build --wheel`; output `sha256`; upload artifact `insbench-wheel-<attempt>` (3 days) | hold the key; read pull-request content |
+| `wheel` | — | the guard | `contents: read` | none | check out `main`; `uv build --wheel` with the build back end pinned by hash (§14.9.7); output `sha256`; upload artifact `insbench-wheel-<attempt>` (3 days) | hold the key; read pull-request content |
 | `validate` | `wheel` | the guard | `contents: read`, `pull-requests: read`, `actions: read` | none | read pull requests through the API; fetch their head commits into a bare repository; parse `submission.json` and `.npy` bytes; compute open-task Scores from public seeds; upload artifact `queue-<attempt>` (3 days) | write anything to GitHub; hold the key |
-| `reserve` | `validate` | `needs.validate.outputs.n_valid != '0'` | `contents: write`, `pull-requests: write` | none | close and reopen pull requests; push one commit of `reserved` events to `leaderboard-data`; upload artifact `reserved-<attempt>` (7 days) | read submission bytes; comment |
-| `score` | `wheel`, `validate`, `reserve` | `needs.reserve.outputs.n_reserved != '' && needs.reserve.outputs.n_reserved != '0'` | `contents: read` | `INSBENCH_SUITE_KEY`, step `Truth tables` only | regenerate hidden tasks; score; build and MAC the records; upload artifact `results-<attempt>` (7 days) | write to GitHub; print anything but the fixed lines below; upload a truth table |
-| `record` | `validate`, `reserve`, `score` | `always() && needs.validate.result == 'success' && needs.validate.outputs.n_decided != '0'` | `contents: write`, `pull-requests: write` | none | push one commit of events and results to `leaderboard-data`; comment; close and reopen pull requests | read submission bytes; compute a Score |
+| `reserve` | `validate` | the guard and `needs.validate.outputs.n_valid != '0'` | `contents: write`, `pull-requests: write` | none | close and reopen pull requests; push one commit of `reserved` events to `leaderboard-data`; upload artifact `reserved-<attempt>` (7 days) | read submission bytes; comment |
+| `score` | `wheel`, `validate`, `reserve` | the guard and `needs.reserve.outputs.n_reserved != '' && needs.reserve.outputs.n_reserved != '0'` | `contents: read` | `INSBENCH_SUITE_KEY`, step `Truth tables` only | regenerate hidden tasks; score; build and MAC the records; upload artifact `results-<attempt>` (7 days), whose id is the output `results` | write to GitHub; print anything but the fixed lines below; upload a truth table |
+| `record` | `validate`, `reserve`, `score` | `always() && github.ref == 'refs/heads/main' && needs.validate.result == 'success' && needs.validate.outputs.n_decided != '0'` (without the switch, §14.9.1) | `contents: write`, `pull-requests: write` | none | push one commit of events and results to `leaderboard-data`; comment; close and reopen pull requests | read submission bytes; compute a Score |
 
-Workflow-level settings: `permissions: {}`; `concurrency: {group:
-leaderboard-score, cancel-in-progress: false}` (one sweep at a time; a
-pending sweep replaced by a newer one loses nothing, because the sweep is
-idempotent); `env: {LB_SUITE: "${{ vars.LEADERBOARD_SUITE }}", LB_MODE:
-"${{ inputs.mode || 'sweep' }}", LB_PR: "${{ inputs.pr }}"}`. Timeouts:
-`wheel` 10, `validate` 20, `reserve` 10, `score` 30 *(prov.)*, `record`
-10 minutes. Every job runs on `ubuntu-24.04`.
+Workflow-level settings: `permissions: {}`; `defaults: {run: {shell: bash}}`;
+`concurrency: {group: leaderboard-score, cancel-in-progress: false}` (one run
+at a time; GitHub keeps one waiting run per group: a waiting sweep that a newer
+run replaces loses nothing, because the sweep is idempotent, but a waiting run
+of mode `reference` or `rescore` has to be started again); `env: {LB_SUITE:
+"${{ vars.LEADERBOARD_SUITE }}", LB_ENV: "${{ vars.LEADERBOARD_ENV }}",
+LB_MODE: "${{ inputs.mode || 'sweep' }}", LB_PR: "${{ inputs.pr }}", LB_SKIP:
+"${{ inputs.mode == 'rescore' && inputs.skip || '' }}"}` (`LB_ENV` is read by
+`plan` only; `LB_PR` with mode `sweep`, and `LB_SKIP` with a mode other than
+`rescore`, are refused with exit 1). After a failure all jobs of a run are
+started again, never only the failed ones, because the artifacts carry the
+number of the attempt. Timeouts: `wheel` 10, `validate` 20, `reserve` 10,
+`score` 30 *(prov.)*, `record` 10 minutes. Every job runs on `ubuntu-24.04`.
 
-**Checkouts.** Every checkout has `persist-credentials: false`, except
-the one of `leaderboard-data` in `reserve` and `record`, which keeps the
-job token for the push. Jobs that import insbench (`validate`, `score`)
-check out `main` at the workspace root with `sparse-checkout:
-"leaderboard\n.github/actions"` (cone mode), so that no `insbench/`
-directory of `main` shadows the installed wheel, and `main` again at
-`suite-data/` with `sparse-checkout: insbench/suite/data` (the committed
+**Checkouts.** Every checkout but that of the ledger is of `github.sha`, so
+that all jobs of a run use one commit of `main`. Every checkout has
+`persist-credentials: false`, except the one of `leaderboard-data` in `reserve`
+and `record`, which keeps the job token for the push. Jobs that import insbench
+(`validate`, `score`) check out `main` at the workspace root with
+`sparse-checkout: "leaderboard\n.github/actions"` (cone mode), so that no
+`insbench/` directory of `main` shadows the installed wheel, and `main` again
+at `suite-data/` with `sparse-checkout: insbench/suite/data` (the committed
 definition and manifest, passed as `--suite-data
-suite-data/insbench/suite/data`). `reserve` and `record` check out `main`
-with `sparse-checkout: leaderboard`. Every checkout of `leaderboard-data`
-(path `ledger`) has `continue-on-error: true`: before the first push the
-branch does not exist and the ledger is empty.
+suite-data/insbench/suite/data`). `reserve` and `record` check out `main` with
+`sparse-checkout: leaderboard`. Every checkout of `leaderboard-data` (path
+`ledger`) has `continue-on-error: true`: before the first push the branch does
+not exist and the ledger is empty. A failed checkout would look the same and
+open every quota; therefore `plan`, `reserve` and `record` compare the checkout
+with the head of the branch (`Forge.branch_head`) and exit 1 if they differ.
 
 **Standard library only.** `leaderboard.sweep plan`, `leaderboard.sweep
 reserve`, `leaderboard.record`, `leaderboard.ledger`,
@@ -10640,9 +10763,11 @@ are recorded).
 
 `plan`, for the suite `LB_SUITE` and the mode `LB_MODE`:
 
-1. Checks the variable pair (§14.9.1) and that the rules file
-   `leaderboard/rules/$LB_SUITE.json` (§14.8.5) parses and names a known
-   rules version; otherwise exit 1.
+1. Checks the variable pair (§14.9.1; with `--forge` only if `LB_ENV` is
+   set), that the rules file `leaderboard/rules/$LB_SUITE.json` (§14.8.5)
+   parses and names a known rules version, and that the committed manifest of
+   the suite (under `--suite-data`, read with `json`) is `complete`; it gives
+   the limit of E103. Otherwise exit 1.
 2. Pages through `GET /repos/{owner}/{repo}/pulls?state=open&sort=created&direction=asc&per_page=100`
    (every page; base `main`), skips drafts. In mode `sweep` it skips pull
    requests with the label `leaderboard:reference`; in mode `reference` it
@@ -10654,71 +10779,139 @@ are recorded).
    head, with `at` more than `stale_days` × 86 400 s ago, is handed to
    `record` for closing with the stale comment (§14.9.6).
 4. Drops every pull request whose current head already has a terminal
-   event (`rejected` or `scored`) in the suite, before any further call.
-5. For each remaining pull request, oldest first, inside a block that
-   maps any exception to E499 (rejected): `changed_files` (at most 3 000);
-   if no path starts with `leaderboard/submissions/` it is not a
-   submission and is ignored silently (no event); otherwise E103 on the
-   count, E401, E402, E403, E105 on the directory name, E404 against the
-   results and pending reservations of the suite.
-6. E504 (check): there must be a run of `submission-check.yml` with
-   `event` `pull_request` and `head_sha` equal to the head, `status`
-   `completed`, `conclusion` `success` or `failure`, `head_repository`
-   equal to the pull request's head repository, `actor` equal to its
-   author, and at least one job with `started_at` set and a runner name
-   (an expired approval run has none). The conclusion itself is
-   not trusted. A pull request whose head repository is unknown (deleted
-   fork) gets E499. E504 (age): §14.8.5.
-7. Quotas: E503, then E501 and E502 counted from the ledger (§14.8.5);
-   these defer.
-8. The first `max_candidates_per_sweep` (20) pull requests that pass are
-   the candidates; the rest wait without an event. Modes `reference` and
-   `rescore` skip steps 6 and 7.
-9. Mode `rescore`: the candidates are the results of the suite (or the
-   one of pull request `pr`), at their recorded `head_sha`, fetched from
-   `refs/pull/<N>/head` of the base repository.
+   event (`rejected` or `scored`) in the suite, before any further call, and
+   every one whose current head has a `reserved` event without an outcome: it
+   is never decided a second time. A line on stderr names each such
+   reservation and says that a maintainer completes it with mode `rescore`
+   and its number.
+5. For each remaining pull request, in the order of the queue (below): in mode
+   `sweep` first E503 (§14.8.5), before any file is listed; the rejections of
+   this run count, and there is no event when the author has no check run for
+   the head commit. The rest happens inside a block that maps any exception to
+   E499 (rejected; exceptions below): `changed_files`, at most one file more
+   than the limit of E103; if no path starts with `leaderboard/submissions/`
+   (the `README.md` there does not count) it is not a submission and is ignored
+   without an event, with a line in the log if the list was cut. Then the pull
+   request is read again: it must be open at the same head, otherwise it is
+   left to the next sweep. Then E103 (the message has GitHub's own count of
+   changed files), E401, E402, E403, E105 on the directory name, E404 against
+   the results (withdrawn ones too) and pending reservations of the suite.
+6. E504 (check): there must be a run of `submission-check.yml` with `event`
+   `pull_request` and `head_sha` equal to the head, `status` `completed`,
+   `conclusion` `success` or `failure`, `head_repository` equal to the pull
+   request's head repository, `actor` equal to its author, and at least one job
+   with `started_at` set and a runner name (an expired approval run has none).
+   The conclusion itself is not trusted. The jobs of at most 5 completed runs
+   are looked up, the newest first. A pull request whose head repository is
+   unknown (deleted fork) or whose author is unknown (GitHub's account `ghost`)
+   gets E499. E504 (age): §14.8.5. Both reasons are examined; what holds goes
+   into one comment, and the event has the code once.
+7. Quotas: E501 and E502 counted from the ledger (§14.8.5); these defer. A pull
+   request that E504 defers is not asked about them.
+8. The first `max_candidates_per_sweep` (20) pull requests that pass are the
+   candidates; the rest wait without an event. Mode `reference` skips E503 and
+   steps 6 and 7; mode `rescore` skips steps 2 to 8.
+9. Mode `rescore`: the candidates are the results of the suite (or those of
+   pull request `pr`), at their recorded `head_sha`, fetched from
+   `refs/pull/<N>/head` of the base repository. Left out, with a line in the
+   log, are the results that an amendment withdraws (§14.9.5) and those named
+   in `LB_SKIP`; an id in `LB_SKIP` without a result, or nothing left to score,
+   is exit 1. If `pr` has a reservation without an outcome, only that is
+   completed. `plan` and `validate` read the amendments of the checkout
+   (`--amendments`, default `leaderboard/amendments`); a missing directory or
+   an invalid amendment is exit 1.
 10. Writes `queue/plan.json` (candidates with number, head, author,
-    `submission_id`) and `queue/decisions.json` (one decision per pull
-    request handled: `rejected` with problems, `deferred` with a code,
-    `stale`), and the outputs `n_candidates` and `n_decided`.
+    `submission_id` and `place`; `null` in mode `rescore`) and
+    `queue/decisions.json` (one decision per pull request handled: `rejected`
+    with problems, `deferred` with a code, `stale`), and the outputs
+    `n_candidates` and `n_decided`.
 
-`validate`, per candidate, inside a block that maps any exception to
+**Order of the queue** (D-223). In mode `sweep` the *place* of a pull request is
+the time (`created_at`) of the first run of `submission-check.yml` that its
+author made for its present head commit from its head repository. A new commit
+therefore gets a new place. The opening of the pull request does not count,
+because it may be older than the files, nor does the date of the commit, which
+its author writes. There are three groups, one after the other:
+
+- heads with a completed run (`status` `completed`, `conclusion` `success` or
+  `failure`) that have no `void` event;
+- heads with a completed run that were reserved before and ended `void`;
+- heads without a completed run, which cannot be scored yet (E504).
+
+Inside a group the accounts take turns: the first pull request of every account
+by place, then the second of every account, and so on. A pull request whose
+runs could not be read waits without an event, with a line in the log. In mode
+`reference` the order is that of opening, in mode `rescore` that of the
+results.
+
+**What rejects nobody** (D-220). E499 is terminal for a head commit, so it
+is only for faults of one pull request:
+
+- When GitHub does not answer (`ForgeUnavailableError`, §14.9.8), `plan`,
+  `validate` and `reserve` stop there, and the pull requests that are left
+  wait for the next run without an event. `plan` stops in the same way when
+  fewer than 300 requests *(prov.)* of the hourly limit are left: the later
+  jobs need them.
+- `validate` exits 1 and rejects nobody when the runner fails (disk, memory),
+  when an open task cannot be rebuilt or when a result file of the ledger is
+  damaged.
+
+`validate`, per candidate, inside a block that maps any other exception to
 E499: in a fresh bare repository under `$RUNNER_TEMP`, `git -c
 protocol.version=2 -c fetch.fsckObjects=true fetch --depth=1 --no-tags
---filter=blob:limit=200k <base repository URL> <head sha>` (a blob above
-200 kB is never transferred; a commit that fails fsck is E499); `git
-ls-tree -z <sha> leaderboard/submissions/<id>/` (names decoded with
-`errors="surrogateescape"`; E102, E104 on the listing alone);
-`GIT_NO_LAZY_FETCH=1 git cat-file -s` for each size (a missing blob is
-an oversized file: E302); `git cat-file blob` into memory. Nothing is
-checked out, so no hook, filter, submodule or symlink is materialised,
-and no byte is executed, imported or used as a path. Then
-`read_submission(mapping, manifest, allow_reference=(LB_MODE ==
-"reference"))`, E405 (`files_sha256` equal to a result of the suite),
-the open-task Scores (`score_submission(..., part="open")` with truth
-tables of the open tasks from their public seeds), the sketch and
-`derived_auto` (§14.9.6). For a valid candidate it writes the canonical
-files to `queue/<pr>/<k>.npy` under names chosen by the bot ($k$ =
-0, 1, … in sorted file-name order) and adds a `valid` decision with the
-metadata as validated, the name → index → SHA-256 table, the open
-scores, the sketches and `derived_auto`. Outputs `n_valid`, `n_decided`.
+--filter=blob:limit=200k <base repository URL> <head sha>` (a blob of 204,800
+bytes or more is never transferred; a commit that fails fsck, or a fetch that
+writes more than 128 MiB *(prov.)*, is E499); `git ls-tree -z <sha>
+leaderboard/submissions/<id>/` (at most 1 MiB; names decoded with
+`errors="surrogateescape"`; E102 to E104 on the listing alone);
+`GIT_NO_LAZY_FETCH=1 git cat-file -s` for each size (a missing blob is an
+oversized file: E302, or E201 for `submission.json`); `git cat-file blob` into
+memory. Nothing is checked out, so no hook, filter, submodule or symlink is
+materialised, and no byte is executed, imported or used as a path. Then
+`read_submission(mapping, manifest, allow_reference=<the candidate is a
+reference row>, directory_name=<submission_id>)`, E405 (`files_sha256` equal to
+a result of the suite that no amendment withdraws; not asked in mode
+`rescore`), the open-task Scores (`score_submission(..., part="open")` with
+truth tables of the open tasks from their public seeds), the sketch and
+`derived_auto` (§14.9.6). For a valid candidate it writes the canonical files
+to `queue/<slot>/<k>.npy` under names chosen by the bot ($k$ = 0, 1, … in
+sorted file-name order; the slot is `<pr>`, in mode `rescore`
+`<pr>-<submission_id>`, because one pull request can have several results) and
+adds a `valid` decision with the metadata as validated, the name → index →
+SHA-256 table, the open scores, the sketches, `derived_auto` and `after` (empty
+in mode `rescore`): the pull requests of the valid candidates of this run with
+an earlier place in the queue (not only an earlier turn) that have the same
+submission id, identical files, or files that agree (§14.9.6) with those of
+another account's. Such a candidate waits for them (job `reserve`), because a
+copy is recognised against results only. Files are never compared with those of
+a withdrawn entry, so a submitter whose files were copied can hand them in
+again once the copy is withdrawn; the id of a withdrawn entry stays taken.
+Outputs `n_valid`, `n_decided`; neither counts a candidate with `after`.
 
 **Job `reserve`** (`python3 -m leaderboard.sweep reserve --queue
 "$RUNNER_TEMP/queue" --ledger ledger --out "$RUNNER_TEMP/reserved"`, env
-`GH_TOKEN`). For each `valid` decision in queue order: E501 and E502 are
-counted again from the ledger plus the reservations of this run; if a
-quota is reached the decision becomes `deferred`. Otherwise (mode
-`sweep` and `reference`): close the pull request, read it again, and
-require the head to equal the validated one; if it moved, reopen the pull
-request and drop the decision (no event: the new head is decided by a
-later sweep); else write a `reserved` event. Then one commit `leaderboard:
-reserve <run_id>/<run_attempt>` is pushed (§14.9.3). If the push fails
-after three attempts, every pull request closed by this job is reopened
-and the job exits 1 (nothing is scored; `record` records the other
-decisions). Mode `rescore` writes no event and closes nothing. Output
-`n_reserved`; artifact `reserved-<attempt>` with `reserved.json`. Closing
-before scoring freezes the head, so `refs/pull/<N>/head` keeps exactly the
-bytes that are scored, and the quota is debited before any Score exists.
+`GH_TOKEN`). For each `valid` decision in queue order, after the pull requests
+in its `after`, wherever these stand in the queue: if one of them was reserved
+in this run, or itself waits for one that was, it is left to the next run (no
+event); if none was, it is taken now, so nobody waits unless something was
+reserved. In mode `sweep` E501 and E502 are counted again from the ledger plus
+the reservations of this run; if a quota is reached the decision becomes
+`deferred`. Otherwise (mode `sweep` and `reference`): close the pull request,
+read it again, and require it to be closed with the validated head; if the head
+moved, reopen the pull request and drop the decision (no event: the new head is
+decided by a later sweep); else write a `reserved` event. The state that is
+read after the close counts, not the answer to it, and a close that failed is
+tried a second time. Then one commit `leaderboard: reserve
+<run_id>/<run_attempt>` is pushed (§14.9.3). If the push fails after three
+attempts, every pull request closed by this job is reopened and the job exits 1
+(nothing is scored; `record` records the other decisions). Mode `rescore`
+writes no event and closes nothing. Output `n_reserved`; artifact
+`reserved-<attempt>` (uploaded with `if: always()`) with `reserved.json`: the
+lists `reserved`, `decisions` (what became of the other `valid` ones) and
+`released` (pull requests that this job closed, did not reserve and could not
+open again; `record` opens them). Closing before scoring freezes the head, so
+`refs/pull/<N>/head` keeps exactly the bytes that are scored, and the quota is
+debited before any Score exists.
 
 **Job `score`.** Steps: the three checkouts; the composite action; the
 downloads of `queue-<attempt>` and `reserved-<attempt>`; then
@@ -10729,10 +10922,12 @@ downloads of `queue-<attempt>` and `reserved-<attempt>`; then
         run: python -W error -m leaderboard.sweep truth --reserved "$RUNNER_TEMP/reserved" --suite-data suite-data/insbench/suite/data --out "$RUNNER_TEMP/truth" --key-env INSBENCH_SUITE_KEY
       - name: Score                            # no key in this step's environment
         run: python -W error -m leaderboard.sweep score --queue "$RUNNER_TEMP/queue" --reserved "$RUNNER_TEMP/reserved" --truth "$RUNNER_TEMP/truth" --ledger ledger --suite-data suite-data/insbench/suite/data --out "$RUNNER_TEMP/results"
-      - if: always()
+      - name: Delete the truth tables
+        if: always()
         run: rm -rf "$RUNNER_TEMP/truth"
-      - if: always()
-        uses: actions/upload-artifact@<40-hex>
+      - uses: actions/upload-artifact@<40-hex>
+        id: results  # its artifact-id is the output `results` of the job
+        if: always()
         with: {name: "results-${{ github.run_attempt }}", path: "${{ runner.temp }}/results", retention-days: 7, if-no-files-found: ignore}
 ```
 
@@ -10747,20 +10942,27 @@ downloads of `queue-<attempt>` and `reserved-<attempt>`; then
   `$RUNNER_TEMP/truth/ledger-mac.key` (mode 0600). It prints exactly one
   line, `truth step done` or `truth step failed`; any exception, warning
   or `SuiteMismatch` gives `truth step failed` and exit status 1; no
-  traceback is printed.
+  traceback is printed. In `truth` and `score` standard output and standard
+  error go to the null device, except for the fixed lines, and every warning
+  is an error. `truth` removes the key from the environment after it has read
+  it, and after a failure it deletes the directory of the truth tables.
 - `score` holds truth tables, attacker-chosen floats and the derived
-  $K_\text{mac}$, but not the master key $K$ nor any task key. It
-  first runs `verify_ledger` on the results of the suite with
-  $K_\text{mac}$ (§14.9.3); a mismatch prints `ledger verification
-  failed` and exits 1 (every reservation of the run is then voided by
-  `record`). For each reservation it re-checks every canonical file
-  (size, the 128 header bytes, finiteness, range, SHA-256 against
-  `decisions.json`), reads the truth tables with `read_truth`, calls
-  `score_submission(..., part="hidden", rules=RULES[<rules file>])`,
-  builds the result record (§14.9.4), adds the MAC and writes
-  `results/<pr>.json`. Any exception for a submission makes it E900 for
-  that submission. It prints one line per reservation, `<pr> scored` or
-  `<pr> E900`, and nothing else.
+  $K_\text{mac}$, but not the master key $K$ nor any task key. It first runs
+  `verify_ledger` on the results of the suite with $K_\text{mac}$ (§14.9.3); a
+  mismatch prints `ledger verification failed` and exits 1 (every reservation
+  of the run is then voided by `record`). For each reservation it re-checks
+  every canonical file (size, the 128 header bytes, finiteness, range, SHA-256
+  against `decisions.json`), reads the truth tables with `read_truth`, calls
+  `score_submission(..., part="hidden", rules=RULES[<rules file>])`, builds the
+  result record (§14.9.4), adds the MAC and writes `results/<slot>.json`. Any
+  exception for a submission makes it E900 for that submission. A submission is
+  also E900 unless the ledger checkout, whose MACs were verified, holds its
+  reservation of this run and attempt, or in mode `rescore` the result that it
+  replaces or the open reservation that it completes, with a `derived_auto`
+  that names nothing that the verified record lacks. It prints one line per
+  reservation, `<pr> scored` or `<pr> E900`, or the one line `score step
+  failed` when `reserved.json` or the variables cannot be read, and nothing
+  else. Exit 0 only if every reservation was scored.
 - If `truth` fails, `score` does not run and `results` is empty: every
   reservation of the run becomes `void` (E900). This is the case when the
   environment no longer reproduces the suite (numpy drift, a changed
@@ -10768,34 +10970,53 @@ downloads of `queue-<attempt>` and `reserved-<attempt>`; then
   published data.
 
 **Job `record`** (`python3 -m leaderboard.record --queue … --reserved …
---results … --ledger ledger`; env `GH_TOKEN`; the downloads of
-`reserved-<attempt>` and `results-<attempt>` have `continue-on-error:
-true`). For each decision, in queue order:
+--results … --ledger ledger`; env `GH_TOKEN`; the download of
+`reserved-<attempt>` has `continue-on-error: true`, that of `results-<attempt>`
+`continue-on-error: ${{ needs.score.result != 'success' &&
+needs.score.outputs.results == '' }}`: it may fail only if job `score` did not
+succeed and uploaded nothing. If results exist and do not arrive, job `record`
+fails and records nothing, and the reservations stay open instead of becoming
+`void`). For each decision:
 
 | Decision | Ledger files | Pull request | Comment |
 | --- | --- | --- | --- |
 | reserved, result present | `leaderboard/results/<suite>/<id>.json` (or `.r<K>.json`) and a `scored` event | stays closed | the result (§14.9.6) |
 | reserved, no result | a `void` event, code E900 | reopened | E900, once per head commit |
 | rejected (E1xx-E4xx, E499) | a `rejected` event with the codes | stays open | the problems, once |
-| deferred (E501-E504) | a `deferred` event, only if none exists for this pull request, head and code | stays open | the message, once per head commit and code |
+| deferred (E501-E504) | a `deferred` event, unless the last event of this pull request and head is a deferral with the same codes | stays open | the message, once per head commit and code |
 | stale | none | closed | the stale text |
+| released (closed by `reserve`, not reserved) | none | reopened | none |
+
+The reservations are those of this run and attempt in the ledger, not the
+answer of `reserve`: a push whose answer was lost is thus found. A result
+counts only if it agrees with its decision in suite, kind, revision,
+submission id, account, pull request, head commit, `files_sha256`, run and
+attempt, and if its path in the ledger is free; otherwise the reservation is
+void. If `reserved.json` is missing (`reserve` broke off), a valid submission
+without a reservation whose pull request is closed at the validated head is
+reopened. A released pull request is reopened whatever its head is. Recording
+a run twice changes nothing.
 
 All files go into one commit `leaderboard: record <run_id>/<run_attempt>`
-(§14.9.3), pushed before any comment, close or reopen; then each pull
-request is handled inside its own block, and a failed API call is logged
-in the job summary and not retried (the ledger is authoritative). A
-reservation that has neither a `scored` nor a `void` event (the push of
-`record` failed) keeps counting and is completed by a maintainer with mode
-`rescore` and input `pr`. The job writes a summary table of the decisions
-(public values only) to `$GITHUB_STEP_SUMMARY`.
+(§14.9.3), pushed before any comment, close or reopen; then each pull request
+is handled inside its own block, those that this run closed first (scored,
+void, unfinished, released), then the others, and a failed API call is logged
+in the job summary and not retried (the ledger is authoritative). A reservation
+that has neither a `scored` nor a `void` event (the push of `record` failed)
+keeps counting and is completed by a maintainer with mode `rescore` and input
+`pr`. The job writes a summary table of the decisions (public values only) to
+`$GITHUB_STEP_SUMMARY`.
 
-**Mode `rescore`** (a scorer or suite defect, or a new rules version,
-§14.8.6): `validate` refetches each result's recorded head from
-`refs/pull/<N>/head` and requires its `files_sha256` to equal the
-record's; `reserve` closes nothing and writes no event; `score` scores
-under the rules version of the rules file; `record` writes
-`<id>.r<K+1>.json` with `"supersedes": K` and a `scored` event of mode
-`rescore`. Nothing counts against a quota.
+**Mode `rescore`** (a scorer or suite defect, or a new rules version, §14.8.6):
+`validate` refetches each result's recorded head from `refs/pull/<N>/head` and
+requires its `files_sha256` to equal the record's; `reserve` closes nothing and
+writes no event; `score` scores under the rules version of the rules file;
+`record` writes `<id>.r<K+1>.json` with `"supersedes": K` and a `scored` event
+of mode `rescore`. Nothing counts against a quota. It is all or nothing: if the
+files of one result cannot be read any more, `validate` exits 1 and names the
+entry, and the maintainer decides whether to start the run again with its id in
+the input `skip`. The entry then keeps its old result, which the table shows
+with its rules version (§14.8.6).
 
 #### 14.9.3 Events, states and the ledger
 
@@ -10810,14 +11031,25 @@ leaderboard/events/<YYYY-MM>/<pr>-<head_sha[:12]>-<run_id>-<outcome>.json
 ```
 
 (`YYYY-MM` of `at`; the run id and outcome in the name keep every file
-new, so `reserved` and its `scored` or `void` are two files.) Every file
+new, so `reserved` and its `scored` or `void` are two files. GitHub keeps the
+run id when a run is started again: from attempt 2 on,
+`<run_id>.<run_attempt>` takes the place of `<run_id>`.) Every file
 is canonical JSON (`json.dumps(obj, sort_keys=True, separators=(",",
 ":"), ensure_ascii=True, allow_nan=False)`) plus a newline. A job pushes
 one commit (author `github-actions[bot]`), with up to three attempts
 (fetch, re-apply the new files, push); it refuses to create a commit that
 modifies, renames or deletes any existing path. The branch ruleset
 (runbook step 9: restrict deletions, block force pushes) is the second
-guard.
+guard. `ledger.append` makes the commit in the object database, so that no
+index, filter or hook of the checkout takes part; it checks every new file
+against its schema and path, and it refuses a directory that is not the clean
+top level of its own repository on the ledger branch. After the last attempt
+it reads the branch once more: a push that arrived although its answer was
+lost is a success.
+
+Readers accept only the canonical form of a file and the exact set of keys;
+the files of `main` (rules, amendments) may have CRLF line ends, because git
+on Windows may check them out so.
 
 **Event file**, schema 1:
 
@@ -10828,11 +11060,12 @@ guard.
  "run_id": 51234567890, "run_attempt": 1, "at": "2027-02-01T05:41:02Z"}
 ```
 
-`mode` is `sweep`, `reference` or `rescore`; `outcome` one of the five
-below; `codes` the codes in check order (`[]` for `reserved` and
-`scored`, `["E900"]` for `void`); `submission_id` `null` when unknown
-(E402, E499); `result` the result file stem (`ridge-glm-v2`,
-`ridge-glm-v2.r2`) for `scored`, else `null`; `at` UTC to the second.
+`mode` is `sweep`, `reference` or `rescore`; `outcome` one of the five below;
+`codes` the codes in check order (`[]` for `reserved` and `scored`, `["E900"]`
+for `void`); `submission_id` `null` when unknown (E105, E402, E499, and E503,
+which is decided before the files are listed); `result` the result file stem
+(`ridge-glm-v2`, `ridge-glm-v2.r2`) for `scored`, else `null`; `at` UTC to the
+second.
 
 **States** of a (pull request, head commit):
 
@@ -10843,13 +11076,15 @@ below; `codes` the codes in check order (`[]` for `reserved` and
 | `deferred` | `record` (codes E501-E504 from `plan` or `reserve`) | event | no | nothing |
 | `reserved` | `reserve` | event | no | E501, E502 (mode `sweep`) |
 | `scored` | `record` | event and result | yes | (its `reserved` counts) |
-| `void` | `record` (E900) | event | no | cancels its `reserved` |
+| `void` | `record` (E900) | event | no | cancels its `reserved`: the one of the same pull request, head, run and attempt |
 
-Transitions: (none) → `rejected` | `deferred` | `validated`; `validated`
-→ `reserved` | `deferred` | (none: the head moved, the pull request is
-reopened); `reserved` → `scored` | `void`; `deferred` and `void` → a later
-sweep starts again from (none). A new push makes a new head commit and a
-new attempt; a terminal head is never decided again.
+Transitions: (none) → `rejected` | `deferred` | `validated`; `validated` →
+`reserved` | `deferred` | (none: the head moved, the pull request is reopened);
+`reserved` → `scored` | `void`; `deferred` and `void` → a later sweep starts
+again from (none), a head commit with a `void` event behind those without one
+(§14.9.2). A `reserved` event without an outcome keeps its head commit out of
+every later sweep, until a maintainer completes it (§14.9.2). A new push makes
+a new head commit and a new attempt; a terminal head is never decided again.
 
 **MAC.** $K_\text{mac} = F(K, \texttt{"insbench.suite.v1"},
 \texttt{"ledger-mac"}, \textit{suite})$ with $F$ of D-159 (§14.5; purpose
@@ -10861,9 +11096,11 @@ canonical(r without "mac"))` with the canonical JSON above encoded as
 ASCII. `verify_ledger(ledger: Path, suite: str, key: bytes) -> None`
 (`leaderboard/ledger.py`) checks every file under
 `leaderboard/results/<suite>/`: schema, file name against
-`submission.submission_id` and `revision`, and the MAC with
-`hmac.compare_digest`; it raises `LedgerError` with a fixed text and no
-value. Records of other suites are not read. Events carry no
+`submission.submission_id` and `revision`, the revisions of each submission
+without a gap (a MAC per file does not show a deleted file; the loss of every
+revision of a submission is not detected), and the MAC with
+`hmac.compare_digest`; it raises `LedgerError` with one fixed text for every
+failure and no value. Records of other suites are not read. Events carry no
 MAC: no job that writes them holds $K_\text{mac}$, and forging them needs
 write access. At the retirement of a suite the task keys are revealed and
 $K$ is not (D-165), so third parties check records by the run and commit
@@ -10876,8 +11113,9 @@ about 0.5 MB with all 360 sketches:
 
 ```json
 {"schema": 1, "suite": "suite-2027.1", "kind": "submission", "revision": 1, "supersedes": null,
- "submission": {"submission_id": "ridge-glm-v2", "method": "Ridge GLM", "authors": ["A. Author"],
-                "team": null, "description": "", "code_url": null, "paper_url": null,
+ "submission": {"suite": "suite-2027.1", "submission_id": "ridge-glm-v2",
+                "method": "Ridge GLM", "authors": ["A. Author"], "team": null,
+                "description": "", "code_url": null, "paper_url": null,
                 "track": "blind", "declarations": {"uses_generator_code": false,
                 "uses_other_worlds": false, "uses_open_truth": false, "uses_external_data": false,
                 "per_task_manual_tuning": false, "derived_from": []},
@@ -10888,7 +11126,7 @@ about 0.5 MB with all 360 sketches:
             "open": {"frequency": {"L0": {"mean": 0.9893, "sd": 0.0041, "n_worlds": 8, "n_floored": 0,
                                           "per_world": {"L0-O01": 0.9871}}}}},
  "sketch": {"L0-H01.frequency.npy": {"mean_log": -2.3061, "values": [0.0991]}},
- "derived_auto": [],
+ "derived_auto": [{"submission_id": "gbm-tuned-v3", "files": 12}],
  "scorer": {"rules": "2027.1-r1", "insbench": "1.0.0", "numpy": "2.x.y", "python": "3.12.z",
             "commit": "<40 hex of main>", "lock_sha256": "<64 hex>", "run_id": 51234567890,
             "run_attempt": 1, "scored_at": "2027-02-01T05:44:10Z"},
@@ -10897,17 +11135,21 @@ about 0.5 MB with all 360 sketches:
 
 (abridged: `per_world` has 8 entries, `values` 64.)
 
-- `kind`: `submission`, or `reference` in mode `reference`. `submission`
-  is `submission.json` without `schema` and `files`. `submitter` is the
+- `kind`: `submission`, or `reference` in mode `reference`; a rescore keeps
+  it. `submission` is `submission.json` without `schema` and `files`; its
+  `suite` equals the `suite` of the record. `submitter` is the
   pull request's author. `files_sha256` is that of `Submission`
   (§14.7.5); `n_files` the number of `.npy` files.
 - `scores.hidden` and `scores.open`: target → cell label → the published
   fields of §14.8.2 for the cells present, nothing else; `scores.open` is
   `{}` without open files. No per-world hidden value, no seed, no truth,
   no unrounded hidden number, no 128-bit integer ever enters a record.
-- `sketch` and `derived_auto`: §14.9.6. `scorer.commit` is the commit of
-  `main` the run checked out; `lock_sha256` the SHA-256 of the lock file;
-  `insbench`, `numpy`, `python` the versions of the scoring environment.
+- `sketch`: §14.9.6. `derived_auto`: the entries of other accounts with files
+  that agree with files of this one (§14.9.6), sorted by `submission_id`, each
+  once; `files`, from 1 to `source.n_files`, is the number of these files.
+  `scorer.commit` is the commit of `main` the run checked out; `lock_sha256`
+  the SHA-256 of the lock file; `insbench`, `numpy`, `python` the versions of
+  the scoring environment.
 - Numbers are JSON numbers of the rounded floats (`repr`); `-0.0` is
   written `0.0`.
 
@@ -10921,39 +11163,81 @@ canonical JSON plus a newline:
 
 ```json
 {"schema": 1, "result": "suite-2027.1/ridge-glm-v2", "action": "withdraw",
- "track": null, "fields": [], "note": "<at most 500 characters>",
+ "track": null, "fields": [], "note": "Withdrawn at the request of the submitter.",
  "issue": "https://github.com/<owner>/<repo>/issues/<n>", "by": "<login>", "date": "YYYY-MM-DD"}
 ```
 
 | `action` | Effect on the site | Other keys |
 | --- | --- | --- |
-| `withdraw` | the row leaves every table and is listed under "Withdrawn" with `note`; its quota events keep counting | `track` null, `fields` `[]` |
+| `withdraw` | the row leaves every table; the list "Withdrawn" has the number of the pull request, the date and `note`, but no submission id and no text of the participant (§14.9.9). No later submission is compared with the entry (E405, §14.9.6) and mode `rescore` leaves it out; its id stays taken (E404) and its quota events keep counting | `track` null, `fields` `[]` |
 | `annotate` | `note` is shown as a footnote of the row | `track` null, `fields` `[]` |
 | `retrack` | the row is shown in `track` (`"blind"` or `"open"`) with a footnote | `track` set |
-| `redact` | the listed fields of `submission` (any of `method`, `authors`, `team`, `description`, `code_url`, `paper_url`) and, with `"login"`, the login are shown as `[redacted]`; git history keeps them, and their removal is an owner action | `fields` non-empty |
+| `redact` | the listed fields of `submission` (any of `method`, `authors`, `team`, `description`, `code_url`, `paper_url`) and, with `"login"`, the login are shown as `[redacted]`; git history keeps them, and their removal is an owner action. `note` is not shown | `fields` non-empty |
 
-Several amendments of one result apply in file-name order. `build_site`
-refuses (exit 2, naming the file) an amendment that does not parse, names
-an unknown result, or has a key set other than the one above.
+Every action needs a `note` (1 to 500 characters, one line) and an `issue`, the
+URL of an issue on GitHub. For `withdraw` the note is one of five fixed
+sentences (`WITHDRAWALS` in `leaderboard/ledger.py`), because a free text or a
+submission id could go on saying in public what the withdrawal was to remove
+(D-223): `Withdrawn at the request of the submitter.`, `Withdrawn for a false
+declaration.`, `Withdrawn because one team used more than one account.`,
+`Withdrawn for behaviour that the rules put out of bounds.` and `Withdrawn for
+a text that breaks the code of conduct.` The last one rests on
+`CODE_OF_CONDUCT.md`; it is not among the grounds of §14.8.8 that the owner
+approved and waits for that approval. `date` equals the date of the file name,
+so there is at most one amendment per result and day. Several amendments of one
+result apply in file-name order. `build_site` refuses (exit 2, naming the file)
+an amendment that does not parse, names an unknown result, or has a key set
+other than the one above. One exception: with an existing but empty `--results`
+directory and no `--ledger-commit` there is no ledger to compare with, and the
+amendments are checked for their form only. The job `docs` of `ci.yml` builds
+the page in this way beside the amendments of `main`. A missing `--amendments`
+directory is always refused, because a mistyped path would bring back withdrawn
+and redacted entries. `plan` and `validate` read the amendments too and exit 1
+in the same cases, so no scoring run starts while an amendment is invalid.
 `leaderboard/amendments/README.md` states these rules.
 
 #### 14.9.6 Copy detection, comments, stale pull requests
 
-**Sketch** (D-168). For a file `<task>.<target>.npy` with values
-$v$ (float32, converted to float64) of length $n$: the positions are the
-first 64 distinct values, in order of $j = 0, 1, 2, \dots$, of
-`int.from_bytes(sha256(b"insbench.sketch.v1\x1f" + task.encode("ascii") + b"\x1f" + str(j).encode("ascii")).digest()[:8], "big") % n`
-(all of $0, \dots, n - 1$ when $n \le 64$), sorted ascending; the sketch
-is `{"mean_log": fsum(log(v)) / n, "values": [v[p] for p in positions]}`
-(`leaderboard/ledger.py: sketch(task: str, values) -> dict`). Two files of
-the same name *agree* when $|\text{mean\_log}_a - \text{mean\_log}_b| \le
-10^{-3}$ and $\max_p |v_{a,p}/v_{b,p} - 1| \le 10^{-3}$. `validate`
-compares each file of a new submission with the sketches of every result
-of the suite (highest revision) whose `submitter.id` differs from the
-author's; `derived_auto` is the sorted list of the submission ids of
-those results with at least one agreeing file. The site shows the badge
-"derived" for it, and among equal sort keys the row follows every row it
-names. Averages of entries are not caught; the rules page says so.
+**Sketch** (D-168). For a file `<task>.<target>.npy` with values $v$ (float32,
+converted to float64) of length $n$: the positions are the first 64 distinct
+values, in order of $j = 0, 1, 2, \dots$, of
+`int.from_bytes(sha256(b"insbench.sketch.v1\x1f" + task.encode("ascii") +
+b"\x1f" + str(j).encode("ascii")).digest()[:8], "big") % n` (all of $0, \dots,
+n - 1$ when $n \le 64$), sorted ascending; the sketch is `{"mean_log":
+fsum(log(v)) / n, "values": [v[p] for p in positions]}`
+(`leaderboard/ledger.py: sketch(task: str, values) -> dict`). Two files of the
+same name *agree* when at least three quarters of the kept values, 48 of 64,
+are the same within $10^{-3}$: of $k$ positions at most $\lfloor k/4 \rfloor$
+may have $|v_{a,p}/v_{b,p} - 1| > 10^{-3}$ (`sketches_agree`). `mean_log` does
+not enter and stays in the sketch for information: one changed prediction in a
+row that no sketch keeps moves it as far as one likes. A file whose kept values
+are all the same within $10^{-3}$ is never compared, because every constant
+prediction of a task estimates the same portfolio mean. `validate` compares
+each file of a new submission with the sketches of every result of the suite
+(highest revision, not withdrawn) whose `submitter.id` differs from the
+author's; `derived_auto` lists each of those results with at least one agreeing
+file and the number of these files (§14.9.4). In mode `rescore` it is copied
+from the revision that is replaced, without the entries withdrawn since:
+computed again, an original would name its later copies. When a maintainer
+completes an open reservation (§14.9.2), entries reserved after it are not
+compared. The site shows the badge "similar" for it, with the sentence `<n> of
+<m> files agree with <id>` as a note of the row, and among equal sort keys the
+row follows every row it names.
+
+**What agreement shows** (D-223). It is a finding, not a verdict on where
+predictions come from. Measured on open tasks of the practice suites: two
+different model classes agree in at most 4 of the 64 positions. `PoissonGLM`
+and `PoissonGLMM` are the same model at levels 0 to 2 and agree in all 64. With
+all 160,000 training rows of `suite-practice` (without `vehicle_model` and
+`postcode`), a `PoissonGLM` with and one without a single noise column agree in
+21 to 64 positions on `L3-O01` and in 20 to 55 on `L4-O01`; on `L1-O01` a
+`PoissonGLM` fitted on 99 % of the rows agrees with the one fitted on all rows
+in 14 positions, and one fitted on 95 % in 7 of them. A LightGBM with another
+seed agrees in at most 2. So "similar" means the same or nearly the same model,
+which two honest accounts can have. A row without it shows nothing: the 64
+positions are public, so a copy with 17 of them changed passes, and so do
+averages of entries and copies scaled by more than 0.1 %. The rules page says
+so.
 
 **Comments** (D-168). One module builds every comment
 (`leaderboard/comments.py`); the bot never posts any other text.
@@ -10968,18 +11252,19 @@ names. Averages of entries are not caught; the rules page says so.
 - The body is cut at `comment_max_chars` = 20 000 characters *(prov.)*:
   the fence is closed and the line `(cut; the run summary lists every
   problem)` is appended.
-- The result comment shows the hidden cell means and spreads per target
-  and the open cell means, and links the record; it does not repeat
-  `method`, `authors`, `team`, `description`, `code_url` or `paper_url`.
+- The result comment shows the hidden cell means and spreads per target and the
+  open cell means, names the entries of `derived_auto`, and links the record;
+  it does not repeat `method`, `authors`, `team`, `description`, `code_url` or
+  `paper_url`.
 
 Fixed texts (`{…}` filled by the bot; `{record}` and `{site}` are links):
 
 | Case | Text before the fence | Fence |
 | --- | --- | --- |
-| scored | `Scored under rules {rules} in run {run_id}. The pull request is closed, not merged: that is the success state. Record: {record}. Table: {site}.` | the cell table |
+| scored | `Scored under rules {rules} in run {run_id}. The pull request is closed, not merged: that is the success state. Record: {record}. Table: {site}.` | the cell table, then a line `<n> of <m> files agree with <id>` for each of the first 20 entries of `derived_auto` and `and <k> more entries, listed in the record` |
 | rejected | `This head commit was not scored. Fix the problems below and push a new commit; nothing was counted against your scored quota.` | one line per problem, `<code> <message>` |
-| deferred | `This submission is queued; it is decided by a later run.` | the E50x message |
-| void | the E900 message | none |
+| deferred | `This submission is queued; it is decided by a later run.` | `<code> <message>`; for E504 one line per reason that holds |
+| void | `<code> <message>` of E900, then `. This commit stays in the queue, behind the others; a new commit takes a new place.` | none |
 | stale | `Closed: the last check of this pull request ({date}) rejected it or waited for approval, and no new commit followed within {days} days. Push a new commit and reopen the pull request to try again.` | none |
 
 **Stale pull requests.** `plan` hands to `record` every pull
@@ -10997,52 +11282,76 @@ D-163. One composite action,
 
 ```yaml
 name: Scoring environment
-description: Python, dependencies and insbench pinned by hash (D-163); no cache
+description: Python, dependencies and insbench pinned by hash (spec §14.9.7, D-163); no cache
 inputs:
   suite: {description: "suite name; selects leaderboard/env/<suite>.txt", required: true}
-  wheel-sha256: {description: "SHA-256 of the wheel built by the job wheel", required: false, default: ""}
+  wheel-sha256: {description: "SHA-256 of the wheel of the same run", required: false, default: ""}
 runs:
   using: composite
   steps:
-    - id: lock
+    - name: Lock file
+      id: lock
       shell: bash
       env: {LOCK: "leaderboard/env/${{ inputs.suite }}.txt"}
       run: |
-        echo "python=$(sed -n 's/^# python: //p' "$LOCK")" >> "$GITHUB_OUTPUT"
-        if grep -q '^insbench==' "$LOCK"; then echo "pins=true"; else echo "pins=false"; fi >> "$GITHUB_OUTPUT"
+        python="$(sed -n 's/^# python: //p' "$LOCK")"
+        test -n "$python"
+        if grep -q '^insbench==' "$LOCK"; then pins=true; else pins=false; fi
+        echo "python=$python" >> "$GITHUB_OUTPUT"
+        echo "pins=$pins" >> "$GITHUB_OUTPUT"
     - uses: astral-sh/setup-uv@<40-hex>
-      with: {enable-cache: false, python-version: "${{ steps.lock.outputs.python }}", activate-environment: true}
-    - shell: bash
+      with:
+        version: "0.12.23"
+        python-version: ${{ steps.lock.outputs.python }}
+        activate-environment: true
+        enable-cache: false
+    - name: Dependencies
+      shell: bash
       env: {LOCK: "leaderboard/env/${{ inputs.suite }}.txt"}
       run: uv pip install --require-hashes -r "$LOCK"
-    - if: steps.lock.outputs.pins == 'false'
-      uses: actions/download-artifact@<40-hex>
+    - uses: actions/download-artifact@<40-hex>
+      if: ${{ steps.lock.outputs.pins == 'false' }}
       with: {name: "insbench-wheel-${{ github.run_attempt }}", path: "${{ runner.temp }}/wheel"}
-    - if: steps.lock.outputs.pins == 'false'
+    - name: insbench from the job wheel
+      if: ${{ steps.lock.outputs.pins == 'false' }}
       shell: bash
       env: {WHEEL_SHA256: "${{ inputs.wheel-sha256 }}"}
-      run: |
+      run: |  # one command per line: bash -e does not stop at the first part of `a && b`
         set -- "$RUNNER_TEMP"/wheel/*.whl
-        test "$#" -eq 1 && test -n "$WHEEL_SHA256"
+        test "$#" -eq 1
+        test -n "$WHEEL_SHA256"
         echo "$WHEEL_SHA256  $1" | sha256sum --check --strict
         uv pip install --no-deps "$1"
-    - shell: bash
+    - name: insbench is not imported from the checkout
+      shell: bash
       run: python -c "import os, sys, insbench; sys.exit(insbench.__file__.startswith(os.environ['GITHUB_WORKSPACE'] + os.sep + 'insbench'))"
 ```
 
 - **Runner**: every job that uses the action runs on `ubuntu-24.04`
   (a test).
-- **Lock file** `leaderboard/env/<suite>.txt` (one per suite run in
-  Actions: `suite-2027.1`, `suite-practice`), written by `uv pip compile
+- **Lock file** `leaderboard/env/<suite>.txt` (one per suite run in Actions:
+  `suite-2027.1`, `suite-practice`), written by `uv pip compile
   --generate-hashes` for Linux x86-64, with the header lines `# python:
-  3.12.<z>` and `# runner: ubuntu-24.04`, and every dependency of insbench
-  (numpy, scipy, pandas and theirs) pinned by version and hash. Before the
-  release it has no `insbench` line and the wheel comes from the job
-  `wheel` of the same run (built from the checked-out commit in a job with
-  no secret and no environment; its SHA-256 is a job output, checked before
-  the install). After the release the pull request "Start 1.0.1.dev0" adds
+  3.12.<z>` (3.12.15, the version that the manifest of `suite-practice` names)
+  and `# runner: ubuntu-24.04`, the option `--only-binary :all:`, which keeps
+  source distributions and their build back ends out, and every dependency of
+  insbench (numpy, scipy, pandas and theirs) pinned by version and hash. Before
+  the release it has no `insbench` line and the wheel comes from the job
+  `wheel` of the same run (built from the checked-out commit in a job with no
+  secret and no environment; its SHA-256 is a job output, checked before the
+  install). After the release the pull request "Start 1.0.1.dev0" adds
   `insbench==1.0.0` with the hash of the PyPI wheel (runbook step 24), and the
   built wheel is not used.
+- **The wheel** runs beside the key, and whoever builds it can put code into
+  it. The job `wheel` of both workflows therefore builds it with `uv build
+  --wheel --out-dir "$RUNNER_TEMP/wheel" --build-constraints
+  leaderboard/env/build.txt --require-hashes`: hatchling and its dependencies
+  are pinned by version and hash in `leaderboard/env/build.txt`, which belongs
+  to no suite. The build stops if a package is missing there or has another
+  hash, so a new lower bound of hatchling in `pyproject.toml` needs a new file.
+- **uv** has the fixed version 0.12.23 in the action and in the job `wheel`.
+  Not verified: whether the pinned `setup-uv` knows the checksum of that
+  version and so checks the download; its input `checksum` is not set.
 - **No caches**, no `actions/setup-python`, no build back end in a job
   that holds the key; insbench is never imported from the checkout: the
   sparse checkouts of §14.9.2 leave no `insbench/` in the working
@@ -11057,8 +11366,14 @@ runs:
 #### 14.9.8 The `Forge` protocol
 
 `leaderboard/forge.py`, standard library only. Every access of the
-leaderboard to GitHub goes through it; a failure raises `ForgeError`
-(mapped to E499 inside a per-pull-request block).
+leaderboard to GitHub goes through it; a failure raises
+`ForgeError(message, status=None)` (mapped to E499 inside a per-pull-request
+block). Its subclass `ForgeUnavailableError` says nothing about the pull
+request at hand and never leads to E499 (§14.9.2): no answer; status 401, 403
+or 429; a status of 500 or more while `GET /repos/{o}/{r}` fails too; no
+workflow `submission-check.yml`; a `git fetch` that fails while `git
+ls-remote` fails too; a failing `git init` or a full disk; the requests of
+`plan` used up.
 
 ```python
 @dataclass(frozen=True)
@@ -11073,6 +11388,8 @@ class PullRequest:
     author_association: str
     labels: frozenset[str]
     created_at: datetime  # aware, UTC
+    # changed files as GitHub counts them; None in the list of open pull requests
+    n_files: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -11089,7 +11406,7 @@ class CheckRun:
     actor_login: str
     status: str
     conclusion: str | None
-    job_started: bool  # a job with started_at and a runner name exists
+    created_at: datetime  # aware, UTC
 
 
 @dataclass(frozen=True)
@@ -11104,14 +11421,19 @@ class Forge(Protocol):
     # base main, oldest first, every page
     def open_pull_requests(self) -> Iterator[PullRequest]: ...
     def pull_request(self, number: int) -> PullRequest: ...
-    # at most 3000
-    def changed_files(self, number: int) -> list[ChangedFile]: ...
-    # runs of submission-check.yml, event pull_request
-    def check_runs(self, head_sha: str) -> list[CheckRun]: ...
+    # of the current head; at most limit, and never more than 3000
+    def changed_files(self, number: int, limit: int = 3000) -> list[ChangedFile]: ...
+    # runs of submission-check.yml, event pull_request, for the head of each pull request, the
+    # newest first; a number that is missing: they could not be read
+    def check_runs(self, pulls: Sequence[PullRequest]) -> dict[int, list[CheckRun]]: ...
+    # a job with started_at and a runner name exists
+    def job_started(self, run: CheckRun) -> bool: ...
     def account_created(self, login: str) -> datetime | None: ...
+    # None: the branch does not exist
+    def branch_head(self, name: str) -> str | None: ...
     # bare filtered fetch, ls-tree -z
     def fetch_tree(self, head_sha: str, directory: str) -> list[TreeEntry]: ...
-    # None: not transferred (above 200 kB)
+    # None: not transferred (204,800 bytes or more)
     def blob_size(self, entry: TreeEntry) -> int | None: ...
     # refuses a blob above limit
     def read_blob(self, entry: TreeEntry, limit: int) -> bytes: ...
@@ -11120,65 +11442,124 @@ class Forge(Protocol):
     def reopen(self, number: int) -> PullRequest: ...
 ```
 
-- `GitHubForge(repository: str, token: str, *, workdir: Path, api:
-  str = "https://api.github.com", git: str = "https://github.com")`:
-  REST through `urllib.request` with `Accept:
-  application/vnd.github+json` and the API version header; git over HTTPS
-  into bare repositories under `workdir` (the commands of §14.9.2);
-  `check_runs` uses `GET /repos/{o}/{r}/actions/workflows/submission-check.yml/runs?head_sha=&event=pull_request`
-  and `GET /repos/{o}/{r}/actions/runs/{id}/jobs`; `account_created` uses
-  `GET /users/{login}`. Tested against recorded JSON fixtures (no network):
-  pagination, `action_required` runs are not completed, a run without a
-  started job, `head.repo` null, a closed pull request read again.
-- `LocalForge(root: Path)`: `root/base.git` (a bare repository whose
-  `refs/heads/main` stands for `main` and `refs/pull/<n>/head` for pull
-  requests), `root/pulls/<n>.json` (the fields of `PullRequest` and the
-  changed files), `root/runs/<run_id>.json` (`CheckRun`),
-  `root/accounts.json` (login → creation time), `root/comments/<n>.jsonl`
-  (one JSON string per comment). Same semantics as `GitHubForge`,
-  including the 200 kB filter.
+- `GitHubForge(repository: str, token: str, *, workdir: Path, api: str =
+  "https://api.github.com", git: str = "https://github.com", keep: int = 0)`:
+  REST through `urllib.request` with `Accept: application/vnd.github+json` and
+  the API version header; git over HTTPS into bare repositories under `workdir`
+  (the commands of §14.9.2); `check_runs` and `job_started` as below;
+  `account_created` uses `GET /users/{login}`; `branch_head` uses `GET
+  /repos/{o}/{r}/git/ref/heads/{name}`, and `git ls-remote` when the REST
+  interface is not available, so that a run whose requests are used up can
+  still record. `keep` is the number of requests of the hour that this object
+  leaves unused (300 *(prov.)* in `plan`). A read is tried three times, a write
+  once. The token stays with GitHub: redirects are refused, further pages are
+  read on the API host only, and git gets the token through `GIT_CONFIG_*`
+  variables, never as an argument. Tested against JSON fixtures written by hand
+  from the documented format, not recorded, and without network: pagination,
+  `action_required` runs are not completed, a run without a started job,
+  `head.repo` null, a closed pull request read again. The behaviour against
+  GitHub itself is not verified before the practice round.
+- `check_runs` lists `GET
+  /repos/{o}/{r}/actions/workflows/submission-check.yml/runs`, 100 runs a page,
+  with at most 200 requests *(prov.)* in all: one listing of every run of the
+  workflow if it has no more pages than there are pull requests, and at most
+  100 pages; if it has more, or if a new run moved the pages while they were
+  read, one listing per head commit (`head_sha=<head>&event=pull_request`), the
+  pull requests that were opened first and the first of every account before
+  the others. Anyone can make runs for a public commit; if they do not fit on
+  one page, the runs of the author are asked for alone (`actor=<login>`).
+  `job_started` reads `GET /repos/{o}/{r}/actions/runs/{id}/jobs`; `plan` asks
+  it for at most 5 completed runs per pull request, until one has a started
+  job.
+- `LocalForge(root: Path)`: `root/base.git` (a bare repository, made by the
+  caller, whose `refs/heads/main` stands for `main` and `refs/pull/<n>/head`
+  for pull requests), `root/pulls/<n>.json` (the fields of `PullRequest` and
+  the changed files), `root/runs/<run_id>.json` (the fields of `CheckRun` and
+  `job_started`), `root/accounts.json` (login → creation time),
+  `root/comments/<n>.jsonl` (one JSON string per comment). Same semantics as
+  `GitHubForge`, including the filter on the size of a blob.
 
 #### 14.9.9 The site
 
-`python -m leaderboard.build_site --results DIR --amendments DIR --rules
-DIR --suite NAME --out DIR [--ledger-commit SHA]`, standard library only.
-It reads the result records of the suite (highest revision per
-submission), the amendments and the rules file, and writes into `--out`:
+`python -m leaderboard.build_site --results DIR --amendments DIR --rules DIR
+--suite NAME --out DIR [--ledger-commit SHA] [--repository OWNER/NAME]`,
+standard library only. It reads the result records of the suite (highest
+revision per submission), the amendments and the rules file, and writes into
+`--out`:
 
 - `index.md`: the leaderboard page of the mkdocs site
-  (`docs/leaderboard/index.md`), whose tables are raw HTML block
-  elements written by the script, pre-sorted (§14.8.3), with no
-  JavaScript and no external resource in the tables; below them the
-  reading rules, the withdrawn entries with their notes, the rules
-  version, the build time and the ledger commit;
+  (`docs/leaderboard/index.md`), whose tables are raw HTML block elements
+  written by the script, pre-sorted (§14.8.3), with no JavaScript and no
+  external resource in the tables; below them the reading rules, the notes of
+  the rows, the withdrawn pull requests (`Pull request <N>, <date>: <reason>`,
+  the reason one of the sentences of §14.9.5; no link, no submission id, no
+  text of the participant), the rules version, the build time and the ledger
+  commit;
 - `leaderboard.csv` and `leaderboard.json` (`{"schema": 1, "suite",
   "rules", "built_at", "ledger_commit", "rows": [...]}`): the same rows for
-  reuse.
+  reuse, in the order of the frequency table and without withdrawn entries.
+
+The amendments are applied while the rows are made, and the three files are
+written from the same rows, so a redaction holds for all of them. The numeric
+account id is in none. `--repository` (default: the variable
+`GITHUB_REPOSITORY`) is needed for the links to pull requests, records and the
+ledger commit; without it they are plain text. The build time is
+`SOURCE_DATE_EPOCH` if that variable is set, else the clock. An empty
+`--ledger-commit` means that there is no ledger yet. A refused file or
+argument gives exit 2 and one line `build_site: <file>: <reason>`, and nothing
+is written.
 
 With no results directory it writes a page that says `No results yet.`,
 so the site builds on every checkout. `docs/leaderboard/index.md` is
 committed as that placeholder and overwritten only in workflow checkouts;
 `docs/leaderboard/leaderboard.csv` and `.json` are in `.gitignore`.
 
-Columns per target table: rank; method (linked to the pull request),
-authors; badge `code` linked to `code_url` and `paper` to `paper_url`;
-declared track and badge `derived`; `L0` … `L4T` (hidden `mean ± sd`,
-`*k` when `n_floored` = k > 0, the mark on the header); sort key; open;
-open − hidden ± its standard error; submitted by (login and the number
-of scored submissions of the account in the suite); `scored_at`; suite,
-rules, insbench and numpy of the scorer.
+Columns per target table: rank; method (linked to the pull request), authors;
+badge `code` linked to `code_url` and `paper` to `paper_url`; declared track
+and the badges `derived` (`derived_from` is not empty) and `similar`
+(`derived_auto` is not empty, withdrawn entries left out; a note of the row
+says how many files agree with which entry); `L0` … `L4T` (hidden `mean ± sd`,
+`*k` when `n_floored` = k > 0, the mark on the header); sort key; open; open −
+hidden ± its standard error; submitted by (login and the number of scored
+submissions of the account in the suite); `scored_at`; suite, rules, insbench
+and numpy of the scorer. `team` stands beside the authors; `description` is
+only in the CSV and the JSON. Below each table one folded `<details>` block per
+cell holds the view of that cell (§14.8.3), again with every entry.
 
-**Escaping.** Every string from a submission, an amendment or GitHub
-passes `html.escape(s, quote=True)` and then `$` → `&#36;`, `` ` `` →
-`&#96;`, `\` → `&#92;` (no math, code or snippet processing of submitted
-text by mkdocs extensions). Markdown is never generated from submitted
-text. A URL becomes a link only if it matches the pattern of §14.7.2 and
-its host is in `link_hosts` of the rules file, with `rel="nofollow
-noopener noreferrer"`; otherwise it is printed escaped and unlinked.
-**CSV**: `csv.writer` with `QUOTE_MINIMAL`; every text cell (a value
-from a submission, an amendment or GitHub) that begins with `=`, `+`,
-`-` or `@` gets the prefix `'`; numeric cells are the `repr` of the
-rounded float and are never prefixed.
+Keys of a row in `leaderboard.json`: `submission_id`, `revision`, `reference`,
+`rank` (or null), `method`, `authors`, `team`, `description`, `code_url`,
+`paper_url`, `track` (after a `retrack`), `declarations`, `derived`, `similar`,
+`derived_auto` (as in the record, without withdrawn entries), `n_files`,
+`scores` (as in the record), `summary` (target → `sort_key`, `open`,
+`open_minus_hidden`, `open_minus_hidden_se`), `pull_request`, `login`,
+`scored_submissions`, `scored_at`, `suite`, `rules`, `insbench`, `numpy`,
+`notes` (list of `text`, `date`, `issue`). The CSV has the same rows: these
+keys as columns, with `declarations` reduced to `derived_from` and
+`derived_auto` written as `<id>:<files>`, separated by spaces, then per target
+`<target>.<summary key>` and
+`<target>.<cell>.{hidden,open}_{mean,sd,n_worlds,n_floored}`. In both files a
+withdrawn id in `declarations.derived_from` reads `[withdrawn]`.
+
+**Escaping.** In every string from a submission, an amendment or GitHub,
+control, format, surrogate, private-use and unassigned characters and U+2028
+and U+2029 are first spelled out as their Python escape (`\u202e`), so that no
+text is hidden or reordered; U+200C and U+200D stay between two letters. On the
+page every ASCII punctuation character but `.`, `,` and `-` is then a character
+reference (no math, code, snippet or template processing of submitted text by
+mkdocs extensions), and the text stands in `<bdi>`. The tables and lists carry
+`data-search-exclude`, so the search index of the site holds no submitted text.
+Markdown is never generated from submitted text. A URL becomes a link only if
+it matches the pattern of §14.7.2 and its host is in `link_hosts` of the rules
+file, with `rel="nofollow noopener noreferrer"`; an https URL on another host
+is printed escaped and unlinked, and a value that does not match the pattern is
+replaced by `[not an https URL]` in all three files. **JSON**: `<`, `>` and `&`
+are written as `\u003c`, `\u003e` and `\u0026`. **CSV**: `csv.writer` with
+`QUOTE_MINIMAL`; every text cell (a value from a submission, an amendment or
+GitHub) that begins with `=`, `+`, `-` or `@` gets the prefix `'`; the rule
+also holds after white space and quotation marks, for the full-width forms of
+the four characters, and after `;`, which separates cells in locales with a
+decimal comma (not tried with a spreadsheet program); numeric cells are the
+`repr` of the rounded float and are never prefixed.
 
 **`pages.yml`** (D-169; package DOCS). Triggers of §14.9.1, with the
 fallback written but commented out:
@@ -11190,8 +11571,11 @@ fallback written but commented out:
 
 `permissions: {}`; `concurrency: {group: pages, cancel-in-progress:
 false}`. Job `build` (`ubuntu-24.04`, `contents: read`, `pages: read`):
-checkout of the event's ref (`main` for push and `workflow_run`; a dispatch from another branch builds it and `deploy` is skipped, D-205); checkout of `leaderboard-data` at `ledger` with
-`continue-on-error: true`; on a `workflow_run` event a step reads the
+checkout of the event's ref (`main` for push and `workflow_run`; a dispatch from another branch builds it and `deploy` is skipped, D-205); the step "Ledger branch" asks GitHub whether the branch `leaderboard-data`
+exists (`GET /repos/{o}/{r}/git/matching-refs/heads/leaderboard-data`, an empty
+list if not), and only if it does it is checked out at `ledger`; a failure of
+the question or of the checkout stops the job, so that an empty table never
+replaces a filled one; on a `workflow_run` event a step reads the
 deployed `leaderboard/leaderboard.json` (the URL from `GET
 /repos/{o}/{r}/pages`, field `html_url`) and sets `skip=true` when its
 `ledger_commit` equals `git -C ledger rev-parse --verify -q HEAD`; any failure of
@@ -11214,19 +11598,22 @@ scoring run red. The chain `Submission check` → `Leaderboard scoring` →
 
 Package WF; commands and options of `insbench suite` as in §14.6.
 
-**`suite-open.yml`** (`Suite (open)`; no secret; it tests that the
-checked-out code reproduces the suite; gate G5 with
-`suite-hidden.yml`). Job `reproduce`, `strategy.fail-fast: false`, matrix
-{`ubuntu-24.04`, `macos-15`, `windows-2025`} × {Python 3.11 with
-`--resolution lowest-direct`, Python 3.14 with `--resolution highest`},
-45 minutes *(prov.)*: checkout; `astral-sh/setup-uv` (`enable-cache:
-false`, `activate-environment: true`); `uv pip install --resolution
-<r> -e .`; `python -m insbench suite verify --suite suite-practice
---regenerate --all --key-file leaderboard/practice.key`; `python -m
-insbench suite verify --suite suite-2027.1 --regenerate --open`, on
-`pull_request` with `--tasks L0-O01 L1-O01 L2-O01 L3-O01 L4-O01 L4T-O01`
-(the option list is chosen by a step that reads `GITHUB_EVENT_NAME`, not
-by event text in `run:`).
+**`suite-open.yml`** (`Suite (open)`; no secret; it tests that the checked-out
+code reproduces the suite; gate G5 with `suite-hidden.yml`). `concurrency:
+{group: suite-open-${{ github.event.pull_request.number || github.run_id }},
+cancel-in-progress: true}`: a new push to a pull request replaces the run
+before it, and every other run is on its own, so that a push to `main` never
+cancels a run that G5 counts. Job `reproduce`, `strategy.fail-fast: false`,
+matrix {`ubuntu-24.04`, `macos-15`, `windows-2025`} × {Python 3.11 with
+`--resolution lowest-direct`, Python 3.14 with `--resolution highest`}, 45
+minutes *(prov.)*: checkout; `astral-sh/setup-uv` (`enable-cache: false`,
+`activate-environment: true`); `uv pip install --resolution <r> -e .`; a step
+that prints the versions of Python, numpy, scipy and pandas and the processor;
+`python -m insbench suite verify --suite suite-practice --regenerate --all
+--key-file leaderboard/practice.key`; `python -m insbench suite verify --suite
+suite-2027.1 --regenerate --open`, on `pull_request` with `--tasks L0-O01
+L1-O01 L2-O01 L3-O01 L4-O01 L4T-O01`, one task per cell (the option list is
+chosen by a step that reads `GITHUB_EVENT_NAME`, not by event text in `run:`).
 
 **`suite-hidden.yml`** (`Suite (hidden)`; `concurrency: {group:
 suite-hidden, cancel-in-progress: false}`; env `SUITE: ${{ inputs.suite
@@ -11235,8 +11622,8 @@ suite-hidden, cancel-in-progress: false}`; env `SUITE: ${{ inputs.suite
 | Job | Needs | Permissions, environment | Steps |
 | --- | --- | --- | --- |
 | `wheel` | — | `contents: read` | as in `leaderboard-score.yml` |
-| `generate` | `wheel` | `contents: read`; the environment expression of §14.9.1; 90 minutes *(prov.)* | checkout of `main` (sparse `leaderboard`, `.github/actions`); the composite action with `suite: ${{ env.SUITE }}`; a first step without key: for `suite-2027.1` in mode `verify` it prints `manifest not complete` and ends the job green when the package manifest is not `complete`; the step **Hidden suite** (the only step with `INSBENCH_SUITE_KEY`): mode `build`: `python -m insbench suite build --suite "$SUITE" --all --archives --out "$RUNNER_TEMP/dist" --lock "leaderboard/env/$SUITE.txt" --commit "$GITHUB_SHA" --key-env INSBENCH_SUITE_KEY --quiet` (which refuses as D-164 says); mode `verify`: `python -m insbench suite verify --suite "$SUITE" --hidden --regenerate --key-env INSBENCH_SUITE_KEY --quiet` (rows, column names, column digests and JSON digests of every regenerated hidden file against the committed manifest, §14.6.8; never bytes; no download); mode `build`, without key: `python -m insbench suite verify "$RUNNER_TEMP/dist" --suite "$SUITE" --all --files --manifest "$RUNNER_TEMP/dist/manifest.json"`, then upload `suite-public-<attempt>` (7 days; the directory holds public files only) |
-| `draft-release` | `generate` | `contents: write`; no environment, no secret; `if: env.MODE == 'build'` | download `suite-public-<attempt>`; `gh release create "$SUITE" --draft --target "$GITHUB_SHA" --title "$SUITE" --notes "$SUITE" <the archives, manifest.json and the suite-level files of §14.6>` with `GH_TOKEN: ${{ github.token }}`; the owner publishes the draft (runbook step 22) |
+| `generate` | `wheel` | `contents: read`; the environment expression of §14.9.1; 90 minutes *(prov.)* | checkout of `main` (sparse `leaderboard`, `.github/actions`); the composite action with `suite: ${{ env.SUITE }}`; the step "Manifest status" without key: in mode `verify` it prints `manifest not complete`, also into the summary of the run, and the job ends green without a check when the package manifest is not `complete`; the step **Hidden suite** (the only step with `INSBENCH_SUITE_KEY`): mode `build`: `python -m insbench suite build --suite "$SUITE" --all --archives --out "$RUNNER_TEMP/dist" --lock "leaderboard/env/$SUITE.txt" --commit "$GITHUB_SHA" --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$SUITE/" --key-env INSBENCH_SUITE_KEY --quiet` (which refuses as D-164 says); mode `verify`: `python -m insbench suite verify --suite "$SUITE" --hidden --regenerate --key-env INSBENCH_SUITE_KEY --quiet` (rows, column names, column digests and JSON digests of every regenerated hidden file against the committed manifest, §14.6.8; never bytes; no download); mode `build`, without key: `python -m insbench suite verify "$RUNNER_TEMP/dist" --suite "$SUITE" --all --files --manifest "$RUNNER_TEMP/dist/manifest.json"`, then upload `suite-public-<attempt>` (7 days): the archives, `manifest.json`, `postcodes-2000.csv.gz` and `README.txt`, exactly the assets of the release |
+| `draft-release` | `generate` | `contents: write`; no environment, no secret; `if: ${{ github.ref == 'refs/heads/main' && inputs.mode == 'build' }}` (GitHub does not allow the context `env` there); 30 minutes *(prov.)* | download `suite-public-<attempt>`; `gh release create "$SUITE" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$SUITE" --notes "$SUITE" dist/*.zip dist/manifest.json dist/postcodes-2000.csv.gz dist/README.txt` with `GH_TOKEN: ${{ github.token }}`; the owner publishes the draft (runbook step 22) |
 
 On a public repository a workflow artifact is readable by any signed-in
 user, so starting a build of `suite-2027.1` is the publication of its
@@ -11251,23 +11638,27 @@ What one hostile pull request, account or group of accounts can do:
 | --- | --- |
 | Changed workflow files or code in the pull request | They run only in `submission-check.yml` (no secret, read token). The sweep rejects the pull request (E401); privileged jobs run the files of `main` |
 | A poisoned artifact or output of the untrusted run | None is read: `queue`, `reserved`, `results` and the wheel are written and read inside one run of the trusted workflow; the conclusion of the check run is not trusted, only the existence of a completed run of the right author and head repository |
-| Oversized files, too many files | the count of changed files first; blobs above 200 kB are never transferred; exact sizes before any content is read |
+| Oversized files, too many files | the count of changed files first; blobs of 204,800 bytes or more are never transferred, and a fetch writes at most 128 MiB *(prov.)*; exact sizes before any content is read |
+| Another head commit while the rules are applied | the pull request is read again after its file list and must have the same head; `reserve` requires the validated head after the close |
 | Malformed files | `submission.json`: size cap, duplicate-key and constant hooks, exact key set and types; `.npy`: exact length and header equality, then `frombuffer`; no other parser exists |
 | Odd names, path traversal | names compared as exact strings (from `ls-tree -z`) with the set derived from the manifest; the bot writes files under its own names; names are printed through `show()` |
 | Script injection through title, branch or metadata | no event text in a `run:` block; JSON built by `json.dumps`; comments fenced and sanitised (§14.9.6); the site escaped (§14.9.9) |
 | Mentions, links, images or huge bodies in comments | every participant value is inside a fence, `show()`-cut to 80 characters; body cut at 20 000 *(prov.)*; the result comment does not repeat free text |
 | Exfiltration of the key through logs | no pull-request byte is executed or imported where the key is; the key is in one step, which reads no submission and no ledger record and prints one fixed line; truth tables live in `$RUNNER_TEMP` for two steps and are deleted under `always()`; never uploaded |
 | Truth through error messages or timing | validation is complete before the key exists in any process; after the key only E900 exists; `task_score` is total on validated input; the run time is the regeneration of the queued cells |
-| A stalled queue: many stale pull requests, a head commit that fails `fsck`, a deleted fork, an API error | paging over all open pull requests, terminal events dropped before any call; every per-pull-request block maps an exception to E499; stale rejected and E504 pull requests closed after 30 days *(prov.)* |
-| Passing the approval gate: an expired approval run, a head commit shared with an approved pull request | E504 requires a completed run of the same head repository and actor with a started job; accounts younger than 30 days *(prov.)* need a maintainer's label |
+| A stalled queue: many pull requests of one account, stale ones, a head commit that fails `fsck` or always ends void, a deleted fork, an API error | paging over all open pull requests, terminal events dropped before any call; the accounts take turns, heads that ended `void` come after the others and heads without a completed check run after these (§14.9.2); every per-pull-request block maps an exception to E499, while an outage of GitHub or of the runner rejects nobody (§14.9.2); stale rejected and E504 pull requests closed after 30 days *(prov.)* |
+| Passing the approval gate: an expired approval run, a head commit shared with an approved pull request | E504 requires a completed run of the same head repository and actor with a started job; accounts younger than 30 days *(prov.)* need a maintainer's label; a deleted author gets E499 |
 | A free look at a Score before the quota is debited | `reserve` closes the pull request and writes the counting event before `score` runs |
-| Copying the top entry with tiny changes | E405 for identical files; the sketch sets `derived_auto` for agreeing files of another account; averages are stated as not caught |
-| Many pull requests or accounts | each head commit is decided once; E503 after 10 rejections in 7 days; E502 bounds the scored submissions per day over all accounts; §14.8.7 bounds what selection and probing gain |
+| Copying the top entry with tiny changes | E405 for identical files; the sketch sets `derived_auto` (badge "similar") when three quarters of the kept predictions agree; not caught, and stated so: averages, copies scaled by more than 0.1 %, copies with more than a quarter of the 64 public positions changed |
+| Overtaking: the public files of a waiting pull request handed in first under another account | the place in the queue is the first check run of the present head commit, so an old draft that receives the files is behind; a candidate waits for one with an earlier place whose files agree. Residual: while the first run of a new contributor waits for approval (E504), a copy whose check has completed can be scored first, and the original gets E405, which is final for its head commit. Then a maintainer withdraws the copy and the author pushes a new commit |
+| Marking the entry of somebody else as a copy | nobody can plant a file that agrees with later honest ones, except by handing in a model that others will fit too; constant files are not compared, the text gives the number of agreeing files and no verdict, and a withdrawn entry is compared with nothing |
+| Many pull requests or accounts | each head commit is decided once; the accounts take turns; E503 after 10 rejections in 7 days, before a file is listed (one comment per head commit remains); E502 bounds the scored submissions per day over all accounts; §14.8.7 bounds what selection and probing gain. Residual: every further account has a turn of its own, and 20 accounts older than 30 days that each close a pull request between `validate` and `reserve` fill a run without a slot debited |
 | A practice round spending real quota or breaking the MAC check | events, quotas, E404, E405 and `verify_ledger` are scoped to the suite |
 | Forged or edited ledger records | need write access; the MAC is verified at every sweep and a mismatch stops scoring; jobs refuse non-additive commits; the branch ruleset blocks force pushes and deletion |
 | Cache poisoning across workflows | no cache in any workflow that names a key environment |
-| Unpinned code in the key-holding job | the wheel is built in a job without secrets and installed by hash; dependencies by hash; no build back end, no `setup-python`, no checkout of `insbench/` where the key is |
+| Unpinned code in the key-holding job | the wheel is built in a job without secrets, by a build back end pinned by hash (`leaderboard/env/build.txt`), and installed by hash; dependencies by hash, never as source distributions; no build back end, no `setup-python`, no checkout of `insbench/` where the key is |
 | A wrong world or a drifted environment | the truth gate of D-162 fails closed: E900, `void`, nothing published |
+| API requests used up by large pull requests or many check runs | at most one changed file more than the limit of E103 is read, the check runs are listed with at most 200 requests *(prov.)*, the jobs of at most 5 runs per pull request are looked up, and `plan` leaves 300 requests *(prov.)* to the later jobs; not measured against GitHub |
 | Formula injection through the CSV | the prefix rule |
 | Anyone with write access to the repository | can change `main` and so the privileged workflow; the environment branch rule stops branch workflows, not a merged change. Left open by design: `main` needs review (ruleset, CODEOWNERS on `.github/`, `leaderboard/`, `insbench/suite/`) |
 
@@ -11284,37 +11675,66 @@ environment (the key only in the environment of `truth`):
 
 1. **Suite**: `insbench suite build --all --archives` of the suite with the
    practice key into `DIR/release/` and `insbench suite verify` of it.
-2. **Participant**: `DIR/base.git` with the working tree's `leaderboard/`
-   and `.github/` as `main`; fits `Null` and `PoissonGLM` per task on
-   `load_part` (C1); `write_predictions`; `insbench suite finalize` with
-   `--licence CC0-1.0` and every `--declare`; `insbench suite
-   check-submission --score-open`; a commit on a branch registered as a
-   pull request with a completed check run.
-3. **Hostile and edge cases**: an invalid directory (one wrong size, one
-   extra file); a fourth scored submission of one account (E501); 25 stale
-   rejected pull requests ahead of a valid one; a head commit that fails
-   `fsck` (E499); a pull request whose fork is gone (`head_repo` null,
-   E499); a pull request whose check run belongs to another author (E504);
-   an account younger than 30 days without and with the label; a method
+2. **Participant**: `DIR/base.git` with the working tree's `leaderboard/`,
+   `.github/` and `insbench/suite/data/<suite>` as `main`, with four
+   differences: `scored_per_utc_day` is raised from 3 to 20, because the round
+   scores more entries in one day than the rules allow; `suite-tiny` gets the
+   rules of `suite-practice` under its own name; a stand-in replaces
+   `leaderboard/env/<suite>.txt` if there is none; amendments are left out,
+   because they name results that this ledger does not have. Fits `Null` and
+   `PoissonGLM` per task on `load_part` (C1), `PoissonGLM` without
+   `vehicle_model` and `postcode` and on at most the first 40,000 training
+   policies; `write_predictions`; `insbench suite finalize` with `--licence
+   CC0-1.0` and every `--declare`; `insbench suite check-submission
+   --score-open`; a commit on a branch registered as a pull request with a
+   completed check run.
+3. **Hostile and edge cases**: an invalid directory (one wrong size, one extra
+   file); a fourth scored submission of one account (E501); 25 stale rejected
+   pull requests ahead of a valid one (they share one head commit, that of
+   `main`, because `plan` decides them from the ledger alone); a head commit
+   that fails `fsck` (E499); a pull request whose fork is gone (`head_repo`
+   null, E499); a pull request whose check run belongs to another author
+   (E504); an account younger than 30 days without and with the label; a method
    name and a description with markup, a mention and a backtick fence; a
-   near-copy of another account's files (`derived_auto`).
-4. **Bot**: `sweep plan`, `sweep validate`, `sweep reserve`, `sweep
-   truth`, `sweep score`, `record`, with the arguments of the workflow
-   steps, then a second sweep.
+   near-copy of the reference row's files with one prediction in ten halved and
+   the others changed by up to 0.02 % (`derived_auto`, badge "similar", the
+   sentence in the comment and on the page). Together 38 pull requests.
+4. **Bot**: `sweep plan`, `sweep validate`, `sweep reserve`, `sweep truth`,
+   `sweep score`, `record`, with the arguments of the workflow steps (`LB_ENV`
+   is empty for `suite-tiny`, which has no environment on GitHub), in three
+   runs: one in mode `reference` that scores a row of the maintainers; then,
+   after 25 rejections dated 40 days back are appended to the ledger, the sweep
+   over all cases; then a second sweep.
 5. **Site**: `build_site` on the local ledger.
 
 It asserts: each scored result equals `Task.evaluate*` on the regenerated
-tasks, floored, averaged and rounded; predictions equal to the true
-values score 1.00 with sd 0.00; every hostile case gets its code and the
-valid pull request behind the 25 stale ones is scored; the second sweep
-writes nothing; every ledger commit only adds files; `verify_ledger`
-passes and detects one flipped byte; no output of `truth` or `score` and
-no file outside `DIR/truth` contains the key, a task key, a derived seed
-in decimal or hex, or a digit string of a truth value beyond the
-published record; every comment keeps participant text inside its fence;
-the HTML and CSV hold the escaped and prefixed forms. Runtime: `suite-tiny`
-in the fast set (under 60 s *(prov.)*), `suite-practice` under
-`--runslow` (under 10 minutes *(prov.)*).
+tasks, floored, averaged and rounded; predictions equal to the true values
+score 1.00 with sd 0.00; every hostile case gets its code and the valid pull
+request behind the 25 stale ones is scored; the second sweep writes nothing;
+every ledger commit only adds files; `verify_ledger` passes and detects one
+flipped bit at about 64 positions spread over a result file; no output of any
+step and no file outside `DIR/truth` contains the key, the MAC key, a task key,
+a derived seed in decimal or hex, or the digits of a truth value or of an
+unrounded hidden Score; every comment keeps participant text inside its fence;
+the HTML and CSV hold the escaped and prefixed forms.
+
+The search for digits looks for the first 12 digits of a truth value (15
+inside `DIR/release/`) and the first 10 of a Score, cut and rounded: the
+sketch of a published record holds the float32 image of a prediction, which
+agrees with a true value in about 7 digits. A number printed with fewer
+digits is not found. `exposure` is not searched, because most of it is
+published, and `leaderboard/practice.key` itself is exempt.
+
+Exit 0: rehearsed; 1: a step or a check failed, and DIR is kept; 2: invalid
+arguments, such as a DIR that is not empty. Without `--keep` DIR is emptied
+after a success. The rehearsal shows nothing about GitHub itself:
+permissions, environments, artifacts, approvals and the API.
+
+Runtime, measured on a 10-core Apple laptop shared with other runs, not idle:
+`suite-tiny` (in the fast set) 61 s and 93 s in two runs, largest process 0.74
+GB; `suite-practice` (under `--runslow`) 234 s at a load average of about 9,
+largest process 1.12 GB, 720 MB of disk, before the queue and agreement rules
+of D-223 and not repeated since.
 
 #### 14.9.13 Tests
 
@@ -11323,14 +11743,17 @@ in the fast set (under 60 s *(prov.)*), `suite-practice` under
 | `tests/suite/test_submission.py` (SUBMIT) | every rule of §14.7 and every message E101-E309 by a minimal bad input (exact text); `npy_header(n)` equals `numpy.lib.format.write_array_header_1_0` for the lengths of §14.7.1 at both ends of the numpy range; float32 bounds; `write_predictions` reorders by id, refuses a non-permutation and a wrong id digest, writes atomically; round trip write → read; hypothesis: arbitrary bytes and mappings raise only `SubmissionError` and never reach `numpy.load` or `pickle` (both monkeypatched to fail); no message depends on the truth or the key |
 | `tests/suite/test_scoring.py` (SUBMIT) | `task_score` equals `Report.score` of `Task.evaluate*` to $10^{-12}$ on open tasks of `suite-tiny` at levels 0-4 and the three targets; the truth scores 1; floor, mean, sd ($n - 1$), `n_floored`, half-even rounding equal to `round`; keys are cell labels and `L4`, `L4T` are distinct; hypothesis: range-limit predictions against extreme truths give a finite Score and no warning; the result holds only the published fields |
 | `tests/suite/test_cli.py` (CLI) | `pack`, `finalize` (missing `--declare`, `--licence` required, refresh keeps fields), `check-submission` (exit 0, 1, 2; `--json`; `--score-open`), `score` (exit 3 prints only E900; a key is never accepted as an argument value) on `suite-tiny`; `--help` says provisional |
-| `tests/leaderboard/test_sweep.py` (LB) | with `LocalForge`: every transition of §14.9.3; E401-E405, E499, E501-E504 at the window edges; reserve before score (a pull request reopened after reservation still costs a slot); a moved head at `reserve`; idempotence; the 20-candidate cap; the stale rule; `n_decided` from `validate`; the variable-pair check; `truth` and `score` print only their fixed lines and map any exception (a truth source that raises with a secret in its message) to E900 |
-| `tests/leaderboard/test_ledger.py` (LB) | canonical JSON stable; event, result, rules and amendment schemas; append-only refusal; MAC verify, tamper detection, other suites not read; the sketch and agreement rule |
+| `tests/leaderboard/test_sweep.py` (LB) | with `LocalForge`: every transition of §14.9.3; E401-E405, E499, E501-E504 at the window edges; reserve before score (a pull request reopened after reservation still costs a slot); a moved head at `reserve`; idempotence; the 20-candidate cap; the order of the queue (places, turns, `void` heads, heads without a completed run); E503 before the files are listed; candidates that wait for an earlier one with agreeing files; withdrawn entries; `LB_SKIP`; the stale rule; `n_decided` from `validate`; the variable-pair check; `truth` and `score` print only their fixed lines and map any exception (a truth source that raises with a secret in its message) to E900 |
+| `tests/leaderboard/test_ledger.py` (LB) | canonical JSON stable; event, result, rules and amendment schemas; append-only refusal; MAC verify, tamper detection, other suites not read; the sketch and agreement rule at its edges (48 of 64, constant files); the fixed reasons of `withdraw` |
 | `tests/leaderboard/test_comments.py` (LB) | hostile strings (mentions, links, images, fences, control and bidirectional characters, 32 kB values) stay inside the fence and are cut; the body cut |
 | `tests/leaderboard/test_build_site.py` (LB) | ordering, ties, incomplete rows, the three tables, open − hidden, amendments (each action), revisions, the mark and "mark pending"; `<script>`, `javascript:` and off-list hosts appear escaped or unlinked; the CSV prefix rule; an empty ledger builds |
-| `tests/leaderboard/test_forge.py` (LB) | `GitHubForge` against recorded fixtures (§14.9.8); `LocalForge` equals it on the same scenario |
+| `tests/leaderboard/test_forge.py` (LB) | `GitHubForge` against hand-written fixtures (§14.9.8); `LocalForge` equals it on the same scenario; outages and faults of one pull request are told apart; the bounds on lookups, fetches and listings; one listing of all check runs or one per head commit |
+| `tests/leaderboard/test_quotas.py` (LB) | E501-E504 (age) and the stale rule as functions of events, rules file and time, one second on either side of the window edges |
+| `tests/leaderboard/test_budget.py` (LB) | the bounds on the API requests of `plan`, and that `plan` leaves requests for the later jobs |
 | `tests/leaderboard/test_stdlib.py` (LB) | the standard-library-only modules import under a hook that refuses `numpy`, `pandas`, `scipy`, `insbench` |
 | `tests/leaderboard/test_rehearsal.py` (LB) | §14.9.12 (`suite-tiny` fast, `suite-practice` slow) |
-| `tests/test_workflows.py` (WF) | parses every workflow with PyYAML (never skipped, D-183): the table of §14.9.1 (triggers, top and job permissions, environments, guards); `INSBENCH_SUITE_KEY` in exactly one step of one job per workflow, and in no other file; `jobs.score.environment` is exactly `${{ vars.LEADERBOARD_ENV }}`; no `pull_request_target`, no checkout of a pull-request ref, no cache, no `actions/setup-python` in a key workflow; the composite action is the only installer in jobs with a key environment; those jobs run on `ubuntu-24.04`; sparse checkouts without `insbench/` in `validate` and `score`; no `${{ github.event` or `head_ref` in a `run:`; every `uses:` has a 40-hex ref; artifact names end in `-${{ github.run_attempt }}`; `pages.yml` has the `workflow_run` trigger, the commented `schedule`, no key environment, and `continue-on-error` on the ledger checkout |
+| `tests/test_baseline_runner.py` (BASE) | the rows and their targets; the declarations; the files of `finalize` pass `read_submission`; refused and unconverged fits; stale files of another suite, code or data are refused; no world outside 0-99 is built; the page is a function of `open_scores.jsonl`; all rows on `suite-practice` (slow) |
+| `tests/test_workflows.py` (WF) | parses every workflow with PyYAML (never skipped, D-183) and holds it against 22 rules, each shown to work by a broken copy of a workflow: the table of §14.9.1 (triggers, top and job permissions, environments, guards, whose conditions are also evaluated for the cases that matter by a small reader of the expressions, which was not compared with GitHub's own); `INSBENCH_SUITE_KEY` in exactly one step of one job per workflow, and in no other file; `jobs.score.environment` is exactly `${{ vars.LEADERBOARD_ENV }}`; no `pull_request_target`, no checkout of a pull-request ref, no cache, no `actions/setup-python` in a key workflow; the composite action is the only installer in jobs with a key environment; those jobs run on `ubuntu-24.04`; sparse checkouts without `insbench/` in `validate` and `score`; the credentials of the ledger checkouts; no `${{ github.event` or `head_ref` in a `run:`; every `uses:` has a 40-hex ref; fixed runner labels and timeouts; what each artifact is called and holds, and that every download has an upload; the contexts that GitHub allows at a place; `pages.yml` has the `workflow_run` trigger, the commented `schedule`, no key environment, and `continue-on-error` on the ledger checkout. It also runs the shell steps with stand-ins for `uv`, `gh` and insbench, and checks the lock files: header, a hash for every package, the dependencies of `pyproject.toml`, the build back end |
 
 ### 14.10 Public interface at 1.0 and card schema 5
 
@@ -11555,7 +11978,7 @@ defining sections, which are normative (this table abbreviates them).
 | `verify` | function | `(root: str \| os.PathLike[str] \| None = None, *, suite: str = "suite-2027.1", tasks: Iterable[str] \| None = None, mode: str = "files", manifest: str \| os.PathLike[str] \| None = None) -> list[str]` | §14.6 |
 | `write_predictions` | function | `(directory, task: str \| TaskSpec, target: str, *, policy_id, prediction, suite="suite-2027.1", suite_dir=None) -> pathlib.Path` | §14.7 |
 | `finalize_submission` | function | `(directory, *, suite, submission_id, method, authors, track, declarations, licence, description="", team=None, code_url=None, paper_url=None, suite_dir=None) -> pathlib.Path` | §14.7 |
-| `read_submission` | function | `(source, manifest: Manifest, *, allow_reference: bool = False) -> Submission` | §14.7 |
+| `read_submission` | function | `(source, manifest: Manifest, *, allow_reference: bool = False, directory_name: str \| None = None) -> Submission` | §14.7 |
 | `score_submission` | function | `(submission: Submission, manifest: Manifest, truth: TruthSource, *, part: Literal["hidden", "open"], rules: Rules = Rules()) -> dict[str, dict[str, CellScore]]` (target → cell label → `CellScore`) | §14.8 |
 
 Types that appear in these signatures (`Manifest`, `TruthSource` and its
@@ -12333,12 +12756,13 @@ names its steps and does not repeat them.
 - `env`: `HYPOTHESIS_PROFILE: ci`, `FORCE_COLOR: "1"` in `ci.yml` and
   `nightly.yml`.
 - Static tests: `tests/test_hygiene.py` (OPEN; every workflow parses, pins
-  actions by SHA, declares `permissions`; the key-environment rules) and
-  `tests/test_release_files.py` (REL; the rules of §14.13.2-§14.13.4 that
-  are specific to `ci.yml`, `nightly.yml` and `release.yml`: no `-latest`
-  label, a `timeout-minutes` on every job, the condition of `test-os`, the
-  `golden-numpy` matrix, the tag pattern and the `publish` job). PyYAML is
-  in the `dev` extra, so these tests never skip.
+  actions by SHA, declares `permissions`; the key-environment rules),
+  `tests/test_workflows.py` (WF; the table of §14.9.1 for every workflow and
+  the rules of §14.9.13) and `tests/test_release_files.py` (REL; the rules of
+  §14.13.2-§14.13.4 that are specific to `ci.yml`, `nightly.yml` and
+  `release.yml`: no `-latest` label, a `timeout-minutes` on every job, the
+  condition of `test-os`, the `golden-numpy` matrix, the tag pattern and the
+  `publish` job). PyYAML is in the `dev` extra, so these tests never skip.
 
 #### 14.13.2 `ci.yml`
 
@@ -12361,7 +12785,7 @@ required check that never starts blocks a merge); `workflow_dispatch`;
 | `golden-numpy` | `Golden (Linux, numpy <m>)` | `ubuntu-24.04`, Python 3.13 × numpy 2.2, 2.3, 2.4 | `-e ".[dev]" "numpy==<m>.*"` | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py` | 30 *(prov.)* |
 | `test-os` | `Test (<os>, Python <p>, <resolution>)` | {`macos-15`, `windows-2025`} × {Python 3.11 `lowest-direct` with `dev,baselines`; Python 3.14 `highest` with `dev,baselines,parquet`}: 4 cells; `brew install libomp` on macOS | as in the cell | `python -m pytest` | 90 *(prov.)* |
 | `docs` | `Documentation site` | `ubuntu-24.04`, Python 3.14 | `-e ".[docs]"` | `python -m leaderboard.build_site` with the arguments of its step in `pages.yml` (§14.9) and an empty results directory, then `mkdocs build --strict` | 20 *(prov.)* |
-| `package` | `Package` | `ubuntu-24.04`, Python 3.14; checkout with `fetch-depth: 0` | none before the build | `uv build`; `uvx --from twine==<X.Y.Z> twine check --strict dist/*`; `python tools/release_check.py dist dist`; `python tools/release_check.py source --dry-run`; the wheel smoke test below | 20 *(prov.)* |
+| `package` | `Package` | `ubuntu-24.04`, Python 3.14; checkout with `fetch-depth: 0` | none before the build | `uv build --build-constraints leaderboard/env/build.txt --require-hashes`; `uvx --from twine==<X.Y.Z> twine check --strict dist/*`; `python tools/release_check.py dist dist`; `python tools/release_check.py source --dry-run`; the wheel smoke test below | 20 *(prov.)* |
 
 - **Private and public matrix** (D-185). `test-os` has the job condition
   `if: ${{ !github.event.repository.private || github.event_name !=
@@ -12438,10 +12862,13 @@ concurrency: {group: release, cancel-in-progress: false}
 
 | Job | Needs | Runner, timeout | Permissions, environment | Steps |
 | --- | --- | --- | --- | --- |
-| `build` | | `ubuntu-24.04`, 20 *(prov.)* | `contents: read` | on `workflow_dispatch` with `dry_run` false: fail with `release.yml publishes only from a pushed tag vX.Y.Z; run it with dry_run=true`; checkout (`fetch-depth: 0`); setup-uv, Python 3.14; on a tag push `python tools/release_check.py source --tag "$GITHUB_REF_NAME"`, on dispatch `python tools/release_check.py source --dry-run`; `uv build`; twine check; `python tools/release_check.py dist dist`; the wheel smoke test of §14.13.2; `actions/upload-artifact` (name `dist`, `retention-days: 7`) |
+| `build` | | `ubuntu-24.04`, 20 *(prov.)* | `contents: read` | on `workflow_dispatch` with `dry_run` false: fail with `release.yml publishes only from a pushed tag vX.Y.Z; run it with dry_run=true`; checkout (`fetch-depth: 0`); setup-uv, Python 3.14; on a tag push `python tools/release_check.py source --tag "$GITHUB_REF_NAME"`, on dispatch `python tools/release_check.py source --dry-run`; `uv build --build-constraints leaderboard/env/build.txt --require-hashes` (this wheel later runs beside the key, §14.9.7); twine check; `python tools/release_check.py dist dist`; the wheel smoke test of §14.13.2; `actions/upload-artifact` (name `dist`, `retention-days: 7`) |
 | `publish` | `build` | `ubuntu-24.04`, 15 *(prov.)* | `id-token: write` only; `environment: {name: pypi, url: "https://pypi.org/p/insbench"}`; `if: github.event_name == 'push' && github.ref_type == 'tag'` | `actions/download-artifact` (name `dist`, path `dist`); `pypa/gh-action-pypi-publish` (trusted publishing; no token is stored) |
 | `draft-release` | `publish` | `ubuntu-24.04`, 10 *(prov.)* | `contents: write` | checkout; `actions/download-artifact` (name `dist`, path `dist`); `python tools/release_check.py notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"`; `gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "insbench <version>" --notes-file "$RUNNER_TEMP/notes.md" dist/*` with `GH_TOKEN: ${{ github.token }}`; the owner publishes the draft |
 
+- The artifact is called `dist`, without the number of the attempt that §14.9.1
+  asks for, so that `publish` can be started again alone with the files that
+  `build` checked (not tried).
 - No rc tag exists: `1.0.0rc1` and later rcs are versions in the tree,
   never tags and never uploads (D-181). The first upload is `1.0.0`.
 - An agent cannot publish: the environment `pypi` needs the owner's
@@ -12473,7 +12900,7 @@ the hidden build waits for approval.
 | G2 | every golden snapshot and the frozen manifest of major 1 on `ubuntu-24.04`, `windows-2025` and `macos-15`, at the lower bounds (Python 3.11, numpy 2.1) and the newest versions (Python 3.14); on Linux at every other pair of `VERIFIED_NUMPY` | `ci.yml`: `golden`, `golden-numpy` |
 | G3 | the fast suite on macOS and Windows, at the newest versions and the lower bounds | `ci.yml`: `test-os` |
 | G4 | the jobs `slow`, `v03`, `v04` and `wide` green, started by `workflow_dispatch` | `nightly.yml` |
-| G5 | `suite-2027.1` regenerated and verified at commit X+1, both halves: "Suite (open)" (the 48 open tasks on three systems at both ends of the numpy range, by column digest) and "Suite (hidden)" in mode `verify` (the 72 hidden tasks) | `suite-open.yml`, `suite-hidden.yml` (§14.9) |
+| G5 | `suite-2027.1` regenerated and verified at commit X+1, both halves: "Suite (open)" (the 48 open tasks on three systems at both ends of the numpy range, by column digest) and "Suite (hidden)" in mode `verify` (the 72 hidden tasks). A run of "Suite (hidden)" whose summary says `manifest not complete` is green and verified nothing: it does not count | `suite-open.yml`, `suite-hidden.yml` (§14.9) |
 | G6 | `mkdocs build --strict`; `uv build`, twine check, `release_check dist` and `source`, the wheel smoke test; in the fast suite the API snapshot, deprecation, documentation and release-file tests | `ci.yml`: `docs`, `package`, `test` |
 | G7 | the D-071 criterion as decided on 2026-12-17 has been run and reported (D-179): its two tests (1,000,000 policies; worlds 1000-1019 and 5000-5019) ran locally before rc1 (X12 of §14.14) and in the run of `slow` that G4 names, and §10.10, `docs/acceptance.md` and the release record state the result per world, pass or fail | lead (X12); `nightly.yml`: `slow` |
 
@@ -12504,7 +12931,7 @@ no Linux and no Windows run is possible locally (no container runtime).
 | L1 | `uv venv --python 3.11`; `uv pip install --resolution lowest-direct -e ".[dev,baselines]"`; `pytest` on the modules below, then the fast suite | the lower-end macOS cell of `golden`; `minimum-versions` on one system |
 | L2 | per numpy 2.2, 2.3, 2.4: `uv venv --python 3.13`; `uv pip install -e ".[dev]" "numpy==2.<m>.*"`; `pytest` on the modules below | `golden-numpy`, on macOS arm64 |
 | L3 | `uv python install cpython-3.12-macos-x86_64`; a venv on that interpreter (x86-64 wheels, under Rosetta 2); `uv pip install -e ".[dev]"` (LightGBM does not load there: no x86-64 `libomp`); `pytest` on the modules below | the x86-64 code paths of numpy and scipy (not AVX-512, not glibc, not the Windows runtime) |
-| L4 | `uv build`; twine check; `release_check dist dist`; `release_check source --dry-run`; the wheel smoke test | `package`; the `build` job of `release.yml` |
+| L4 | `uv build --build-constraints leaderboard/env/build.txt --require-hashes`; twine check; `release_check dist dist`; `release_check source --dry-run`; the wheel smoke test | `package`; the `build` job of `release.yml` |
 | L5 | the site command of §14.9 on an empty results directory; `mkdocs build --strict`; `mkdocs serve`, read by the lead | `docs` |
 
 - The modules of L1-L3 are `tests/golden`, `tests/test_rng.py` and

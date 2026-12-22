@@ -7641,3 +7641,525 @@ after pass 2, the last pass. Written before any code is removed.
   keep the knob for level 2 alone (D-174 rules it out); a new design with new
   tuning worlds, possible after 1.0 as a new knob value with its own
   registration.
+
+## D-218 · 2026-12-22 · The commands of `insbench suite` and the check of a manifest found beside the files
+
+Implements D-164, D-165, D-175 and the agreement check of D-213 (package CLI;
+spec §14.5.7, §14.6.8-§14.6.10, §14.7.6).
+
+- **Agreement of manifests.** `verify` compares a manifest found beside the
+  files with the packaged one if that is complete or retired. For each
+  selected task a difference of world attempt, task commitment or commitment
+  of a revealed task key is one `descriptor` line, and every differing row
+  count, column digest and JSON digest is a line of its own kind. The shared
+  postcode table is compared in the same way. Equal lines are printed once.
+  An explicit manifest is not compared: it is the caller's own choice of
+  trust. Alternative: only the first difference per file, as between data and
+  manifest; rejected, because an untrue manifest should be shown in full.
+- **Content behind true digests.** Sizes and SHA-256 are not compared, because
+  compressed bytes depend on the platform. Instead, in the modes that read
+  files, a file whose SHA-256 is not the packaged one is read and its content
+  compared with the packaged digests; an archive with another SHA-256 must
+  hold exactly the files of its tasks, each with the SHA-256 that the manifest
+  beside it records. The first version compared the two manifests only. The
+  review then swapped two policy ids in a hidden test table, wrote the new
+  size and SHA-256 into the manifest beside it, and got 0 mismatches.
+  `suite-tiny` is verified in 0.04 s with the packaged bytes and in 0.42 s
+  with every file recompressed (measured).
+- **README.txt** is not compared with the packaged manifest. It holds no data,
+  and its text may change between versions.
+- **Keys in arguments.** Before argparse runs, `insbench.cli.main` refuses an
+  argument with 32 or more consecutive hexadecimal characters, with a fixed
+  text that does not repeat it. Two exceptions: exactly 40 of them after
+  `--commit`, `--code-url` or `--paper-url` (a git commit), and a path whose
+  hexadecimal part exists on disk, except after `--key-env`. `generate` and
+  `levels` are not scanned, so the stable commands behave as before. A new
+  output path with such a name is refused. A key cut to 31 characters or
+  written with separators is not recognised; `keygen` writes no such form.
+  Alternative: rewriting the messages of argparse; rejected, because each of
+  its forms would need its own handling.
+- **What may be said once a key is loaded.** Everything that can be refused
+  without the key is refused before it is read. Afterwards a failure is `task
+  <label>: <class>` (with the kind for `SuiteMismatch`) and a warning its
+  class only; `score` shows no warning and only the text of E900. The warning
+  filters are not changed, so `-W error` still turns a warning into a failure.
+- **Truth files and releases.** `truth` refuses an output directory that holds
+  a `manifest.json` or a task folder, or lies below a directory with a task
+  folder or a suite manifest. The task folder counts, because a build of some
+  tasks writes no manifest. When a task fails the gate, a truth file of an
+  earlier run for it is deleted, so that no old table can be scored.
+- **Generator version.** `truth` and `score` refuse hidden tasks of a suite
+  that is not a practice suite if `insbench.__version__` differs from the
+  `generator` of the definition (status 2). Spec §14.9.7 asked for it in the
+  scoring environment; `score` makes hidden truth too.
+- **`fetch` is all or nothing.** It downloads and extracts in a new directory
+  inside DIR and moves the entries into place at the end. A failed run leaves
+  DIR as it was, and a link in DIR is replaced, never followed.
+  `DIR/manifest.json` is written from the manifest that the files were checked
+  against; a manifest cannot record its own digest. `truth` is different:
+  Ctrl-C keeps the tables already written.
+- **Open-only manifests.** `check-submission`, `finalize` and `score` refuse
+  one (status 2) and name `--suite-dir` of the fetched suite. `pack` does so
+  only when it meets a file of a task that the manifest does not list.
+- **Not tested:** a download over https, Windows and Linux. Other compressed
+  bytes were made by compressing the files again on the same machine.
+
+## D-219 · 2026-12-22 · Ledger, quotas and result records as implemented
+
+Implements D-167 to D-170 (package LB, part 1; spec §14.8.5,
+§14.9.3-§14.9.6).
+
+- **Strict readers.** Every reader accepts only the canonical form of a file
+  and the exact set of keys. The files of `main` (rules, amendments) may have
+  CRLF line ends, because git on Windows may check them out so. Reason: a file
+  that the bot did not write is refused before anything is scored.
+- **Second attempt of a run.** The name of an event file holds `<run_id>` for
+  attempt 1 and `<run_id>.<run_attempt>` from attempt 2 on, and a `void` event
+  cancels only the reservation of the same pull request, head commit, run and
+  attempt. Reason: GitHub keeps the run id when a run is started again. With
+  the names of the draft the second `reserved` file would meet an existing
+  path and be refused; with matching by run id alone, the void of attempt 1
+  would free the slot of a scored attempt 2. Alternative: the attempt in every
+  name; rejected, because it changes the documented name of the normal case.
+- **Appending.** `ledger.append` makes the commit in the object database, so
+  no index, filter or hook of the checkout takes part. It checks new files
+  against their schemas and paths, refuses an existing path, and refuses a
+  directory that is not the clean top level of its own repository on the
+  ledger branch: it cannot push from a checkout of `main`. After the last of
+  three attempts it reads the branch once more, because a push may arrive
+  although its answer is lost. The output of git is never repeated in a
+  message.
+- **Missing revisions.** The readers and `verify_ledger` refuse a submission
+  whose revisions are not 1, 2, ..., K. A MAC per file cannot show a deleted
+  file. The deletion of every revision of a submission is not detected.
+  `verify_ledger` has one text for every failure.
+- **Window edges and dates.** An event counts while less than D × 86,400 s
+  have passed; at exactly that age it has left. The date in E501 and E503 is
+  the day on which the count falls below the limit; that is not the day on
+  which the oldest event leaves when more events than the limit are in the
+  window. Rejections in the modes `reference` and `rescore` do not count for
+  E503.
+- **Record.** `submission` holds the key `suite`, as `submission.json` does,
+  and it must equal the `suite` of the record; the example of the spec lacked
+  it. A rescore keeps `kind` and `derived_auto` of the revision that it
+  replaces. Computed again, an original would name its later copies.
+- **Amendments.** `note` (1 to 500 characters in one line) and `issue` (the
+  URL of a GitHub issue) are required for every action. `date` equals the date
+  of the file name, so there is at most one amendment per result and day.
+- **Comments.** `deferred` and `void` print `<code> <message>`, as `rejected`
+  does.
+- **Rules files** exist for `suite-2027.1` and `suite-practice`. `suite-tiny`
+  is used by the rehearsal only, which derives its rules from
+  `suite-practice` (D-222).
+
+## D-220 · 2026-12-22 · The scoring run and its access to GitHub as implemented
+
+Implements D-168 (package LB, part 2, and the fixes after two reviews; spec
+§14.9.1, §14.9.2, §14.9.6, §14.9.8). The order of the queue, the number of
+candidates per account, the threshold of the sketches and a rescore with
+unreadable entries are not decided here.
+
+- **Outages reject nobody.** E499 is terminal for a head commit, so a failure
+  that concerns every pull request must not produce it.
+  `ForgeUnavailableError` covers no answer, HTTP 401, 403 and 429, a 5xx while
+  the repository itself does not answer either, a missing
+  `submission-check.yml`, and a `git fetch` that fails while `git ls-remote`
+  fails too. `plan`, `validate` and `reserve` stop there, and the pull
+  requests that are left wait without an event.
+- **Faults of the runner or the ledger reject nobody.** `validate` exits 1
+  when disk or memory runs out, when an open task cannot be rebuilt or when a
+  result file of the ledger is damaged. E499 is for faults of one pull
+  request. A deleted author is one of them: GitHub shows the account `ghost`,
+  whose age says nothing about the submitter.
+- **The ledger checkout must be the head of `leaderboard-data`.** The checkout
+  steps have `continue-on-error`, so a failed one would look like an empty
+  ledger and open every quota. `plan`, `reserve` and `record` compare it with
+  `Forge.branch_head` and exit 1 when they differ. `score` cannot ask GitHub:
+  it scores a submission only if its verified checkout holds the reservation
+  of this run, or in mode `rescore` the result that is replaced or the open
+  reservation that is completed.
+- **Variable pair.** `plan` gets `LEADERBOARD_ENV` as `LB_ENV`; the spec asked
+  for the check of the pair but passed only the suite.
+- **One head commit.** `plan` reads a pull request again after its list of
+  changed files and requires the same head. Before, the rules on changed files
+  could be applied to another commit than the one that is scored (found in
+  review, with 501 files outside the submission).
+- **Submissions that conflict in one run.** A copy is recognised against
+  results only. A valid candidate with the submission id of an earlier
+  candidate of the same run, with identical files, or with files that agree
+  with those of another account's earlier candidate therefore names that pull
+  request in `after`. `reserve` leaves it to the next run if a pull request in
+  `after` was reserved in this run or itself waits for one that was; otherwise
+  it is reserved now. In the first version it waited in every case, and an
+  older pull request that fell away between two jobs in every run held back a
+  newer one for ever.
+- **A pull request that the bot closed is not forgotten.** The state that is
+  read after a close counts, and a failed close is tried a second time. A pull
+  request that `reserve` closed, did not reserve and could not open again is
+  listed as `released` in `reserved.json`; `record` opens it whatever its head
+  is and names a failure in the job summary. If `reserved.json` is missing,
+  `record` reopens a valid submission without a reservation that is closed at
+  the validated head. It cannot tell whether the bot or the author closed it.
+- **Reservations are read from the ledger**, not from the answer of `reserve`,
+  so a push whose answer was lost is found. A result must agree with its
+  decision in suite, kind, revision, id, account, pull request, head, files,
+  run and attempt, and its path must be free; otherwise the reservation is
+  void. Recording a run twice changes nothing.
+- **Open reservations.** A head commit whose reservation has no outcome is not
+  decided again by a sweep. `plan` names it on stderr, and a maintainer
+  completes it with mode `rescore` and its number. Entries reserved after it
+  are not compared for `derived_auto`.
+- **Lost download of the results.** If the job `score` succeeded and only the
+  download of its results fails, the job `record` has to fail and leave the
+  reservations open; `void` would score a submission without debiting a slot.
+  This is a rule for the workflow (`continue-on-error: ${{ needs.score.result
+  != 'success' }}`, package WF); `record` itself treats a missing result as
+  void.
+- **Both reasons of E504** are examined and go into one comment; the event has
+  the code once. A new account often meets both, and the second was never told.
+- **Bounds.** `plan` reads at most one changed file more than the limit of
+  E103, looks up the jobs of at most 5 runs per head repository and actor, and
+  leaves 300 requests of the hour (prov.) to the later jobs. The head of a
+  branch is read with git when the REST interface refuses. A fetch writes at
+  most 128 MiB (prov.), a listing has at most 1 MiB. The bounds are tested
+  with local stand-ins, not measured against GitHub.
+- **Files of 204,800 bytes or more** are not transferred, so E302 and E201
+  give their size as `at least 204800 bytes`.
+- **`truth` and `score` run sealed.** Standard output and error go to the null
+  device except for the fixed lines, warnings are errors, and every exception
+  becomes a fixed line. `truth` removes the key from the environment after it
+  has read it and deletes its directory after a failure.
+- **The job token** goes to GitHub only: redirects are refused, further pages
+  are read on the API host, and git gets the token through `GIT_CONFIG_*`
+  variables, not as an argument. A read is tried three times, a write once.
+- **Not verified:** the behaviour of GitHub itself. The fixtures of the tests
+  are written by hand from the documented format. The practice round has to
+  show it before the switch is turned on.
+
+## D-221 · 2026-12-22 · The leaderboard page as implemented
+
+Implements D-169 and D-170 (package LB, part 3; spec §14.8.3, §14.9.5,
+§14.9.9).
+
+- **One source for the rows.** Amendments are applied while the rows are made,
+  and the page, the CSV and the JSON are written from the same rows, so a
+  redaction holds for all three. The numeric account id is never published by
+  the site.
+- **Rows.** Every entry is in every target table and in every view per cell;
+  cells not entered show a dash. The views per cell are folded `<details>`
+  blocks. A reference row is a record of kind `reference`. `team` stands
+  beside the authors; `description` is only in the CSV and the JSON. The note
+  of a `redact` is not shown. Among equal sort keys `scored_at` is that of the
+  revision shown.
+- **Open columns.** `open`, the gap and its standard error are shown to 0.01.
+  The standard error uses `n_worlds` of each cell (8 and 12 in
+  `suite-2027.1`) and is left out when a cell has a single world, as in the
+  practice suites, where a spread of 0.0 is not a measurement.
+- **Escaping beyond the first text of the spec.** Every ASCII punctuation
+  character but `.`, `,` and `-` is a character reference, which also covers
+  `@`, `:` and `{{ }}` if a Markdown or macro extension is added later.
+  Characters that hide or reorder text are spelled out, U+2028 and U+2029
+  included. Participant text stands in `<bdi>`, and the search index of the
+  site leaves the tables out. A `code_url` or `paper_url` that breaks the
+  pattern of spec §14.7.2 is replaced by a fixed text. Alternative: only the
+  characters that the spec named.
+- **CSV.** The prefix `'` is also set after white space and quotation marks,
+  for the full-width forms of `=`, `+`, `-` and `@`, and after `;`, because
+  spreadsheets in locales with a decimal comma may split a line there. This
+  was not tried with a spreadsheet program.
+- **Amendments beside an empty ledger.** With an existing but empty results
+  directory and no ledger commit, the amendments are checked for their form
+  only; in every other case an amendment of an unknown result is refused.
+  Reason: the job `docs` of `ci.yml` builds the page from an empty directory
+  beside the amendments of `main`, and the first amendment would make it fail
+  for every pull request. A missing amendments directory is always refused,
+  because a mistyped path would bring back withdrawn and redacted entries.
+- **Links and build time.** The links to pull requests, records and the ledger
+  commit need the name of the repository: `GITHUB_REPOSITORY` or the new
+  option `--repository`. The build time is `SOURCE_DATE_EPOCH` when set, so a
+  build can be repeated byte for byte.
+
+## D-222 · 2026-12-22 · The rehearsal of a scoring round
+
+Implements the rehearsal of D-184 (package LB, part 4; spec §14.9.12).
+
+- **Three runs of the bot, not two.** Run 1 (mode `reference`) scores a row of
+  the maintainers; then 25 rejections dated 40 days back are appended to the
+  ledger; run 2 is the sweep over all cases; run 3 is the sweep that must
+  write nothing. Reason: a near-copy whose original is in the same run waits
+  for the next one (D-220), so `derived_auto` can be shown only against an
+  entry that is already in the ledger, and stale pull requests need old
+  events. The 25 stale pull requests share the head commit of `main`, because
+  `plan` decides them from the ledger alone.
+- **Its `main` branch** is the working tree's `leaderboard/`, `.github/` and
+  `insbench/suite/data/<suite>`, with four differences: `scored_per_utc_day`
+  is raised from 3 to 20, because the round scores more entries in a day than
+  the rules allow; `suite-tiny` gets the rules of `suite-practice` under its
+  own name; a stand-in replaces the lock file if there is none; amendments are
+  left out, because they name results that this ledger does not have.
+- **Participant.** `PoissonGLM` is fitted without `vehicle_model` and
+  `postcode` and on at most the first 40,000 training policies. With these
+  columns the fit fails on `suite-tiny` at level 3 (fewer policies with claims
+  than coefficients). With all 160,000 training policies of `suite-practice`
+  the participant process took 1.9 to 2.4 GB, with the limit 1.13 GB
+  (measured). `Null` predicts the hidden tasks and the open tasks of L0 and
+  L1.
+- **Referee.** A process of its own rebuilds the tasks, evaluates every scored
+  entry with `Task.evaluate*` and aggregates without the code of the scoring
+  step.
+- **Search for secrets.** Truth values are searched by their first 12 digits,
+  inside the release by their first 15, and unrounded hidden Scores by their
+  first 10, each cut and rounded. The sketch in a published record holds the
+  float32 image of a prediction, which agrees with a true value in about 7
+  digits, so the record does not trigger the search. A number printed with
+  fewer digits is not found. `exposure` is not searched, because most of it is
+  published. `leaderboard/practice.key` is exempt only under that name and
+  with that content.
+- **Result.** Both practice suites pass: 38 pull requests each with the
+  expected outcome, and the true values score 1.00 with sd 0.00 in all 18
+  hidden target-cell pairs. Run time on the 10-core laptop, shared with tuning
+  runs: `suite-tiny` 74 s at a load average of about 5 and 86 s at about 11,
+  so not under the 60 s that the spec had assumed; `suite-practice` 234 s at
+  about 9. Not measured on an idle machine.
+- **What it does not show:** permissions, environments, artifacts, approvals
+  and the API of GitHub, which `LocalForge` and local directories replace.
+  It is reported as "rehearsed", never as "accepted".
+
+## D-223 · 2026-12-22 · Leaderboard: order of the queue, agreement of files, withdrawal
+
+Decided by the lead after the reviews of wave 3, which played hostile accounts
+against the code of D-219 to D-221. Amends D-168 and D-169 and replaces three
+statements of D-219 and D-220, named below (spec §14.8.4, §14.8.5, §14.9.2 to
+§14.9.9, §14.9.11).
+
+- **Place in the queue.** The place of a pull request is the creation time of
+  the first run of "Submission check" that its author made for its present
+  head commit from its head repository. A new commit takes a new place.
+  Reason: with the order of opening, an old draft that received the public
+  files of a waiting pull request was scored first, and the original got E405,
+  which is final and counts for E503. The date of a commit is no substitute,
+  because its author writes it.
+- **The accounts take turns**: the first pull request of every account by
+  place, then the second of every account. Reason: one account with 20 older
+  pull requests kept an honest one out on three days.
+- **Three groups.** Heads with a completed check run come first; of these, the
+  heads that were reserved before and ended `void` come behind the others;
+  heads without a completed run come last and are never taken (E504). Reason:
+  three old pull requests that end every run `void` blocked a fourth for three
+  days.
+- **Priority inside a run follows the place, not the turn.** A candidate waits
+  for one with an earlier place that has the same id, identical files or files
+  that agree. This replaces "earlier candidate" in D-220. Between runs there
+  is no such priority.
+- **E503 first.** `plan` asks for the limit of rejections before it lists the
+  files of a pull request, and the rejections of the same run count. Without a
+  check run of the author there is no event, because nothing else shows that
+  the pull request is a submission. Reason: 25 pushed heads with E401 faults
+  gave 25 events and comments and never E503. `validate` still rejects after
+  `plan` has chosen, so one run can take an account beyond 10.
+- **Deferral events.** A `deferred` event is written unless the last event of
+  the head is a deferral with the same codes; the comment stays once per head
+  and code. Reason: a short E504 followed by a wait for E501 made the pull
+  request stale after 30 days.
+- **Order of `record`.** Pull requests that the run closed (scored, void,
+  unfinished, released) are commented and reopened before the others. Reason:
+  rejections that came first could use up GitHub's limit on comments.
+- **Listing of check runs.** One listing of all runs of the workflow serves
+  the whole queue when it has no more pages than there are pull requests, and
+  at most 100; otherwise one listing per head commit, and one more by author
+  when a page does not hold all. At most 200 requests *(prov.)* per `plan`; a
+  pull request whose runs were not read waits without an event. The jobs of at
+  most 5 completed runs of the author are looked up, which replaces the bound
+  "per head repository and actor" of D-220. The behaviour of GitHub's listing
+  (counts, the cap of 1000 results of a filtered listing, the creation time
+  after a repeated run) is not verified before the practice round.
+- **Agreement of two files.** At least three quarters of the kept values, 48
+  of 64, are equal within 1e-3, relative. `mean_log` no longer enters. Reason:
+  with the rule of D-168, changing one kept value per file, or one large
+  prediction in a row that is not kept, avoided the finding. A file whose kept
+  values are all equal is never compared, because every constant prediction of
+  a task estimates the same portfolio mean and two honest accounts would share
+  it.
+- **What is said.** `derived_auto` counts the agreeing files per entry, the
+  site and the comment say `n of m files agree with <id>`, and the badge is
+  `similar`. The badge `derived` stands only for what the submitter declared.
+  Reason: a published baseline or a planted file must not turn into an
+  accusation.
+- **Measured** on open tasks of the practice suites: two model classes that
+  differ agree at 4 of 64 positions at most. `PoissonGLM` and `PoissonGLMM`
+  are the same model at levels 0 to 2 (64 of 64). With all 160,000 training
+  rows, `PoissonGLM` with and without one noise column agrees at 21 to 64
+  positions at level 3 and 20 to 55 at level 4, on 99 % against 100 % of the
+  rows at 14, on 95 % at 7. A first figure, 11 of 64 at most for fits that
+  differ, came from the first 40,000 rows and does not hold. So `similar`
+  means the same or nearly the same model, and the rules page says so. The
+  threshold was not moved after this measurement, because the text states a
+  fact and accuses nobody.
+- **Withdrawal.** The note of an amendment `withdraw` is one of five fixed
+  sentences, and the site shows only the number of the pull request, the date
+  and that sentence. Reason: after a withdrawal the page still printed the
+  method and the submission id, which can themselves be the offending text.
+  Files are not compared with those of a withdrawn entry, so the original of a
+  copied entry can be handed in again; the id stays taken and the quota stays
+  used. The ledger is append-only and keeps the record. Four sentences follow
+  the request of the submitter and the grounds that the owner approved
+  (D-167). The fifth, for a text that breaks the code of conduct, rests on
+  `CODE_OF_CONDUCT.md` only and needs the owner's approval.
+- **Rescore with exceptions.** Mode `rescore` leaves out withdrawn entries and
+  those named in `LB_SKIP`; any other entry whose files cannot be read still
+  stops the run, and the message names it. Reason: one lost head commit
+  blocked the rescoring of the whole suite. `derived_auto` is kept without the
+  ids withdrawn since, which replaces "keeps `derived_auto`" in D-219.
+- **Alternatives:** the order of opening with a limit of candidates per
+  account (does not stop the old draft); the date of the commit; a lower
+  threshold (would mark more honest entries of one model class); free text as
+  the reason of a withdrawal.
+- **What remains,** accepted for rules 2027.1-r1, because each remedy needs
+  more state in the ledger and a maintainer can put every case right. A new
+  contributor whose first check run waits for approval
+  can be overtaken by a copy; a maintainer then withdraws the copy and the
+  author pushes a new commit. A head that ended `void` has no time limit
+  behind the others; the comment on it says that a new commit takes a new
+  place. Every further account has a turn of its own, and 20
+  accounts older than 30 days that close their pull requests between
+  `validate` and `reserve` fill a run without using a slot. E503 still gives
+  one comment per head commit. The 64 rows are public, so a copy with 17 of
+  them changed is not found, nor are averages or copies scaled by more than
+  0.1 %.
+
+## D-224 · 2026-12-22 · The four suite and leaderboard workflows and their lock files
+
+Implements D-163, D-164 and D-168 (package WF; spec §14.9.1, §14.9.2, §14.9.7,
+§14.9.10). Nothing here has run on GitHub.
+
+- **Pinned beside the key.** uv has the fixed version 0.12.23 in the job
+  `wheel` and in the action `scoring-env`. The lock files carry `--only-binary
+  :all:`, because uv also lists the hashes of source distributions, and
+  building one would run an unpinned build back end. Python 3.12.15 and numpy
+  2.5.3 are those of the committed manifest of `suite-practice`; pandas,
+  scipy, python-dateutil and six are the versions with which the tests ran,
+  not the newest ones.
+- **Build back end.** The wheel that runs beside the key is built with
+  hatchling and its dependencies pinned by version and hash in
+  `leaderboard/env/build.txt` (`uv build --build-constraints ...
+  --require-hashes`). Alternative: leave it unpinned, because the job `wheel`
+  holds no secret; rejected, since its product runs where the key is. A new
+  lower bound of hatchling needs a new file.
+- **Job `record` ignores the switch.** It asks for `main`, a successful
+  `validate` and at least one decision. Otherwise switching the leaderboard
+  off during a run would leave reserved pull requests closed without an
+  outcome.
+- **Lost results.** `score` hands on the id of its results artifact. The
+  download in `record` may fail only if `score` did not succeed and uploaded
+  nothing; this is stricter than the condition in D-220. If results exist and
+  do not arrive, `record` stops, the reservations stay open and mode `rescore`
+  completes them, so a scored submission is never recorded as `void`.
+- **One commit per run.** Every checkout but that of the ledger is of
+  `github.sha`. Only `reserve` and `record` keep the credentials.
+- **Input `skip`** of `leaderboard-score.yml` is passed on as `LB_SKIP` in
+  mode `rescore` and is empty otherwise.
+- **Public artifact of the hidden build.** It holds exactly the assets of the
+  release, and the build gets the address of the release as `--base-url`. The
+  job `draft-release` tests `inputs.mode`, because GitHub does not allow the
+  context `env` in the condition of a job.
+- **Shell and concurrency.** Every new workflow sets `shell: bash`, which
+  stops at a failure inside a pipe and is the same on Windows. In
+  `suite-open.yml` a new push replaces the older run of the same pull request;
+  no other run is cancelled. GitHub keeps one waiting run per group, so a
+  waiting run in mode `reference` or `rescore` that a newer run replaces has
+  to be started again.
+- **Tests.** `tests/test_workflows.py` states 22 rules as functions on the
+  parsed files, each with a broken copy that it must notice, runs the shell
+  steps with stand-ins and checks the lock files. The steps of the key
+  workflows are listed exactly, so a new or renamed step there needs a change
+  of the test. The guards are evaluated by a small reader of GitHub
+  expressions, which was not compared with GitHub itself.
+- **No repository variable in "Submission check".** Everybody from outside
+  sends a pull request from a fork, and there `vars.*` is reported to be empty:
+  GitHub's community discussion 44322, open since 2023, quotes an earlier
+  sentence of the documentation, "Variables are not passed to workflows that
+  are triggered by a pull request from a fork", and many users confirm it; the
+  present documentation says nothing (read on 2026-12-22). With the guard on
+  the switch alone the check would be skipped and E504 would hold for every
+  such participant. The job now also runs for a fork whatever the switch says,
+  which costs nothing but its run time, since it has no secret. The suite is
+  the variable or, if it is empty, the one that the added `submission.json`
+  names, provided it has a lock file; else `suite-2027.1`. Alternatives: a
+  constant in the workflow, which would check the entries of the practice
+  round against the wrong suite; a committed file with the suite, a second
+  source of truth that has to be changed together with the variable.
+- **The site never loses its table.** `pages.yml` asks GitHub for the ledger
+  branch before the checkout. Only the answer that there is none leads to an
+  empty table; a failure stops the job. The first version let the checkout
+  fail, so a short outage would have published an empty table over a filled
+  one. The scoring run did not have this gap: `plan`, `reserve` and `record`
+  refuse a ledger that is not the head of the branch. The two answers of
+  GitHub were tried on the project's repository (`false` for the missing
+  branch, `true` for `main`).
+- **The release wheel is built with the same pinned back end**, in
+  `release.yml` and in job `package` of `ci.yml`, because from runbook step 24
+  the wheel of PyPI is the one that runs beside the key. Tried locally: sdist
+  and wheel build with the options, and a wrong hash stops the build.
+- **`queue: max` is not used.** GitHub can now keep up to 100 waiting runs per
+  concurrency group. For the sweeps the default is better: they are
+  idempotent, the last one is enough, and an account that pushes often could
+  otherwise fill the queue for hours. The runbook asks to check that a run in
+  mode `reference` or `rescore` really started.
+- **Not verified before the practice round:** the outputs of a failed job `score`; whether the pinned `setup-uv` checks
+  the download of this uv version; all timeouts *(prov.)*. The environments
+  must exist, with their branch rules, before a secret is put into them:
+  GitHub creates a missing one without protection when a run names it (its
+  documentation says so), and the monthly verify of `suite-hidden.yml` can do
+  that before runbook step 12.
+
+## D-225 · 2026-12-22 · The runner of the reference rows
+
+Implements D-170 and D-182 (package BASE; `leaderboard/baselines/run.py`; spec
+§14.8.4).
+
+- **Targets.** `baseline-null` and `baseline-glm` predict frequency, severity
+  and pure premium (the pure premium of the GLM is the product of its two
+  predictions), `baseline-lightgbm` frequency and pure premium, the other four
+  rows frequency only. Reason: insbench has no additive, boosted or mixed
+  severity model, and FR1 and FR2 are defined for the claim frequency. Every
+  row covers all six cells of its targets. Alternative: products with
+  `GammaGLM` for the GAM and the GLMM; rejected, because the row would no
+  longer be one published model.
+- **Settings.** Library defaults on the published columns. At levels 3 and 4
+  the GLM and the GAM therefore fit one coefficient per vehicle model and
+  postcode; on `suite-practice` they are near 0 at `L4` and below 0 at `L4T`.
+  `baseline-glmm` is entered in all six cells although it equals
+  `baseline-glm` up to rounding at levels 0 to 2. Alternative: rows without
+  the two columns; rejected, because neither D-170 nor the spec names such a
+  row.
+- **Family rows.** The runner calls the functions of
+  `benchmarks/family_risk.py` and copies no rule. It refuses every world
+  outside 0-99 before anything is built and keeps each world of FR1 once per
+  level and overrides in the output directory. The dictionary depends on the
+  rows of the task and is computed per task.
+- **Fits that fail.** A fit that a model refuses is an error (exit 1, the
+  other rows are kept). With `--null-for-refused` the constant of `Null` is
+  predicted and named in the description of the submission and on the page.
+  Any other exception is an error and never becomes `Null`. A fit that did not
+  converge or was clipped is kept and scored as it is; the record,
+  `open_scores.jsonl` and the page name it. On `suite-practice` no fit was
+  refused; on `suite-tiny` the GAM is refused at levels 3 and 4.
+- **One state per directory.** `run.json` ties an output directory to the
+  suite, a digest of the code, the package versions, the platform and the
+  family worlds; `fit` and `score` refuse another state. Each record holds a
+  digest of the data of its task: other data are fitted again, and `finalize`
+  refuses stale files.
+- **Track.** `finalize` writes the submission with track `open`, rewrites it
+  to `reference` and validates the result, because `finalize_submission` has
+  no option for reference rows.
+- **Page.** It is a function of `open_scores.jsonl` alone. Cell means floor a
+  Score at 0, as the leaderboard does; paired differences use unfloored
+  Scores; the resolution is t(0.975, W - 1) sd / sqrt(W) with W the hidden
+  worlds of the cell. R-FR2 is judged only when all 8 open tasks of a cell are
+  scored.
+- **Cost**, extrapolated from `suite-practice` for one process: about 30 min
+  for the 48 open tasks and 61 min for all 120 *(prov.)*, against the 20 and
+  48 min estimated in the design. In these are 8.6 min for the 500 family
+  worlds (measured once). `baseline-gam` needs up to about 6 GB per process.
+  The slow test took 328 s and 4.6 GB (measured) before the last edits of the
+  review and was not repeated.
