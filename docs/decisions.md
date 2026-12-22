@@ -8316,3 +8316,49 @@ Carries out D-217. The entries that it amends carry a note.
   and 4 and holds at levels 2 and 3. These values decide no mark; W3 and W4 do.
 - **Not measured:** FR2 of the family of insbench. W4 gives it per cell from
   the reference rows.
+
+## D-227 · 2026-12-22 · Registration of the family-risk confirmation W3
+
+The registration that step 5 of D-174 and spec §14.14.1 ask for, after the
+no-go of D-217. It is committed before any world of 10000-10999 is built.
+Nothing in it changes after the run (invariant 9).
+
+- **What is confirmed.** FR1, the Score that the mean log frequency of other
+  worlds reaches without any claim of the task (spec §14.3.2), on the one
+  family of insbench.
+- **Code.** `insbench/` and `benchmarks/` as at commit
+  e035137f747dcbb1928f2e8a84f4c95b90dd500a. The run uses an export of the
+  commit that adds this entry, which changes neither directory.
+- **Worlds.** 10000-10999 at each level 0-4, at the default knobs, on the
+  common sample of the level (the test part of the task of world 0). A world
+  that raises `WorldError` is left out, is named, and is not replaced.
+- **Reference and caps**, from the baselines on the tuning worlds 0-19 with
+  seed 0 and 200,000 policies (`score_table.py run FILE --levels L --first 0
+  --last 19 --seed 0` at commit 5556d15; the lead recomputed the means from
+  the raw lines without the tool):
+
+  | Level | S_ref | Model | Cap = S_ref - 0.08 |
+  | --- | --- | --- | --- |
+  | 0 | 0.9886362891860166 | `PoissonGLM` | 0.9086362891860167 |
+  | 1 | 0.978624541768992 | `PoissonGAM` | 0.8986245417689921 |
+  | 2 | 0.8906607437210898 | `LightGBMPoisson` | 0.8106607437210899 |
+  | 3 | 0.7555323216537813 | `LightGBMPoisson` | 0.6755323216537813 |
+  | 4 | 0.6596648665335958 | `LightGBMPoisson` | 0.5796648665335958 |
+
+  The score files stay in the working notes. Their SHA-256:
+  `models_narrow_013.jsonl` c470ce36a719999c56f16964e98b44f91640b5a7229701f84d4e0a240b02e95a,
+  `models_narrow_2.jsonl` 64281606cbc7202c34628e3d1de210d8f3847dfd78b4e9fa95476ddeb47e3747,
+  `models_narrow_4.jsonl` 6d39d1b3c6964df207133103c51fd02daa41de26f6d605ca88a88d319026a5a7.
+- **Rule R-FR1** (D-173): it holds at a level when FR1 is at most the cap.
+- **Consequence.** If it fails, every cell of the level carries the mark
+  `family-informative`; at level 4 these are `L4` and `L4T`, which share the
+  cap of the random split. If it holds, R-FR2 (W4) alone decides the mark. The
+  mark changes no Score, no ranking and no quota.
+- **What the tuning worlds say** (0-99; they decide nothing): FR1 is 0.9144,
+  0.9541, 0.7329, 0.6202 and 0.6380 at levels 0-4, so the rule failed at
+  levels 0, 1 and 4 and held at 2 and 3. Level 0 lies only 1.4 standard errors
+  above its cap and can turn out either way.
+- **One run.** `family_risk.py confirm confirm.jsonl --registered D-227
+  --workers N`; the number of workers does not change the result. An
+  interrupted run is continued with the same command, which computes only the
+  levels that are missing. The result is reported as measured, whatever it is.
