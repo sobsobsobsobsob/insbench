@@ -5,9 +5,9 @@
   of ``test-os``, the ``golden-numpy`` matrix, the required check names of the runbook, the
   weekly jobs, the tag pattern and the ``publish`` job. The shell logic of the release guard
   and of the source checks runs here with bash (not on Windows).
-* ``tools/release_check.py``: S1-S7 on the tree; ``source --tag`` and ``manifest-commit``
-  (the rule X..X+1 of D-164) on temporary git repositories; ``dist`` on minimal wheels and
-  sdists written here (the real build is checked by the job ``package``).
+* ``tools/release_check.py``: S1-S7, S9 and S10 on the tree; ``source --tag`` and
+  ``manifest-commit`` (the rule X..X+1 of D-164) on temporary git repositories; ``dist`` on
+  minimal wheels and sdists written here (the real build is checked by the job ``package``).
 * The community files (version, licence, citation, no personal data) and the owner runbook
   ``docs/release.md`` (its step numbers are cited by the specification).
 
@@ -384,7 +384,7 @@ def permission_blocks(document: dict[Any, Any]) -> Iterator[tuple[str, dict[str,
 
 def test_release_permissions_and_jobs():
     jobs = RELEASE["jobs"]
-    assert set(jobs) == {"build", "publish", "draft-release"}
+    assert set(jobs) == {"build", "check", "publish", "draft-release"}
     blocks = dict(permission_blocks(RELEASE))
     assert [where for where, b in blocks.items() if b.get("id-token") == "write"] == ["publish"]
     assert [where for where, b in blocks.items() if b.get("contents") == "write"] == [
@@ -392,9 +392,9 @@ def test_release_permissions_and_jobs():
     ]
     assert blocks["publish"] == {"id-token": "write"}
     assert blocks["draft-release"] == {"contents": "write"}
-    assert blocks["build"] == {"contents": "read"}
+    assert blocks["build"] == blocks["check"] == {"contents": "read"}
     publish = jobs["publish"]
-    assert publish["needs"] == "build"
+    assert publish["needs"] == ["build", "check"]
     assert publish["if"] == TAG_CONDITION
     assert publish["environment"] == {"name": "pypi", "url": "https://pypi.org/p/insbench"}
     assert [s["uses"].split("@")[0] for s in steps(publish)] == [
@@ -406,10 +406,7 @@ def test_release_permissions_and_jobs():
     draft = jobs["draft-release"]
     assert draft["needs"] == "publish"
     assert draft["if"] == TAG_CONDITION
-    assert [job.get("environment") for job_id, job in jobs.items() if job_id != "publish"] == [
-        None,
-        None,
-    ]
+    assert [job_id for job_id, job in jobs.items() if "environment" in job] == ["publish"]
     for job in jobs.values():
         for step in uses(job, "astral-sh/setup-uv"):
             assert step["with"]["enable-cache"] is False  # artifacts are published
@@ -419,16 +416,22 @@ def test_release_build_steps():
     build = RELEASE["jobs"]["build"]
     assert steps(build)[0]["name"] == "Publishing only from a pushed tag"
     assert uses(build, "actions/checkout")[0]["with"]["fetch-depth"] == 0
-    assert runs(build)[2:5] == [
-        BUILD,
-        "uvx --from twine==7.0.0 twine check --strict dist/*",
-        "python tools/release_check.py dist dist",
-    ]
-    assert_smoke_test(smoke_test(build))
+    # Nothing that is not pinned by hash runs before the files are uploaded.
+    assert runs(build)[2:] == [BUILD, "python tools/release_check.py dist dist"]
     upload = uses(build, "actions/upload-artifact")
     assert upload[0]["with"]["name"] == "dist"
     assert upload[0]["with"]["retention-days"] == 7
     assert steps(build)[-1] is upload[0]
+
+
+def test_release_check_steps():
+    check = RELEASE["jobs"]["check"]
+    assert check["needs"] == "build"
+    assert "if" not in check
+    assert uses(check, "actions/download-artifact")[0]["with"] == {"name": "dist", "path": "dist"}
+    assert not uses(check, "actions/upload-artifact")
+    assert runs(check)[0] == "uvx --from twine==7.0.0 twine check --strict dist/*"
+    assert_smoke_test(smoke_test(check))
 
 
 def test_draft_release_steps():
@@ -483,7 +486,7 @@ def test_release_source_checks_by_event(tmp_path, event, arguments):
 # --- tools/release_check.py on the tree ------------------------------------------------
 
 
-@pytest.mark.parametrize("check", ["S1", "S2", "S3", "S4", "S5", "S6", "S7"])
+@pytest.mark.parametrize("check", ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S9", "S10"])
 def test_source_check_holds_on_the_tree(check):
     assert tool.SOURCE_CHECKS[check](ROOT, tool.read_version(ROOT)) == []
 
@@ -543,7 +546,7 @@ def write(root: Path, files: dict[str, str]) -> None:
 
 
 def source_tree(version: str, **changelog_options: bool) -> dict[str, str]:
-    """Return a tree on which S1-S8 hold for ``version``."""
+    """Return a tree on which S1-S10 hold for ``version``."""
     status = tool.STABLE if tool.is_final(version) else tool.BETA
     classifiers = f'["{status}", "Typing :: Typed"]'
     return {
@@ -605,7 +608,8 @@ def fill_record(version: str, tagged: str, *, drop: str | None = None) -> str:
     for line in record_template().splitlines():
         if drop is not None and line.startswith(f"| {drop} |"):
             continue
-        line = line.replace("<version>", version).replace("<run URL>", RUN_URL)
+        line = line.replace("<version>", version).replace("<run URL>", RUN_URL, 1)
+        line = line.replace("<run URL>", f"{RUN_URL}1")
         line = line.replace("<YYYY-MM-DD>", "2027-01-15").replace(
             "<result per world set>", "pass in both"
         )
@@ -629,6 +633,11 @@ def test_record_template_has_the_seven_gates():
         (
             lambda r: r.replace(f"| {RUN_URL} | green |", "| none | green |", 1),
             "gate G1: no run URL",
+        ),
+        (lambda r: r.replace(f"{RUN_URL}; {RUN_URL}1", RUN_URL), "gate G5: one run URL"),
+        (
+            lambda r: r.replace(f"{RUN_URL}; {RUN_URL}1", f"{RUN_URL}; {RUN_URL}"),
+            "gate G5: one run URL",
         ),
         (lambda r: r.replace("run and reported", "pending"), "gate G7"),
         (
@@ -692,6 +701,24 @@ def run_tool(
 def test_source_tag_accepts_a_release(tmp_path, git, constants, capsys):
     repo = release_repo(tmp_path, git)
     assert run_tool(["source", "--tag", "v1.0.0"], repo, capsys) == (0, [])
+
+
+@NEEDS_GIT
+@pytest.mark.parametrize(
+    ("status", "practice", "expected"),
+    [("open-only", False, (1, ["T5"])), ("open-only", True, (0, [])), ("retired", False, (0, []))],
+)
+def test_source_tag_needs_a_complete_suite(
+    tmp_path, git, constants, capsys, status, practice, expected
+):
+    # The release merge X has an open-only manifest; the tag belongs on X+1 (D-164).
+    data = "insbench/suite/data/suite-test"
+    files = source_tree("1.0.0") | {
+        f"{data}/definition.json": json.dumps(COMMITTED | {"practice": practice}),
+        f"{data}/manifest.json": json.dumps({"status": status, "key_commitment": "ab" * 32}),
+    }
+    repo = release_repo(tmp_path, git, files=files)
+    assert run_tool(["source", "--tag", "v1.0.0"], repo, capsys) == expected
 
 
 @NEEDS_GIT
@@ -761,11 +788,49 @@ def test_source_checks_refuse_inconsistent_trees(tmp_path, constants):
         ({"tests/api/public_api_1.0.0.json": "{}\n"}, "S6"),
         ({"docs/stability.md": pending}, "S7"),
         ({"docs/stability.md": "Verified numpy releases: 2.1.\n"}, "S7"),
+        # Wrapped as in the real README, so that the phrase spans two lines.
+        ({"README.md": "# insbench\n\ninsbench is not on\nPyPI yet.\n"}, "S10"),
+        ({"README.md": "# insbench\n\nSee [the spec](docs/spec.md).\n"}, "S10"),
+        ({"docs/suite.md": "The hidden tasks do not exist yet.\n"}, "S10"),
     ]
     for files, check in cases:
         write(tmp_path, source_tree("1.0.0"))
         write(tmp_path, files)
         assert {p.check for p in tool.source_problems(tmp_path)} == {check}, files
+
+
+COMMITTED = {"practice": False, "key_commitment": "ab" * 32}
+
+
+@pytest.mark.parametrize(
+    ("version", "definition", "manifest_key", "problem"),
+    [
+        ("1.0.0", COMMITTED, "ab" * 32, None),
+        ("1.0.0", COMMITTED | {"key_commitment": None}, None, "has no key_commitment"),
+        ("1.0.0", COMMITTED, None, "of the manifest differs"),
+        ("1.0.0", COMMITTED | {"key_commitment": None, "practice": True}, None, None),
+        ("1.0.0rc1", COMMITTED | {"key_commitment": None}, None, None),
+    ],
+)
+def test_a_final_version_needs_the_key_commitment(
+    tmp_path, version, definition, manifest_key, problem
+):
+    manifest_ = {"status": "open-only", "key_commitment": manifest_key}
+    data = "insbench/suite/data/suite-test"
+    write(tmp_path, source_tree(version))
+    write(tmp_path, {f"{data}/definition.json": json.dumps(definition)})
+    write(tmp_path, {f"{data}/manifest.json": json.dumps(manifest_)})
+    found = tool.check_s9(tmp_path, version)
+    assert [problem in text for text in found] == ([] if problem is None else [True])
+
+
+def test_the_status_texts_are_checked_only_at_a_final_version(tmp_path, constants):
+    good = "# insbench\n\n[Site](https://example.org/) and [below](#use).\n\n## Use\n"
+    stale = "**Status: pre-alpha.** [Spec](docs/spec.md)\n"
+    write(tmp_path, source_tree("1.0.0") | {"README.md": good})
+    assert tool.source_problems(tmp_path) == []
+    write(tmp_path, source_tree("1.0.0rc1") | {"README.md": stale})
+    assert tool.source_problems(tmp_path) == []
 
 
 def test_unset_history_hash_reports_the_hash_found(tmp_path):

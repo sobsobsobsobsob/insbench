@@ -250,12 +250,14 @@ def ids_of(lines: Sequence[Mapping[str, str]]) -> list[str]:
 
 
 @pytest.mark.parametrize("exists", [False, True])
-def test_an_empty_ledger_builds_and_says_that_the_leaderboard_is_closed(ledger, exists):
+def test_an_empty_ledger_builds_and_says_nothing_about_the_switch(ledger, exists):
     if exists:
         ledger.results.mkdir(parents=True)
     site = ledger.build(ledger_commit=None)
     assert "\nNo results yet.\n" in site.page
-    assert "The leaderboard is not open" in site.page
+    assert "[How to submit](submit.md)" in site.page
+    # The page is built in the practice round too, and build_site does not know the switch.
+    assert "not open" not in site.page
     assert "<table" not in site.page
     assert "ledger commit none" in site.page
     assert site.json == {

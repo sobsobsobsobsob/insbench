@@ -8615,3 +8615,39 @@ Carries out D-182, W4 of D-174 and the marks of D-170.
   no evidence stands.
 - **Alternatives:** none open. The rules, the margins and the tasks were fixed
   before the run.
+
+## D-235 · 2026-12-22 · Release path after a rehearsal of 1.0.0 and an audit of the runbook
+
+Extends D-164, D-181, D-185 and D-201. Decided by the lead; nothing here is
+public or changes data.
+
+- **How it was found.** The states `1.0.0rc1` and `1.0.0` were built in scratch
+  copies, and a reviewer walked through `docs/release.md` with the real tools on
+  invented manifests. A second reviewer tried to refute each finding.
+- **Tagged commit.** D-164 puts the tag on X+1. A repair that changes no
+  generated data may follow X+1: then all gates G1-G7 run again on the repair
+  commit and the record names it. `release_check` already accepted this, and the
+  specification forbade it. A repair between X and X+1 stays refused (M1).
+- **New checks** of `tools/release_check.py`. S9: a final version has the key
+  commitment in the definition and in the manifest of every suite; without it the
+  hidden build refuses every key, after the release merge. S10: `README.md`,
+  `docs/index.md` and `docs/suite.md` of a final version hold no text of the time
+  before the release, and the README has no relative link; PyPI shows this text
+  and never lets it change. T5: the tag is refused while the manifest of a suite
+  is open-only (X in place of X+1). T3 asks for two different runs for G5.
+- **`release.yml`.** twine and the smoke test install code that no hash pins.
+  They run in a job of their own after the upload of the files, so that this code
+  cannot change the wheel that later runs beside the key.
+- **Point of no return.** It is the approval of the hidden build (runbook step
+  19), not the publication of the release: the repository is public by then, and
+  every signed-in user can read the artifact of the run. The runbook said the
+  opposite.
+- **The table page** no longer says whether the leaderboard is open:
+  `build_site` does not know the switch, and the sentence would have been wrong
+  in the practice round.
+- **README links.** Before 1.0.0 they point to files of the repository; from the
+  release on they are addresses of the site or of a file on `main`. One test
+  checks both forms against the tree.
+- **Open, for the owner:** the approval setting for pull requests from forks
+  (runbook step 8). The strict one needs a click for every push of every
+  participant; the weaker one fits the unattended scoring of O7.

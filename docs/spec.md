@@ -7196,7 +7196,7 @@ entry is marked owner-approved in `docs/decisions.md`):
   licensed by the submitter under CC0-1.0, unattended scoring; the
   leaderboard of `suite-2027.1` stays switched off (`LEADERBOARD_ENABLED`
   unset) until the owner opens it, and the owner's practice round on
-  `suite-practice` (runbook step 13) is the owner's own switch-on (D-202;
+  `suite-practice` (runbook steps 13 and 14) is the owner's own switch-on (D-202;
   D-167; the licence field of D-166 and the pipeline of
   D-168; §14.7–§14.9).
 - **O8.** D-071 (D-179). The criterion "Severity coefficients" of §10.10 runs on
@@ -10196,7 +10196,7 @@ provisional.
   environment `suite-2027-1` has no required reviewer); the leaderboard of
   `suite-2027.1` stays switched off (`LEADERBOARD_ENABLED` unset) until the
   owner switches it on (runbook step 25). The owner's practice round on
-  `suite-practice` (runbook step 13, before rc1, for X10) sets the same
+  `suite-practice` (runbook steps 13 and 14, after rc1, for X10) sets the same
   switch with `LEADERBOARD_SUITE` and `LEADERBOARD_ENV` naming the practice
   suite, and step 25 switches it off before changing the suite (D-202).
 - Disclaimer on the page: synthetic data; a rank says nothing about real
@@ -10252,7 +10252,7 @@ packages only through the composite action of §14.9.7 (D-183; asserted by
 | `ci.yml` (REL) | `CI` | `push` to `main`; `pull_request` with `paths-ignore: ["leaderboard/submissions/**"]`; `workflow_dispatch`; weekly `schedule` (§14.13.2) | `contents: read` | none | none | job `test-os` on pull requests only while public: `if: ${{ !github.event.repository.private \|\| github.event_name != 'pull_request' }}` (the reduced private matrix, D-185); jobs §14.13.2 |
 | `nightly.yml` (REL) | `Weekly` | `schedule` `"17 3 * * 1"`; `workflow_dispatch` | `contents: read` | none | none | jobs §14.13.3 |
 | `release.yml` (REL) | `Release` | `push` of tags `v[0-9]+.[0-9]+.[0-9]+` (no rc tags); `workflow_dispatch` with the boolean input `dry_run` (default `true`: build and check, publish nothing) | top `contents: read`; job `publish` `id-token: write`; job `draft-release` `contents: write` | `pypi` (job `publish`, owner as reviewer, tags `v*`) | none (trusted publishing) | `publish`: `github.event_name == 'push' && github.ref_type == 'tag'`; jobs §14.13.4 |
-| `pages.yml` (DOCS) | `Site` | `push` to `main` with `paths: ["docs/**", "mkdocs.yml", "insbench/**", "leaderboard/amendments/**", "leaderboard/rules/**"]` (the API reference is built from the docstrings, and the rules file carries the marks); `workflow_run` of `["Leaderboard scoring"]`, `types: [completed]`; `workflow_dispatch`; a commented fallback `schedule` (§14.9.9) | top `{}`; `build` `contents: read`, `pages: read`; `deploy` `pages: write`, `id-token: write` | `github-pages` (job `deploy`) | none | `deploy`: `github.ref == 'refs/heads/main' && !github.event.repository.private` and the ledger-head skip of §14.9.9 |
+| `pages.yml` (DOCS) | `Site` | `push` to `main` with `paths: ["docs/**", "mkdocs.yml", "insbench/**", "leaderboard/*.py", "leaderboard/amendments/**", "leaderboard/rules/**"]` (the API reference is built from the docstrings, `leaderboard/build_site.py` and the modules it imports write the table, and the rules file carries the marks); `workflow_run` of `["Leaderboard scoring"]`, `types: [completed]`; `workflow_dispatch`; a commented fallback `schedule` (§14.9.9) | top `{}`; `build` `contents: read`, `pages: read`; `deploy` `pages: write`, `id-token: write` | `github-pages` (job `deploy`) | none | `deploy`: `github.ref == 'refs/heads/main' && !github.event.repository.private` and the ledger-head skip of §14.9.9 |
 | `suite-open.yml` (WF) | `Suite (open)` | `pull_request` with `paths: ["insbench/**", "pyproject.toml", ".github/workflows/suite-open.yml"]`; `push` to `main`; `schedule` `"41 2 * * 1"`; `workflow_dispatch` | `contents: read` | none | none (the public practice key is read from `leaderboard/practice.key`) | jobs §14.9.10 |
 | `suite-hidden.yml` (WF) | `Suite (hidden)` | `workflow_dispatch` with inputs `mode` (`build`, `verify`) and `suite` (`suite-2027.1`, `suite-practice`); `schedule` `"23 4 1 * *"` (verify of `suite-2027.1`; exit 0 with the line `manifest not complete` while its manifest is `open-only`). No input `sample_streams` (O5) | top `{}`; `wheel` `contents: read`; `generate` `contents: read`; `draft-release` `contents: write` | `generate`: `${{ inputs.suite == 'suite-practice' && 'suite-practice' \|\| (inputs.mode == 'build' && 'suite-2027-1-build' \|\| 'suite-2027-1') }}` | `INSBENCH_SUITE_KEY` in exactly one step of `generate` | every job: `github.ref == 'refs/heads/main'`; jobs §14.9.10 |
 | `submission-check.yml` (WF) | `Submission check` | `pull_request` with `types: [opened, synchronize, reopened, ready_for_review]` and `paths: ["leaderboard/submissions/**"]` | `contents: read` | none | none | job `check`: `vars.LEADERBOARD_ENABLED == 'true' \|\| github.event.pull_request.head.repo.fork` |
@@ -10296,9 +10296,10 @@ packages only through the composite action of §14.9.7 (D-183; asserted by
 
 **Environments** (D-164, D-186; created by the owner, runbook step 12; each
 with deployment branches "Selected branches and tags" → `main`, so a workflow
-on another branch cannot read the secret). They have to exist before the
-workflow files that name them reach `main`: GitHub creates a missing
-environment on first use, without a reviewer and without a branch rule.
+on another branch cannot read the secret). They have to exist, with their
+branch rules, before a secret is put into them: GitHub creates a missing
+environment on first use, without a reviewer and without a branch rule, and
+the monthly run of `suite-hidden.yml` can do that before step 12.
 
 | Environment | Used by | Required reviewers | Secret |
 | --- | --- | --- | --- |
@@ -11278,7 +11279,7 @@ What one hostile pull request, account or group of accounts can do:
 | Passing the approval gate: an expired approval run, a head commit shared with an approved pull request | E504 requires a completed run of the same head repository and actor with a started job; accounts younger than 30 days *(prov.)* need a maintainer's label; a deleted author gets E499 |
 | A free look at a Score before the quota is debited | `reserve` closes the pull request and writes the counting event before `score` runs |
 | Copying the top entry with tiny changes | E405 for identical files; the sketch sets `derived_auto` (badge "similar") when three quarters of the kept predictions agree; not caught, and stated so: averages, copies scaled by more than 0.1 %, copies with more than a quarter of the 64 public positions changed |
-| Overtaking: the public files of a waiting pull request handed in first under another account | the place in the queue is the first check run of the present head commit, so an old draft that receives the files is behind; a candidate waits for one with an earlier place whose files agree. Residual: while the first run of a new contributor waits for approval (E504), a copy whose check has completed can be scored first, and the original gets E405, which is final for its head commit. Then a maintainer withdraws the copy and the author pushes a new commit |
+| Overtaking: the public files of a waiting pull request handed in first under another account | the place in the queue is the first check run of the present head commit, so an old draft that receives the files is behind; a candidate waits for one with an earlier place whose files agree. Residual: while a run waits for approval (E504; with the strict setting of runbook step 8 every run of an outside contributor does), a copy whose check has completed can be scored first, and the original gets E405, which is final for its head commit. Then a maintainer withdraws the copy and the author pushes a new commit |
 | Marking the entry of somebody else as a copy | nobody can plant a file that agrees with later honest ones, except by handing in a model that others will fit too; constant files are not compared, the text gives the number of agreeing files and no verdict, and a withdrawn entry is compared with nothing |
 | Many pull requests or accounts | each head commit is decided once; the accounts take turns; E503 after 10 rejections in 7 days, before a file is listed (one comment per head commit remains); E502 bounds the scored submissions per day over all accounts; §14.8.7 bounds what selection and probing gain. Residual: every further account has a turn of its own, and 20 accounts older than 30 days that each close a pull request between `validate` and `reserve` fill a run without a slot debited |
 | A practice round spending real quota or breaking the MAC check | events, quotas, E404, E405 and `verify_ledger` are scoped to the suite |
@@ -12454,8 +12455,9 @@ concurrency: {group: release, cancel-in-progress: false}
 
 | Job | Needs | Runner, timeout | Permissions, environment | Steps |
 | --- | --- | --- | --- | --- |
-| `build` | | `ubuntu-24.04`, 20 *(prov.)* | `contents: read` | on `workflow_dispatch` with `dry_run` false: fail with `release.yml publishes only from a pushed tag vX.Y.Z; run it with dry_run=true`; checkout (`fetch-depth: 0`); setup-uv, Python 3.14; on a tag push `python tools/release_check.py source --tag "$GITHUB_REF_NAME"`, on dispatch `python tools/release_check.py source --dry-run`; `uv build --build-constraints leaderboard/env/build.txt --require-hashes` (this wheel later runs beside the key, §14.9.7); twine check; `python tools/release_check.py dist dist`; the wheel smoke test of §14.13.2; `actions/upload-artifact` (name `dist`, `retention-days: 7`) |
-| `publish` | `build` | `ubuntu-24.04`, 15 *(prov.)* | `id-token: write` only; `environment: {name: pypi, url: "https://pypi.org/p/insbench"}`; `if: github.event_name == 'push' && github.ref_type == 'tag'` | `actions/download-artifact` (name `dist`, path `dist`); `pypa/gh-action-pypi-publish` (trusted publishing; no token is stored) |
+| `build` | | `ubuntu-24.04`, 20 *(prov.)* | `contents: read` | on `workflow_dispatch` with `dry_run` false: fail with `release.yml publishes only from a pushed tag vX.Y.Z; run it with dry_run=true`; checkout (`fetch-depth: 0`); setup-uv, Python 3.14; on a tag push `python tools/release_check.py source --tag "$GITHUB_REF_NAME"`, on dispatch `python tools/release_check.py source --dry-run`; `uv build --build-constraints leaderboard/env/build.txt --require-hashes` (this wheel later runs beside the key, §14.9.7); `python tools/release_check.py dist dist`; `actions/upload-artifact` (name `dist`, `retention-days: 7`). Nothing that is not pinned by hash runs before the upload |
+| `check` | `build` | `ubuntu-24.04`, 15 *(prov.)* | `contents: read` | setup-uv, Python 3.14; `actions/download-artifact` (name `dist`, path `dist`); twine check; the wheel smoke test of §14.13.2 |
+| `publish` | `build`, `check` | `ubuntu-24.04`, 15 *(prov.)* | `id-token: write` only; `environment: {name: pypi, url: "https://pypi.org/p/insbench"}`; `if: github.event_name == 'push' && github.ref_type == 'tag'` | `actions/download-artifact` (name `dist`, path `dist`); `pypa/gh-action-pypi-publish` (trusted publishing; no token is stored) |
 | `draft-release` | `publish` | `ubuntu-24.04`, 10 *(prov.)* | `contents: write` | checkout; `actions/download-artifact` (name `dist`, path `dist`); `python tools/release_check.py notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"`; `gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "insbench <version>" --notes-file "$RUNNER_TEMP/notes.md" dist/*` with `GH_TOKEN: ${{ github.token }}`; the owner publishes the draft |
 
 - The artifact is called `dist`, without the number of the attempt that §14.9.1
@@ -12480,8 +12482,8 @@ concurrency: {group: release, cancel-in-progress: false}
 
 **Gates.** A version `X.Y.Z` is tagged only when G1-G7 hold and the
 release record on `main` says so (§14.13.8). The tagged commit is, for
-1.0.0, the manifest commit X+1 of §14.13.7 (D-164), and for a release
-without a new suite the release merge. G1-G3, G5 and G6 run on the tagged
+1.0.0, the manifest commit X+1 of §14.13.7 (D-164) or a repair that follows
+it (D-235), and for a release without a new suite the release merge. G1-G3, G5 and G6 run on the tagged
 commit; G4 and G7 run on it or, for 1.0.0, on X (X..X+1 changes only the
 manifest and `CHANGELOG.md`, M1), so that the weekly jobs can start while
 the hidden build waits for approval.
@@ -12570,10 +12572,13 @@ python tools/release_check.py notes vX.Y.Z
 | S6 | `source` | with a final version of major 1: `tests/api/public_api_1.0.0.json` exists and its SHA-256 equals the constant `PUBLIC_API_1_0_0_SHA256` (a string of 64 hex characters, set by the release pull request; `None` before it) |
 | S7 | `source` | the pairs of `VERIFIED_NUMPY` (read from `insbench/_numpy.py`) equal the line `Verified numpy releases: ...` of `docs/stability.md`; with a final version the line has no "CI pending" label |
 | S8 | `source` | for every suite whose `insbench/suite/data/<suite>/manifest.json` has status `complete` and whose `definition.json` does not say `"practice": true`, M1-M4 hold (practice suites are built at every version, §14.4) |
+| S9 | `source` | with a final version: the `definition.json` of every suite that is not a practice suite has a `key_commitment`, and its `manifest.json` has the same one (runbook step 17 comes before the release merge; without it the hidden build refuses every key) |
+| S10 | `source` | with a final version `README.md`, `docs/index.md` and `docs/suite.md` hold none of the phrases of the time before the release (`STALE` in the tool: "pre-alpha", "not on PyPI", "not exist yet" and others), and every link of `README.md` is absolute or starts with `#`, because PyPI does not resolve relative links |
 | T1 | `source --tag` | the tag is `v` + `__version__`, and the version is final |
 | T2 | `source --tag` | the checked-out commit is an ancestor of `origin/main` (`git merge-base --is-ancestor HEAD origin/main`) |
-| T3 | `source --tag` | the release record `docs/release-records/<version>.md`, read from `origin/main` (`git show origin/main:<path>`), exists, names the checked-out commit as "Tagged commit", and has the seven gate rows of §14.13.8, each with at least one run URL matching `https://github\.com/[^/]+/[^/]+/actions/runs/\d+` and the result `green` (G1-G3, G5, G6), `green` or `green except the D-071 criterion (G7)` (G4), or a text that begins `run and reported` (G7) |
+| T3 | `source --tag` | the release record `docs/release-records/<version>.md`, read from `origin/main` (`git show origin/main:<path>`), exists, names the checked-out commit as "Tagged commit", and has the seven gate rows of §14.13.8, each with at least one run URL matching `https://github\.com/[^/]+/[^/]+/actions/runs/\d+` (G5: two different ones) and the result `green` (G1-G3, G5, G6), `green` or `green except the D-071 criterion (G7)` (G4), or a text that begins `run and reported` (G7) |
 | T4 | `source --tag` | `git diff --name-only HEAD origin/main` lists only `docs/release-records/<version>.md` (nothing but the record was merged after the tagged commit) |
+| T5 | `source --tag` | the manifest of every suite that is not a practice suite has status `complete` or `retired`: the tag is on X+1, not on the release merge X |
 | D1 | `dist` | DIR holds exactly `insbench-<version>-py3-none-any.whl` and `insbench-<version>.tar.gz` |
 | D2 | `dist` | the wheel holds only `insbench/**` and `insbench-<version>.dist-info/**`, among them `insbench/py.typed` and `insbench/suite/data/<suite>/definition.json` and `manifest.json` for every suite directory of the source tree |
 | D3 | `dist` | the metadata `Version` equals `__version__`; `Requires-Dist` names `numpy>=2.1,<3` |
@@ -12585,8 +12590,8 @@ python tools/release_check.py notes vX.Y.Z
 | M4 | `manifest-commit` | `key_commitment` at E equals that at B, and the manifest at HEAD equals that at E |
 | N1 | `notes` | prints the body of the section `## [<version>] - <date>` of `CHANGELOG.md`; fails if it is missing |
 
-Tests (`tests/test_release_files.py`, fast suite, no network): S1-S7 on
-the tree; `source --tag` accepts a temporary git repository with a
+Tests (`tests/test_release_files.py`, fast suite, no network): S1-S7, S9 and
+S10 on the tree; `source --tag` accepts a temporary git repository with a
 matching fake final version, record and `origin/main`, and refuses a wrong
 tag, a `.dev` version, a missing changelog section, a record without a
 gate row and an `origin/main` that changes another file after the tagged
@@ -12609,11 +12614,11 @@ action is named.
 | Step | Who | What | Runbook |
 | --- | --- | --- | --- |
 | before | owner | creates the key in a terminal outside any agent session, stores it in the environments `suite-2027-1` and `suite-2027-1-build` and offline, and merges "suite-2027.1 key commitment", which makes the definition of `suite-2027.1` final (commitment, `sample_streams`, 72 values of `descriptor_sha256`; §14.4) and sets the same commitment in the open-only manifest (M4) | 17 |
-| 7a | lead, owner | the lead prepares "Release 1.0.0": version `1.0.0`, classifier 5, `## [1.0.0] - <date>` in `CHANGELOG.md`, `CITATION.cff`, `tests/api/public_api_1.0.0.json` and `PUBLIC_API_1_0_0_SHA256`, the final `VERIFIED_NUMPY` after G2, README links to the site, the manifest of `suite-2027.1` with status `open-only` and every digest of the open tasks (no `bytes` and `sha256`); the owner merges it untagged: commit X | 18 |
-| 7b | owner | the hidden build at X: `suite-hidden.yml` in mode `build`, approved in the environment `suite-2027-1-build`; the workflow has no `sample_streams` input (the definition fixes it); result: a draft release `suite-2027.1` (tag `suite-2027.1` at X) with 12 archives and `manifest.json`; nothing is public | 19 |
+| 7a | lead, owner | the lead prepares "Release 1.0.0": version `1.0.0`, classifier 5, `## [1.0.0] - <date>` in `CHANGELOG.md`, `CITATION.cff`, `tests/api/public_api_1.0.0.json` and `PUBLIC_API_1_0_0_SHA256`, the final `VERIFIED_NUMPY` after G2, README, `docs/index.md`, `docs/suite.md` and `docs/api/cli.md` written as they are true for the published 1.0.0, every link of the README absolute (to the site or to a file on `main`; S10), the manifest of `suite-2027.1` with status `open-only` and every digest of the open tasks (no `bytes` and `sha256`); the owner merges it untagged: commit X | 18 |
+| 7b | owner | the hidden build at X: `suite-hidden.yml` in mode `build`, approved in the environment `suite-2027-1-build`; the workflow has no `sample_streams` input (the definition fixes it); result: a draft release `suite-2027.1` (tag `suite-2027.1` at X) with 15 files; the release is a draft, but the approval is the point of no return: the repository is public, so every signed-in user can read the hidden files through the artifact of the run (§14.9.10) | 19 |
 | 7c | lead, owner | the lead opens "suite-2027.1 manifest" from the run's artifact; `release_check manifest-commit --suite suite-2027.1` holds (M1-M4); the owner merges: commit X+1 | 20 |
 | 7d | owner, lead | on X+1: G5 ("Suite (open)", "Suite (hidden)" in mode `verify`) and `ci.yml` (G1-G3, G6); the weekly workflow by dispatch on X or X+1 (G4, G7); the lead writes `docs/release-records/1.0.0.md` with "Tagged commit" X+1; the owner merges the pull request, which changes only that file (commit X+2, not tagged) | 21 |
-| 7e | owner | publishes the draft release `suite-2027.1` (from here the hidden training files of this key are public and the suite id is used up); tags X+1 (`git tag -s v1.0.0 -m "insbench 1.0.0" <X+1>`), which starts `release.yml`; approves `pypi`; checks `pip install insbench==1.0.0` in a fresh environment; publishes the draft GitHub release `v1.0.0` | 22, 23 |
+| 7e | owner | checks the tree of X+1 and the files of the draft against the merged manifest, then publishes the draft release `suite-2027.1` (from here everybody can download the files without an account, and the suite id is used up); tags X+1 (`git tag -s v1.0.0 -m "insbench 1.0.0" <X+1>`), which starts `release.yml`; approves `pypi`; checks `pip install insbench==1.0.0` in a fresh environment; publishes the draft GitHub release `v1.0.0` | 22, 23 |
 | after | lead, owner | "Start 1.0.1.dev0" (it pins the hash of the PyPI wheel in `leaderboard/env/suite-2027.1.txt`, §14.9); opening the leaderboard | 24, 25 |
 
 - The 1.0.0 wheel contains the complete manifest of `suite-2027.1`. The
@@ -12621,10 +12626,14 @@ action is named.
   lock, not the hash of the wheel that contains it (§14.6).
 - A release without a new suite (1.0.1 and later) has no 7b and 7c: the
   release merge is the tagged commit, and the record is merged after it.
-- Nothing may be merged into `main` between X and the tag except X+1 and
-  the record (M1 and T4 refuse it).
-- `main` carries version `1.0.0` untagged between 7a and 7e; nothing is
-  public before the owner publishes the draft release.
+- Nothing but X+1 is merged between X and X+1 (M1), and nothing but the
+  record after the tagged commit (T4). A repair that changes no generated
+  data may follow X+1. Then all gates G1-G7 run again on the repair commit,
+  the weekly workflow included, and the record names that commit as the
+  tagged commit (D-235).
+- `main` carries version `1.0.0` untagged between 7a and 7e. The hidden
+  training files can be read from the approval in 7b on; the package and the
+  two GitHub releases are public only after the clicks of 7e.
 
 #### 14.13.8 The release record
 

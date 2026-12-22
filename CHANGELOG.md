@@ -141,6 +141,9 @@ and commit ff91df2 the code.
 - An example in the docstring of every stable public object of `insbench` and
   `insbench.baselines` (41 were missing). The examples use only the public API
   and run in the fast suite (D-230).
+- Release checks S9, S10 and T5 of `tools/release_check.py`, a separate job for
+  code without pinned hashes in `release.yml`, and a runbook that says what to do
+  when a gate is red (D-235).
 - Draft preprint in docs/paper (D-180), not published. It has a working title,
   an authors placeholder, an abstract and all sections up to availability.
   `docs/paper/make_tables.py` writes four of its tables from the specification

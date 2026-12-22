@@ -705,10 +705,9 @@ _PENDING: Final = """\
 - `mark pending`: it is not decided yet whether the cell is `family-informative`. The leaderboard
   opens only after the marks are set."""
 
-_CLOSED: Final = """\
+_NO_RESULTS: Final = """\
 No results yet.
 
-The leaderboard is not open: no submission is scored before the owner of the project opens it.
 [How to submit](submit.md) describes the format, [Rules](rules.md) the scoring and the quotas."""
 
 _PRACTICE_NOTE: Final = """\
@@ -727,7 +726,7 @@ def _index(
     rules = page.rules
     out = ["# Leaderboard", ""]
     if not rows and not withdrawn:
-        out += [_CLOSED, ""]
+        out += [_NO_RESULTS, ""]
     else:
         page.number_notes(rows)
         out += [

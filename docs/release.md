@@ -29,7 +29,7 @@ The tag of 1.0.0 goes on the manifest commit X+1 (step 20), never on the head of
   `gh run view <run id> --json headSha,conclusion` and writes the links into
   `docs/release-records/1.0.0.md` (format: `docs/release-records/README.md`).
   `release.yml` refuses the tag unless that record, read from `main`, names the tagged
-  commit and gives a green run for every gate (checks T1-T4 of
+  commit and gives a green run for every gate (checks T1-T5 of
   `tools/release_check.py`).
 - Runs on `stage/v1.0` or on a release candidate show progress; they are not gate
   evidence (X9 of spec §14.14 needs them on the release commit).
@@ -60,8 +60,8 @@ by SHA (`tests/test_hygiene.py` checks it). The workflows of v0.4 that are still
 
 Settings → Actions → General → Workflow permissions → "Read repository contents and
 packages permissions"; untick "Allow GitHub Actions to create and approve pull
-requests". On the same page, under fork pull request workflows: "Require approval for
-all external contributors".
+requests". The setting for pull requests from forks exists only for a public
+repository: step 8.
 
 ### Step 4. First cross-platform run
 
@@ -88,7 +88,8 @@ a separate pull request.
 
 Read the pull request `stage/v1.0` → `main`: its text is the stage report (X1-X8 and
 X12 with their evidence; X9-X11, X13 and X14 with their state and the step of each).
-Merge it. `main` then carries version `1.0.0rc1`.
+Merge it with "Create a merge commit", not with squash or rebase: the decision log cites
+commits of the stage. `main` then carries version `1.0.0rc1`.
 
 ### Step 8. Make the repository public
 
@@ -99,6 +100,18 @@ visible; no secret has ever been configured. Do step 15 on the same day. A pendi
 publisher does not reserve the name `insbench` on PyPI: until the first upload
 (step 23) anyone can register it, and the pending publisher then lapses. From here
 `ci.yml` runs every job on every pull request without any edit.
+
+Then Settings → Actions → General → "Approval for running fork pull request workflows from
+contributors". The choice is yours:
+
+- "Require approval for all external contributors": every run of "Submission check" of an
+  outside pull request waits for your click, also after each new push. Submissions are never
+  merged, so "first-time contributors" has the same effect here.
+- "Require approval for first-time contributors who are new to GitHub": scoring is
+  unattended, as O7 says. The run has a read token and no secret, and E504 asks for an
+  account of 30 days in any case.
+
+Until you choose, take the first one; steps 14 and 25 say how to approve.
 
 ### Step 9. Rulesets
 
@@ -181,6 +194,9 @@ gh label create reproducibility
 This switches on the practice leaderboard only. The leaderboard of `suite-2027.1`
 stays off until step 25 (O7).
 
+Then publish the site: `gh workflow run pages.yml --ref main`, wait for the job "Deploy the
+site", open the address that it shows and check that the table page names `suite-practice`.
+
 ### Step 14. Practice round in public
 
 The acceptance clause "an external participant submits without help" (X10).
@@ -191,14 +207,28 @@ it holds nothing secret, since the practice key is public. The files name the in
 version that wrote them, so their checksums are not those of the practice manifest in
 the package: [How to submit](leaderboard/submit.md) tells participants to build the
 files themselves, or to pass the `manifest.json` of this release with `--manifest`
-(D-233). Find one outside person and send only the link to the documentation site; do
-not answer questions. The lead records what the person had to ask.
+(D-233). Before you look for a participant, merge the pull request "Practice round", which the
+lead prepares: it changes the notes that say that nothing is scored (`docs/leaderboard/submit.md`,
+`docs/leaderboard/rules.md`, `docs/index.md`, `docs/suite.md`, `leaderboard/README.md`,
+`leaderboard/submissions/README.md`) to say that `suite-practice` is scored now. Find one outside
+person and send only the link to the documentation site; do not answer questions. The lead
+records in `docs/acceptance.md` (X10) what the person had to ask.
+
+If the run "Submission check" waits for approval (step 8), open the pull request and approve it;
+that is not an answer to a question. Waiting runs:
+`gh run list --workflow submission-check.yml --status action_required`. If the bot gives E504 for
+the age of the account, add the label `leaderboard:allow-new-account`.
 
 In this round the lead also checks on GitHub what could only be tried locally (D-224):
 
 - a pull request from a fork starts "Submission check", and its summary names the right suite;
 - the scoring run finds that check, scores the entry and opens or closes the pull request;
 - a run whose job `score` fails leaves the outcomes that spec §14.9.2 gives for `record`;
+- the scoring run can push to `leaderboard-data` under the ruleset of step 9, and after a second
+  attempt of a check run the listing still gives the right place in the queue (D-223);
+- after the scoring run the workflow "Site" starts by itself and the site shows the new row; if
+  not, the commented `schedule` in `pages.yml` is switched on (D-169);
+- the log of `setup-uv` shows that the download of uv was checked (D-224);
 - the times of all jobs against their time limits, which are provisional.
 
 ### Step 15. PyPI
@@ -216,24 +246,37 @@ The questions on keyed streams, the data freeze, the leaderboard rules and D-071
 
 ### Step 17. Create the key
 
-In your own terminal, never inside an agent session, in an up-to-date checkout of
-`main`:
+Start only when X10 is recorded in `docs/acceptance.md` (step 14). In your own terminal, never
+inside an agent session, in an up-to-date checkout of `main` with insbench installed in its `.venv`:
 
 ```bash
-uv run insbench suite keygen --out ~/suite-2027.1.key --suite suite-2027.1
+uv run --no-sync insbench suite keygen --out ~/suite-2027.1.key --suite suite-2027.1
 gh secret set INSBENCH_SUITE_KEY --env suite-2027-1 --repo OWNER/REPO < ~/suite-2027.1.key
 gh secret set INSBENCH_SUITE_KEY --env suite-2027-1-build --repo OWNER/REPO < ~/suite-2027.1.key
 ```
 
 The first command prints only `suite-2027.1 key commitment <64 hex>`. Copy the key
-file to an offline store (a password manager and one paper copy), then
-`rm ~/suite-2027.1.key`. Give the lead the commitment, never the key, and merge the
+file to an offline store (a password manager and one paper copy). GitHub never shows a secret
+again, so check each copy before you delete the file. Type or paste the key of the copy; nothing is
+shown and nothing is written to the disk:
+
+```bash
+read -rs KEY; export KEY
+uv run --no-sync python -c "from insbench.suite._keys import key_commitment, read_key; print(key_commitment(read_key(key_env='KEY'), 'suite-2027.1'))"
+unset KEY
+```
+
+It must print the same 64 characters as `keygen`, for the paper copy and for the password manager.
+Only then `rm ~/suite-2027.1.key`. Give the lead the commitment, never the key, and merge the
 pull request "suite-2027.1 key commitment". It changes one field, `key_commitment`, in
 two files: the definition and the open-only manifest of the suite.
 
 ### Step 18. Merge "Release 1.0.0"
 
-Merge the pull request "Release 1.0.0". **Do not tag.** This merge is commit X. To let
+Merge the pull request "Release 1.0.0". **Do not tag.** This merge is commit X. Read its README,
+`docs/index.md` and `docs/suite.md` first: they have to be true for the published 1.0.0
+(`pip install insbench`, the files in the release `suite-2027.1`, the leaderboard opens later),
+because PyPI shows the README and never lets the text of a version change. To let
 gates G4 and G7 run while the hidden build waits, start the weekly workflow on X right
 away: `gh workflow run nightly.yml --ref main`.
 
@@ -241,14 +284,21 @@ away: `gh workflow run nightly.yml --ref main`.
 
 `gh workflow run suite-hidden.yml --ref main -f mode=build -f suite=suite-2027.1`.
 The workflow has no input `sample_streams`: the definition of the suite fixes the keyed
-streams. On the run page: Review deployments → `suite-2027-1-build` → Approve. Result:
-a draft release `suite-2027.1` with 12 archives and `manifest.json`. Nothing is public
-yet.
+streams. On the run page: Review deployments → `suite-2027-1-build` → Approve.
+
+**This click is the point of no return.** The repository is public, so from here every signed-in
+GitHub user can read the hidden training files through the artifact of the run (spec §14.9.10).
+Approve only when `CI`, `Suite (open)` and `Weekly` are green on X (`gh run list --commit <X>`),
+and within 3 days: after that the wheel of the run is gone. Then use "Re-run all jobs", never only
+the failed ones; the approval is asked again.
+
+Result: a draft release `suite-2027.1` with 15 files (12 archives, `manifest.json`,
+`postcodes-2000.csv.gz` and `README.txt`). The release itself is still a draft.
 
 ### Step 20. Merge the manifest
 
 Merge the pull request "suite-2027.1 manifest", which the lead prepares from the run's
-artifact; it changes the manifest of `suite-2027.1` (and `CHANGELOG.md`) only, and
+artifact, byte for byte; it changes the manifest of `suite-2027.1` (and `CHANGELOG.md`) only, and
 `python tools/release_check.py manifest-commit --suite suite-2027.1` holds on it. This
 merge is commit X+1, the commit that will be tagged. From here until the tag nothing
 is merged into `main` except the release record of step 21.
@@ -268,10 +318,38 @@ If the weekly workflow did not run on X after step 18, start it now:
 `docs/release-records/1.0.0.md` with "Tagged commit" X+1 and the run links; merge that
 pull request (it changes only that file; commit X+2, not tagged).
 
+**If a gate is red:**
+
+- A repair that changes no generated data is merged after X+1. Then every gate G1-G7 runs again on
+  the repair commit, the weekly workflow included, and the record names that commit as the tagged
+  commit (D-235). If a record was merged already, merge a new one.
+- A repair before X+1 (check M1 refuses it between X and X+1): delete the draft
+  (`gh release delete suite-2027.1`), the repaired `main` is the new X, and step 19 is repeated.
+- A repair that changes generated data: stop and ask the lead. The hidden files of step 19 were
+  readable, so this suite id cannot be used again.
+
 ### Step 22. Publish the suite
 
-`gh release edit suite-2027.1 --draft=false --repo OWNER/REPO`. From here the hidden
-training files of this key are public and the suite id is used up.
+This step and step 23 cannot be undone. Check first, in an up-to-date checkout of `main`:
+
+```bash
+git switch main && git pull
+X1=$(git show origin/main:docs/release-records/1.0.0.md | sed -n 's/^- Tagged commit: //p')
+git switch --detach "$X1" && python tools/release_check.py source --tag v1.0.0
+gh release list --repo OWNER/REPO                     # exactly one draft suite-2027.1; delete any other
+gh release download suite-2027.1 --dir ../suite-draft --repo OWNER/REPO
+cmp ../suite-draft/manifest.json insbench/suite/data/suite-2027.1/manifest.json
+insbench suite verify ../suite-draft --suite suite-2027.1 --all --files \
+    --manifest insbench/suite/data/suite-2027.1/manifest.json
+git switch main
+```
+
+Go on only if the first check says `every check holds (S1-S10, T1-T5) for v1.0.0`, `cmp` prints
+nothing and `verify` ends with `0 mismatches`. Then
+`gh release edit suite-2027.1 --draft=false --repo OWNER/REPO`. From here everybody can download the
+files without an account, and the suite id is used up. If wrong files were published, replace them
+with `gh release upload suite-2027.1 --clobber` from the artifact of the right run, which GitHub
+keeps for 7 days (not tried).
 
 ### Step 23. Tag X+1
 
@@ -288,10 +366,26 @@ The push starts `release.yml`. On its run: Review deployments → `pypi` → App
 check `pip install insbench==1.0.0` in a fresh environment, and publish the draft
 GitHub release `v1.0.0` that the workflow prepared.
 
+If the job "Build and check" or "Check the files" is red, nothing was published. Delete the tag
+(`git push --delete origin v1.0.0 && git tag -d v1.0.0`), repair as in step 21, merge a record that
+names the new commit, and tag that commit. After your approval of `pypi` the version 1.0.0 is used
+up: PyPI never takes a file name twice.
+
 ### Step 24. Start 1.0.1.dev0
 
 Merge the pull request "Start 1.0.1.dev0" (it pins the hash of the PyPI wheel in
-`leaderboard/env/suite-2027.1.txt`).
+`leaderboard/env/suite-2027.1.txt`). From then on this wheel runs beside the key. So build it
+yourself at the tagged commit first and compare its SHA-256 with the hash in the pull request and on
+PyPI:
+
+```bash
+git switch --detach v1.0.0
+uv build --wheel --build-constraints leaderboard/env/build.txt --require-hashes --out-dir ../wheel-check
+shasum -a 256 ../wheel-check/insbench-1.0.0-py3-none-any.whl; git switch main
+```
+
+If the hashes differ, compare the members of the two ZIP files, names and bytes: another zlib gives
+another hash for the same content. Merge only if every member is equal.
 
 ### Step 25. Open the leaderboard
 
@@ -302,21 +396,23 @@ gh variable set LEADERBOARD_ENV --body suite-2027-1
 ```
 
 The lead opens the reference pull requests (label `leaderboard:reference`); then
-`gh workflow run leaderboard-score.yml --ref main -f mode=reference` (the first run
-creates the branch `leaderboard-data`). Check that the run really started and was not
+`gh workflow run leaderboard-score.yml --ref main -f mode=reference` (the run creates the
+branch `leaderboard-data` if there is none). Check that the run really started and was not
 cancelled: GitHub keeps one waiting run per group, so a sweep can replace it while it waits;
 then start it again. Read the table on the site. Check that no
 cell of `leaderboard/rules/suite-2027.1.json` on `main` has `family_informative`
 `null` (the lead writes the marks once, from the results of W3 and W4, before
-the leaderboard opens; D-170, D-174); then
-`gh variable set LEADERBOARD_ENABLED --body true`.
+the leaderboard opens; D-170, D-174). Merge the pull request "Open the leaderboard", which the lead
+prepares: it removes the notes that say that the leaderboard is not open. Then
+`gh variable set LEADERBOARD_ENABLED --body true`. Waiting runs and the label for a young account:
+step 14.
 
 ### Step 26. Afterwards
 
 Preprint: read `docs/paper/`, set the authors, decide whether and where to publish it;
 any announcement is yours. GitHub disables scheduled workflows of a public repository
 after 60 days without activity: `gh workflow enable leaderboard-score.yml` (likewise
-`nightly.yml` and `ci.yml` if they were disabled).
+`nightly.yml`, `ci.yml`, `suite-open.yml` and `suite-hidden.yml` if they were disabled).
 
 ## Dry run of the release workflow
 

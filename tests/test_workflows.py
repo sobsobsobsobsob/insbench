@@ -223,7 +223,12 @@ TABLE = {
             "workflow_dispatch": {"dry_run": ("boolean", None, True)},
         },
         READ,
-        {"build": READ, "publish": {"id-token": "write"}, "draft-release": {"contents": "write"}},
+        {
+            "build": READ,
+            "check": READ,
+            "publish": {"id-token": "write"},
+            "draft-release": {"contents": "write"},
+        },
         {"publish": "pypi"},
         dict.fromkeys(
             ("publish", "draft-release"),
@@ -239,6 +244,7 @@ TABLE = {
                     "docs/**",
                     "mkdocs.yml",
                     "insbench/**",
+                    "leaderboard/*.py",
                     "leaderboard/amendments/**",
                     "leaderboard/rules/**",
                 ],

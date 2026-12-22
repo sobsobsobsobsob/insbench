@@ -16,6 +16,7 @@ on:
       - "docs/**"
       - "mkdocs.yml"
       - "insbench/**"
+      - "leaderboard/*.py"
       - "leaderboard/amendments/**"
       - "leaderboard/rules/**"
   workflow_run:

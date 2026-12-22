@@ -42,7 +42,7 @@ Exactly this, with the values in angle brackets filled in:
 ## Rules
 
 - **Tagged commit** is the full SHA of the commit that receives the tag. For 1.0.0 it
-  is the manifest commit X+1 (D-164); for a release without a new suite it is the
+  is the manifest commit X+1 (D-164), or a repair that followed it (D-235); for a release without a new suite it is the
   release merge. T3 compares it with the checked-out commit of the tag.
 - **Release merge (X)** is the merge of the pull request "Release X.Y.Z". The line
   **Manifest commit (X+1)** exists only when a suite manifest becomes complete in the
@@ -51,7 +51,8 @@ Exactly this, with the values in angle brackets filled in:
 - **Verified numpy releases** equals the line of `docs/stability.md` at the tagged
   commit, without the label "CI pending". The list above is an example.
 - **Run** holds at least one URL of the form
-  `https://github.com/OWNER/REPO/actions/runs/<run id>` per gate (two for G5). Each run
+  `https://github.com/OWNER/REPO/actions/runs/<run id>` per gate (two different ones for G5; the summary of "Suite (hidden)" must not say `manifest not
+  complete`). Each run
   must have run on the commit the gate names (check the head SHA with
   `gh run view <run id> --json headSha`): G1, G2, G3, G5 and G6 on the tagged commit;
   G4 and G7 on the tagged commit or, for 1.0.0, on X (spec §14.13.5).

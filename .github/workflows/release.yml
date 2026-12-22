@@ -52,7 +52,7 @@ jobs:
           activate-environment: true
           enable-cache: false
       - name: Source checks
-        # On a tag push also T1-T4: the tag equals the final version, the commit is on main,
+        # On a tag push also T1-T5: the tag equals the final version, the commit is on main,
         # and the release record on main names it (spec §14.13.6).
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then
@@ -63,8 +63,35 @@ jobs:
       # The back end is pinned by hash, because this wheel later runs beside the key of a suite
       # (spec §14.9.7).
       - run: uv build --build-constraints leaderboard/env/build.txt --require-hashes
-      - run: uvx --from twine==7.0.0 twine check --strict dist/*
       - run: python tools/release_check.py dist dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 (tag v7)
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+
+  check:
+    # Code that no hash pins (twine, the newest numpy, scipy and pandas) runs here, away from
+    # the files that publish uploads (spec §14.13.4).
+    name: Check the files
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          version: "0.12.23"
+          python-version: "3.14"
+          activate-environment: true
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 (tag v8)
+        with:
+          name: dist
+          path: dist
+      - run: uvx --from twine==7.0.0 twine check --strict dist/*
       - name: Smoke test of the wheel in a clean environment
         # Outside the checkout, so that `import insbench` cannot pick up the source tree.
         run: |
@@ -74,18 +101,12 @@ jobs:
           "$RUNNER_TEMP/wheel-env/bin/python" -c "import insbench; print(insbench.__version__, len(insbench.make_task(0, n_policies=1000).data))"
           "$RUNNER_TEMP/wheel-env/bin/python" -c "import insbench, pathlib, sys; sys.exit(0 if 'wheel-env' in pathlib.Path(insbench.__file__).parts else 'imported from ' + insbench.__file__)"
           "$RUNNER_TEMP/wheel-env/bin/insbench" --version
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 (tag v7)
-        with:
-          name: dist
-          path: dist/
-          retention-days: 7
-          if-no-files-found: error
 
   publish:
     # Trusted publishing: PyPI exchanges the OIDC token of this job for a short-lived upload
     # token; no token is stored anywhere.
     name: Publish to PyPI
-    needs: build
+    needs: [build, check]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

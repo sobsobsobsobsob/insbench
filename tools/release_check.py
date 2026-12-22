@@ -5,8 +5,8 @@ The script reads files and runs read-only ``git`` commands (``rev-parse``,
 insbench module: versions are read from the files with regular expressions,
 so it runs before the package is installed. Run it from the repository root::
 
-    python tools/release_check.py source --dry-run              # S1-S8
-    python tools/release_check.py source --tag vX.Y.Z           # S1-S8 and T1-T4
+    python tools/release_check.py source --dry-run              # S1-S10
+    python tools/release_check.py source --tag vX.Y.Z           # S1-S10 and T1-T5
     python tools/release_check.py dist DIR                      # D1-D5: the built wheel and sdist
     python tools/release_check.py manifest-commit --suite SUITE # M1-M4: the rule X..X+1 of D-164
     python tools/release_check.py notes vX.Y.Z                  # N1: the CHANGELOG section
@@ -252,7 +252,7 @@ def suite_directories(root: Path) -> list[Path]:
     return sorted(path for path in data.iterdir() if path.is_dir()) if data.is_dir() else []
 
 
-# --- source: S1-S8 ---------------------------------------------------------------------
+# --- source: S1-S10 ---------------------------------------------------------------------
 
 
 def check_s1(root: Path, version: str | None) -> list[str]:
@@ -381,25 +381,77 @@ def check_s7(root: Path, version: str | None) -> list[str]:
     return problems
 
 
-def check_s8(root: Path, version: str | None) -> list[str]:
-    """Check M1-M4 for every suite whose packaged manifest is complete.
+def real_suites(root: Path) -> list[tuple[Path, dict[str, Any], dict[str, Any]]]:
+    """Return directory, definition and manifest of every suite that is not a practice suite.
 
-    A practice suite is left out: it is built at every version, so its manifest
-    names no builder commit (spec §14.4). Only ``"practice": true`` in its
-    ``definition.json`` says so; a missing or unreadable definition does not.
+    A practice suite is built at every version, so its manifest names no builder
+    commit (spec §14.4). Only ``"practice": true`` in its ``definition.json`` says
+    so; a missing definition does not. A missing file counts as ``{}``.
     """
-    problems = []
+    found = []
     for directory in suite_directories(root):
-        text = read_text(directory / "manifest.json")
-        if text is None or json.loads(text).get("status") != "complete":
-            continue
-        definition = read_text(directory / "definition.json")
-        if definition is not None and json.loads(definition).get("practice") is True:
+        definition, manifest = (
+            json.loads(read_text(directory / name) or "{}")
+            for name in ("definition.json", "manifest.json")
+        )
+        if definition.get("practice") is not True:
+            found.append((directory, definition, manifest))
+    return found
+
+
+def check_s8(root: Path, version: str | None) -> list[str]:
+    """Check M1-M4 for every suite, practice suites excepted, whose manifest is complete."""
+    problems = []
+    for directory, _, manifest in real_suites(root):
+        if manifest.get("status") != "complete":
             continue
         problems += [
             f"{directory.name}: {p.check}: {p.text}"
             for p in manifest_problems(root, directory.name)
         ]
+    return problems
+
+
+def check_s9(root: Path, version: str | None) -> list[str]:
+    """Check that at a final version every suite has its key commitment, in both files.
+
+    Without it the hidden build refuses every key, after the release merge (D-164).
+    """
+    if version is None or not is_final(version):
+        return []
+    problems = []
+    for directory, definition, manifest in real_suites(root):
+        commitment = definition.get("key_commitment")
+        if commitment is None:
+            problems.append(f"{directory.name}: the definition has no key_commitment")
+        elif manifest.get("key_commitment") != commitment:
+            problems.append(f"{directory.name}: key_commitment of the manifest differs")
+    return problems
+
+
+STALE: Final = re.compile(
+    r"pre-alpha|is in development|not on PyPI|repository is private|development version"
+    r"|nothing is released|not exist yet",
+    re.IGNORECASE,
+)
+"""Phrases of the time before the first release (S10)."""
+STALE_PAGES: Final = ("README.md", "docs/index.md", "docs/suite.md")
+RELATIVE_LINK: Final = re.compile(r"\]\((?!https?://|#)([^)\s]+)")
+
+
+def check_s10(root: Path, version: str | None) -> list[str]:
+    """Check that the pages a final version ships do not describe the time before it."""
+    if version is None or not is_final(version):
+        return []
+    problems = []
+    for name in STALE_PAGES:
+        text = " ".join((read_text(root / name) or "").split())
+        found = sorted({match.group().lower() for match in STALE.finditer(text)})
+        if found:
+            problems.append(f"{name} still says {found}")
+    links = sorted(set(RELATIVE_LINK.findall(read_text(root / "README.md") or "")))
+    if links:
+        problems.append(f"README.md has relative links, which are dead on PyPI: {links}")
     return problems
 
 
@@ -412,11 +464,13 @@ SOURCE_CHECKS: Final[dict[str, Callable[[Path, str | None], list[str]]]] = {
     "S6": check_s6,
     "S7": check_s7,
     "S8": check_s8,
+    "S9": check_s9,
+    "S10": check_s10,
 }
 
 
 def source_problems(root: Path) -> list[Problem]:
-    """S1-S8 on the tree at ``root``."""
+    """S1-S10 on the tree at ``root``."""
     version = read_version(root)
     return [
         Problem(check, text)
@@ -425,7 +479,7 @@ def source_problems(root: Path) -> list[Problem]:
     ]
 
 
-# --- source --tag: T1-T4 ---------------------------------------------------------------
+# --- source --tag: T1-T5 ---------------------------------------------------------------
 
 
 def record_problems(record: str, commit: str) -> list[Problem]:
@@ -453,8 +507,11 @@ def record_problems(record: str, commit: str) -> list[Problem]:
             problems.append(f"gate {gate}: {len(cells) + 1} cells, expected 4")
             continue
         _, runs, result = cells
-        if RUN_URL.search(runs) is None:
+        links = set(RUN_URL.findall(runs))
+        if not links:
             problems.append(f"gate {gate}: no run URL")
+        elif gate == "G5" and len(links) < 2:
+            problems.append("gate G5: one run URL, expected those of both suite workflows")
         if gate == "G7":
             if not result.startswith("run and reported"):
                 problems.append(f"gate G7: result {result!r} does not begin 'run and reported'")
@@ -467,7 +524,7 @@ def record_problems(record: str, commit: str) -> list[Problem]:
 
 
 def tag_problems(root: Path, tag: str) -> list[Problem]:
-    """T1-T4 for a tag of the checked-out commit."""
+    """T1-T5 for a tag of the checked-out commit."""
     version = read_version(root) or ""
     problems = []
     if tag != f"v{version}":
@@ -492,6 +549,12 @@ def tag_problems(root: Path, tag: str) -> list[Problem]:
         extra = sorted(set(diff.out.splitlines()) - {path, ""})
         if extra:
             problems.append(Problem("T4", f"origin/main changes {extra} after the tagged commit"))
+    for directory, _, manifest in real_suites(root):
+        state = manifest.get("status")
+        if state not in ("complete", "retired"):
+            problems.append(
+                Problem("T5", f"the manifest of {directory.name} is {state}, not complete")
+            )
     return problems
 
 
@@ -754,7 +817,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Release checks of insbench (spec §14.13.6); run from the repository root.",
     )
     modes = top.add_subparsers(dest="mode", required=True)
-    source = modes.add_parser("source", help="S1-S8, and T1-T4 with --tag")
+    source = modes.add_parser("source", help="S1-S10, and T1-T5 with --tag")
     choice = source.add_mutually_exclusive_group(required=True)
     choice.add_argument("--dry-run", action="store_true", help="the consistency checks only")
     choice.add_argument("--tag", metavar="vX.Y.Z", help="the tag pushed for the checked-out commit")
@@ -793,8 +856,8 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None) -> int:
         problems = source_problems(root)
         if arguments.tag is not None:
             problems += tag_problems(root, arguments.tag)
-            return report(problems, f"every check holds (S1-S8, T1-T4) for {arguments.tag}")
-        return report(problems, "every check holds (S1-S8)")
+            return report(problems, f"every check holds (S1-S10, T1-T5) for {arguments.tag}")
+        return report(problems, "every check holds (S1-S10)")
     if arguments.mode == "dist":
         return report(dist_problems(root, arguments.directory), "every check holds (D1-D5)")
     if arguments.mode == "manifest-commit":

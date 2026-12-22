@@ -13,8 +13,10 @@
   one page share one session. A block that needs an optional dependency is preceded by the
   line ``<!-- requires: module [module ...] -->``; when one is missing, that block and every
   later block of the page are skipped.
-* Every link of the README points to a file of the repository (and to an existing heading),
-  never to the web, until the release pull request (D-180).
+* Before 1.0.0 every link of the README points to a file of the repository (and to an existing
+  heading), never to the web. From the release pull request on, the README is the page of the
+  project on PyPI, where a relative link is dead: every link is then an address of the site or
+  of a file on ``main``, checked against the files of the tree (D-180).
 * Every stable public object has an Examples section in its docstring; a property counts when
   the example of its class reads it (D-180). ``NOT_COVERED`` lists the members outside the
   stable contract, the only exceptions.
@@ -35,6 +37,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -107,6 +110,9 @@ def test_site_builds_in_strict_mode(tmp_path: Path) -> None:
     reference = (site / "api" / "baselines" / "index.html").read_text(encoding="utf-8")
     # Inherited members of the public classes are rendered (mkdocstrings inherited_members).
     assert 'id="insbench.baselines.PoissonGLM.fit"' in reference
+    # The page for missing addresses is served at any depth: its links start with the path of the
+    # site on GitHub Pages, which mkdocs takes from site_url.
+    assert 'href="/insbench/assets/stylesheets/' in (site / "404.html").read_text(encoding="utf-8")
 
 
 # --- the API reference -----------------------------------------------------------------------
@@ -164,6 +170,7 @@ PAGES_PATHS = [
     "docs/**",
     "mkdocs.yml",
     "insbench/**",
+    "leaderboard/*.py",
     "leaderboard/amendments/**",
     "leaderboard/rules/**",
 ]
@@ -443,10 +450,78 @@ def _link_problems(path: Path, root: Path) -> list[str]:
     return problems
 
 
-def test_readme_links_point_into_the_repository() -> None:
+PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+REPOSITORY = PYPROJECT["project"]["urls"]["Source"]
+"""``https://github.com/<owner>/<repository>``."""
+SITE = "https://{}.github.io/{}/".format(*REPOSITORY.removeprefix("https://github.com/").split("/"))
+"""The address of the documentation site on GitHub Pages (``pages.yml``)."""
+
+
+def _release_link_problems(path: Path, root: Path) -> list[str]:
+    """Describe every link of ``path`` that is dead on PyPI or leads to no page or file of ``root``.
+
+    An address of the site stands for its page (``SITE + "api/cli/"`` is ``docs/api/cli.md``,
+    ``SITE + "api/"`` is ``docs/api/index.md``), an address below ``REPOSITORY/blob/main/`` for
+    that file. No address is opened.
+    """
+    problems = []
+    for target in _link_targets(path):
+        address, _, anchor = target.partition("#")
+        if not address:
+            linked = path
+        elif address.startswith(SITE):
+            page = address.removeprefix(SITE)
+            if page and not page.endswith("/"):
+                problems.append(f"{target}: the address of a page ends with a slash")
+                continue
+            linked = root / "docs" / page / "index.md"
+            if not linked.is_file():
+                linked = root / "docs" / f"{page.rstrip('/')}.md"
+            if page.split("/")[0] in {name.removesuffix(".md") for name in NOT_PAGES}:
+                problems.append(f"{target}: not a page of the site")
+                continue
+        elif address.startswith(f"{REPOSITORY}/blob/main/"):
+            linked = root / address.removeprefix(f"{REPOSITORY}/blob/main/")
+        else:
+            problems.append(f"{target}: neither the site nor a file on main")
+            continue
+        if not linked.is_file():
+            problems.append(f"{target}: no such file")
+        elif anchor and linked.suffix == ".md" and anchor not in _anchors(linked):
+            problems.append(f"{target}: no heading with this anchor in {linked.name}")
+    return problems
+
+
+def test_readme_links_lead_somewhere() -> None:
     assert _link_targets(README), "no link found in the README: is the parser broken?"
-    problems = _link_problems(README, ROOT)
+    before = re.match(r"1\.0\.0(\.dev|a|b|rc)", insbench.__version__) is not None
+    problems = (_link_problems if before else _release_link_problems)(README, ROOT)
     assert not problems, "\n".join(problems)
+
+
+def test_release_link_check_finds_each_kind_of_dead_link(tmp_path: Path) -> None:
+    (tmp_path / "docs" / "api").mkdir(parents=True)
+    (tmp_path / "docs" / "index.md").write_text("# Home\n", encoding="utf-8")
+    (tmp_path / "docs" / "api" / "index.md").write_text("# API\n", encoding="utf-8")
+    (tmp_path / "docs" / "api" / "cli.md").write_text("# Line\n\n## Build\n", encoding="utf-8")
+    (tmp_path / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    probe = tmp_path / "probe.md"
+    files = f"{REPOSITORY}/blob/main"
+    good = [SITE, *(f"{SITE}api/{page}" for page in ("", "#api", "cli/", "cli/#build"))]
+    good += [f"{files}/LICENSE", "#title"]
+    bad = {
+        "docs/api/cli.md": "neither the site nor a file on main",
+        "https://example.org/": "neither the site nor a file on main",
+        f"{SITE}api/cli": "the address of a page ends with a slash",
+        f"{SITE}suite/": "no such file",
+        f"{SITE}api/cli/#nope": "no heading with this anchor in cli.md",
+        f"{SITE}PROJECT_OVERVIEW/": "not a page of the site",
+        f"{files}/NOTICE": "no such file",
+        "#nothing": "no heading with this anchor in probe.md",
+    }
+    links = "\n".join(f"[x]({target})" for target in [*good, *bad])
+    probe.write_text(f"# Title\n\n{links}\n", encoding="utf-8")
+    assert _release_link_problems(probe, tmp_path) == [f"{t}: {why}" for t, why in bad.items()]
 
 
 def test_link_check_finds_each_kind_of_broken_link(tmp_path: Path) -> None:

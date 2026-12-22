@@ -4,6 +4,9 @@
 # of `.github/workflows/pages.yml` before the build. The site loads nothing from a third
 # party: no web fonts, no analytics, no remote script.
 site_name: insbench
+# GitHub Pages serves the site below /insbench/. Only the page for missing addresses (404.html)
+# and sitemap.xml depend on this.
+site_url: https://sobsobsobsobsob.github.io/insbench/
 site_description: >-
   Synthetic insurance datasets with known ground truth and tunable difficulty, plus
   oracle-relative model evaluation.
