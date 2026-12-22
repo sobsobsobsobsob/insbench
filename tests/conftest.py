@@ -45,6 +45,17 @@ def pytest_configure(config: pytest.Config) -> None:
             config.addinivalue_line("filterwarnings", f"ignore:{message}:RuntimeWarning")
 
 
+def pytest_make_parametrize_id(val: object, argname: str) -> str | None:
+    """Name a very long text by its length.
+
+    pytest puts the name of the running test into an environment variable, and Python 3.11
+    on Windows refuses one of more than 32,767 characters.
+    """
+    if isinstance(val, (str, bytes)) and len(val) > 1000:
+        return f"{argname}-{len(val)}-long"
+    return None
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--runslow",

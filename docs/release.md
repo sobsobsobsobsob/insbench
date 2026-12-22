@@ -65,8 +65,8 @@ repository: step 8.
 ### Step 4. First cross-platform run
 
 `ci.yml` runs on every push to the pull request (D-238). The long jobs are yours to
-start: `gh workflow run nightly.yml --ref stage/v1.0`. Send the lead the links of red jobs; the lead repairs them inside the
-stage. `release.yml` cannot be started by hand before it is on `main` (GitHub starts
+start: `gh workflow run nightly.yml --ref stage/v1.0`. Send the lead the links of red
+jobs; the lead repairs them inside the stage. `release.yml` cannot be started by hand before it is on `main` (GitHub starts
 `workflow_dispatch` only for workflows of the default branch); until then its build
 steps run in the job `package` of `ci.yml`.
 

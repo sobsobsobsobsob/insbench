@@ -1282,6 +1282,12 @@ def test_pack_aligns_the_rows(run: Run, tiny: TinyBuild, tmp_path: Path) -> None
             "whole numbers",
             id="beyond the floats",
         ),
+        pytest.param(
+            "L0-H01.frequency.csv",
+            f"policy_id,prediction\n1,{'9' * 400}\n",
+            "L0-H01",
+            id="a prediction beyond the floats",
+        ),
         ("L0-H01.frequency.csv", "", "L0-H01.frequency.csv"),
         ("L0-H01.frequency.csv.gz", "plain", "not a gzip file"),
         (None, "", "holds no <task>.<target>.csv file"),

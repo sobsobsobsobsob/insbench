@@ -1,11 +1,11 @@
 name: CI
 
-# Spec §14.13.2 (D-181). The reduced matrix of the private repository (D-185, D-190): Linux
-# for the fast suite, the golden snapshots on all three systems at both ends of the supported
-# range on every pull request (invariant 1), and the full suite on macOS and Windows (test-os)
-# only outside pull requests until the repository is public; once it is public the same file
-# runs every job on every pull request. The job names are the required status checks of the
-# ruleset main (runbook step 9, docs/release.md); tests/test_release_files.py checks both.
+# Spec §14.13.2 (D-181). In the public repository (since 2026-12-22, D-238) every job runs on
+# every pull request: the fast suite on Linux, the golden snapshots on all three systems at both
+# ends of the supported range (invariant 1), and the full suite on macOS and Windows (test-os).
+# In a private repository test-os runs only outside pull requests (D-185, D-190). The job names
+# are the required status checks of the ruleset main (runbook step 9, docs/release.md);
+# tests/test_release_files.py checks both.
 # Actions are pinned to commit SHAs and runners to fixed labels. Timeouts are provisional
 # until the first measured run.
 

@@ -773,11 +773,12 @@ site that shows them.
 ## Reproducibility across platforms
 
 <!-- table: reproducibility | producer: REL | source: gate G2 on runners -->
-Pending: no continuous-integration run on another platform has taken place, so there is no list of
-platforms to print. Package REL records these runs when they exist (gate G2, D-185). Only local checks
-on macOS exist (D-210): the golden snapshots matched with numpy
-[2.1 to 2.5]{.fixed src="decisions:D-210"} on arm64 and, under emulation, with an x86-64 build. Linux,
-Windows and the AVX2 and AVX-512 code paths are not covered.
+Pending: the runs that decide are those on the release commit (gate G2), which does not exist yet;
+package REL records them. In local checks on macOS (D-210) the golden snapshots matched with numpy
+[2.1 to 2.5]{.fixed src="decisions:D-210"} on arm64 and, under emulation, with an x86-64 build. In the
+first continuous-integration runs of the development branch (D-238) they also matched on Linux and
+Windows, at both ends of that range. Which vector instructions (AVX2, AVX-512) those machines used
+was not recorded.
 <!-- end table: reproducibility -->
 
 # Discussion {#discussion}
@@ -906,8 +907,9 @@ The page `docs/limitations.md` of the repository has the full list; these are th
    the three residual channels of [Section 7](#suite), and the protection of the truth against
    adaptive submissions is a protocol whose effect is estimated, not proven. It has not met a real
    participant.
-9. **Reproducibility** is promised for the verified environments only. The golden snapshots have
-   been checked on macOS only; the cross-platform gate has not run (D-185, D-210). The recorded
+9. **Reproducibility** is promised for the verified environments only. The golden snapshots
+   matched on macOS, Linux and Windows during development (D-210, D-238); the cross-platform gate on
+   the release commit has not run. The recorded
    results of the acceptance of v0.3 give no measured values.
 10. **Baselines.** The baselines use fixed settings of the library; they are reference points, not
     tuned competitors. No neural network and no tabular foundation model is among them, and only the

@@ -70,7 +70,7 @@ off-by-default knob `world_structure` plus declared tracks and the mark
 `family-informative`, with the no-go rule of D-174 (D-171 to D-174 as to
 the route; the rule applied on 2026-12-22 and the knob was removed, D-217); the public interface at 1.0 with its breaking items and the
 declaration of internal modules (D-175); CI during the stage, the
-repository private until `1.0.0rc1` (D-185); the master key and the
+repository private until `1.0.0rc1` (D-185; public since 2026-12-22, D-238); the master key and the
 leaderboard in this repository (D-186); keyed sample streams for hidden
 suite tasks and the start date in the published test part, two amendments
 of owner text (D-160, D-161); the data freeze as is, every constant without
@@ -7193,6 +7193,7 @@ entry is marked owner-approved in `docs/decisions.md`):
   stays private, with the reduced private matrix of `ci.yml`, until
   `1.0.0rc1` and becomes public at rc1; until Actions runs, the lead
   verifies locally (checks L1–L5 of §14.13) and says so in every report.
+  State: public, and Actions runs, since 2026-12-22 (D-238).
 - **O4.** Key custody and the home of the leaderboard (D-186, D-165): this
   repository. The master key is an environment secret of GitHub Actions
   plus one offline copy held by the owner; scoring is unattended in
@@ -12016,7 +12017,8 @@ def check_numpy() -> None: ...
   `1.0.0rc1` it lists only the pairs whose golden tests passed in the
   local checks L1 and L2 and in the reference environment (macOS arm64,
   numpy 2.5.3, §14.13.5), and `docs/stability.md` labels the list "macOS
-  arm64 only, CI pending". The list becomes final in the release pull
+  arm64 only, CI pending"; runs on the stage branch do not change the
+  label (D-238). The list becomes final in the release pull
   request, after gate G2: a pair enters only when `golden` (both ends) or
   `golden-numpy` (the middle) passed on it on the three systems; the label
   is then removed.
@@ -12285,7 +12287,7 @@ disposition names the run or the change), "owner action" and "a fact".
 | Runtime of `pytest --runslow` for v0.3 and v0.4 (`AGENTS.md`) | — | done in this stage | `AGENTS.md` and `CONTRIBUTING.md` give the measured parts; the first weekly run on GitHub gives the whole. |
 | `bonus_malus` and `vehicle_brand` not paired across `dependence_strength` | D-055 | frozen by default (O6, D-177) | Pairing them changes data under an override that 1.0 accepts, so it cannot come in 1.x. |
 | Golden level-2 files of 1.26 MB each | D-049 | deferred to 1.x, additive | They may be shrunk in a later release; no generated data depend on it. |
-| Copyright holder "The insbench contributors" | D-002 | owner action | The owner may replace it before the repository becomes public at rc1 (D-185). |
+| Copyright holder "The insbench contributors" | D-002 | owner action | The owner may replace it; the repository is public since 2026-12-22 (D-238). |
 | No TODO, FIXME, XXX or HACK marker; no `xfail` | — | a fact | At the opening of the stage none exists in `insbench/`, `tests/` or `benchmarks/`: the open items of the code are those of §11 and of this section. |
 | Documentation site (overview: mkdocs-material) | — | done in this stage (D-180) | A mkdocs-material site under `docs/` (extra `docs`). |
 
@@ -12924,7 +12926,7 @@ generator is tuned to FR1 or FR2 (D-173, D-177).
 | X6 | Baseline results on the 48 open tasks: the seven reference rows of D-170, the class ceilings, the standard deviation of paired differences per pair of baselines (D-182); W4 from these rows; the marks written (§14.14.2) | lead, local | `1.0.0rc1` |
 | X7 | Release rehearsal: `uv build`, `twine check --strict`, `tools/release_check.py`, wheel smoke test (check L4); `mkdocs build --strict` (check L5); the API snapshot `tests/api/public_api.json` | lead, local | `1.0.0rc1` |
 | X8 | Local reproducibility L1–L3 (§14.13): lower bounds; numpy 2.2, 2.3 and 2.4; x86-64 under Rosetta 2 | lead, local | `1.0.0rc1` |
-| X9 | Actions runs (the owner repairs billing, D-185); gates G1–G4 and G6 green on runners on the release commit | owner (step 1; starts the runs in steps 18 and 21); CI | `1.0.0` |
+| X9 | Actions runs (since 2026-12-22, D-238); gates G1–G4 and G6 green on runners on the release commit | owner (step 1; starts the runs in steps 18 and 21); CI | `1.0.0` |
 | X10 | Practice round in public, after the repository becomes public at rc1: an outside person submits to the practice leaderboard using only the documentation; no maintainer answers a question; what the person had to ask is recorded | owner (steps 8, 14); lead records | `1.0.0` |
 | X11 | Gate G5 on the release commit X+1: the open half on three systems at both numpy ends, compared by column digest; the hidden half in verify mode | CI; owner starts (step 21) | `1.0.0` |
 | X12 | The D-071 criterion as decided on 2026-12-17 has been run on 1000–1019 and 5000–5019 at 1 000 000 policies and its result reported, pass or fail (gate G7) | lead, local | `1.0.0` |

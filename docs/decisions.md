@@ -8763,11 +8763,11 @@ lead noticed it only at 16:42 UTC. The runs of the day were red. Runbook steps 1
   algebra library raises for a singular information matrix; now the covariance is
   NaN there, as it was elsewhere. (3) Two HTTP answers were left open: that of a
   refused redirect in `insbench suite fetch`, and that of a failed health check of the
-  leaderboard. (4) `insbench suite pack` words the refusal of an oversized policy id
-  the same way with every pandas.
+  leaderboard. (4) `insbench suite pack` refuses a number beyond the floats with a
+  message of its own; pandas 2.x, 3.0 and 3.1 treat it in three ways.
 - **The tests.** (5) git 2.56 packs branch files on its own, and a helper looked for
   the loose file. (6) Names of parametrized tests were longer than an environment
-  variable of Windows may be. (7) Path separators, and (8) line ends: `.gitattributes`
+  variable of Windows may be; `tests/conftest.py` shortens them now. (7) Path separators, and (8) line ends: `.gitattributes`
   now gives LF on every system. (9) `python -m json.tool` colours its output file
   under `FORCE_COLOR` from Python 3.14 on. (10) Four test modules did not
   say that they need the baseline extra.
@@ -8779,6 +8779,13 @@ lead noticed it only at 16:42 UTC. The runs of the day were red. Runbook steps 1
 - **Why it was not seen locally.** The development environment holds pandas 3.0.6 and
   git 2.50.1. The whole suite now also runs before a push in throwaway environments
   with the newest versions, with the core dependencies only and at the lower bounds.
+- **Pre-release versions** (numpy 2.6.0rc1, scipy 2.0.0rc1, Python 3.14): every golden
+  snapshot passed. One test added an integer without a unit to a date, which numpy 2.6
+  deprecates; it is corrected. What still fails there is meant to fail or is not ours:
+  the warning of an unverified numpy (D-176), and a deprecation of scipy inside
+  statsmodels.
+- **The label of the numpy list** ("macOS arm64 only, CI pending") stays until the release
+  pull request, because only runs on the release commit count (D-176, X9).
 - **Not repaired.** Jobs for macOS are cancelled at times because GitHub has no free
   runner ("The job was not acquired by Runner"); they are started again.
 - `1.0.0rc1` is the last commit of the stage (D-181): nothing was tagged or uploaded,

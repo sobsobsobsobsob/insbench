@@ -1495,7 +1495,7 @@ def test_a_true_directory_of_another_platform_agrees(copied: Path) -> None:
         data = gzip.compress(gzip.decompress(path.read_bytes()), 1)
         assert data != path.read_bytes()
         path.write_bytes(data)
-        paths.append(str(path.relative_to(copied)))
+        paths.append(path.relative_to(copied).as_posix())
     archives = [path.name for path in sorted(copied.glob("*.zip"))]
     for name in archives:
         _pack_again(copied, name)

@@ -86,10 +86,11 @@ Verified numpy releases: 2.1, 2.2, 2.3, 2.4, 2.5 (macOS arm64 only, CI pending).
 
 The requirement stays `numpy>=2.1,<3`. numpy guarantees its random streams only within a
 feature release (NEP 19), so a feature release enters the list only after the golden snapshots
-pass on it on the three systems; a patch release of insbench extends the list. Until the
-continuous-integration runs exist, the list holds what was verified on macOS arm64 (the local
-checks of spec §14.13.5 and the reference environment, numpy 2.5.3), and it is labelled so;
-the label goes away in the release pull request of 1.0.0.
+pass on it on the three systems; a patch release of insbench extends the list. The list holds
+what was verified on macOS arm64 (the local checks of spec §14.13.5 and the reference
+environment, numpy 2.5.3), and it is labelled so. The golden snapshots also passed on Linux and
+Windows in the first runs of the stage branch (D-238). Only runs on the release commit count,
+so the label goes away in the release pull request of 1.0.0.
 
 On a numpy feature release outside the list, `make_task` emits one
 `insbench.ReproducibilityWarning` per process. The warning is keyed on numpy only: on a

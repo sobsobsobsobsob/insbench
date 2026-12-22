@@ -430,8 +430,12 @@ def test_card_date_statistics(drift_small):
     assert keys[-4:] == ["first_start_date", "last_start_date", "by_start_year", "observed"]
     assert keys.index("first_start_date") == keys.index("postcodes_with_claims") + 1
     days = _start_days(task.data)
-    assert achieved["first_start_date"] == str(np.datetime64("2021-01-01") + days.min())
-    assert achieved["last_start_date"] == str(np.datetime64("2021-01-01") + days.max())
+    assert achieved["first_start_date"] == str(
+        np.datetime64("2021-01-01") + np.timedelta64(int(days.min()), "D")
+    )
+    assert achieved["last_start_date"] == str(
+        np.datetime64("2021-01-01") + np.timedelta64(int(days.max()), "D")
+    )
     rows = achieved["by_start_year"]
     expected = _by_start_year(task)
     assert [list(row) for row in rows] == [list(row) for row in expected]

@@ -66,7 +66,7 @@ and a smoke test of the wheel). The weekly workflow `nightly.yml` runs the jobs
 SHA with its release named in a comment (`tests/test_hygiene.py`,
 `tests/test_release_files.py`).
 
-The fast suite takes about 13 min in one process (7280 passed, 153 skipped with
+The fast suite takes about 13 min in one process (7282 passed, 153 skipped with
 `pytest -q`, without coverage, on a laptop running other jobs, 2026-12-22, during
 the stage v1.0), with a peak resident set of 2.9 GB. In v0.4 it took about 400 s
 (4381 passed, 147 skipped; 4372 passed in 384 s before the level-4 golden

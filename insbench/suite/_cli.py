@@ -884,10 +884,7 @@ def _read_predictions(path: Path) -> pd.DataFrame:
             frame.index, pd.RangeIndex
         ):
             raise ValueError("the columns must be exactly policy_id,prediction (no row names)")
-        try:
-            ids = frame["policy_id"].to_numpy(dtype=np.float64)
-        except OverflowError:  # an older pandas reads such a number as infinite
-            ids = np.array([np.inf])
+        ids = frame["policy_id"].to_numpy(dtype=np.float64)
         if not np.all(np.isfinite(ids)) or np.any(ids != np.floor(ids)) or np.any(ids >= 2**53):
             raise ValueError("policy_id must hold whole numbers")
         predictions = frame["prediction"].to_numpy(dtype=np.float64)
@@ -895,7 +892,11 @@ def _read_predictions(path: Path) -> pd.DataFrame:
         if isinstance(error, gzip.BadGzipFile):
             raise _RefusedError(f"{path.name}: not a gzip file") from None
         raise _FailedError(f"error: cannot read {path}: {_reason(error)}") from None
-    except (ValueError, OverflowError, EOFError, zlib.error) as error:
+    except OverflowError:  # pandas 3.0 raises in read_csv, 3.1 in to_numpy, 2.x reads infinity
+        raise _RefusedError(
+            f"{path.name}: policy_id must hold whole numbers and prediction finite numbers"
+        ) from None
+    except (ValueError, EOFError, zlib.error) as error:
         raise _RefusedError(f"{path.name}: {_one_line(error)}") from None
     return pd.DataFrame({"policy_id": ids.astype(np.int64), "prediction": predictions})
 
