@@ -5992,7 +5992,8 @@ reserved; 10000–10999 are used by W3 on the family of insbench.
 ## D-158 · 2026-12-17 · Composition of `suite-2027.1`
 
 Amended by D-217 (2026-12-22): no level uses the wide structure. All six cells
-have the overrides `{}`; `WIDE_LEVELS` is gone.
+have the overrides `{}`; `WIDE_LEVELS` is gone. D-231: the open archives are
+measured as 1.62 GB; the size of the hidden ones stays *(prov.)*.
 
 - **Decision** (spec §14.4):
   - Six cells: `L0`–`L3` (levels 0–3, random split), `L4` (level 4,
@@ -8472,3 +8473,94 @@ Amends D-180 and D-204.
   than spec §14.10.4, and no public example has one).
 - **Rationale:** a user can copy and run every example, and the rule has no
   hidden exceptions.
+
+## D-231 · 2026-12-22 · Package data of `suite-2027.1`
+
+Carries out D-157, D-158 and spec §14.4 to §14.6.
+
+- **Decision:**
+  - The definition is a function of the rules of spec §14.4, written as code in
+    `tests/suite/test_suite_2027_1.py` (`write_definition`). The committed
+    definitions of all three suites equal its output byte for byte.
+  - The manifest is the output of `insbench suite build --suite suite-2027.1
+    --open --manifest-only` at 1.0.0.dev0, status `open-only`. Its `bytes` and
+    `sha256` are null, because only insbench 1.0.0 may write files of this
+    suite (D-164).
+  - `key_commitment` is null in both files until the owner has created the key
+    (runbook step 17).
+- **Measured** on one machine (macOS arm64, Python 3.12.15, numpy 2.5.3): all
+  48 open worlds were built once before the manifest was written; none raised
+  `WorldError`, so no seed was replaced. `verify --regenerate --open` gives 0
+  mismatches in two runs (68 s and 0.89 GB on the quieter machine). The open
+  archives have 1.62 GB together, from file bytes made in memory.
+- **Checked by the reviewer** with code that imports nothing from
+  `insbench.suite`: the three definitions with the 72 descriptor hashes, and
+  the 48 open tasks rebuilt with `make_task` and own digests, without a
+  difference.
+- **Alternatives:** a generator script in `tools/` (one more file for a thing
+  that is written once per suite); a JSON file kept by hand (nobody could check
+  it against the rules); another version string in a copy, to have the files
+  early (goes around D-164).
+- **Rationale:** the frozen file can be derived again from the text that
+  defines it.
+
+## D-232 · 2026-12-22 · Release checks and tests that hold on another machine and at 1.0.0
+
+Amends D-164 and D-186 in check M3; found by package DATA and its review.
+
+- **Decision:**
+  - Check M3 compares the data of the open tasks and not the compressed bytes:
+    names, rows and exact digests equal, float digests by the rule of spec
+    §14.6.3. Written as JSON equality it refused every correct commit X+1,
+    because the open-only manifest has no `bytes` and `sha256`.
+  - The pull request "suite-2027.1 key commitment" sets the commitment in the
+    definition and in the open-only manifest (M4 compares the two manifests).
+  - The entries of the `include` list of the sdist start with `/`. Without it
+    `README.md` matched in every directory, four files of `leaderboard/`
+    shipped, and check D5 failed.
+  - A test may not assume that files built in the test have the bytes of the
+    committed practice manifest, or that the running version is not 1.0.0. Ten
+    tests did. In `test_verify_reads_no_file_of_another_size` the call without
+    a manifest now compares the set of files read; the exact list is checked
+    with the manifest given. One test compressed twice and failed when the
+    clock changed between the two calls.
+  - `python -m leaderboard.sweep check-pr` stops with a plain message while the
+    manifest is `open-only`. It reported every hidden prediction file as E102.
+- **Alternatives:** no M3 (then a changed open half would pass); a practice
+  manifest per platform (they are committed once); to skip the tests on other
+  machines (the check is lost where it matters).
+- **Rationale:** compressed bytes and the version in `task.json` differ between
+  machines and versions, and spec §14.6 allows that.
+
+## D-233 · 2026-12-22 · Pages of the suite, and how participants get practice files
+
+Extends D-180.
+
+- **Decision:**
+  - `docs/api/suite.md` has one directive for each of the 11 names of
+    `insbench.suite.__all__` and for the 9 types in their signatures (a test).
+    The output in `docs/api/cli.md` is copied from real runs on `suite-tiny`
+    with the public practice key. The example of `docs/suite.md` runs in the
+    fast suite.
+  - `docs/leaderboard/submit.md` is a complete walk from the fork to the pull
+    request. It was replayed up to the local commit; the steps on GitHub wait
+    for the practice round (X10).
+  - Participants of the practice round build the files of `suite-practice`
+    themselves, or download the release and pass its `manifest.json` with
+    `--manifest`. The practice manifest in the package can never match a
+    release, because `task.json` and `card.json` name the insbench version.
+    `suite-2027.1` does not have this problem: its complete manifest comes from
+    the build of the release itself.
+  - Pages for users write formulas as text, and a test refuses TeX there: the
+    site loads no MathJax (open point of D-180, now closed). The reference
+    record (spec, decisions, calibration, runbook) keeps TeX, which GitHub
+    renders.
+- **Alternatives:** to commit the manifest of the practice release into the
+  package afterwards (one more commit for a suite that proves nothing); a copy
+  of MathJax under `docs/` (about 1 MB *(prov.)* and a licence file for a
+  handful of formulas).
+- **Rationale:** a newcomer must reach a valid submission with the site alone.
+- **Open:** no public function returns a `Manifest`, so `read_submission` and
+  `score_submission` need the command line or an internal function. The
+  namespace is provisional; an additive `read_manifest` can come in a minor
+  release.

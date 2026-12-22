@@ -349,7 +349,7 @@ def _open(spec: TaskSpec) -> Task:
 
 
 def open_task(task: str, *, suite: str = "suite-2027.1") -> Task:
-    """Return an open task of a suite, ``make_task`` with its published seeds. Provisional.
+    """Return an open task of a suite, ``make_task`` with its published seeds.
 
     Provisional (spec §14).
 
@@ -1133,7 +1133,7 @@ def build_suite(
                         for file in sorted((staging / label).iterdir())
                     }
                     write_archive(staging / name, contents)
-                    del contents  # up to 0.45 GB for a cell of suite-2027.1 (prov.)
+                    del contents  # up to 0.45 GB for an open cell of suite-2027.1
                     with open(staging / name, "rb") as handle:
                         archive_sha = hashlib.file_digest(handle, "sha256").hexdigest()
                     archive_entries.append(

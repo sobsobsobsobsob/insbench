@@ -399,6 +399,8 @@ def score_submission(
 ) -> dict[str, dict[str, CellScore]]:
     """Score every complete cell of one part of a validated submission (spec §14.8.2).
 
+    Provisional (spec §14).
+
     For each target in the order ``frequency``, ``severity``,
     ``pure_premium`` and each cell label in definition order, every cell of
     `part` that the submission enters is scored: ``truth(task)`` is called for
@@ -416,10 +418,11 @@ def score_submission(
         every cell.
     truth : TruthSource
         Task label -> truth table of the task (interface C2).
-    part : {"hidden", "open"}
-        The part to score.
-    rules : Rules, default the rules ``2027.1-r1``
-        The floor, the decimals and the power of the pure premium.
+    part : str
+        The part to score, ``"hidden"`` or ``"open"``.
+    rules : Rules, optional
+        The floor, the decimals and the power of the pure premium. Those of
+        the rules 2027.1-r1 if not given.
 
     Returns
     -------

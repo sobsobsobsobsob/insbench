@@ -80,6 +80,7 @@ GATE_ROW: Final = re.compile(r"^\|\s*(G\d)\s*\|(.*)\|\s*$")
 G4_RESULTS: Final = ("green", "green except the D-071 criterion (G7)")
 RECORDS: Final = "docs/release-records"
 SUITE_DATA: Final = "insbench/suite/data"
+DIGEST_RTOL: Final = 1e-10  # float tolerance of a column digest (spec §14.6.3)
 SUITE_NAME: Final = re.compile(r"suite-[A-Za-z0-9.-]+")
 SDIST_ALWAYS: Final = ("PKG-INFO", "pyproject.toml", ".gitignore")
 """Top-level sdist entries besides the ``include`` list: written by hatchling itself."""
@@ -514,6 +515,43 @@ def open_entries(manifest: Any) -> list[Any]:
     return [t for t in tasks or [] if isinstance(t, dict) and t.get("visibility") == "open"]
 
 
+def same_content(a: Any, b: Any) -> bool:
+    """Whether two manifest values describe the same data (spec §14.6.3).
+
+    JSON equality with two exceptions: the size and the SHA-256 of a file are left out, because
+    the manifest of X may hold none and compressed bytes depend on the zlib of the builder; and
+    float digests agree within `DIGEST_RTOL`, because their sums may differ in the last bits.
+    """
+    if isinstance(a, dict) and isinstance(b, dict):
+        ignored = {"bytes", "sha256"} if "path" in a else set()
+        if set(a) != set(b):
+            return False
+        if a.get("kind") == "float" == b.get("kind"):
+            return same_float_digest(a, b)
+        return all(same_content(a[key], b[key]) for key in set(a) - ignored)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(map(same_content, a, b))
+    return type(a) is type(b) and bool(a == b)
+
+
+def same_float_digest(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two float digests are equal by the rule of spec §14.6.3."""
+
+    def close(name: str, scale: float | None = None) -> bool:
+        x, y = a[name], b[name]
+        if x is None or y is None:
+            return x is y
+        bound = max(abs(x), abs(y)) if scale is None else scale
+        return bool(abs(x - y) <= DIGEST_RTOL * bound)
+
+    total = max(abs(a["abssum"]), abs(b["abssum"]))
+    return (
+        (a["n"], a["nan_sha256"]) == (b["n"], b["nan_sha256"])
+        and all(close(name) for name in ("min", "max", "sumsq"))
+        and all(close(name, total) for name in ("sum", "wsum"))
+    )
+
+
 def manifest_problems(root: Path, suite: str) -> list[Problem]:
     """M1-M4: the commit after the builder commit X changes only the manifest and CHANGELOG."""
     path = f"{SUITE_DATA}/{suite}/manifest.json"
@@ -549,8 +587,8 @@ def manifest_problems(root: Path, suite: str) -> list[Problem]:
                 "'open-only' and 'complete'",
             )
         )
-    if open_entries(at_builder) != open_entries(at_following):
-        problems.append(Problem("M3", "the open-task entries at X+1 differ from those at X"))
+    if not same_content(open_entries(at_builder), open_entries(at_following)):
+        problems.append(Problem("M3", "the open tasks at X+1 have other data than those at X"))
     key_b = at_builder.get("key_commitment") if isinstance(at_builder, dict) else None
     key_e = at_following.get("key_commitment") if isinstance(at_following, dict) else None
     if key_b != key_e:

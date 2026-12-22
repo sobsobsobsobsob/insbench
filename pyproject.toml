@@ -76,8 +76,8 @@ path = "insbench/__init__.py"
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "insbench", "tests", "tools", "benchmarks", "notebooks", "docs", "conftest.py",
-    "CHANGELOG.md", "README.md", "CONTRIBUTING.md", "LICENSE", "DATA_LICENSE",
+    "/insbench", "/tests", "/tools", "/benchmarks", "/notebooks", "/docs", "/conftest.py",
+    "/CHANGELOG.md", "/README.md", "/CONTRIBUTING.md", "/LICENSE", "/DATA_LICENSE",
 ]
 # The draft preprint stays out of the sdist (check D5 of tools/release_check.py).
 exclude = ["docs/paper"]

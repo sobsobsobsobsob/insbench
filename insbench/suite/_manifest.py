@@ -150,7 +150,7 @@ class SuiteMismatch(Exception):  # noqa: N818 (the name is fixed by spec §14.6.
 
     Examples
     --------
-    >>> from insbench.suite._manifest import SuiteMismatch
+    >>> from insbench.suite import SuiteMismatch
     >>> str(SuiteMismatch("L2-H01", "exact", "train_policies.csv.gz", "claim_count"))
     'L2-H01/train_policies.csv.gz: exact claim_count'
     """

@@ -8008,10 +8008,11 @@ $$
   streams and generator ids, so this one public call reproduces it, for
   example `make_task(2, n_policies=200_000, dgp_seed=27102003,
   seed=27102503).split("random", 0.2)`.
-- If the world of an open task raises `WorldError`, the task takes
-  $w = 9, 10, \dots$ (the first that builds) with the same label; the
-  package DATA does this once, before the open manifest is written, and the
-  definition records the final seeds. No build, verification or scoring
+- If the world of an open task had raised `WorldError`, the task would have
+  taken $w = 9, 10, \dots$ (the first that builds) with the same label. The
+  48 worlds were built once on 2026-12-22, before the open manifest was
+  written: none raised, no task has a replacement, and the definition
+  records the seeds of the table. No build, verification or scoring
   searches: they read the seeds from the definition.
 
 #### 14.4.1 `definition.json` (schema `insbench.suite.definition/1`)
@@ -8201,10 +8202,15 @@ DATA, `tests/suite/test_suite_2027_1.py`):
 
 - every definition in package data loads and validates; `list_suites()` is
   the three names; each validation rule above has a failing example;
+- each of the three committed files is, byte for byte, what
+  `write_definition` of `test_suite_2027_1.py` writes from the rules of this
+  section; only `key_commitment` is read from the file;
 - `suite-2027.1`: 6 cells, 120 tasks, 48 open and 72 hidden, unique labels,
-  open seeds equal to the formula of D-157 (or the recorded replacements),
-  no seed in another reserved range, every
-  `overrides` `{}`, `generator` `"1.0.0"`, `build` 1;
+  open seeds equal to the formula of D-157, no seed in another reserved
+  range, every `overrides` `{}`, `generator` `"1.0.0"`, `build` 1; the 72
+  `descriptor_sha256` computed again without `insbench.suite`; the SHA-256
+  of the file with `key_commitment` `null` is pinned, and so is that of the
+  open-only manifest, float digests included;
 - practice suites: 12 tasks each, the seeds and commitments of the table,
   every `overrides` `{}`;
 - `open_task` equals `make_task` with the recorded arguments
@@ -8828,9 +8834,13 @@ Statuses:
 - **`open-only`**: `tasks` holds exactly the open tasks. Written by `build
   --open`, or by `build --open --manifest-only` at any version, in which
   case every `bytes` and `sha256` is `null`, `generator` is `null` and
-  `archives` is empty. Its `key_commitment` is not compared with the
-  definition's, because it is written before the key exists. The committed manifest of `suite-2027.1` is of this
-  kind from the package DATA until the hidden build (D-164, step 7a).
+  `archives` is empty. `read_manifest` does not compare its
+  `key_commitment` with the definition's. The committed manifest of
+  `suite-2027.1` is of this kind until the hidden build (D-164, step 7a). It
+  was written by `build --open --manifest-only` before the key existed, so
+  the pull request "suite-2027.1 key commitment" sets the field in both
+  files: M4 compares the manifests of X and X+1 (§14.13.6). The same command
+  after the change of the definition does this and changes nothing else.
 - **`complete`**: every task of the definition; every `bytes`, `sha256`
   and `generator` filled; hidden entries carry `world_attempt` and
   `task_commitment`; `key_commitment` equals the definition's. Written only
@@ -8893,18 +8903,21 @@ class Manifest:
   archives must be hosted (nobody else can build them); open archives are
   hosted as the normative bytes of the open half and can also be built
   locally.
-- Sizes at 200 000 policies, all *(prov.)* until `suite-2027.1` is built (12
-  or 8 times the archives of one task, measured on `suite-practice`):
+- Sizes at 200 000 policies (1 MB = $10^6$ bytes). The open archives are
+  measured on the 48 open tasks (2026-12-22, zlib 1.2.12, macOS): the files
+  were made in memory, because only insbench 1.0.0 writes files of this
+  suite. Another zlib gives slightly other sizes. The hidden archives are
+  12 times the archive of one task of `suite-practice`:
 
-| Cell | Hidden archive | Open archive |
-| --- | --- | --- |
-| `L0` | 66 MB | 100 MB |
-| `L1` | 66 MB | 100 MB |
-| `L2` | 297 MB | 254 MB |
-| `L3` | 310 MB | 265 MB |
-| `L4` | 286 MB | 453 MB |
-| `L4T` | 285 MB | 453 MB |
-| total | 1.31 GB | 1.62 GB |
+| Cell | Hidden archive | Open archive | One open task |
+| --- | --- | --- | --- |
+| `L0` | 66 MB *(prov.)* | 99.6 MB | 12.4 MB |
+| `L1` | 66 MB *(prov.)* | 99.5 MB | 12.4 MB |
+| `L2` | 297 MB *(prov.)* | 253.8 MB | 31.7 MB |
+| `L3` | 310 MB *(prov.)* | 264.7 MB | 33.1 MB |
+| `L4` | 286 MB *(prov.)* | 453.3 MB | 56.7 MB |
+| `L4T` | 285 MB *(prov.)* | 453.1 MB | 56.6 MB |
+| total | 1.31 GB *(prov.)* | 1.62 GB | |
 
 - `README.txt` (`_files.README_TEXT`, with the suite name filled in), UTF-8,
   LF: the suite name; `card.DISCLAIMER`; the data licence `CC0-1.0`; the
@@ -9324,7 +9337,8 @@ true digests is found, a true one with other compressed bytes is not
 reported. Slow (`--runslow`):
 `suite-practice` built and verified against its committed manifest (74 s; the
 build alone 67 s and 1.07 GB, 10-core Apple laptop, one process); the 48 open tasks of `suite-2027.1` regenerated
-against the committed open manifest (package DATA, about 8 min *(prov.)*).
+against the committed open manifest (68 s and 0.89 GB with `verify
+--regenerate --open`, same laptop, one process; 128 s beside other jobs).
 
 ### 14.7 Submission format and validation
 
@@ -12547,10 +12561,10 @@ python tools/release_check.py notes vX.Y.Z
 | D2 | `dist` | the wheel holds only `insbench/**` and `insbench-<version>.dist-info/**`, among them `insbench/py.typed` and `insbench/suite/data/<suite>/definition.json` and `manifest.json` for every suite directory of the source tree |
 | D3 | `dist` | the metadata `Version` equals `__version__`; `Requires-Dist` names `numpy>=2.1,<3` |
 | D4 | `dist` | `LICENSE` and `DATA_LICENSE` are in both files |
-| D5 | `dist` | every top-level entry of the sdist is `PKG-INFO`, `pyproject.toml` or in the `include` list of `[tool.hatch.build.targets.sdist]` (which gains `exclude = ["docs/paper"]`); no path lies under `docs/paper/`, `leaderboard/`, `.github/`, `site/` or `dist/` (`tools/` ships, D-200); no file is named `*.key`, `*.truth.npz` or `.env` |
+| D5 | `dist` | every top-level entry of the sdist is `PKG-INFO`, `pyproject.toml` or in the `include` list of `[tool.hatch.build.targets.sdist]` (every entry starts with `/`, else it matches in every directory; the list gains `exclude = ["docs/paper"]`); no path lies under `docs/paper/`, `leaderboard/`, `.github/`, `site/` or `dist/` (`tools/` ships, D-200); no file is named `*.key`, `*.truth.npz` or `.env` |
 | M1 | `manifest-commit` | with B = the `generator.commit` of the suite's manifest at HEAD (the builder commit X) and E = the first commit after B on the first-parent line of HEAD (`git rev-list --first-parent --reverse B..HEAD`, first line; X+1): `git diff --name-only B E` lists only `insbench/suite/data/<suite>/manifest.json` and `CHANGELOG.md` |
 | M2 | `manifest-commit` | the manifest at B has `status` `open-only` and at E `complete` |
-| M3 | `manifest-commit` | every open-task entry of the manifest at E equals that at B (JSON equality) |
+| M3 | `manifest-commit` | every open-task entry of the manifest at E has the data of that at B: the same names, rows and exact digests, and float digests equal by the rule of §14.6.3; `bytes` and `sha256` of files are not compared, because the open-only manifest has none and compressed bytes depend on the zlib of the builder (D-232) |
 | M4 | `manifest-commit` | `key_commitment` at E equals that at B, and the manifest at HEAD equals that at E |
 | N1 | `notes` | prints the body of the section `## [<version>] - <date>` of `CHANGELOG.md`; fails if it is missing |
 
@@ -12577,8 +12591,8 @@ action is named.
 
 | Step | Who | What | Runbook |
 | --- | --- | --- | --- |
-| before | owner | creates the key in a terminal outside any agent session, stores it in the environments `suite-2027-1` and `suite-2027-1-build` and offline, and merges "suite-2027.1 key commitment", which makes the definition of `suite-2027.1` final (commitment, `sample_streams`, 72 values of `descriptor_sha256`; §14.4) | 17 |
-| 7a | lead, owner | the lead prepares "Release 1.0.0": version `1.0.0`, classifier 5, `## [1.0.0] - <date>` in `CHANGELOG.md`, `CITATION.cff`, `tests/api/public_api_1.0.0.json` and `PUBLIC_API_1_0_0_SHA256`, the final `VERIFIED_NUMPY` after G2, README links to the site, the manifest of `suite-2027.1` with status `open-only` and complete open entries; the owner merges it untagged: commit X | 18 |
+| before | owner | creates the key in a terminal outside any agent session, stores it in the environments `suite-2027-1` and `suite-2027-1-build` and offline, and merges "suite-2027.1 key commitment", which makes the definition of `suite-2027.1` final (commitment, `sample_streams`, 72 values of `descriptor_sha256`; §14.4) and sets the same commitment in the open-only manifest (M4) | 17 |
+| 7a | lead, owner | the lead prepares "Release 1.0.0": version `1.0.0`, classifier 5, `## [1.0.0] - <date>` in `CHANGELOG.md`, `CITATION.cff`, `tests/api/public_api_1.0.0.json` and `PUBLIC_API_1_0_0_SHA256`, the final `VERIFIED_NUMPY` after G2, README links to the site, the manifest of `suite-2027.1` with status `open-only` and every digest of the open tasks (no `bytes` and `sha256`); the owner merges it untagged: commit X | 18 |
 | 7b | owner | the hidden build at X: `suite-hidden.yml` in mode `build`, approved in the environment `suite-2027-1-build`; the workflow has no `sample_streams` input (the definition fixes it); result: a draft release `suite-2027.1` (tag `suite-2027.1` at X) with 12 archives and `manifest.json`; nothing is public | 19 |
 | 7c | lead, owner | the lead opens "suite-2027.1 manifest" from the run's artifact; `release_check manifest-commit --suite suite-2027.1` holds (M1-M4); the owner merges: commit X+1 | 20 |
 | 7d | owner, lead | on X+1: G5 ("Suite (open)", "Suite (hidden)" in mode `verify`) and `ci.yml` (G1-G3, G6); the weekly workflow by dispatch on X or X+1 (G4, G7); the lead writes `docs/release-records/1.0.0.md` with "Tagged commit" X+1; the owner merges the pull request, which changes only that file (commit X+2, not tagged) | 21 |

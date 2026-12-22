@@ -1749,6 +1749,8 @@ def _check_pr_command(args: argparse.Namespace) -> int:
     if found is None:
         report("The pull request holds no submission.", [])
         return 0
+    if manifest.status == "open-only":
+        raise SweepError(f"the manifest of {suite} is not complete: nothing can be submitted yet")
     name, problems = found
     if name is not None and not problems:
         try:

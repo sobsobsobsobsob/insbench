@@ -943,15 +943,20 @@ def test_verify_reads_no_file_of_another_size(
         return real(archive, info)
 
     monkeypatch.setattr(manifest_module, "read_member", read)
-    tracemalloc.start()
-    try:
-        lines = verify(tmp_path, suite=SUITE, tasks=["L0-H01"])
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert lines == [f"{SUITE}/{name}: bytes", f"L0-H01/{FILE_ORDER[3]}: bytes"]
-    assert peak < 16 << 20
-    assert opened == [f"L0-H01/{file}" for file in FILE_ORDER[:3]]
+    small = [f"L0-H01/{file}" for file in FILE_ORDER[:3]]
+    for manifest in (None, tmp_path / "manifest.json"):
+        opened.clear()
+        tracemalloc.start()
+        try:
+            lines = verify(tmp_path, suite=SUITE, tasks=["L0-H01"], manifest=manifest)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert lines == [f"{SUITE}/{name}: bytes", f"L0-H01/{FILE_ORDER[3]}: bytes"]
+        assert peak < 16 << 20
+        # without a manifest given, files with other bytes than the packaged ones are read twice
+        assert set(opened) == set(small)
+    assert opened == small
 
 
 def test_verify_reads_archives(tiny: TinyBuild, tmp_path: Path) -> None:
@@ -1062,7 +1067,10 @@ def test_full_mode_names_the_kind_of_a_json_difference(copied: Path) -> None:
     assert lines(lambda d: d["train"].update(n_claims=1)) == ["L0-O01/task.json: exact skeleton"]
     assert lines(lambda d: d.pop("ids")) == ["L0-O01/task.json: exact skeleton"]
     path.write_text("{", encoding="utf-8")
-    assert verify(copied, suite=SUITE, mode="full", tasks=["L0-O01"])[1:] == [
+    # the manifest is given: else tables with other bytes than the packaged ones are read by the
+    # layout of task.json, which is gone
+    own = copied / "manifest.json"
+    assert verify(copied, suite=SUITE, mode="full", tasks=["L0-O01"], manifest=own)[1:] == [
         "L0-O01/task.json: exact skeleton"
     ]
 
@@ -1171,8 +1179,13 @@ OPEN = [spec.task for spec in get_suite(SUITE).select(visibility="open")]
 HIDDEN = [spec.task for spec in get_suite(SUITE).select(visibility="hidden")]
 
 
-def _revealed(path: Path, keys: dict[str, bytes]) -> Path:
-    document = committed()
+def _revealed(path: Path, keys: dict[str, bytes], root: Path | None = None) -> Path:
+    """Write a retired manifest: that of `root`, with the bytes of this machine, or the packaged."""
+    document = (
+        committed()
+        if root is None
+        else json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    )
     _retire(document)
     for label, secret in keys.items():
         entry_of(document, label)["task_key"] = secret.hex()
@@ -1187,7 +1200,7 @@ def test_regenerate_selects_the_open_and_the_revealed_tasks(
     assert verify(suite=SUITE, mode="regenerate") == []
     assert rebuilt == [(label, None, None) for label in OPEN]
     keys = {label: task_key(PRACTICE_KEY, get_suite(SUITE).task(label)) for label in HIDDEN[1:3]}
-    retired = _revealed(tmp_path / "retired.json", keys)
+    retired = _revealed(tmp_path / "retired.json", keys, copied)
     for mode, root in (("regenerate", None), ("full", copied)):
         rebuilt.clear()
         reports: list[str] = []
@@ -1471,7 +1484,8 @@ def _swap_ids(data: bytes) -> bytes:
     header, first, second, *rest = gzip.decompress(data).split(b"\n")
     (a, x), (b, y) = first.split(b",", 1), second.split(b",", 1)
     assert a != b
-    return gzip.compress(b"\n".join([header, b + b"," + x, a + b"," + y, *rest]))
+    data = b"\n".join([header, b + b"," + x, a + b"," + y, *rest])
+    return gzip.compress(data, mtime=0)  # the same bytes on every call
 
 
 def test_a_true_directory_of_another_platform_agrees(copied: Path) -> None:
@@ -1505,7 +1519,10 @@ FORGED: dict[str, tuple[Any, list[str]]] = {
         lambda data: data.replace(b'"level": 0', b'"level": 1'),
         ["exact skeleton"],
     ),
-    "L1-H01/task.json": (lambda data: b'{"x": NaN}', ["exact skeleton", "float floats"]),
+    "L1-H01/task.json": (  # the layout stays: tables are read by it
+        lambda data: data.replace(b"{", b'{"x": NaN,', 1),
+        ["exact skeleton", "float floats"],
+    ),
     "postcodes-2000.csv.gz": (
         lambda data: gzip.compress(gzip.decompress(data).replace(b",R01,", b",R02,", 1)),
         ["exact region"],
@@ -1523,6 +1540,11 @@ def test_other_content_behind_true_digests_is_found(copied: Path, path: str) -> 
     (copied / path).write_bytes(changed)
     _vouch(copied, path)
     owner, _, _ = path.rpartition("/")
+    if owner:  # the archive holds the changed file too: only its content is wrong
+        cell, _, world = owner.partition("-")
+        archive = f"{SUITE}-{cell}-{'open' if world.startswith('O') else 'hidden'}.zip"
+        _pack_again(copied, archive)
+        _vouch(copied, archive)
     name = path if owner else f"{SUITE}/{path}"
     lines = verify(copied, suite=SUITE)
     assert lines == [f"{name}: {kind}" for kind in kinds]

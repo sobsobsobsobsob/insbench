@@ -2,8 +2,8 @@
 
 Every definition of the package data loads and validates, every validation rule has a failing
 example, the practice suites hold the seeds and commitments of the spec, and ``open_task`` is
-``make_task`` with the recorded arguments. The test of ``suite-2027.1`` is package DATA's
-(``tests/suite/test_suite_2027_1.py``).
+``make_task`` with the recorded arguments. The tests of ``suite-2027.1``, and the one that builds
+every definition from the rules, are in ``tests/suite/test_suite_2027_1.py``.
 """
 
 import copy
@@ -50,11 +50,7 @@ def tiny_document() -> dict[str, Any]:
 
 
 def test_list_suites() -> None:
-    names = list_suites()
-    assert names == tuple(sorted(names))
-    assert {"suite-practice", "suite-tiny"} <= set(names)
-    # package DATA adds suite-2027.1; then the list is exactly the three names
-    assert set(names) <= {"suite-2027.1", "suite-practice", "suite-tiny"}
+    assert list_suites() == ("suite-2027.1", "suite-practice", "suite-tiny")
 
 
 @pytest.mark.parametrize("name", list_suites())

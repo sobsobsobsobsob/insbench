@@ -187,9 +187,12 @@ The acceptance clause "an external participant submits without help" (X10).
 `gh workflow run suite-hidden.yml --ref main -f mode=build -f suite=suite-practice`.
 The run writes a draft release `suite-practice`; publish it so that participants can
 download the files (`gh release edit suite-practice --draft=false --repo OWNER/REPO`):
-it holds nothing secret, since the practice key is public. Find one outside person and
-send only the link to the documentation site; do not answer questions. The lead
-records what the person had to ask.
+it holds nothing secret, since the practice key is public. The files name the insbench
+version that wrote them, so their checksums are not those of the practice manifest in
+the package: [How to submit](leaderboard/submit.md) tells participants to build the
+files themselves, or to pass the `manifest.json` of this release with `--manifest`
+(D-233). Find one outside person and send only the link to the documentation site; do
+not answer questions. The lead records what the person had to ask.
 
 In this round the lead also checks on GitHub what could only be tried locally (D-224):
 
@@ -225,7 +228,8 @@ gh secret set INSBENCH_SUITE_KEY --env suite-2027-1-build --repo OWNER/REPO < ~/
 The first command prints only `suite-2027.1 key commitment <64 hex>`. Copy the key
 file to an offline store (a password manager and one paper copy), then
 `rm ~/suite-2027.1.key`. Give the lead the commitment, never the key, and merge the
-pull request "suite-2027.1 key commitment".
+pull request "suite-2027.1 key commitment". It changes one field, `key_commitment`, in
+two files: the definition and the open-only manifest of the suite.
 
 ### Step 18. Merge "Release 1.0.0"
 

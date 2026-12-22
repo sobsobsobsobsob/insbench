@@ -127,6 +127,14 @@ and commit ff91df2 the code.
   from a public docstring into an internal module, the dispositions on the
   limitations page, the calibration statuses, API reference coverage, and the
   pages workflow.
+- The definition of the frozen suite `suite-2027.1` (six cells, 48 open and 72
+  hidden tasks, 200,000 policies each) and the open half of its manifest.
+  `insbench suite list`, `get_suite()`, `open_task("L0-O01")` and `insbench suite
+  verify --suite suite-2027.1 --regenerate --open` work with it. The hidden half
+  and the published files follow with the release of 1.0.0 (D-231).
+- Documentation of the task suite: the cells, the files and what hidden tasks
+  show and hide, every command of `insbench suite` with real output, the
+  reference of `insbench.suite`, and a complete walk to a submission (D-233).
 - An example in the docstring of every stable public object of `insbench` and
   `insbench.baselines` (41 were missing). The examples use only the public API
   and run in the fast suite (D-230).
@@ -313,6 +321,11 @@ and commit ff91df2 the code.
   ceilings exist for the frequency only; the severity recovery protocol uses
   1,000,000 policies; the "Raises" sections of `fit`, `predict` and
   `Task.evaluate_severity` name all their cases.
+- `tools/release_check.py manifest-commit` compares the data of the open tasks
+  and not the compressed bytes, which differ between machines; the source
+  distribution no longer contains the README files of `leaderboard/`; tests of
+  the suite no longer depend on the machine or on the development version
+  (D-232).
 - The tables of `Report`, `Model` and `Null` and one list of `make_task` render
   correctly on the documentation site (D-230).
 

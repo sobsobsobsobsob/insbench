@@ -1041,6 +1041,8 @@ def read_submission(
 ) -> Submission:
     """Read and validate a submission (spec §14.7.5).
 
+    Provisional (spec §14).
+
     Applies every rule of spec §14.7.1-§14.7.4 numbered E101 to E309, using
     the manifest only: the directory (E1xx), ``submission.json`` (E2xx), the
     prediction files and the completeness of cells (E3xx). Problems are
@@ -1130,6 +1132,8 @@ def write_predictions(
     suite_dir: str | os.PathLike[str] | None = None,
 ) -> pathlib.Path:
     """Write the prediction file of one task and target (spec §14.7.5).
+
+    Provisional (spec §14).
 
     The predictions are aligned by ``policy_id`` here, on the participant's
     machine: the ids must be exactly the test policies of the task (checked
@@ -1261,6 +1265,8 @@ def finalize_submission(
     suite_dir: str | os.PathLike[str] | None = None,
 ) -> pathlib.Path:
     """Write ``submission.json`` of a submission directory and validate it (spec §14.7.5).
+
+    Provisional (spec §14).
 
     The keys are written in the order of spec §14.7.2 with ``schema`` 1,
     ``packed_with`` the running insbench version and ``files`` computed from

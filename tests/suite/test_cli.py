@@ -597,6 +597,7 @@ def test_verify_finds_forged_files_behind_true_digests(
     lines[1] = lines[1].replace(b",", b"0,", 1)  # another policy id
     data = gzip.compress(b"\n".join(lines))
     (copied / path).write_bytes(data)
+    (copied / f"{SUITE}-L0-hidden.zip").unlink()  # it holds the true file
     document = document_of(copied)
     entry = next(entry for entry in document["tasks"] if entry["task"] == "L0-H01")
     record = next(record for record in entry["files"] if record["path"] == path)

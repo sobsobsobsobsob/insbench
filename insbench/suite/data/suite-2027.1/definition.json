@@ -1,0 +1,996 @@
+{
+ "build": 1,
+ "cells": [
+  {
+   "cell": "L0",
+   "index": 0,
+   "level": 0,
+   "n_hidden": 12,
+   "n_open": 8,
+   "overrides": {},
+   "split": "random"
+  },
+  {
+   "cell": "L1",
+   "index": 1,
+   "level": 1,
+   "n_hidden": 12,
+   "n_open": 8,
+   "overrides": {},
+   "split": "random"
+  },
+  {
+   "cell": "L2",
+   "index": 2,
+   "level": 2,
+   "n_hidden": 12,
+   "n_open": 8,
+   "overrides": {},
+   "split": "random"
+  },
+  {
+   "cell": "L3",
+   "index": 3,
+   "level": 3,
+   "n_hidden": 12,
+   "n_open": 8,
+   "overrides": {},
+   "split": "random"
+  },
+  {
+   "cell": "L4",
+   "index": 4,
+   "level": 4,
+   "n_hidden": 12,
+   "n_open": 8,
+   "overrides": {},
+   "split": "random"
+  },
+  {
+   "cell": "L4T",
+   "index": 5,
+   "level": 4,
+   "n_hidden": 12,
+   "n_open": 8,
+   "overrides": {},
+   "split": "out_of_time"
+  }
+ ],
+ "generator": "1.0.0",
+ "key_commitment": null,
+ "knob_names": [
+  "target_freq",
+  "signal_strength",
+  "weights",
+  "n_interactions",
+  "interaction_order",
+  "step_share",
+  "frailty_var",
+  "n_noise_features",
+  "dependence_strength",
+  "full_year_share",
+  "target_sev",
+  "sev_signal_strength",
+  "severity_family",
+  "tail_prob",
+  "tail_alpha",
+  "freq_sev_dependence",
+  "n_vehicle_models",
+  "vehicle_model_weight",
+  "n_postcodes",
+  "spatial_range",
+  "postcode_weight",
+  "covariate_drift",
+  "concept_drift",
+  "inflation",
+  "missing_rate",
+  "missing_mechanism",
+  "error_rate",
+  "duplicate_rate",
+  "exposure_error_rate"
+ ],
+ "n_policies": 200000,
+ "practice": false,
+ "sample_streams": {
+  "hidden": "hmac-sha256-v1",
+  "open": "plain"
+ },
+ "schema": "insbench.suite.definition/1",
+ "suite": "suite-2027.1",
+ "targets": [
+  "frequency",
+  "severity",
+  "pure_premium"
+ ],
+ "tasks": [
+  {
+   "cell": "L0",
+   "dgp_seed": 27100001,
+   "seed": 27100501,
+   "task": "L0-O01",
+   "visibility": "open",
+   "world": "O01"
+  },
+  {
+   "cell": "L0",
+   "dgp_seed": 27100002,
+   "seed": 27100502,
+   "task": "L0-O02",
+   "visibility": "open",
+   "world": "O02"
+  },
+  {
+   "cell": "L0",
+   "dgp_seed": 27100003,
+   "seed": 27100503,
+   "task": "L0-O03",
+   "visibility": "open",
+   "world": "O03"
+  },
+  {
+   "cell": "L0",
+   "dgp_seed": 27100004,
+   "seed": 27100504,
+   "task": "L0-O04",
+   "visibility": "open",
+   "world": "O04"
+  },
+  {
+   "cell": "L0",
+   "dgp_seed": 27100005,
+   "seed": 27100505,
+   "task": "L0-O05",
+   "visibility": "open",
+   "world": "O05"
+  },
+  {
+   "cell": "L0",
+   "dgp_seed": 27100006,
+   "seed": 27100506,
+   "task": "L0-O06",
+   "visibility": "open",
+   "world": "O06"
+  },
+  {
+   "cell": "L0",
+   "dgp_seed": 27100007,
+   "seed": 27100507,
+   "task": "L0-O07",
+   "visibility": "open",
+   "world": "O07"
+  },
+  {
+   "cell": "L0",
+   "dgp_seed": 27100008,
+   "seed": 27100508,
+   "task": "L0-O08",
+   "visibility": "open",
+   "world": "O08"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "e01810e94989476a7c9d023ed6ae72c01b3e4bd24af41f13c8e6392fa0b24cb2",
+   "task": "L0-H01",
+   "visibility": "hidden",
+   "world": "H01"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "d3cf300b2ba8c8f50c6aa443401cecd8406969c8250326c0538f4b7a94a4561a",
+   "task": "L0-H02",
+   "visibility": "hidden",
+   "world": "H02"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "fbb1554ebac3e0cc36bc6b76b62d6a39e020de5370ff1770491f79cf98af679a",
+   "task": "L0-H03",
+   "visibility": "hidden",
+   "world": "H03"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "68e8e2b12941777b4a6e60d6019bf997ddf55e12cf3bb855ff71b6a372d9c745",
+   "task": "L0-H04",
+   "visibility": "hidden",
+   "world": "H04"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "8c4e5e2b01e6d2768f9d7baf6b9a3605c3e2457ffe297ffd5e81ff00175a5b77",
+   "task": "L0-H05",
+   "visibility": "hidden",
+   "world": "H05"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "91ca51bcd9528e577e3a5c15029147ebe48b27ba3905875e98605d48b78e5ace",
+   "task": "L0-H06",
+   "visibility": "hidden",
+   "world": "H06"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "ae00665d26d265c0b9a7aff21a0d1d26afe713c24e3297269afe00cd2b71000c",
+   "task": "L0-H07",
+   "visibility": "hidden",
+   "world": "H07"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "dd3d0d3397f4c498dbe0b7a7ea91ff5cb4412daba18a3d1f2957d671d4f47399",
+   "task": "L0-H08",
+   "visibility": "hidden",
+   "world": "H08"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "10273a3984f48b33a58d729b51d990bcfb1999e7390c5bebadbb7f09b30ac914",
+   "task": "L0-H09",
+   "visibility": "hidden",
+   "world": "H09"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "6d5a43a088263a1a362fc344558f3b267b94eb5ef817211c16c7a1dcf842e876",
+   "task": "L0-H10",
+   "visibility": "hidden",
+   "world": "H10"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "239e058b7e8cafab3f36238abf47d1e1de29d9390e4c90491cafa2bed2538b95",
+   "task": "L0-H11",
+   "visibility": "hidden",
+   "world": "H11"
+  },
+  {
+   "cell": "L0",
+   "descriptor_sha256": "f427800c4821be285458ba6dade2bb1e9eed632b546bd1eb72252ecbbd37216c",
+   "task": "L0-H12",
+   "visibility": "hidden",
+   "world": "H12"
+  },
+  {
+   "cell": "L1",
+   "dgp_seed": 27101001,
+   "seed": 27101501,
+   "task": "L1-O01",
+   "visibility": "open",
+   "world": "O01"
+  },
+  {
+   "cell": "L1",
+   "dgp_seed": 27101002,
+   "seed": 27101502,
+   "task": "L1-O02",
+   "visibility": "open",
+   "world": "O02"
+  },
+  {
+   "cell": "L1",
+   "dgp_seed": 27101003,
+   "seed": 27101503,
+   "task": "L1-O03",
+   "visibility": "open",
+   "world": "O03"
+  },
+  {
+   "cell": "L1",
+   "dgp_seed": 27101004,
+   "seed": 27101504,
+   "task": "L1-O04",
+   "visibility": "open",
+   "world": "O04"
+  },
+  {
+   "cell": "L1",
+   "dgp_seed": 27101005,
+   "seed": 27101505,
+   "task": "L1-O05",
+   "visibility": "open",
+   "world": "O05"
+  },
+  {
+   "cell": "L1",
+   "dgp_seed": 27101006,
+   "seed": 27101506,
+   "task": "L1-O06",
+   "visibility": "open",
+   "world": "O06"
+  },
+  {
+   "cell": "L1",
+   "dgp_seed": 27101007,
+   "seed": 27101507,
+   "task": "L1-O07",
+   "visibility": "open",
+   "world": "O07"
+  },
+  {
+   "cell": "L1",
+   "dgp_seed": 27101008,
+   "seed": 27101508,
+   "task": "L1-O08",
+   "visibility": "open",
+   "world": "O08"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "aa4b4275016ae15ba4abfdfcee20ed2283daa01a387e6f7cb89bd242b578a3a4",
+   "task": "L1-H01",
+   "visibility": "hidden",
+   "world": "H01"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "11f766f3b2eb8143bb89e1d27658a0e31d85b67a01e8b86461930b61871ad0cb",
+   "task": "L1-H02",
+   "visibility": "hidden",
+   "world": "H02"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "bc958be5863927210a984a91495bc9d3508808e2824e0a59a93915884f64e062",
+   "task": "L1-H03",
+   "visibility": "hidden",
+   "world": "H03"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "8f12a1ae40ce638d854597f5c27103cf467d09c19b98183e546aed6dc8448e0b",
+   "task": "L1-H04",
+   "visibility": "hidden",
+   "world": "H04"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "57d53d2cbd8adc3b89a9e5ec62a6d2986fec0e301c3d63c5faed5c28a688bae7",
+   "task": "L1-H05",
+   "visibility": "hidden",
+   "world": "H05"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "804b605b753465a894dd1510d51598e02b3a18cc71416dd37e9bad9696991065",
+   "task": "L1-H06",
+   "visibility": "hidden",
+   "world": "H06"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "96e57f9dcb6800d8a0291662a98ccc70e889d2594e2fed1d11c17ce858c26a93",
+   "task": "L1-H07",
+   "visibility": "hidden",
+   "world": "H07"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "61643b9042de56b65e789faa89d588824cd6914cb6dd9b34dee2c194f6963ebc",
+   "task": "L1-H08",
+   "visibility": "hidden",
+   "world": "H08"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "946da8cee12b89a42b9b079b569dfa9d8bea7d5d7a4e85ddc20875f3e0830c6f",
+   "task": "L1-H09",
+   "visibility": "hidden",
+   "world": "H09"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "a0037cc5d87d4bdce6b405336657db968ac1e09d25852c3cc3451868bf4082fa",
+   "task": "L1-H10",
+   "visibility": "hidden",
+   "world": "H10"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "42ee8ecbb0f94d392e7f6cf1dff886e89c7ae8fa8ac685d2386baab70b79ef17",
+   "task": "L1-H11",
+   "visibility": "hidden",
+   "world": "H11"
+  },
+  {
+   "cell": "L1",
+   "descriptor_sha256": "c17c26e03fd236f1e674d8297570b37365ef14b0ecf3a9561bff3b7d60f13d28",
+   "task": "L1-H12",
+   "visibility": "hidden",
+   "world": "H12"
+  },
+  {
+   "cell": "L2",
+   "dgp_seed": 27102001,
+   "seed": 27102501,
+   "task": "L2-O01",
+   "visibility": "open",
+   "world": "O01"
+  },
+  {
+   "cell": "L2",
+   "dgp_seed": 27102002,
+   "seed": 27102502,
+   "task": "L2-O02",
+   "visibility": "open",
+   "world": "O02"
+  },
+  {
+   "cell": "L2",
+   "dgp_seed": 27102003,
+   "seed": 27102503,
+   "task": "L2-O03",
+   "visibility": "open",
+   "world": "O03"
+  },
+  {
+   "cell": "L2",
+   "dgp_seed": 27102004,
+   "seed": 27102504,
+   "task": "L2-O04",
+   "visibility": "open",
+   "world": "O04"
+  },
+  {
+   "cell": "L2",
+   "dgp_seed": 27102005,
+   "seed": 27102505,
+   "task": "L2-O05",
+   "visibility": "open",
+   "world": "O05"
+  },
+  {
+   "cell": "L2",
+   "dgp_seed": 27102006,
+   "seed": 27102506,
+   "task": "L2-O06",
+   "visibility": "open",
+   "world": "O06"
+  },
+  {
+   "cell": "L2",
+   "dgp_seed": 27102007,
+   "seed": 27102507,
+   "task": "L2-O07",
+   "visibility": "open",
+   "world": "O07"
+  },
+  {
+   "cell": "L2",
+   "dgp_seed": 27102008,
+   "seed": 27102508,
+   "task": "L2-O08",
+   "visibility": "open",
+   "world": "O08"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "c0b4eec3a0b8f9c5d2cdf5d2a3cb74158b67cb6135faae72738c695963fee1a0",
+   "task": "L2-H01",
+   "visibility": "hidden",
+   "world": "H01"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "98d46b1da21ee5b576a0ebec5300e78ea57554b212d6d5236f92b9efc218949a",
+   "task": "L2-H02",
+   "visibility": "hidden",
+   "world": "H02"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "0a2246ad70d40f6df25acc5bc60bae7cd38a484d82e67abb54f315a251e562b0",
+   "task": "L2-H03",
+   "visibility": "hidden",
+   "world": "H03"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "38b3785a004c8724333eddef893e55491f1064316fc4df65d63c4a05954941b3",
+   "task": "L2-H04",
+   "visibility": "hidden",
+   "world": "H04"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "5b6fd5ec1db1eba99ad85a9fa9415655004d5499da66d33670687ce153131855",
+   "task": "L2-H05",
+   "visibility": "hidden",
+   "world": "H05"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "706eb1dcdc9887d9710804cd7043d4b2e5ea5fc18643b80b8a00ef0228b7a318",
+   "task": "L2-H06",
+   "visibility": "hidden",
+   "world": "H06"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "922a9f20723fcfe86b76ae1c5137a550ccc00ccabbb574a7d3e20376aa5689aa",
+   "task": "L2-H07",
+   "visibility": "hidden",
+   "world": "H07"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "d4e538551448a11a812973c4f0dfce5a28c8efbdf1d13af72da60aed5c9f4310",
+   "task": "L2-H08",
+   "visibility": "hidden",
+   "world": "H08"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "a59557fc548bd9cf2bd135b89ff1ba1d7093312f5c94d3ac749ca75a011b9cd0",
+   "task": "L2-H09",
+   "visibility": "hidden",
+   "world": "H09"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "3f950785c04475355150e691aeeeb6a0778134d51e9ce13c16463a1c82bb7bd5",
+   "task": "L2-H10",
+   "visibility": "hidden",
+   "world": "H10"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "c4d74b5efd47672d54610ae70a30a4af7d31f5eaa031f228e0df3bde32f6bd16",
+   "task": "L2-H11",
+   "visibility": "hidden",
+   "world": "H11"
+  },
+  {
+   "cell": "L2",
+   "descriptor_sha256": "710c45d8c15a937a27cfabf44815a2d1a57b4ea659e81cbec3813e3f54f56181",
+   "task": "L2-H12",
+   "visibility": "hidden",
+   "world": "H12"
+  },
+  {
+   "cell": "L3",
+   "dgp_seed": 27103001,
+   "seed": 27103501,
+   "task": "L3-O01",
+   "visibility": "open",
+   "world": "O01"
+  },
+  {
+   "cell": "L3",
+   "dgp_seed": 27103002,
+   "seed": 27103502,
+   "task": "L3-O02",
+   "visibility": "open",
+   "world": "O02"
+  },
+  {
+   "cell": "L3",
+   "dgp_seed": 27103003,
+   "seed": 27103503,
+   "task": "L3-O03",
+   "visibility": "open",
+   "world": "O03"
+  },
+  {
+   "cell": "L3",
+   "dgp_seed": 27103004,
+   "seed": 27103504,
+   "task": "L3-O04",
+   "visibility": "open",
+   "world": "O04"
+  },
+  {
+   "cell": "L3",
+   "dgp_seed": 27103005,
+   "seed": 27103505,
+   "task": "L3-O05",
+   "visibility": "open",
+   "world": "O05"
+  },
+  {
+   "cell": "L3",
+   "dgp_seed": 27103006,
+   "seed": 27103506,
+   "task": "L3-O06",
+   "visibility": "open",
+   "world": "O06"
+  },
+  {
+   "cell": "L3",
+   "dgp_seed": 27103007,
+   "seed": 27103507,
+   "task": "L3-O07",
+   "visibility": "open",
+   "world": "O07"
+  },
+  {
+   "cell": "L3",
+   "dgp_seed": 27103008,
+   "seed": 27103508,
+   "task": "L3-O08",
+   "visibility": "open",
+   "world": "O08"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "135aa8d506d5296639e832a2044baafee1e1d2e39194f5bbd36238e51aef3063",
+   "task": "L3-H01",
+   "visibility": "hidden",
+   "world": "H01"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "38f43220526f8d90eeee034e43545cf0bf7f3a53d45c69af1926eb217033e8fe",
+   "task": "L3-H02",
+   "visibility": "hidden",
+   "world": "H02"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "82d77e5fe49c3c9535f7a64c0f9cf78b344189660e4bc6cd3de1f4668cdc17fb",
+   "task": "L3-H03",
+   "visibility": "hidden",
+   "world": "H03"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "d1112fb6b7e452d4b67937a4f348026d443a255dfe4171a0ae7adfea9f815e5c",
+   "task": "L3-H04",
+   "visibility": "hidden",
+   "world": "H04"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "00a9516c3d897a6de140dbdb4a66d80421c296bbe434efa1f12cfa8beeea42a7",
+   "task": "L3-H05",
+   "visibility": "hidden",
+   "world": "H05"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "8a34d3ce74673c85464c83b2b4f6ca6393da021e3fc0c650b42b7940034110a3",
+   "task": "L3-H06",
+   "visibility": "hidden",
+   "world": "H06"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "48feeb8c3b93a626871d0a7aaaac87ddd1df1e46ef873096a58e2ac81007dbe3",
+   "task": "L3-H07",
+   "visibility": "hidden",
+   "world": "H07"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "886b2922dc19efa77f48ad7fed47f2a7c27cedd6f91950067b3762aa57c20941",
+   "task": "L3-H08",
+   "visibility": "hidden",
+   "world": "H08"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "ad7841302497976990a9cf70d2d0320c891880b04440e84daf62faa1b9ac38a5",
+   "task": "L3-H09",
+   "visibility": "hidden",
+   "world": "H09"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "944362922f0ad7bf08d1652109bd42501985393d54d48e11daba26268bb0f5ad",
+   "task": "L3-H10",
+   "visibility": "hidden",
+   "world": "H10"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "29f59350759477fe5565e60f6427062768dc053d78a47becb07e4da3178371a2",
+   "task": "L3-H11",
+   "visibility": "hidden",
+   "world": "H11"
+  },
+  {
+   "cell": "L3",
+   "descriptor_sha256": "366604a355f02448c516a9a75a340f11c744bcb7fe11ca69aa190306e540cf0f",
+   "task": "L3-H12",
+   "visibility": "hidden",
+   "world": "H12"
+  },
+  {
+   "cell": "L4",
+   "dgp_seed": 27104001,
+   "seed": 27104501,
+   "task": "L4-O01",
+   "visibility": "open",
+   "world": "O01"
+  },
+  {
+   "cell": "L4",
+   "dgp_seed": 27104002,
+   "seed": 27104502,
+   "task": "L4-O02",
+   "visibility": "open",
+   "world": "O02"
+  },
+  {
+   "cell": "L4",
+   "dgp_seed": 27104003,
+   "seed": 27104503,
+   "task": "L4-O03",
+   "visibility": "open",
+   "world": "O03"
+  },
+  {
+   "cell": "L4",
+   "dgp_seed": 27104004,
+   "seed": 27104504,
+   "task": "L4-O04",
+   "visibility": "open",
+   "world": "O04"
+  },
+  {
+   "cell": "L4",
+   "dgp_seed": 27104005,
+   "seed": 27104505,
+   "task": "L4-O05",
+   "visibility": "open",
+   "world": "O05"
+  },
+  {
+   "cell": "L4",
+   "dgp_seed": 27104006,
+   "seed": 27104506,
+   "task": "L4-O06",
+   "visibility": "open",
+   "world": "O06"
+  },
+  {
+   "cell": "L4",
+   "dgp_seed": 27104007,
+   "seed": 27104507,
+   "task": "L4-O07",
+   "visibility": "open",
+   "world": "O07"
+  },
+  {
+   "cell": "L4",
+   "dgp_seed": 27104008,
+   "seed": 27104508,
+   "task": "L4-O08",
+   "visibility": "open",
+   "world": "O08"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "16b4725b1cc8b87c82502a2f33d2d1c6492613a3c295ce0a48979800712fa7f2",
+   "task": "L4-H01",
+   "visibility": "hidden",
+   "world": "H01"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "8477cb4c2870377d906f7d7a32e2a3f4b3ae4ccbc9f4bd61873dfe0bd405ccea",
+   "task": "L4-H02",
+   "visibility": "hidden",
+   "world": "H02"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "f6fe2a670cf344521eee32b8d505c243493924779ac229b96207ba0c7312860b",
+   "task": "L4-H03",
+   "visibility": "hidden",
+   "world": "H03"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "7ad275a5d0a1a9cca98ca7cd3c3c53550bb4b9ec81356799892b5680470d0b13",
+   "task": "L4-H04",
+   "visibility": "hidden",
+   "world": "H04"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "a3be15a8c5a969aafa09f764788001b5e085bb13038c4405b543a1da83969cd3",
+   "task": "L4-H05",
+   "visibility": "hidden",
+   "world": "H05"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "9317c4607f3af7feee2f6a3cf5501c58048a4c3595f3ec7a154506be3f3e4f16",
+   "task": "L4-H06",
+   "visibility": "hidden",
+   "world": "H06"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "364ff6c27f66e74f2442f2fe5867f4dd12783cff2bbf6d37d5192e0b6a131c7c",
+   "task": "L4-H07",
+   "visibility": "hidden",
+   "world": "H07"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "670d74631f0d911bdccf8dd729f84f011fa4184e5c3f8de6ea9a971e4c585ce0",
+   "task": "L4-H08",
+   "visibility": "hidden",
+   "world": "H08"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "c87061076976acfca1ed48058e2e0f0e126467e0334986349c0216ca34b30c7e",
+   "task": "L4-H09",
+   "visibility": "hidden",
+   "world": "H09"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "f7cc7fdd8e70a3bc523bb06063b9b571aee0932de5c1c5db38b92029f038591e",
+   "task": "L4-H10",
+   "visibility": "hidden",
+   "world": "H10"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "02383316cb1b59aaccde15292a108781fe586b9f5b4d7b85619cd7b682677e69",
+   "task": "L4-H11",
+   "visibility": "hidden",
+   "world": "H11"
+  },
+  {
+   "cell": "L4",
+   "descriptor_sha256": "556dae8a163e7df87e462e19628d5838c75550e4263c550630867b3974438f23",
+   "task": "L4-H12",
+   "visibility": "hidden",
+   "world": "H12"
+  },
+  {
+   "cell": "L4T",
+   "dgp_seed": 27105001,
+   "seed": 27105501,
+   "task": "L4T-O01",
+   "visibility": "open",
+   "world": "O01"
+  },
+  {
+   "cell": "L4T",
+   "dgp_seed": 27105002,
+   "seed": 27105502,
+   "task": "L4T-O02",
+   "visibility": "open",
+   "world": "O02"
+  },
+  {
+   "cell": "L4T",
+   "dgp_seed": 27105003,
+   "seed": 27105503,
+   "task": "L4T-O03",
+   "visibility": "open",
+   "world": "O03"
+  },
+  {
+   "cell": "L4T",
+   "dgp_seed": 27105004,
+   "seed": 27105504,
+   "task": "L4T-O04",
+   "visibility": "open",
+   "world": "O04"
+  },
+  {
+   "cell": "L4T",
+   "dgp_seed": 27105005,
+   "seed": 27105505,
+   "task": "L4T-O05",
+   "visibility": "open",
+   "world": "O05"
+  },
+  {
+   "cell": "L4T",
+   "dgp_seed": 27105006,
+   "seed": 27105506,
+   "task": "L4T-O06",
+   "visibility": "open",
+   "world": "O06"
+  },
+  {
+   "cell": "L4T",
+   "dgp_seed": 27105007,
+   "seed": 27105507,
+   "task": "L4T-O07",
+   "visibility": "open",
+   "world": "O07"
+  },
+  {
+   "cell": "L4T",
+   "dgp_seed": 27105008,
+   "seed": 27105508,
+   "task": "L4T-O08",
+   "visibility": "open",
+   "world": "O08"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "8453544675ce96deb8b7c1ba9ab94c6d1cf4d805cd57a06c1a7e49b68fb3aa2e",
+   "task": "L4T-H01",
+   "visibility": "hidden",
+   "world": "H01"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "2dc1e23262e40ea2a53ca0ef5fd47f78d90d45fcd3a96ada5d5ab594f73e2b88",
+   "task": "L4T-H02",
+   "visibility": "hidden",
+   "world": "H02"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "eb000bafcb682ec2e350978b830d974590a9f22e310441abaae4193cd5f85dd3",
+   "task": "L4T-H03",
+   "visibility": "hidden",
+   "world": "H03"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "d849e89946ad13736dae6cb8b4759f396493afbf0f2f5c20f5aa74991adad5b3",
+   "task": "L4T-H04",
+   "visibility": "hidden",
+   "world": "H04"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "105145334f02e7d33b6eb6368e5693b81fc636af32abc339885e1e14a6cb0538",
+   "task": "L4T-H05",
+   "visibility": "hidden",
+   "world": "H05"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "63b5d9d845288c6927270cd2335df729ae84336bff141942d6b174355027793a",
+   "task": "L4T-H06",
+   "visibility": "hidden",
+   "world": "H06"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "87ad2da361cf7db7ce2bfeee79358ae68011376d407b03b3351340f8d2bf4d03",
+   "task": "L4T-H07",
+   "visibility": "hidden",
+   "world": "H07"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "e2c117ce80b62e38c212f42b4845b15e519144a3c15ffd7dabd1a14ba477f633",
+   "task": "L4T-H08",
+   "visibility": "hidden",
+   "world": "H08"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "cf3787ef0de1c8aa9f538c821a068941bbc2fd64036a940cbee92bd3980a1a47",
+   "task": "L4T-H09",
+   "visibility": "hidden",
+   "world": "H09"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "2db5910804b8da87c24875c06c01982d7f10cb386c18baa47ae9a6fedffcc6ac",
+   "task": "L4T-H10",
+   "visibility": "hidden",
+   "world": "H10"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "545909952108c7ac0db9164767eda7cf08b4f6dbd1db075af62a5e848b7a504d",
+   "task": "L4T-H11",
+   "visibility": "hidden",
+   "world": "H11"
+  },
+  {
+   "cell": "L4T",
+   "descriptor_sha256": "afe40d207e0327b498caf77d04a3a7984449568d5437402a65eae6b892758137",
+   "task": "L4T-H12",
+   "visibility": "hidden",
+   "world": "H12"
+  }
+ ],
+ "test_size": "0.2"
+}

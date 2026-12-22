@@ -781,15 +781,24 @@ MANIFEST = f"insbench/suite/data/{SUITE}/manifest.json"
 
 
 def manifest(
-    status: str, generator: str | None, *, open_rows: int = 160000, key: str = "ab"
+    status: str,
+    generator: str | None,
+    *,
+    open_rows: int = 160000,
+    key: str = "ab",
+    scale: float = 1.0,
 ) -> str:
-    tasks = [
-        {
-            "task": "L0-O01",
-            "visibility": "open",
-            "files": [{"path": "L0-O01/train.csv.gz", "rows": open_rows}],
-        }
-    ]
+    """Return a manifest; only one with a generator knows the bytes of its files (§14.6.4)."""
+    fields = ("abssum", "max", "min", "sum", "sumsq", "wsum")
+    digest = {"kind": "float", "n": open_rows, "nan_sha256": "ef" * 32}
+    file = {
+        "path": "L0-O01/train.csv.gz",
+        "rows": open_rows,
+        "bytes": None if generator is None else 7,
+        "sha256": None if generator is None else "cd" * 32,
+        "columns": [{"name": "x", "digest": digest | dict.fromkeys(fields, 0.1 * scale)}],
+    }
+    tasks = [{"task": "L0-O01", "visibility": "open", "files": [file]}]
     if status == "complete":
         tasks.append({"task": "L0-H01", "visibility": "hidden", "files": []})
     document = {
@@ -824,6 +833,7 @@ def suite_repo(
         builder,
         open_rows=change.get("open_rows", 160000),
         key=change.get("key", "ab"),
+        scale=change.get("scale", 1.0),
     )
     if merge:
         git(repo, "checkout", "-q", "-b", "manifest")
@@ -847,9 +857,16 @@ def test_manifest_commit_accepts_x_plus_1(tmp_path, git, capsys, merge):
 
 
 @NEEDS_GIT
+def test_manifest_commit_allows_the_last_bits_of_another_platform(tmp_path, git, capsys):
+    repo = suite_repo(tmp_path, git, scale=1 + 1e-13)
+    assert run_tool(["manifest-commit", "--suite", SUITE], repo, capsys) == (0, [])
+
+
+@NEEDS_GIT
 @pytest.mark.parametrize(
     ("change", "failed"),
     [
+        ({"scale": 1 + 1e-9}, ["M3"]),
         ({"extra": {"insbench/config.py": "x = 1\n"}}, ["M1"]),
         ({"x_status": "complete"}, ["M2"]),
         ({"open_rows": 159999}, ["M3"]),
@@ -1182,6 +1199,8 @@ def test_sdist_leaves_out_the_paper():
     sdist = PYPROJECT["tool"]["hatch"]["build"]["targets"]["sdist"]
     assert "docs/paper" in sdist["exclude"]
     assert {"PKG-INFO", "pyproject.toml"}.isdisjoint(sdist["include"])
+    # without the slash a name matches in every directory, and leaderboard/README.md ships
+    assert all(entry.startswith("/") for entry in sdist["include"])
 
 
 # --- the owner runbook -----------------------------------------------------------------

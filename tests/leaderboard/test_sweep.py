@@ -1811,7 +1811,7 @@ def test_truth_fails_without_a_word(bench, monkeypatch):
 
         def strict(*arguments):
             definition, manifest = load(*arguments)
-            return dataclasses.replace(definition, practice=False), manifest
+            return dataclasses.replace(definition, practice=False, generator="9.9.9"), manifest
 
         patch.setattr(sweep, "_load_suite", strict)
 
@@ -2557,7 +2557,7 @@ def test_the_pair_of_variables(bench, monkeypatch, suite, environment, ok):
     monkeypatch.setenv("LB_ENV", environment)
     monkeypatch.setenv("GITHUB_REPOSITORY", "not a repository")  # ends before any request
     command = ("plan", "--ledger", bench.checkout(), "--out", bench.queue, "--suite-data", DATA)
-    if ok and (DATA / suite).exists():
+    if ok and json.loads((DATA / suite / "manifest.json").read_bytes())["status"] == "complete":
         with pytest.raises(ValueError, match="owner/name"):
             sweep.main([str(part) for part in command])
         return
@@ -2565,6 +2565,8 @@ def test_the_pair_of_variables(bench, monkeypatch, suite, environment, ok):
     assert done.status == 1
     message = "LEADERBOARD_SUITE and LEADERBOARD_ENV do not match\n"
     assert (done.errors == message) is not ok
+    if ok:  # suite-2027.1 before the commit "suite-2027.1 manifest"
+        assert done.errors == f"the manifest of {suite} is not complete: nothing can be scored\n"
     assert not bench.queue.exists()
 
 
@@ -2718,6 +2720,23 @@ def test_check_pr(bench, merge):
     assert text.count("`") == 6
     done, text = check({"README.md": b"changed\n"})
     assert (done.status, text) == (0, "The pull request holds no submission.\n")
+
+
+def test_check_pr_before_the_hidden_build(bench, merge, monkeypatch):
+    from insbench.suite import _manifest
+
+    read = _manifest.read_manifest
+
+    def early(*arguments, **options):
+        return dataclasses.replace(read(*arguments, **options), status="open-only")
+
+    monkeypatch.setattr(_manifest, "read_manifest", early)
+    files = {f"{SUBMISSIONS}/ridge-glm/{name}": data for name, data in submission().items()}
+    done = bench.step(sweep.main, "check-pr", "--root", merge(files))
+    assert (done.status, done.errors) == (
+        1,
+        f"the manifest of {SUITE} is not complete: nothing can be submitted yet\n",
+    )
 
 
 def test_check_pr_without_a_merge_commit(bench, tmp_path, monkeypatch):
