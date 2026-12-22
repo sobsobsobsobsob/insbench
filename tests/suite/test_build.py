@@ -552,7 +552,8 @@ def test_open_task_checks_the_descriptor_before_it_generates(
     monkeypatch.setattr(build_module, "make_task", never)
     for changes in (
         {"knob_names": ("no_such_knob",)},
-        {"overrides": {"world_structure": "wide"}},  # a knob outside the recorded names moved
+        # a knob outside the recorded names moved
+        {"knob_names": KNOB_NAMES[:-1], "overrides": {KNOB_NAMES[-1]: 0.2}},
     ):
         definition = moved("L0-O01", **changes)
         monkeypatch.setattr(build_module, "get_suite", lambda suite, d=definition: d)
@@ -648,20 +649,19 @@ def test_a_failure_after_generation_reports_only_the_label_and_the_class(
 
 
 def test_a_cell_may_override_a_knob_of_its_level() -> None:
-    # the form of the cells of suite-2027.1 at the wide levels (D-158, D-174)
+    # spec §14.4.1; no cell of a packaged suite has an override (D-217)
     tiny = get_suite(SUITE)
-    spec = dataclasses.replace(
-        tiny.task("L2-H01"),
-        knob_names=tuple(KNOB_NAMES),
-        overrides={"world_structure": "wide"},
-        descriptor_sha256=None,
-    )
+    changes = {"severity_family": "lognormal", "frailty_var": 0.25}
+    spec = dataclasses.replace(tiny.task("L2-H01"), overrides=changes, descriptor_sha256=None)
     spec = dataclasses.replace(spec, descriptor_sha256=descriptor_sha256(spec.descriptor()))
-    definition = dataclasses.replace(tiny, knob_names=tuple(KNOB_NAMES), tasks=(spec,))
+    assert spec.descriptor_sha256 != tiny.task("L2-H01").descriptor_sha256
+    definition = dataclasses.replace(tiny, tasks=(spec,))
     built = build_task(spec, key=PRACTICE_KEY, definition=definition)
-    assert built.task.knobs["world_structure"] == "wide"
+    preset = resolve_knobs(2).to_dict()
+    assert built.task.knobs == {**preset, **changes}
+    assert all(preset[name] != value for name, value in changes.items())
     document = task_payloads(built)["task.json"]
-    assert document["knobs"]["world_structure"] == "wide"
+    assert {name: document["knobs"][name] for name in changes} == changes
     assert document["knob_names"] == list(KNOB_NAMES)
     assert document["knobs"] == json.loads(json.dumps(built.task.knobs))
     assert document["descriptor_sha256"] == spec.descriptor_sha256

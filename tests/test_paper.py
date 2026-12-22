@@ -51,7 +51,7 @@ REQUIRED_SECTIONS = (
     "The generator with known truth",
     "The oracle-relative Score and class ceilings",
     "Levels 0-4 and their pre-registered criteria",
-    "Widening the family and measuring family risk",
+    "Measuring family risk and trying a wider family",
     "The suite with hidden worlds",
     "The leaderboard and its rules",
     "Results",
@@ -62,14 +62,13 @@ REQUIRED_SECTIONS = (
 )
 
 # Packages that may produce a table of the paper (spec §14, notation: package names).
-KNOWN_PRODUCERS = frozenset({"BASE", "WIDE-T", "LB", "REL", "PAPER"})
-# Tables the results must wait for: the open baseline results (BASE, D-182), the wide family
-# and family risk (WIDE-T, D-174, D-173), and the hidden cells (after the leaderboard opens).
+KNOWN_PRODUCERS = frozenset({"BASE", "CLOSE", "LB", "REL", "PAPER"})
+# Tables the results must wait for: the open baseline results (BASE, D-182), family risk after
+# its confirmation run (CLOSE, D-173, D-174), and the hidden cells (after the leaderboard opens).
+# The wide family was not adopted (D-217): its numbers are quoted from spec §14.2 and §14.3.7.
 REQUIRED_TABLES = {
     "base_open": "BASE",
-    "wide_measurements": "WIDE-T",
-    "wide_acceptance": "WIDE-T",
-    "family_risk": "WIDE-T",
+    "family_risk": "CLOSE",
     "hidden": "LB",
 }
 
@@ -418,8 +417,8 @@ MUST_NOT_CLAIM: tuple[Claim, ...] = (
         r"\b(?:hidden (?:worlds?|seeds?|tasks?|cells?)|widening|the wide family|world_structure)\b"
         rf"{_gap(60)}\b(?:prevents?|eliminates?|removes?|closes?|stops?|rules? out)\b"
         rf"{_gap(40)}\b(?:fitting|tuning|overfitting|advantage|gap|family)\b",
-        "hidden seeds hide a world, not the family; no constant of the wide family can meet "
-        "R-FR2 (D-173)",
+        "hidden seeds hide a world, not the family; the wide family was not adopted, and with "
+        "its constants R-FR1 and R-FR2 still failed at some levels (D-217, spec §14.3.7)",
         "Hidden worlds prevent fitting to the generator family.",
         "Hidden seeds hide a world, not the family, and the widening does not remove it.",
     ),

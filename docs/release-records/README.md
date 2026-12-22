@@ -27,7 +27,7 @@ Exactly this, with the values in angle brackets filled in:
 | G1 | CI: lint, test, core-only, minimum-versions | <run URL> | green |
 | G2 | CI: golden, golden-numpy | <run URL> | green |
 | G3 | CI: test-os | <run URL> | green |
-| G4 | Weekly: slow, v03, v04, wide | <run URL> | green |
+| G4 | Weekly: slow, v03, v04 | <run URL> | green |
 | G5 | Suite (open); Suite (hidden), mode verify | <run URL>; <run URL> | green |
 | G6 | CI: docs, package, test | <run URL> | green |
 | G7 | Weekly: slow, the D-071 criterion (D-179) | <run URL> | run and reported: <result per world set> |
@@ -60,7 +60,5 @@ Exactly this, with the values in angle brackets filled in:
   the two tests of the D-071 criterion. For G7 it begins with `run and reported` and
   gives the result per world set (1000-1019 and 5000-5019), pass or fail. A gate whose
   run is red is not recorded: the release waits.
-- A run of the job `wide` that shows the warning "No wide tests" (pytest selected no
-  test marked `wide`) is not evidence for G4 after the registration entry of D-174.
 - A local check (L1-L5) never stands in for a gate (D-184); the table "Local checks"
   lists what ran before rc1, with the date, the versions and the result.

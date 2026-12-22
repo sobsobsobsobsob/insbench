@@ -104,9 +104,11 @@ the 64 rows. Different kinds of models did not come near 48. The absence of the 
 nothing either: averages of entries and copies with enough changes are not found. Whatever is
 built on predictions of other entries must be declared in `derived_from`.
 
-**The mark `family-informative`.** A cell is marked when knowing the family of worlds that the
-generator draws from, without any data of the task, already predicts its worlds well (rules
-R-FR1 and R-FR2, spec §14.3). The mark is set once, from a measured run, before the leaderboard
+**The mark `family-informative`.** Hidden seeds hide the world of a task, not the family of worlds
+that the generator draws from. A cell is marked when knowing the family helps on it: a prediction
+without any data of the task comes within 0.08 of the best fitted baseline (rule R-FR1), or a
+model that learned its pair effects from other worlds comes within 0.02 of it or beats it (rule
+R-FR2; spec §14.3). The mark is set once, from a measured run, before the leaderboard
 opens, and never changed for the suite; until then it is shown as "mark pending".
 
 ## Accounts and quotas

@@ -5,27 +5,26 @@ learn from them. FR1 and FR2 measure what that buys on a cell; they decide the
 mark ``family-informative`` of the cell and nothing else (D-170, D-173).
 
 * ``fr1``: the zero-data family prior (spec §14.3.2). On the common sample of
-  a level and structure (the test part of ``make_task(L, 200_000, dgp_seed=0,
-  seed=0, overrides={"world_structure": s})``, its clean data at level 4) each
-  world is predicted by the leave-one-out mean of the log truths of the other
-  worlds, balanced on its own truth. One ``world`` line per world and one
-  ``fr1`` line per level.
+  a level (the test part of ``make_task(L, 200_000, dgp_seed=0, seed=0)``, its
+  clean data at level 4) each world is predicted by the leave-one-out mean of
+  the log truths of the other worlds, balanced on its own truth. One ``world``
+  line per world and one ``fr1`` line per level.
 * ``fr2``: the pair-conditional dictionary model (spec §14.3.3) on the tasks
-  ``t(L, s, w)``: pair terms drawn from the dictionary worlds 20-99,
+  ``t(L, w)``: pair terms drawn from the dictionary worlds 20-99,
   residualised on the additive design, reduced to ``k = 10`` directions per
   pair, a ridge Poisson fit with ``n_interactions`` pairs chosen by score
   tests. One ``task`` line per task; ``--pca`` adds the global-PCA second line
   per level.
 * ``summary``: the tables of spec §14.3.7 from ``fr1``, ``fr2`` and the
-  ``score_table.py`` files of the same tasks, with ``S_ref(L, s)`` per level
-  and structure and for the cell `L4T`; a rule is judged only on complete
-  inputs.
-* ``confirm``: W3 and W5 of spec §14.14 on the family worlds 10000-10999, the
-  only command that builds them, and only after the registration entry of
-  D-174 (spec §14.2.11, step 5) is in ``docs/decisions.md``.
+  ``score_table.py`` files of the same tasks, with ``S_ref(L)`` per level and
+  for the cell `L4T`; a rule is judged only on complete inputs.
+* ``confirm``: W3 of spec §14.14 on the family worlds 10000-10999, the only
+  command that builds them, and only after the registration entry of W3, which
+  names D-174, is in ``docs/decisions.md`` (spec §14.14.1).
 * ``mark``: the value of ``cells.<label>.family_informative`` of every cell
-  from the confirmation, ``S_ref`` and the scored reference rows; ``--write``
-  sets it once in the rules file.
+  from the confirmation, ``S_ref`` and the scored reference rows, as JSON on
+  stdout, with the numbers behind it (FR1, cap, FR2, both rules) as a table on
+  stderr; ``--write`` sets it once in the rules file.
 
 The functions `family_prior`, `build_dictionary` and `family_dictionary` are
 the reference rows ``family-prior`` and ``family-dictionary`` (spec §14.3.5);
@@ -40,18 +39,20 @@ A task world of ``fr2`` must not be a dictionary world.
 
 ``fr1``, ``fr2`` and ``confirm`` append one JSON line per result and skip what
 the file already holds: the same command resumes an interrupted run. A job
-that fails is named on stderr and the others go on (exit status 1). Every line
-holds a digest of the constants of spec §14.2.10; a file computed with other
-constants is refused.
+that fails is named on stderr and the others go on (exit status 1).
+
+Files of the tuning of the wide family (D-215 to D-217; commit ff91df2) stay
+readable: their lines name the ``structure``. Those of the narrow family, the
+one family of insbench, count as lines of this tool; those of the wide family
+are left out everywhere (`family_lines`, `is_preset_line`).
 
 Usage::
 
-    python benchmarks/family_risk.py fr1 fr1.jsonl --levels 0 1 2 3 4 --structure wide \
+    python benchmarks/family_risk.py fr1 fr1.jsonl --levels 0 1 2 3 4 \
         --first 0 --last 99 --workers 3
-    python benchmarks/family_risk.py fr2 fr2.jsonl --levels 0 1 2 3 4 --structure wide \
+    python benchmarks/family_risk.py fr2 fr2.jsonl --levels 0 1 2 3 4 \
         --first 0 --last 19 --workers 2 [--pca]
-    python benchmarks/family_risk.py summary fr1.jsonl fr2.jsonl \
-        --scores scores_wide.jsonl scores_narrow.jsonl
+    python benchmarks/family_risk.py summary fr1.jsonl fr2.jsonl --scores scores_0_19.jsonl
     python benchmarks/family_risk.py confirm confirm.jsonl --registered D-NNN --workers 3
     python benchmarks/family_risk.py mark --confirm confirm.jsonl --scores scores_0_19.jsonl \
         --rows rows.jsonl --registered D-NNN --rules leaderboard/rules/suite-2027.1.json [--write]
@@ -100,11 +101,8 @@ from insbench.baselines._defects import learn_rules
 from insbench.ceilings import additive_class_design, kl_projection
 from insbench.components import FeatureView, Reference, WorldError
 from insbench.components import inter as inter_module
-from insbench.components import lin as lin_module
-from insbench.components import nonlin as nonlin_module
-from insbench.components import shapes as shapes_module
 from insbench.components._numerics import saturate
-from insbench.config import DEFECT_KNOBS, WIDE_LEVELS, Knobs, resolve_knobs
+from insbench.config import DEFECT_KNOBS, Knobs, resolve_knobs
 from insbench.metrics import score
 from insbench.portfolio import NUMERIC_FEATURES
 from insbench.task import Dataset
@@ -116,27 +114,25 @@ FloatArray = npt.NDArray[np.float64]
 # --- constants ------------------------------------------------------------------------------
 
 N_POLICIES = 200_000
-"""Policies of every task ``t(L, s, w)`` (spec §14.3.1)."""
+"""Policies of every task ``t(L, w)`` (spec §14.3.1)."""
 SAMPLE_SEED = 0
-"""Sample seed of every task ``t(L, s, w)`` (spec §14.3.1)."""
+"""Sample seed of every task ``t(L, w)`` (spec §14.3.1)."""
 TEST_SIZE = 0.2
 """Test share of ``split("random", ...)`` (spec §14.3.1)."""
 COMMON_WORLD = 0
 """The world whose test part is the common sample of FR1 (spec §14.3.2)."""
 LEVELS = (0, 1, 2, 3, 4)
 """Levels of the statistics."""
-STRUCTURES = ("narrow", "wide")
-"""Values of the knob ``world_structure`` (spec §14.2.1)."""
 TUNING_WORLDS = range(0, 100)
 """The only worlds of ``fr1`` and ``fr2`` (spec §14.3.8)."""
 FAMILY_WORLDS = range(10000, 11000)
-"""The family worlds of W3 and W5 (D-157); built only by ``confirm``, after registration."""
+"""The family worlds of W3 (D-157); built only by ``confirm``, after registration."""
 FR1_WORLDS = range(0, 100)
 """Default worlds of `family_prior` (spec §14.3.5) *(prov.)*."""
 DICTIONARY_WORLDS = range(20, 100)
 """Dictionary worlds of FR2 and of the reference row ``family-dictionary`` *(prov.)*."""
 TASK_WORLDS = range(0, 20)
-"""Default task worlds of ``fr2``: the tasks ``T_{L,s}`` of ``S_ref`` (D-173)."""
+"""Default task worlds of ``fr2``: the tasks ``T_L`` of ``S_ref`` (D-173)."""
 RESERVED_WORLDS = (range(4000, 4020), range(5000, 5020), range(10000, 11000))
 """Reserved worlds of v1.0 (D-157), as ``score_table.RESERVED_WORLDS``."""
 ACCEPTANCE_WORLDS = (range(1000, 1020), range(2000, 2020), range(3000, 3020))
@@ -187,117 +183,18 @@ OPEN_TASKS = 8
 OPEN_LABEL = re.compile(r"^(?P<cell>[A-Z][A-Z0-9]{0,7})-O(?P<world>[0-9]{2})$")
 """Label of an open task (spec §14.4)."""
 DECISIONS_PATH = Path(__file__).resolve().parents[1] / "docs" / "decisions.md"
-"""The decision log that must hold the registration entry of D-174."""
+"""The decision log that must hold the registration entry of W3."""
 REGISTRATION_WORD = re.compile(r"\b(?:registration|registered)\b", re.IGNORECASE)
 """What the heading of the registration entry says (`check_registration`)."""
 REGISTRATION_NUMBER = re.compile(r"^D-(?P<number>[0-9]{3,})$")
 """Form of ``--registered``."""
-FIRST_REGISTRATION = 210
-"""Smallest number the registration entry can have: D-209 was the last entry when the tool
-was written (spec §14.2.11, step 5: "D-187 or later") *(prov.)*."""
+FIRST_REGISTRATION = 218
+"""Smallest number the registration entry can have: W3 is registered after D-217, the entry
+that leaves insbench with one family (spec §14.14.1)."""
 MAX_SHOWN = 5
 """Worlds named in a refusal."""
-FAMILY_CONSTANTS: tuple[tuple[Any, tuple[str, ...]], ...] = (
-    (
-        shapes_module,
-        (
-            "CORE_FEATURES",
-            "WIDE_ACTIVITY",
-            "FAMILIES",
-            "DATA_RANGE_PERCENT",
-            "POWER_RANGE",
-            "SIGMOID_CENTRE_RANGE",
-            "SIGMOID_WIDTH_RANGE",
-            "HINGE_RANGE",
-            "CAP_RANGE",
-            "VALLEY_TAU_RANGE",
-            "VALLEY_ONSET_RANGE",
-            "VALLEY_POWER_RANGE",
-            "VALLEY_RISE_RANGE",
-        ),
-    ),
-    (lin_module, ("WIDE_COEFFICIENT_RANGE", "LEVEL_SCALE_RANGE")),
-    (nonlin_module, ("N_CANDIDATES", "NU_MIN")),
-    (
-        inter_module,
-        (
-            "WIDE_PAIRS",
-            "FORM_PROBABILITIES",
-            "THRESHOLD_QUANTILE_RANGE",
-            "THRESHOLD_SLOPE_RANGE",
-            "HUMP_WIDTH_RANGE",
-            "PRODUCT_PROBABILITY",
-        ),
-    ),
-)
-"""The constants of spec §14.2.10 that enter the data, by module (`constants_key`)."""
-
 
 # --- output files and worker processes ------------------------------------------------------
-
-
-def constants_key() -> str:
-    """Return a short digest of the constants of spec §14.2.10 as this process sees them.
-
-    Every output line of this tool and of ``wide_tuning.py`` holds it, so that a
-    file never mixes two passes of the tuning (spec §14.2.11, step 3).
-    """
-    values = {}
-    for module, names in FAMILY_CONSTANTS:
-        for name in names:
-            value = getattr(module, name, None)  # None: deleted with step B at the registration
-            values[name] = dict(value) if isinstance(value, Mapping) else value
-    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()[:12]
-
-
-def wide_forms_on() -> bool:
-    """Return whether the wide terms carry the forms of step B in this process.
-
-    The private flag ``inter._WIDE_FORMS`` until the registration entry of
-    D-174 removes it; afterwards step B is part of the family if and only if
-    its constants still exist (spec §14.2.6).
-    """
-    return bool(getattr(inter_module, "_WIDE_FORMS", hasattr(inter_module, "FORM_PROBABILITIES")))
-
-
-def stamp() -> dict[str, Any]:
-    """Return the fields that say with which family a line was computed.
-
-    ``constants`` (`constants_key`) and ``forms`` (`wide_forms_on`).
-    """
-    return {"constants": constants_key(), "forms": wide_forms_on()}
-
-
-def check_stamp(path: str | Path, lines: Iterable[Mapping[str, Any]], *, forms: bool) -> None:
-    """Refuse to extend a file whose lines were computed with another family.
-
-    Parameters
-    ----------
-    path : path-like
-        The file, for the message.
-    lines : iterable of mapping
-        Its lines.
-    forms : bool
-        Whether the flag of step B must agree too (not for ``stepb``, whose
-        file holds both variants).
-
-    Raises
-    ------
-    ValueError
-        If a line has other ``constants`` or, with `forms`, another ``forms``.
-    """
-    now = stamp()
-    for number, line in enumerate(lines, start=1):
-        if line.get("constants") != now["constants"]:
-            raise ValueError(
-                f"{path}, line {number}: computed with other constants of spec §14.2.10 "
-                f"({line.get('constants')}, now {now['constants']}); every pass needs new files"
-            )
-        if forms and bool(line.get("forms")) != now["forms"]:
-            raise ValueError(
-                f"{path}, line {number}: computed {'with' if line.get('forms') else 'without'} "
-                "the forms of step B; step A and step A + B need separate files"
-            )
 
 
 def peak_rss_mb() -> float | None:
@@ -551,14 +448,14 @@ def check_task_worlds(tasks: Iterable[int], dictionary: Iterable[int]) -> None:
 
 
 def check_registration(command: str, number: str, path: Path | str | None = None) -> None:
-    """Require the registration entry of D-174 in the decision log (spec §14.2.11, step 5).
+    """Require the registration entry of W3 in the decision log (spec §14.14.1).
 
     The entry is detected as a line that starts with ``## <number>`` followed by
     a space, a colon or the end of the line, that says "registration" or
     "registered" (upper or lower case), and whose section (up to the next
     ``## `` heading) mentions ``D-174``; the number must be at least
-    `FIRST_REGISTRATION`. So an entry that only implements the tools of D-174
-    does not open the family worlds.
+    `FIRST_REGISTRATION`. So an entry about the tools of D-174 or about the
+    wide family does not open the family worlds.
 
     Parameters
     ----------
@@ -573,11 +470,10 @@ def check_registration(command: str, number: str, path: Path | str | None = None
     ------
     ValueError
         ``f"{command} needs the registration entry {number} in docs/decisions.md
-        (spec §14.2.11, step 5)"``.
+        (spec §14.14.1)"``.
     """
     refusal = ValueError(
-        f"{command} needs the registration entry {number} in docs/decisions.md "
-        "(spec §14.2.11, step 5)"
+        f"{command} needs the registration entry {number} in docs/decisions.md (spec §14.14.1)"
     )
     match = REGISTRATION_NUMBER.match(number)
     if match is None or int(match["number"]) < FIRST_REGISTRATION:
@@ -603,15 +499,9 @@ def check_registration(command: str, number: str, path: Path | str | None = None
 # --- rows and truths ------------------------------------------------------------------------
 
 
-def task_of(level: int, structure: str, dgp_seed: int, n_policies: int = N_POLICIES) -> Any:
-    """Return ``t(L, s, w)`` of spec §14.3.1 (``n_policies`` smaller only for smoke runs)."""
-    return make_task(
-        level,
-        n_policies=n_policies,
-        dgp_seed=dgp_seed,
-        seed=SAMPLE_SEED,
-        overrides={"world_structure": structure},
-    )
+def task_of(level: int, dgp_seed: int, n_policies: int = N_POLICIES) -> Any:
+    """Return ``t(L, w)`` of spec §14.3.1 (``n_policies`` smaller only for smoke runs)."""
+    return make_task(level, n_policies=n_policies, dgp_seed=dgp_seed, seed=SAMPLE_SEED)
 
 
 def start_years(data: Dataset) -> FloatArray:
@@ -797,9 +687,9 @@ class CommonSample:
     exposure: FloatArray
 
 
-def common_sample(level: int, structure: str, n_policies: int = N_POLICIES) -> CommonSample:
-    """Return the test part of ``t(L, s, 0)``; at level 4 its clean data (spec §14.3.2)."""
-    task = task_of(level, structure, COMMON_WORLD, n_policies)
+def common_sample(level: int, n_policies: int = N_POLICIES) -> CommonSample:
+    """Return the test part of ``t(L, 0)``; at level 4 its clean data (spec §14.3.2)."""
+    task = task_of(level, COMMON_WORLD, n_policies)
     _, test = task.split("random", test_size=TEST_SIZE)
     if any(float(task.knobs[name]) > 0.0 for name in DEFECT_KNOBS):
         test = task.clean_data(test)  # at level 4 the clean features (spec §14.3.2)
@@ -818,21 +708,20 @@ def _set_common(sample: CommonSample | None) -> None:
     _COMMON = sample
 
 
-def world_rates(job: tuple[int, str, int]) -> tuple[int, FloatArray | None, str | None, float]:
-    """Build world ``w`` of ``(level, structure, w)`` and return its truth on the common sample.
+def world_rates(job: tuple[int, int]) -> tuple[int, FloatArray | None, str | None, float]:
+    """Build world ``w`` of ``(level, w)`` and return its truth on the common sample.
 
     Returns
     -------
     tuple
         ``(w, rates or None, WorldError message or None, seconds)``.
     """
-    level, structure, dgp_seed = job
+    level, dgp_seed = job
     if _COMMON is None:
         raise RuntimeError("the common sample is not set")
     start = time.perf_counter()
-    knobs = resolve_knobs(level, {"world_structure": structure})
     try:
-        world = build_world(knobs, dgp_seed)
+        world = build_world(resolve_knobs(level), dgp_seed)
     except WorldError as error:
         return dgp_seed, None, str(error), time.perf_counter() - start
     rates = np.asarray(
@@ -843,7 +732,6 @@ def world_rates(job: tuple[int, str, int]) -> tuple[int, FloatArray | None, str 
 
 def fr1_lines(
     level: int,
-    structure: str,
     worlds: Sequence[int],
     workers: int,
     *,
@@ -851,7 +739,7 @@ def fr1_lines(
     sample: CommonSample | None = None,
     family: bool = False,
 ) -> list[dict[str, Any]]:
-    """Compute the ``world`` lines and the ``fr1`` line of one level and structure.
+    """Compute the ``world`` lines and the ``fr1`` line of one level.
 
     Worlds that raise `WorldError` are left out of FR1 (``n`` counts the
     others) and listed in ``world_errors``; their ``world`` line has the
@@ -864,8 +752,8 @@ def fr1_lines(
     else:
         check_tuning_worlds("fr1", worlds)
     start = time.perf_counter()
-    common = common_sample(level, structure, n_policies) if sample is None else sample
-    jobs = [(level, structure, w) for w in worlds]
+    common = common_sample(level, n_policies) if sample is None else sample
+    jobs = [(level, w) for w in worlds]
     built: list[int] = []
     errors: dict[int, str] = {}
     stacked: list[FloatArray] = []
@@ -883,7 +771,6 @@ def fr1_lines(
             built.append(w)
             stacked.append(truths.pop(w))
     lines: list[dict[str, Any]] = []
-    head = {"level": level, "structure": structure}
     scores: FloatArray = np.zeros(0)
     if len(built) >= 2:
         scores, balances = fr1_scores(np.vstack(stacked), common.exposure)
@@ -895,18 +782,18 @@ def fr1_lines(
     for w in worlds:
         if w in by_world:
             s, c = by_world[w]
-            lines.append({"kind": "world", **head, "dgp_seed": w, "score": s, "balance": c})
+            lines.append({"kind": "world", "level": level, "dgp_seed": w, "score": s, "balance": c})
         else:
             message = errors.get(w, "fewer than two worlds built")
             lines.append(
-                {"kind": "world", **head, "dgp_seed": w, "score": None, "balance": None}
+                {"kind": "world", "level": level, "dgp_seed": w, "score": None, "balance": None}
                 | {"world_error": message}
             )
     fr1, median = fr1_value(scores.tolist()) if len(built) >= 2 else (math.nan, math.nan)
     lines.append(
         {
             "kind": "fr1",
-            **head,
+            "level": level,
             "first": min(worlds),
             "last": max(worlds),
             "n": len(built),
@@ -916,7 +803,7 @@ def fr1_lines(
             "seconds": round(time.perf_counter() - start, 3),
         }
     )
-    tail = {"n_policies": n_policies, "version": insbench.__version__, **stamp()}
+    tail = {"n_policies": n_policies, "version": insbench.__version__}
     return [{**line, **tail} for line in lines]
 
 
@@ -966,23 +853,18 @@ def family_prior(
 # --- FR2: the dictionary --------------------------------------------------------------------
 
 
-def pair_list(structure: str) -> tuple[tuple[str, ...], ...]:
-    """Return ``P_s``: `PAIRS` for ``"narrow"``, `WIDE_PAIRS` for ``"wide"`` (spec §14.3.3)."""
-    if structure not in STRUCTURES:
-        raise ValueError(f"structure must be one of {STRUCTURES}, got {structure!r}")
-    return tuple(inter_module.WIDE_PAIRS if structure == "wide" else inter_module.PAIRS)
+PAIRS: tuple[tuple[str, ...], ...] = tuple(inter_module.PAIRS)
+"""The pair list ``P_0``: the eight pairs of the family (spec §5.4, §14.3.3)."""
 
 
 @dataclass(frozen=True, eq=False)
 class Dictionary:
-    """The directions ``D_p`` of every pair of ``P_s`` on the rows of a task (spec §14.3.3).
+    """The directions ``D_p`` of every pair of `PAIRS` on the rows of a task (spec §14.3.3).
 
     Parameters
     ----------
-    structure : str
-        The knob ``world_structure`` it was built for.
     pairs : tuple of tuple of str
-        ``P_s``.
+        The pairs, `PAIRS`.
     directions : tuple of numpy.ndarray
         One ``(n, k_p)`` array per pair, ``k_p <= k``: unit root mean square
         over the rows, orthogonal to ``[1, A]``.
@@ -994,27 +876,20 @@ class Dictionary:
         ``k_dir``.
     missing_terms : int
         Term draws left out because they raised `WorldError`.
-    wide_forms : bool
-        Whether the terms carry the forms of step B.
     """
 
-    structure: str
     pairs: tuple[tuple[str, ...], ...]
     directions: tuple[FloatArray, ...]
     n_rows: int
     worlds: tuple[int, ...]
     k: int
     missing_terms: int = 0
-    wide_forms: bool = False
 
     @classmethod
-    def empty(
-        cls, structure: str, n_rows: int, worlds: Sequence[int], k: int = K_DIR
-    ) -> Dictionary:
+    def empty(cls, n_rows: int, worlds: Sequence[int], k: int = K_DIR) -> Dictionary:
         """Return a dictionary without directions, for a level without interactions."""
-        pairs = pair_list(structure)
-        none = tuple(np.zeros((n_rows, 0), dtype=np.float64) for _ in pairs)
-        return cls(structure, pairs, none, n_rows, tuple(worlds), k)
+        none = tuple(np.zeros((n_rows, 0), dtype=np.float64) for _ in PAIRS)
+        return cls(PAIRS, none, n_rows, tuple(worlds), k)
 
 
 def _directions(values: FloatArray, k: int) -> FloatArray:
@@ -1042,8 +917,10 @@ def _term_values(term: Any, view: FeatureView, centre: FloatArray, scale: FloatA
         else:
             index = NUMERIC_FEATURES.index(name)
             standard = (view.t(name) - float(centre[index])) / float(scale[index])
-            factor = term.factor(name, standard)
-        product = term.combined(product, factor)
+            factor = saturate(standard)
+            if term.youth and name == "driver_age":  # the youth term reverses the age (spec §5.4)
+                factor = -factor
+        product = factor if product is None else product * factor
     assert product is not None  # a pair has two factors
     return np.asarray(saturate((product - term.mean) / term.sd), dtype=np.float64)
 
@@ -1068,15 +945,14 @@ def build_dictionary(
     *,
     k: int = K_DIR,
 ) -> Dictionary:
-    """Build the directions ``D_p`` of every pair of ``P_s`` on the rows `X` (spec §14.3.3).
+    """Build the directions ``D_p`` of every pair of `PAIRS` on the rows `X` (spec §14.3.3).
 
     For pair ``p``, world ``d`` of `worlds` and term number ``kk`` of
     `TERM_NUMBERS`: the term `insbench.components.inter._draw_term` draws for
     ``p`` at ``kk`` in ``d`` (frequency, on ``Reference(*reference_sample(d,
-    n_ref=50_000))``, with the forms of step B when
-    ``inter._WIDE_FORMS`` is set under ``"wide"``), its unsigned, unweighted
-    value on the rows, residualised on ``B = [1, A]``; then the ``k``
-    leading eigen-directions, each of unit root mean square.
+    n_ref=50_000))``), its unsigned, unweighted value on the rows,
+    residualised on ``B = [1, A]``; then the ``k`` leading eigen-directions,
+    each of unit root mean square.
 
     Parameters
     ----------
@@ -1084,7 +960,8 @@ def build_dictionary(
         The rows, training then test, prepared as for `PoissonGLM`
         (`prepare_rows`).
     knobs : Knobs
-        The resolved knobs of the cell; ``world_structure`` chooses ``P_s``.
+        The resolved knobs of the cell. The terms of a pair depend on the
+        world only; the knobs must have pairs (``interaction_order`` 2).
     worlds : sequence of int, default 20-99
         Dictionary worlds *(prov.)*.
     k : int, default 10
@@ -1093,26 +970,29 @@ def build_dictionary(
     Raises
     ------
     ValueError
-        If a world is reserved or an acceptance world, or `k` < 1.
+        If a world is reserved or an acceptance world, `k` < 1, or the
+        interactions of `knobs` are not pairs.
     """
     chosen = check_reference_worlds(worlds)
     if k < 1:
         raise ValueError(f"k must be at least 1, got {k}")
-    structure = str(knobs.world_structure)
-    pairs = pair_list(structure)
-    wide_forms = structure == "wide" and wide_forms_on()
+    if knobs.interaction_order != 2:
+        raise ValueError(
+            f"the dictionary holds pairs: interaction_order must be 2, got "
+            f"{knobs.interaction_order}"
+        )
     rows = X.reset_index(drop=True)
     view = FeatureView(rows)
     residual = residual_maker(rows)
-    drawn: list[list[tuple[Any, FloatArray, FloatArray]]] = [[] for _ in pairs]
+    drawn: list[list[tuple[Any, FloatArray, FloatArray]]] = [[] for _ in PAIRS]
     missing = 0
     for d in chosen:
         reference = Reference(*reference_sample(d, n_ref=DICTIONARY_N_REF))
-        for position, pair in enumerate(pairs):
+        for position, pair in enumerate(PAIRS):
             for number in TERM_NUMBERS:
                 try:
                     term = inter_module._draw_term(
-                        d, reference, number, position, pair, "frequency", wide_forms=wide_forms
+                        d, reference, number, position, pair, "frequency"
                     )
                 except WorldError:
                     missing += 1
@@ -1125,9 +1005,7 @@ def build_dictionary(
             values[:, j] = _term_values(term, view, centre, scale)
         directions.append(_directions(residual(values), k))
         del values
-    return Dictionary(
-        structure, pairs, tuple(directions), len(rows), chosen, k, missing, wide_forms
-    )
+    return Dictionary(PAIRS, tuple(directions), len(rows), chosen, k, missing)
 
 
 # --- FR2: the fit ---------------------------------------------------------------------------
@@ -1235,7 +1113,7 @@ def fit_dictionary_model(
     additive : scipy.sparse.csr_array
         ``A`` on the training rows (no intercept).
     directions : sequence of numpy.ndarray
-        ``D_p`` on the training rows, one per pair of ``P_s``, in order.
+        ``D_p`` on the training rows, one per pair of `PAIRS`, in order.
     y, exposure : numpy.ndarray
         Training claim counts and (capped) exposures.
     n_pairs : int
@@ -1266,7 +1144,7 @@ def fit_dictionary_model(
             if p in chosen:
                 continue
             value = score_statistic(values, residual, mu)
-            if value > best_value:  # ties: the first in P_s
+            if value > best_value:  # ties: the first in PAIRS
                 best, best_value = p, value
         chosen.append(best)
     beta, gamma, used = fit()
@@ -1290,11 +1168,6 @@ def dictionary_prediction(
         raise ValueError(
             f"the dictionary holds {dictionary.n_rows} rows, the task {rows.n}: build it on the "
             "task's rows, training then test (build_dictionary)"
-        )
-    if dictionary.structure != knobs.world_structure:
-        raise ValueError(
-            f"the dictionary is for {dictionary.structure!r}, the knobs for "
-            f"{knobs.world_structure!r}"
         )
     t = rows.n_train
     additive = additive_columns(rows)
@@ -1327,7 +1200,7 @@ def family_dictionary(
     Raises
     ------
     ValueError
-        If the dictionary does not fit the rows or the knobs.
+        If the dictionary does not fit the rows.
     RuntimeError
         If Newton does not converge.
     """
@@ -1347,23 +1220,21 @@ def cached_dictionary(
     additive GLM, spec §14.3.3).
     """
     if int(knobs.n_interactions) == 0:
-        return Dictionary.empty(str(knobs.world_structure), rows.n, worlds, k)
-    key = json.dumps(
-        [rows_key(rows.X), str(knobs.world_structure), list(worlds), k, wide_forms_on()]
-    )
+        return Dictionary.empty(rows.n, worlds, k)
+    key = json.dumps([rows_key(rows.X), list(worlds), k])
     if key not in _DICTIONARY_CACHE:
         _DICTIONARY_CACHE.clear()
         _DICTIONARY_CACHE[key] = build_dictionary(rows.X, knobs, worlds, k=k)
     return _DICTIONARY_CACHE[key]
 
 
-def fr2_task(job: tuple[int, str, int, tuple[int, ...], int, int]) -> dict[str, Any]:
-    """Compute the ``task`` line of FR2 for ``(level, structure, w, dictionary, k, n_policies)``."""
-    level, structure, dgp_seed, worlds, k, n_policies = job
+def fr2_task(job: tuple[int, int, tuple[int, ...], int, int]) -> dict[str, Any]:
+    """Compute the ``task`` line of FR2 for ``(level, w, dictionary, k, n_policies)``."""
+    level, dgp_seed, worlds, k, n_policies = job
     start = time.perf_counter()
-    task = task_of(level, structure, dgp_seed, n_policies)
+    task = task_of(level, dgp_seed, n_policies)
     train, test = task.split("random", test_size=TEST_SIZE)
-    knobs = resolve_knobs(level, {"world_structure": structure})
+    knobs = resolve_knobs(level)
     rows = prepare_rows(train, test)
     built = time.perf_counter()
     dictionary = cached_dictionary(rows, knobs, worlds, k)
@@ -1373,7 +1244,6 @@ def fr2_task(job: tuple[int, str, int, tuple[int, ...], int, int]) -> dict[str, 
     return {
         "kind": "task",
         "level": level,
-        "structure": structure,
         "dgp_seed": dgp_seed,
         "score_dict": score_dict,
         "pairs": [list(dictionary.pairs[p]) for p in model.chosen],
@@ -1387,7 +1257,6 @@ def fr2_task(job: tuple[int, str, int, tuple[int, ...], int, int]) -> dict[str, 
         "peak_rss_mb": peak_rss_mb(),
         "n_policies": n_policies,
         "version": insbench.__version__,
-        **stamp(),
     }
 
 
@@ -1428,7 +1297,6 @@ def pca_world(i: int) -> list[float]:
 
 def pca_line(
     level: int,
-    structure: str,
     worlds: Sequence[int],
     workers: int,
     *,
@@ -1442,11 +1310,11 @@ def pca_line(
     """
     check_tuning_worlds("fr2", worlds)
     start = time.perf_counter()
-    common = common_sample(level, structure, n_policies)
+    common = common_sample(level, n_policies)
     truths: dict[int, FloatArray] = {}
     for _, (dgp_seed, rate, _, _) in run_jobs(
         world_rates,
-        [(level, structure, w) for w in worlds],
+        [(level, w) for w in worlds],
         workers,
         initializer=_set_common,
         initargs=(common,),
@@ -1483,7 +1351,6 @@ def pca_line(
     return {
         "kind": "pca",
         "level": level,
-        "structure": structure,
         "k": best,
         "mean_ceiling": means[best],
         "fr2_pca": values[best],
@@ -1495,23 +1362,30 @@ def pca_line(
         "seconds": round(time.perf_counter() - start, 3),
         "n_policies": n_policies,
         "version": insbench.__version__,
-        **stamp(),
     }
 
 
 # --- S_ref and the rules --------------------------------------------------------------------
 
 
-def structure_of(row: Mapping[str, Any]) -> str | None:
-    """Return the ``world_structure`` of a ``score_table.py`` line, None with another override.
+def family_lines(lines: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the lines of the family of insbench, leaving out those of the wide family.
 
-    ``S_ref`` is defined on the presets: a line whose ``overrides`` change any
-    other knob belongs to no task ``t(L, s, w)``.
+    A line of this tool has no ``structure``; a line of the tuning runs
+    (D-215 to D-217) has ``"narrow"``, the family of insbench, or ``"wide"``.
+    """
+    return [line for line in lines if line.get("structure", "narrow") == "narrow"]
+
+
+def is_preset_line(row: Mapping[str, Any]) -> bool:
+    """Return whether a ``score_table.py`` line belongs to a task ``t(L, w)``: no override.
+
+    ``S_ref`` is defined on the presets. The lines of the wide family in the
+    files of its tuning runs name their knob in ``overrides``, so none counts;
+    the lines of the family of insbench in these files have none.
     """
     overrides = row.get("overrides") or "{}"
-    parsed = json.loads(overrides) if isinstance(overrides, str) else dict(overrides)
-    structure = str(parsed.pop("world_structure", "narrow"))
-    return None if parsed else structure
+    return not (json.loads(overrides) if isinstance(overrides, str) else overrides)
 
 
 def level_competitors(level: int) -> tuple[str, ...]:
@@ -1528,7 +1402,7 @@ def _positive(value: Any) -> float:
 
 
 SPLITS = ("random", "out_of_time")
-"""Splits of ``S_ref``: the random split of ``t(L, s, w)``; out of time for the cell `L4T`."""
+"""Splits of ``S_ref``: the random split of ``t(L, w)``; out of time for the cell `L4T`."""
 
 
 def _baseline_scores(row: Mapping[str, Any], level: int, split: str) -> dict[str, Any]:
@@ -1550,15 +1424,14 @@ def _baseline_scores(row: Mapping[str, Any], level: int, split: str) -> dict[str
 def _s_ref_scores(
     rows: Iterable[Mapping[str, Any]],
     level: int,
-    structure: str,
     worlds: Iterable[int],
     split: str = "random",
 ) -> dict[int, dict[str, Any]]:
     """Return ``world -> baseline -> Score`` of the lines that count for ``S_ref``.
 
-    Lines of this level, structure and sample seed 0 with at least one fitted
-    baseline (a ``--ceilings-only`` line does not count); the last line of a
-    world wins.
+    Lines of this level without overrides, of sample seed 0 and with at least
+    one fitted baseline (a ``--ceilings-only`` line does not count); the last
+    line of a world wins.
     """
     if split not in SPLITS:
         raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
@@ -1569,7 +1442,7 @@ def _s_ref_scores(
             row.get("level") == level
             and row.get("seed") == SAMPLE_SEED
             and row.get("dgp_seed") in wanted
-            and structure_of(row) == structure
+            and is_preset_line(row)
         ):
             scores = _baseline_scores(row, level, split)
             if scores:
@@ -1580,7 +1453,6 @@ def _s_ref_scores(
 def baseline_means(
     rows: Iterable[Mapping[str, Any]],
     level: int,
-    structure: str,
     worlds: Iterable[int],
     split: str = "random",
 ) -> tuple[dict[str, float], int]:
@@ -1591,7 +1463,7 @@ def baseline_means(
     tuple
         ``({baseline: mean}, number of tasks)``.
     """
-    chosen = _s_ref_scores(rows, level, structure, worlds, split)
+    chosen = _s_ref_scores(rows, level, worlds, split)
     means = {
         model: float(np.mean([_positive(scores[model]) for scores in chosen.values()]))
         for model in level_competitors(level)
@@ -1603,11 +1475,10 @@ def baseline_means(
 def s_ref(
     rows: Iterable[Mapping[str, Any]],
     level: int,
-    structure: str,
     worlds: Iterable[int],
     split: str = "random",
 ) -> tuple[float, str | None, int]:
-    """Return ``S_ref`` of the tasks ``t(level, structure, w)``, w in `worlds` (spec §14.3.4).
+    """Return ``S_ref`` of the tasks ``t(level, w)``, w in `worlds` (spec §14.3.4).
 
     The largest over the baselines of `baseline_means` (at level 4 the Score
     of a line is that of the observed data; with ``split="out_of_time"`` that
@@ -1619,7 +1490,7 @@ def s_ref(
         ``(S_ref, the best baseline, number of tasks)``; ``(nan, None, n)``
         without a usable line.
     """
-    means, n = baseline_means(rows, level, structure, worlds, split)
+    means, n = baseline_means(rows, level, worlds, split)
     if not means:
         return math.nan, None, n
     best = max(means, key=lambda model: means[model])  # ties: the first of COMPETITORS
@@ -1629,7 +1500,6 @@ def s_ref(
 def s_ref_gaps(
     rows: Iterable[Mapping[str, Any]],
     level: int,
-    structure: str,
     worlds: Iterable[int],
     split: str = "random",
 ) -> list[str]:
@@ -1639,7 +1509,7 @@ def s_ref_gaps(
     no rule is judged and no mark written with a gap.
     """
     wanted = sorted(set(worlds))
-    chosen = _s_ref_scores(rows, level, structure, wanted, split)
+    chosen = _s_ref_scores(rows, level, wanted, split)
     absent = [w for w in wanted if w not in chosen]
     gaps = [f"worlds {_shown(absent)}"] if absent else []
     for model in level_competitors(level):
@@ -1650,42 +1520,34 @@ def s_ref_gaps(
 
 
 def s_ref_table(rows: Sequence[Mapping[str, Any]], worlds: Iterable[int] = TASK_WORLDS) -> str:
-    """Return the Markdown table of ``S_ref(L, s)`` with the mean of every baseline.
+    """Return the Markdown table of ``S_ref(L)`` with the mean of every baseline.
 
-    One row per level and structure with lines, and one for the cell `L4T`
-    (level 4, ``split="out_of_time"``) per structure; an incomplete row says
-    what is missing.
+    One row per level with lines, and one for the cell `L4T` (level 4,
+    ``split="out_of_time"``); an incomplete row says what is missing.
     """
     wanted = tuple(worlds)
     out = [
-        "| Level or cell | Structure | Tasks | "
+        "| Level or cell | Tasks | "
         + " | ".join(f"`{name}`" for name in COMPETITORS)
         + " | S_ref | Cap (S_ref - 0.08) | Missing |",
-        "| --- | --- | --- | " + "--- | " * len(COMPETITORS) + "--- | --- | --- |",
+        "| --- | --- | " + "--- | " * len(COMPETITORS) + "--- | --- | --- |",
     ]
     targets = [(str(level), level, "random") for level in LEVELS] + [("L4T", 4, "out_of_time")]
-    for structure in STRUCTURES:
-        for label, level, split in targets:
-            means, n = baseline_means(rows, level, structure, wanted, split)
-            if not n:
-                continue
-            value, best, _ = s_ref(rows, level, structure, wanted, split)
-            cells = [
-                (
-                    f"{means[m]:.4f}"
-                    if m in means
-                    else "n/a"
-                    if m in level_competitors(level)
-                    else ""
-                )
-                for m in COMPETITORS
-            ]
-            gaps = "; ".join(s_ref_gaps(rows, level, structure, wanted, split)) or "—"
-            out.append(
-                f"| {label} | {structure} | {n} | "
-                + " | ".join(cells)
-                + f" | {_cell(value)} ({best or '—'}) | {_cell(value - FR1_MARGIN)} | {gaps} |"
-            )
+    for label, level, split in targets:
+        means, n = baseline_means(rows, level, wanted, split)
+        if not n:
+            continue
+        value, best, _ = s_ref(rows, level, wanted, split)
+        cells = [
+            f"{means[m]:.4f}" if m in means else "n/a" if m in level_competitors(level) else ""
+            for m in COMPETITORS
+        ]
+        gaps = "; ".join(s_ref_gaps(rows, level, wanted, split)) or "—"
+        out.append(
+            f"| {label} | {n} | "
+            + " | ".join(cells)
+            + f" | {_cell(value)} ({best or '—'}) | {_cell(value - FR1_MARGIN)} | {gaps} |"
+        )
     return "\n".join(out)
 
 
@@ -1695,7 +1557,6 @@ def s_ref_table(rows: Sequence[Mapping[str, Any]], worlds: Iterable[int] = TASK_
 def run_fr1(
     path: str,
     levels: Sequence[int],
-    structure: str,
     worlds: Sequence[int],
     workers: int,
     *,
@@ -1705,28 +1566,22 @@ def run_fr1(
     chosen = check_tuning_worlds("fr1", worlds)
     if len(chosen) < 2:
         raise ValueError("fr1 needs at least two worlds")
-    lines = read_lines(path)
-    check_stamp(path, lines, forms=True)
     done = {
-        (line["level"], line["structure"], line["first"], line["last"], line.get("n_policies"))
-        for line in lines
+        (line["level"], line["first"], line["last"], line.get("n_policies"))
+        for line in family_lines(read_lines(path))
         if line.get("kind") == "fr1"
     }
     written = 0
     for level in levels:
-        key = (level, structure, min(chosen), max(chosen), n_policies)
-        if key in done:
+        if (level, min(chosen), max(chosen), n_policies) in done:
             continue
-        written += append_lines(
-            path, fr1_lines(level, structure, chosen, workers, n_policies=n_policies)
-        )
+        written += append_lines(path, fr1_lines(level, chosen, workers, n_policies=n_policies))
     return written
 
 
 def run_fr2(
     path: str,
     levels: Sequence[int],
-    structure: str,
     worlds: Sequence[int],
     workers: int,
     *,
@@ -1745,21 +1600,20 @@ def run_fr2(
     check_task_worlds(tasks, dictionary)
     if pca:
         check_tuning_worlds("fr2", pca_worlds)
-    lines = read_lines(path)
-    check_stamp(path, lines, forms=True)
+    before = len(read_lines(path))
+    lines = family_lines(read_lines(path))
     label = f"{min(dictionary)}-{max(dictionary)}"
     done = {
-        (line["level"], line["structure"], line["dgp_seed"], line["dictionary_worlds"], line["k"])
+        (line["level"], line["dgp_seed"], line["dictionary_worlds"], line["k"])
         for line in lines
         if line.get("kind") == "task" and line.get("n_policies", N_POLICIES) == n_policies
     }
     jobs = [
-        (level, structure, w, dictionary, k, n_policies)
+        (level, w, dictionary, k, n_policies)
         for level in levels
         for w in tasks
-        if (level, structure, w, label, k) not in done
+        if (level, w, label, k) not in done
     ]
-    before = len(lines)
     failure: RuntimeError | None = None
     try:
         append_lines(path, (line for _, line in run_jobs(fr2_task, jobs, workers)))
@@ -1768,32 +1622,23 @@ def run_fr2(
     if pca:
         span = (min(pca_worlds), max(pca_worlds), n_policies)
         pca_done = {
-            (line["level"], line["structure"])
+            line["level"]
             for line in lines
             if line.get("kind") == "pca"
             and (line["first"], line["last"], line["n_policies"]) == span
         }
         for level in levels:
-            if (level, structure) not in pca_done:
-                append_lines(
-                    path, [pca_line(level, structure, pca_worlds, workers, n_policies=n_policies)]
-                )
+            if level not in pca_done:
+                append_lines(path, [pca_line(level, pca_worlds, workers, n_policies=n_policies)])
     if failure is not None:
         raise failure
     return len(read_lines(path)) - before
 
 
-def cell_structure(level: int) -> str:
-    """Return the structure of the cells of `level`: ``"wide"`` iff in `WIDE_LEVELS` (§14.4)."""
-    return "wide" if level in WIDE_LEVELS else "narrow"
-
-
 def run_confirm(path: str, registered: str, workers: int, *, decisions: Path | None = None) -> int:
-    """W3 and W5 on the family worlds 10000-10999, after the registration entry (§14.14).
+    """W3 on the family worlds 10000-10999, after the registration entry (spec §14.14.1).
 
-    For every level 0-4 and the structure of its cells, the ``fr1`` lines with
-    ``N_w = 1000``; for every level of `WIDE_LEVELS`, a ``world_error`` line
-    with the worlds whose wide build raised `WorldError`.
+    For every level 0-4 the ``fr1`` lines with ``N_w = 1000``.
 
     Raises
     ------
@@ -1801,38 +1646,23 @@ def run_confirm(path: str, registered: str, workers: int, *, decisions: Path | N
         If the registration entry `registered` is not in the decision log.
     """
     check_registration("confirm", registered, decisions)
-    worlds = tuple(FAMILY_WORLDS)
-    earlier = read_lines(path)
-    check_stamp(path, earlier, forms=True)
-    done = {
-        (line["level"], line["structure"])
-        for line in earlier
-        if line.get("kind") == "fr1" and line.get("first") == FAMILY_WORLDS.start
-    }
+    done = confirmed_levels(read_lines(path))
     written = 0
     for level in LEVELS:
-        structure = cell_structure(level)
-        if (level, structure) in done:
-            continue
-        lines = fr1_lines(level, structure, worlds, workers, family=True)
-        summary = lines[-1]
-        if level in WIDE_LEVELS:
-            # Before the ``fr1`` line, which marks the level as done: a run interrupted
-            # between the two computes the level again instead of losing W5.
-            lines.insert(
-                len(lines) - 1,
-                {
-                    "kind": "world_error",
-                    "level": level,
-                    "structure": "wide",
-                    "count": len(summary["world_errors"]),
-                    "dgp_seeds": summary["world_errors"],
-                    "version": insbench.__version__,
-                    **stamp(),  # without it the file could not be extended (`check_stamp`)
-                },
+        if level not in done:
+            written += append_lines(
+                path, fr1_lines(level, tuple(FAMILY_WORLDS), workers, family=True)
             )
-        written += append_lines(path, lines)
     return written
+
+
+def confirmed_levels(lines: Iterable[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """Return the ``fr1`` line of ``confirm`` of every level that has one (the last one wins)."""
+    return {
+        line["level"]: line
+        for line in family_lines(lines)
+        if line.get("kind") == "fr1" and line.get("first") == FAMILY_WORLDS.start
+    }
 
 
 def cell_rows(rows: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, dict[str, float]]]:
@@ -1887,50 +1717,139 @@ def missing_rows(label: str, level: int, rows: Mapping[str, Mapping[str, float]]
     return out
 
 
-def marks(
-    confirm_lines: Iterable[Mapping[str, Any]],
-    score_lines: Sequence[Mapping[str, Any]],
-    reference_rows: Iterable[Mapping[str, Any]],
-) -> dict[str, bool]:
-    """Return ``family_informative`` of every cell (spec §14.3.6).
+@dataclass(frozen=True)
+class CellVerdict:
+    """The two rules on one cell of the suite and the numbers behind them (spec §14.3.4)."""
 
-    True iff R-FR1 fails for the level and structure of the cell (FR1 of the
-    confirmation against ``S_ref`` of the tuning tasks 0-19) or R-FR2 fails
-    for the cell.
+    level: int
+    """Level of the cell."""
+    n_worlds: int
+    """Worlds in FR1, ``N_w``: those of the confirmation that were built."""
+    fr1: float
+    """FR1 of the confirmation at the level."""
+    reference: float
+    """``S_ref(L)`` of the tuning tasks 0-19."""
+    mean_dict: float
+    """Mean of ``max(S_dict, 0)`` over the 8 open tasks of the cell."""
+    cell_reference: float
+    """``S_ref(T_cell)`` on the same tasks."""
+    fr2: float
+    """``mean_dict - cell_reference``."""
+
+    @property
+    def cap(self) -> float:
+        """``S_ref(L) - FR1_MARGIN``, the largest FR1 for which R-FR1 holds."""
+        return self.reference - FR1_MARGIN
+
+    @property
+    def rule_fr1(self) -> bool:
+        """Whether R-FR1 holds for the level."""
+        return self.fr1 <= self.cap
+
+    @property
+    def rule_fr2(self) -> bool:
+        """Whether R-FR2 holds for the cell."""
+        return self.fr2 <= FR2_LIMIT
+
+    @property
+    def informative(self) -> bool:
+        """The mark: R-FR1 fails for the level or R-FR2 fails for the cell (spec §14.3.6)."""
+        return not (self.rule_fr1 and self.rule_fr2)
+
+
+def check_confirmation(line: Mapping[str, Any]) -> tuple[float, int]:
+    """Return ``(FR1, N_w)`` of a confirmation line, or refuse it.
 
     Raises
     ------
     ValueError
-        If a level has no confirmation line or an incomplete ``S_ref``, or a cell
-        lacks a scored row on one of its 8 open tasks.
+        If the worlds in FR1 and those left out for a `WorldError` are not
+        together the 1000 family worlds, or if FR1 is not finite: no rule can
+        be judged on such a line, and a NaN would read as a failed R-FR1.
     """
-    fr1 = {
-        (line["level"], line["structure"]): float(line["fr1"])
-        for line in confirm_lines
-        if line.get("kind") == "fr1" and line.get("first") == FAMILY_WORLDS.start
-    }
+    level, n = line["level"], int(line.get("n", 0))
+    errors = len(line.get("world_errors", ()))
+    if n + errors != len(FAMILY_WORLDS):
+        raise ValueError(
+            f"the confirmation of level {level} has {n} worlds and {errors} world errors, "
+            f"not the {len(FAMILY_WORLDS)} worlds "
+            f"{FAMILY_WORLDS.start}-{FAMILY_WORLDS.stop - 1}"
+        )
+    value = math.nan if line.get("fr1") is None else float(line["fr1"])
+    if not math.isfinite(value):
+        raise ValueError(f"the confirmation of level {level} has no finite FR1")
+    return value, n
+
+
+def judge_cells(
+    confirm_lines: Iterable[dict[str, Any]],
+    score_lines: Sequence[Mapping[str, Any]],
+    reference_rows: Iterable[Mapping[str, Any]],
+) -> dict[str, CellVerdict]:
+    """Judge R-FR1 and R-FR2 on every cell (spec §14.3.4).
+
+    R-FR1 takes FR1 of the confirmation against ``S_ref`` of the tuning tasks
+    0-19, R-FR2 the scored reference rows of the cell's open tasks.
+
+    Raises
+    ------
+    ValueError
+        If a level has no confirmation line, one that `check_confirmation`
+        refuses or an incomplete ``S_ref``, or a cell lacks a scored row on one
+        of its 8 open tasks.
+    """
+    confirmed = confirmed_levels(confirm_lines)
     by_cell = cell_rows(reference_rows)
-    out: dict[str, bool] = {}
+    out: dict[str, CellVerdict] = {}
     for label, level in CELLS.items():
-        structure = cell_structure(level)
-        if (level, structure) not in fr1:
-            raise ValueError(f"no confirmation fr1 line for level {level}, {structure!r}")
-        reference, _, _ = s_ref(score_lines, level, structure, TASK_WORLDS)
-        gaps = s_ref_gaps(score_lines, level, structure, TASK_WORLDS)
+        if level not in confirmed:
+            raise ValueError(f"no confirmation fr1 line for level {level}")
+        reference, _, _ = s_ref(score_lines, level, TASK_WORLDS)
+        gaps = s_ref_gaps(score_lines, level, TASK_WORLDS)
         if gaps:
-            raise ValueError(
-                f"no S_ref for level {level}, {structure!r} in --scores: missing {'; '.join(gaps)}"
-            )
-        rule_fr1 = fr1[(level, structure)] <= reference - FR1_MARGIN
+            raise ValueError(f"no S_ref for level {level} in --scores: missing {'; '.join(gaps)}")
+        fr1, n_worlds = check_confirmation(confirmed[level])
         if label not in by_cell:
             raise ValueError(f"no scored reference rows of the open tasks of cell {label!r}")
         missing = missing_rows(label, level, by_cell[label])
         if missing:
             raise ValueError(f"cell {label!r}: no Score of {'; '.join(missing)} in --rows")
-        _, _, fr2 = fr2_of_cell(level, by_cell[label])
-        rule_fr2 = math.isfinite(fr2) and fr2 <= FR2_LIMIT
-        out[label] = not (rule_fr1 and rule_fr2)
+        mean_dict, cell_reference, fr2 = fr2_of_cell(level, by_cell[label])
+        out[label] = CellVerdict(level, n_worlds, fr1, reference, mean_dict, cell_reference, fr2)
     return out
+
+
+def marks(
+    confirm_lines: Iterable[dict[str, Any]],
+    score_lines: Sequence[Mapping[str, Any]],
+    reference_rows: Iterable[Mapping[str, Any]],
+) -> dict[str, bool]:
+    """Return ``family_informative`` of every cell (spec §14.3.6), from `judge_cells`."""
+    verdicts = judge_cells(confirm_lines, score_lines, reference_rows)
+    return {label: verdict.informative for label, verdict in verdicts.items()}
+
+
+def mark_table(verdicts: Mapping[str, CellVerdict]) -> str:
+    """Return what ``mark`` reports: a Markdown table of the cells, then ``S_ref(L)`` in full.
+
+    ``S_ref(L)`` is printed in full precision because the registration entry of
+    W3 fixes it (spec §14.14.1): the two must agree before the marks are written.
+    """
+    out = [
+        "| Cell | Level | N_w | FR1 | S_ref(L) | Cap | R-FR1 (W3) | Mean max(S_dict, 0) "
+        "| S_ref(cell) | FR2 | R-FR2 (W4) | family_informative |",
+        "|" + " --- |" * 12,
+    ]
+    for label, v in verdicts.items():
+        out.append(
+            f"| `{label}` | {v.level} | {v.n_worlds} | {_cell(v.fr1)} | {_cell(v.reference)} | "
+            f"{_cell(v.cap)} | {_verdict(v.fr1, v.cap)} | {_cell(v.mean_dict)} | "
+            f"{_cell(v.cell_reference)} | {_cell(v.fr2)} | {_verdict(v.fr2, FR2_LIMIT)} | "
+            f"{'true' if v.informative else 'false'} |"
+        )
+    references = {v.level: v.reference for v in verdicts.values()}
+    full = ", ".join(f"level {level} {value!r}" for level, value in sorted(references.items()))
+    return "\n".join([*out, "", f"S_ref(L) to compare with the registration entry: {full}"])
 
 
 def canonical_json(value: object) -> str:
@@ -1986,33 +1905,32 @@ def summary(fr1_path: str, fr2_path: str, scores_paths: str | Sequence[str]) -> 
     fr1_path, fr2_path : str
         Output files of ``fr1`` (or ``confirm``) and ``fr2``.
     scores_paths : str or sequence of str
-        One or more ``score_table.py`` files of the tasks ``t(L, s, w)``, for
-        example one per structure.
+        One or more ``score_table.py`` files of the tasks ``t(L, w)``, for
+        example one per level.
 
     Returns
     -------
     str
-        Markdown: ``S_ref(L, s)`` (`s_ref_table`), FR1, FR2 and the cells. A
+        Markdown: ``S_ref(L)`` (`s_ref_table`), FR1, FR2 and the cells. A
         rule is judged only with a complete ``S_ref``; what is missing is
-        said in its table.
+        said in its table. Lines of the wide family are left out, and their
+        number is said (`family_lines`).
     """
-    fr1_all = read_lines(fr1_path)
-    fr2_all = read_lines(fr2_path)
+    fr1_read, fr2_read = read_lines(fr1_path), read_lines(fr2_path)
+    fr1_all, fr2_all = family_lines(fr1_read), family_lines(fr2_read)
     paths = [scores_paths] if isinstance(scores_paths, str) else list(scores_paths)
     scores = [line for path in paths for line in read_lines(path)]
     out = ["## S_ref (spec §14.3.4)", "", s_ref_table(scores), "", "## FR1", ""]
-    out.append(
-        "| Level | Structure | Worlds | N_w | FR1 | Median | Above cap | S_ref | Cap | R-FR1 |"
-    )
-    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-    keys = ("level", "structure", "first", "last", "n_policies")
+    out.append("| Level | Worlds | N_w | FR1 | Median | Above cap | S_ref | Cap | R-FR1 |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    keys = ("level", "first", "last", "n_policies")
     for line in sorted(
         _latest((x for x in fr1_all if x.get("kind") == "fr1"), *keys),
-        key=lambda x: (x["first"], x["structure"], x["level"]),
+        key=lambda x: (x["first"], x["level"]),
     ):
-        level, structure = line["level"], line["structure"]
-        reference, best, _ = s_ref(scores, level, structure, TASK_WORLDS)
-        gaps = s_ref_gaps(scores, level, structure, TASK_WORLDS)
+        level = line["level"]
+        reference, best, _ = s_ref(scores, level, TASK_WORLDS)
+        gaps = s_ref_gaps(scores, level, TASK_WORLDS)
         cap = reference - FR1_MARGIN
         worlds = _latest(
             (
@@ -2020,7 +1938,6 @@ def summary(fr1_path: str, fr2_path: str, scores_paths: str | Sequence[str]) -> 
                 for x in fr1_all
                 if x.get("kind") == "world"
                 and x["level"] == level
-                and x["structure"] == structure
                 and line["first"] <= x["dgp_seed"] <= line["last"]
                 and x.get("n_policies") == line.get("n_policies")
             ),
@@ -2032,32 +1949,29 @@ def summary(fr1_path: str, fr2_path: str, scores_paths: str | Sequence[str]) -> 
         )
         verdict = "— (S_ref incomplete)" if gaps else _verdict(line["fr1"], cap)
         out.append(
-            f"| {level} | {structure} | {line['first']}-{line['last']} | {line['n']} | "
+            f"| {level} | {line['first']}-{line['last']} | {line['n']} | "
             f"{_cell(line['fr1'])} | {_cell(line['median'])} | {_cell(above, 3)} | "
             f"{_cell(reference)} ({best or '—'}) | {_cell(cap)} | {verdict} |"
         )
     out += ["", "## FR2", ""]
-    out.append(
-        "| Level | Structure | Tasks | Mean max(S_dict, 0) | S_ref | FR2 | R-FR2 | FR2_PCA (k) |"
-    )
-    out.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
-    groups: dict[tuple[int, str], dict[int, dict[str, Any]]] = {}
+    out.append("| Level | Tasks | Mean max(S_dict, 0) | S_ref | FR2 | R-FR2 | FR2_PCA (k) |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- |")
+    groups: dict[int, dict[int, dict[str, Any]]] = {}
     for line in fr2_all:
         if line.get("kind") == "task":
-            groups.setdefault((line["level"], line["structure"]), {})[line["dgp_seed"]] = line
-    pcas = {(x["level"], x["structure"]): x for x in fr2_all if x.get("kind") == "pca"}
-    for key in sorted(set(groups) | set(pcas)):
-        level, structure = key
-        pca = pcas.get(key)
+            groups.setdefault(line["level"], {})[line["dgp_seed"]] = line
+    pcas = {x["level"]: x for x in fr2_all if x.get("kind") == "pca"}
+    for level in sorted(set(groups) | set(pcas)):
+        pca = pcas.get(level)
         pca_text = "—" if pca is None else f"{_cell(pca['fr2_pca'])} ({pca['k']})"
-        tasks = groups.get(key, {})
+        tasks = groups.get(level, {})
         if not tasks:
-            out.append(f"| {level} | {structure} | — | — | — | — | — | {pca_text} |")
+            out.append(f"| {level} | — | — | — | — | — | {pca_text} |")
             continue
         chosen = sorted(tasks)
         mean_dict = float(np.mean([_positive(tasks[w]["score_dict"]) for w in chosen]))
-        reference, best, n = s_ref(scores, level, structure, chosen)
-        gaps = s_ref_gaps(scores, level, structure, chosen)
+        reference, best, n = s_ref(scores, level, chosen)
+        gaps = s_ref_gaps(scores, level, chosen)
         fr2 = mean_dict - reference
         if gaps:
             verdict = "— (S_ref incomplete)"
@@ -2066,30 +1980,25 @@ def summary(fr1_path: str, fr2_path: str, scores_paths: str | Sequence[str]) -> 
         else:
             verdict = _verdict(fr2, FR2_LIMIT)
         out.append(
-            f"| {level} | {structure} | {_ranges(chosen)} ({len(chosen)}; S_ref on {n}) | "
+            f"| {level} | {_ranges(chosen)} ({len(chosen)}; S_ref on {n}) | "
             f"{_cell(mean_dict)} | {_cell(reference)} ({best or '—'}) | {_cell(fr2)} | "
             f"{verdict} | {pca_text} |"
         )
     out += ["", "## Cells", ""]
-    out.append("| Cell | Level | Structure | R-FR1 (confirmation) | R-FR2 | family_informative |")
-    out.append("| --- | --- | --- | --- | --- | --- |")
-    confirmed = {
-        (x["level"], x["structure"]): x
-        for x in fr1_all
-        if x.get("kind") == "fr1" and x.get("first") == FAMILY_WORLDS.start
-    }
+    out.append("| Cell | Level | R-FR1 (confirmation) | R-FR2 | family_informative |")
+    out.append("| --- | --- | --- | --- | --- |")
+    confirmed = confirmed_levels(fr1_all)
     for label, level in CELLS.items():
-        structure = cell_structure(level)
-        confirmation = confirmed.get((level, structure))
-        reference, _, _ = s_ref(scores, level, structure, TASK_WORLDS)
-        if confirmation is None or s_ref_gaps(scores, level, structure, TASK_WORLDS):
+        confirmation = confirmed.get(level)
+        reference, _, _ = s_ref(scores, level, TASK_WORLDS)
+        if confirmation is None or s_ref_gaps(scores, level, TASK_WORLDS):
             rule = "pending (W3)"
         else:
             rule = _verdict(confirmation["fr1"], reference - FR1_MARGIN)
-        out.append(f"| {label} | {level} | {structure} | {rule} | pending (W4) | pending |")
-    stamps = {(x.get("constants"), bool(x.get("forms"))) for x in [*fr1_all, *fr2_all]}
-    if len(stamps) > 1:
-        out += ["", f"**mixed families**: {len(stamps)} sets of constants or forms in these files."]
+        out.append(f"| {label} | {level} | {rule} | pending (W4) | pending |")
+    left_out = len(fr1_read) + len(fr2_read) - len(fr1_all) - len(fr2_all)
+    if left_out:
+        out += ["", f"Left out: {left_out} lines of the wide family (D-217)."]
     label = f"{DICTIONARY_WORLDS.start}-{DICTIONARY_WORLDS.stop - 1}"
     used = sorted({x["dictionary_worlds"] for x in fr2_all if x.get("dictionary_worlds")})
     if used and used != [label]:
@@ -2133,7 +2042,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         sub = commands.add_parser(name, help=f"compute {name.upper()} on tuning worlds")
         sub.add_argument("path", help="output file, JSON lines (appended, resumable)")
         sub.add_argument("--levels", type=int, nargs="+", default=list(LEVELS))
-        sub.add_argument("--structure", choices=STRUCTURES, default="wide")
         sub.add_argument("--first", type=int, default=0)
         sub.add_argument("--last", type=int, default=99 if name == "fr1" else 19)
         sub.add_argument("--workers", type=int, default=1)
@@ -2167,9 +2075,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--scores",
         required=True,
         nargs="+",
-        help="score_table.py files of the tasks 0-19 (for example one per structure)",
+        help="score_table.py files of the tasks 0-19 (for example one per level)",
     )
-    confirm_parser = commands.add_parser("confirm", help="W3 and W5 on worlds 10000-10999")
+    confirm_parser = commands.add_parser("confirm", help="W3 on worlds 10000-10999")
     confirm_parser.add_argument("path")
     confirm_parser.add_argument("--registered", required=True, metavar="D-NNN")
     confirm_parser.add_argument("--workers", type=int, default=1)
@@ -2206,7 +2114,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             count = run_fr1(
                 args.path,
                 sorted(set(args.levels)),
-                args.structure,
                 range(args.first, args.last + 1),
                 args.workers,
                 n_policies=args.n_policies,
@@ -2216,7 +2123,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             count = run_fr2(
                 args.path,
                 sorted(set(args.levels)),
-                args.structure,
                 range(args.first, args.last + 1),
                 args.workers,
                 dictionary_worlds=args.dictionary_worlds,
@@ -2233,11 +2139,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"wrote {count} lines to {args.path}")
         else:
             check_registration("mark", args.registered)
-            values = marks(
+            verdicts = judge_cells(
                 read_lines(args.confirm_path),
                 [line for path in args.scores for line in read_lines(path)],
                 read_lines(args.rows),
             )
+            print(mark_table(verdicts), file=sys.stderr)
+            values = {label: verdict.informative for label, verdict in verdicts.items()}
             print(json.dumps(values, sort_keys=True))
             if args.write:
                 write_marks(args.rules, values)

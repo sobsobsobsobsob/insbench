@@ -18,6 +18,10 @@ not change within a major version, so "Data changes" stays empty in every
 Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
 (9b877de).
 
+A wider family of worlds, behind a knob `world_structure` with card schema 5,
+was tried in this stage and not adopted (D-217); spec §14.2 has the numbers
+and commit ff91df2 the code.
+
 ### Added
 
 - V1.0 stage "Frozen benchmark" opens (D-157): spec §14 and decisions
@@ -38,8 +42,7 @@ Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
   SHA; workflows of key environments use no cache, no `pull_request_target`
   and no pull-request checkout. The randomness bans also cover `tools/` and
   `benchmarks/`.
-- Pytest marker `wide` and option `--runwide` for the acceptance of the wide
-  family; the warning filter `default:numpy .* is not a verified
+- The warning filter `default:numpy .* is not a verified
   numpy:UserWarning`; the `docs` extra (mkdocs-material, mkdocstrings);
   pyyaml in the `dev` extra (D-192).
 - `.gitignore`: key files (except `leaderboard/practice.key`),
@@ -48,28 +51,6 @@ Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
   coefficient criterion of spec §10.10 also runs in 20 fresh pre-registered
   worlds `dgp_seed` 5000-5019
   (`test_level_0_severity_wald_p_value_at_least_0001_in_every_fresh_world`).
-- The knob `world_structure` (the 30th knob of `KNOB_NAMES`, `"narrow"` by
-  default at every level, or `"wide"`; spec §14.2.1, D-171), the constants
-  `config.WORLD_STRUCTURES` and `config.WIDE_LEVELS` (provisional), and the
-  column `world_structure` of `list_levels()`. `"wide"` requires
-  `interaction_order` 2 and a level in `WIDE_LEVELS`. At the default every
-  generated value is unchanged: golden files and the frozen manifest pass with
-  no file rewritten.
-- The wide family (spec §14.2.2-§14.2.9, D-172), all constants provisional.
-  `build_lin`, `build_nonlin`, `select_terms` and `build_inter` gain the
-  keyword `world_structure`, and the three builders also gain `base` for the
-  drift world of a wide world. `fit_anchor` gains `anchor`. New internal
-  module `insbench.components.shapes`. New sub-streams `<root>/<f>/wide`,
-  `nonlin/<f>/wide/c01`-`c49`, `inter/pairs_wide` and their `sev_`
-  counterparts; no new root. Card keys `wide` (lin, nonlin) and `pairs`
-  (inter) are written only for wide worlds. Step B (factor forms, minimum
-  combination) is behind the private flag
-  `insbench.components.inter._WIDE_FORMS` (off).
-- Tests: tests/test_wide_lin.py, tests/test_wide_nonlin.py,
-  tests/test_wide_inter.py and tests/test_wide_world.py (245 fast tests, 16.1
-  s on a shared machine), plus a slow test of the candidate-rule margin on
-  dgp_seed 0-199 (58.8 s); knob tests in tests/test_config.py; knob-count pins
-  at 30 in tests/test_card.py, tests/test_level3.py and tests/test_cli.py.
 - `insbench.evaluate`, `insbench.evaluate_severity`,
   `insbench.evaluate_pure_premium`: task-free scorers; the prediction is
   positional-only, and the truth, the exposure and the claim data are required
@@ -149,7 +130,7 @@ Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
 - Draft preprint in docs/paper (D-180), not published. It has a working title,
   an authors placeholder, an abstract, sections from the introduction to
   availability, and results sections that name the generated tables that will
-  fill them (BASE, WIDE-T, LB, REL, PAPER). It cites 37 references, each
+  fill them (BASE, CLOSE, LB, REL, PAPER). It cites 37 references, each
   checked against its record on 2026-12-17. Build with pandoc
   (docs/paper/README.md).
 - Tests/test_paper.py, which needs no pandoc. It checks that every citation
@@ -159,21 +140,14 @@ Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
   must-not-claim list (19 patterns, each with its own self-test), the authors
   placeholder and the absence of e-mail addresses, and that the draft is
   excluded from the documentation site and the sdist.
-- Card schema 5 (D-178, D-209): `Card.from_dict` and `Card.from_json` read
-  cards of schema 4 (insbench 0.4) and upgrade them (`knobs` and
-  `world["knobs"]` gain `world_structure = "narrow"`, nothing else changes);
-  `insbench.card.MIN_READABLE_SCHEMA` is 4. Fixtures
-  `tests/golden/cards_schema4/`, written by the code of 0.4.0.dev0.
+- `insbench.card.MIN_READABLE_SCHEMA` is 4, the current card schema. Cards of
+  insbench 0.4 are read as they are, and a later schema brings an upgrader for
+  the older ones (D-178, D-209, D-217).
 - `benchmarks/family_risk.py`: the family-risk statistics FR1 and FR2 with
-  the global-PCA second line, `S_ref(L, s)` with the out-of-time cell L4T, the
+  the global-PCA second line, `S_ref(L)` with the out-of-time cell L4T, the
   confirmation run and the mark `family-informative`. The last two refuse to
-  run without the registration entry of D-174 (D-173, D-211; not in the
-  wheel).
-- `benchmarks/wide_tuning.py`: the tuning procedure of the wide family:
-  `measure`, `margin`, `stepb`, `criteria` (the checks on 1,000,000
-  policies), `forms` (a level tool with the terms of step B) and `summary`
-  (realism checks R1-R3, every level criterion, the step-B rule, the candidate
-  levels and the no-go rule) (D-174, D-211).
+  run without a registration entry that names D-174 (D-173, D-211, D-217; not
+  in the wheel).
 - `--override KEY=VALUE` (repeatable) in `score_table.py`, `drift_table.py`,
   `level4_tuning.py`, `learning_curves.py` and `realism.py`. With it the
   acceptance worlds 1000-1019, 2000-2019 and 3000-3019 are refused; without it
@@ -281,10 +255,6 @@ Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
   snapshots and the frozen manifest on three systems, golden checks at numpy
   2.2-2.4, the full macOS and Windows suites outside pull requests). The
   nightly workflow runs weekly. The sdist ships `tools/`.
-- `tests/test_frozen.py` and `tools/frozen_manifest.py` map the card back to
-  schema 4 before comparing it (D-193): `knobs.world_structure` is dropped
-  where it is `"narrow"`, and `schema_version` is set to 4.
-  `tests/golden/frozen_major_1.json` is unchanged.
 - `Dataset.claim_count` is `NDArray[np.int64] | None`. An unlabelled dataset
   has no claims, can be predicted by every baseline, and makes every `fit`,
   `Task.evaluate*`, `Task.ceilings` and `coefficient_recovery` raise
@@ -305,9 +275,7 @@ Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
   repository is private (D-185).
 - `nightly.yml` is the weekly workflow `Weekly` (Mondays 03:17 UTC) with jobs
   `slow` (including the D-071 criterion), `v03` (the drift criterion included;
-  the job `drift` is folded into it), `v04`, `wide` (green and empty until
-  `tests/test_acceptance_wide.py` exists; pytest exit status 5 is reported as
-  a warning) and `prerelease`.
+  the job `drift` is folded into it), `v04` and `prerelease`.
 - `CONTRIBUTING.md` now names the CI jobs and the weekly jobs, the frozen data
   of major 1, the public-API snapshot, the release process, the code of
   conduct and the security policy.
@@ -321,13 +289,9 @@ Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
 - This file: the record of the development versions 0.1.0.dev0 to 0.4.0.dev0
   moved, unchanged, into the section "Development history before 1.0" at the
   end; `tools/release_check.py` (check S4) pins its text by SHA-256.
-- `Card.schema_version` is 5: a card holds 30 knobs (`world_structure`
-  last, also in `world["knobs"]`); a wide world records the keys of spec
-  §14.2.8. Schemas 1-3 and above 5 are refused ("... reads schema_version 4
-  to 5 ..."); the constructor accepts schema 5 only.
 - `Card` refuses a `dgp_seed` or `seed` whose type is not exactly `int`
   (bool, numpy integers, int subclasses such as the keyed seed of a hidden
-  task), and knobs whose names are not exactly the 30 knobs (D-209).
+  task), and knobs whose names are not exactly the 29 knobs (D-209, D-217).
 
 ### Removed
 
@@ -335,9 +299,6 @@ Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
 
 ### Fixed
 
-- `InterComponent.basis` returns an empty (n, 0) array for a component whose
-  terms are all categorical, instead of failing (possible only under
-  `"wide"`).
 - On macOS with numpy 2.1 or 2.2 (Accelerate), the gamma GLM and the sparse
   Poisson fits no longer trigger the spurious 'divide by zero / overflow /
   invalid value encountered in matmul' warnings, and the test suite ignores

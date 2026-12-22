@@ -2203,7 +2203,7 @@ class Task:
             calibration targets and the statistics achieved on this portfolio,
             claims and high-cardinality columns included, with those of the
             observed records last, the data licence and the disclaimer (card
-            schema version 5, spec §14.10.6). A task with a keyed sample seed
+            schema version 4, spec §14.10.6). A task with a keyed sample seed
             (a hidden suite task) has no card: ``TypeError``. A new, independent card on every
             call; equal tasks give equal cards and byte-identical JSON.
 

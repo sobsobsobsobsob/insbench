@@ -126,8 +126,8 @@ Usage::
         --seeds 1-20 --workers 3                 # the noise estimate, same file
     python benchmarks/drift_table.py run drift-v03.jsonl --levels 0 1 2 3 --first 2000 \
         --last 2019 --workers 3                  # the acceptance worlds, for the stage report
-    python benchmarks/drift_table.py run drift-wide.jsonl --levels 0 1 2 3 --first 0 --last 19 \
-        --seed 0 --override world_structure=wide --workers 3   # the wide family (D-174, 1c)
+    python benchmarks/drift_table.py run drift-lognormal.jsonl --levels 2 --first 0 --last 19 \
+        --seed 0 --override severity_family=lognormal --workers 3   # one knob off its preset
     python benchmarks/drift_table.py run drift4.jsonl --levels 4 --first 0 --last 19 --seed 0 \
         --workers 3                              # level 4: drift on observed data (reported)
     python benchmarks/drift_table.py summary confirm.jsonl
@@ -188,8 +188,8 @@ ACCEPTANCE_WORLDS_V04 = range(3000, 3020)
 EARLIER_ACCEPTANCE_WORLDS = range(1000, 1020)
 """Pre-registered worlds of the v0.1 and v0.2 criteria (D-023)."""
 RESERVED_WORLDS = (range(4000, 4020), range(5000, 5020), range(10000, 11000))
-"""Reserved worlds of v1.0 (D-157): the wide family (D-174), the D-071 criterion (D-179) and
-the family worlds. No protocol of this tool runs on them: refused as worlds and as seeds."""
+"""Reserved worlds of v1.0 (D-157): 4000-4019, never built (D-217), the D-071 criterion (D-179)
+and the family worlds. No protocol of this tool runs on them: refused as worlds and as seeds."""
 TUNING_WORLDS = range(0, 100)
 """Worlds on which the drift settings are tuned, with ``seed`` 0 (D-107)."""
 NOISE_DGP_SEED = 0
@@ -1594,7 +1594,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         metavar="KEY=VALUE",
         help="one knob override on top of every setting's, repeatable; VALUE as JSON, else a "
-        "string (e.g. world_structure=wide); one --setting only for a drift knob",
+        "string (e.g. severity_family=lognormal); one --setting only for a drift knob",
     )
     run_parser.add_argument(
         "--level-trend",

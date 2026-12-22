@@ -109,27 +109,6 @@ with the same draws.
 The concept-drift world (spec §12.8) builds its ``nonlin`` with the target
 ``"drift"``: the frequency's anchors and shapes, drawn from
 ``drift_nonlin/<feature>`` and ``drift_nonlin/steps_<feature>``.
-
-The wide family
----------------
-Under ``world_structure = "wide"`` (spec §14.2.5) the anchor of every smooth
-feature is drawn (`insbench.components.shapes`): a monotone feature acts with
-probability `insbench.components.shapes.WIDE_ACTIVITY` (an inactive shape is
-built in full and enters with weight 0) and follows one of six families on
-its data range; the driver-age valley is always active and has a random
-decay, onset, power and rise. Everything after the anchor is as above: the
-least-squares fit (`fit_anchor` with the drawn anchor), the noise, the shape
-constraint, saturation and standardisation, so every shape keeps the class of
-`TARGET_SHAPES`. The v0.4 draws of ``nonlin/<feature>`` (knots, noise,
-weight) are read once per world. A *candidate* ``c`` reads seven uniforms per
-feature from ``nonlin/<feature>/wide`` (``c = 0``) or
-``nonlin/<feature>/wide/c<cc>``; the frequency uses the first of
-`N_CANDIDATES` candidates whose smooth part :math:`g_\text{smooth}` has a
-non-linear share :math:`\nu = 1 - R^2` (on the linear design on ``R``) of at
-least `NU_MIN`, and raises `WorldError` if none has. The severity uses
-candidate 0 (``sev_nonlin/<feature>/wide``) without the floor; the drift world
-of a wide world copies the base world's candidate, activity, families and
-parameters and draws only what v0.4 draws.
 """
 
 import math
@@ -144,7 +123,6 @@ from insbench.components._features import (
     FeatureView,
     Reference,
     Spline,
-    linear_share,
     spline_basis,
 )
 from insbench.components._numerics import (
@@ -161,17 +139,6 @@ from insbench.components._numerics import (
     spread,
     stream_root,
 )
-from insbench.components.shapes import (
-    FAMILIES,
-    N_SHAPE_UNIFORMS,
-    VALLEY_FAMILY,
-    AnchorSpec,
-    anchor_curve,
-    check_base,
-    check_world_structure,
-    data_range,
-    draw_anchor,
-)
 from insbench.portfolio import TRANSFORM_RANGE
 from insbench.rng import world_stream
 
@@ -180,8 +147,6 @@ __all__ = [
     "KNOT_MARGIN",
     "MIN_KNOT_GAP",
     "NOISE_SCALE",
-    "NU_MIN",
-    "N_CANDIDATES",
     "N_KNOTS",
     "SEVERITY_SHAPES",
     "SHAPES",
@@ -194,7 +159,6 @@ __all__ = [
     "NonlinComponent",
     "SmoothShape",
     "StepShape",
-    "WideNonlin",
     "anchor",
     "build_nonlin",
     "constrain",
@@ -273,12 +237,6 @@ SMOOTH_WEIGHT_RANGE: Final[Mapping[str, tuple[float, float]]] = MappingProxyType
 
 STEP_QUANTILES: Final[tuple[float, float]] = (0.2, 0.8)
 """Range of the quantile levels of the two thresholds of a step function."""
-
-N_CANDIDATES: Final[int] = 50
-"""Structure candidates of a wide frequency ``nonlin`` component (spec §14.2.5; prov.)."""
-
-NU_MIN: Final[float] = 0.15
-r"""The non-linearity floor: smallest :math:`\nu = 1 - R^2` of :math:`g_\text{smooth}` (prov.)."""
 
 _LN2: Final[float] = 0.6931471805599453
 _DEGREE: Final[int] = 3
@@ -365,10 +323,6 @@ def anchor(feature: str, t: FloatArray, *, target: str = "frequency") -> FloatAr
     return anchors[feature](np.asarray(t, dtype=np.float64))
 
 
-# `fit_anchor` has a keyword named `anchor`; inside it the v0.4 anchor goes by this name.
-_v04_anchor: Final = anchor
-
-
 def draw_knots(feature: str, uniforms: FloatArray) -> FloatArray:
     """Turn `N_KNOTS` uniforms into the full knot vector of a smooth shape.
 
@@ -408,13 +362,9 @@ def draw_knots(feature: str, uniforms: FloatArray) -> FloatArray:
 
 
 def fit_anchor(
-    feature: str,
-    knots: FloatArray,
-    *,
-    target: str = "frequency",
-    anchor: Callable[[FloatArray], FloatArray] | None = None,
+    feature: str, knots: FloatArray, *, target: str = "frequency"
 ) -> tuple[FloatArray, float]:
-    r"""Fit the anchor shape of a feature by least squares on a fine grid.
+    """Fit the anchor shape of a feature by least squares on a fine grid.
 
     Parameters
     ----------
@@ -423,12 +373,8 @@ def fit_anchor(
     knots : numpy.ndarray
         Full knot vector from `draw_knots`.
     target : str, default "frequency"
-        ``"frequency"``, ``"severity"`` or ``"drift"``: which v0.4 anchor
-        (the module function `anchor`) is fitted when `anchor` is ``None``.
-    anchor : callable or None, default None
-        The anchor :math:`t \mapsto a(t)` of a wide world (spec §14.2.5;
-        `insbench.components.shapes.anchor_curve`); ``None`` fits the v0.4
-        anchor of `feature` and `target`, as every narrow call does.
+        ``"frequency"``, ``"severity"`` or ``"drift"``: which `anchor` is
+        fitted.
 
     Returns
     -------
@@ -463,8 +409,7 @@ def fit_anchor(
     size = basis.shape[1]
     work = np.empty((GRID_SIZE, size), dtype=np.float64, order="F")
     work[:, : size - 1] = basis[:, : size - 1]
-    fitted = _v04_anchor(feature, grid, target=target) if anchor is None else anchor(grid)
-    work[:, size - 1] = fitted
+    work[:, size - 1] = anchor(feature, grid, target=target)
     labels = [f"B-spline {index}" for index in range(size - 1)]
     coef, intercept, condition = solve_centred(work, labels, what=f"anchor fit of {feature!r}")
     return np.append(coef[:, 0], 0.0) + float(intercept[0]), condition
@@ -895,81 +840,6 @@ class StepShape:
 
 
 @dataclass(frozen=True, eq=False)
-class WideNonlin:
-    r"""The structure of a wide ``nonlin`` component (spec §14.2.5, card key ``"wide"``).
-
-    Parameters
-    ----------
-    candidate : int
-        The accepted structure candidate, in ``[0, N_CANDIDATES)``; 0 for the
-        severity, the base world's for the drift world.
-    nonlinear_share : float or None
-        :math:`\nu = 1 - R^2` of :math:`g_\text{smooth}` of the accepted
-        candidate on the linear design on ``R`` (frequency); ``None`` for the
-        severity and the drift world, which compute no :math:`\nu`.
-    anchors : mapping of str to AnchorSpec
-        The drawn anchor of each feature of `SMOOTH_FEATURES`, in that order:
-        ``driver_age`` the valley, the others one of
-        `insbench.components.shapes.FAMILIES`.
-
-    Raises
-    ------
-    TypeError, ValueError
-        If a field is of the wrong kind or value.
-    """
-
-    candidate: int
-    nonlinear_share: float | None
-    anchors: Mapping[str, AnchorSpec]
-
-    def __post_init__(self) -> None:
-        put = object.__setattr__
-        if isinstance(self.candidate, bool) or not isinstance(self.candidate, int | np.integer):
-            raise TypeError(f"nonlin: candidate must be an int, got {self.candidate!r}")
-        if not 0 <= int(self.candidate) < N_CANDIDATES:
-            raise ValueError(
-                f"nonlin: candidate must be in [0, {N_CANDIDATES}), got {self.candidate}"
-            )
-        put(self, "candidate", int(self.candidate))
-        if self.nonlinear_share is not None:
-            share = self.nonlinear_share
-            if isinstance(share, bool) or not isinstance(share, int | float | np.floating):
-                raise TypeError(f"nonlin: nonlinear_share must be a float or None, got {share!r}")
-            if not math.isfinite(float(share)):
-                raise ValueError(f"nonlin: nonlinear_share must be finite, got {share!r}")
-            put(self, "nonlinear_share", float(share))
-        if not isinstance(self.anchors, Mapping) or tuple(self.anchors) != SMOOTH_FEATURES:
-            raise ValueError(f"nonlin: anchors must hold the features {SMOOTH_FEATURES}, in order")
-        for name, spec in self.anchors.items():
-            if not isinstance(spec, AnchorSpec):
-                raise TypeError(f"nonlin: the anchor of {name!r} must be an AnchorSpec")
-            valley = name == "driver_age"
-            if valley != (spec.family == VALLEY_FAMILY):
-                expected = VALLEY_FAMILY if valley else f"one of {FAMILIES}"
-                raise ValueError(
-                    f"nonlin: the family of {name!r} must be {expected}, got {spec.family!r}"
-                )
-        put(self, "anchors", MappingProxyType(dict(self.anchors)))
-
-    def to_dict(self) -> dict[str, Any]:
-        """Return the card key ``"wide"`` (inverse: `from_dict`)."""
-        return {
-            "candidate": self.candidate,
-            "nonlinear_share": self.nonlinear_share,
-            "anchors": {name: spec.to_dict() for name, spec in self.anchors.items()},
-        }
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "WideNonlin":
-        """Rebuild the structure from `to_dict` output."""
-        return cls(
-            candidate=data["candidate"],
-            nonlinear_share=data["nonlinear_share"],
-            anchors={name: AnchorSpec.from_dict(spec) for name, spec in data["anchors"].items()},
-        )
-
-
-@dataclass(frozen=True, eq=False)
 class NonlinComponent:
     r"""The ``nonlin`` component of a world.
 
@@ -995,11 +865,6 @@ class NonlinComponent:
     target : str, default "frequency"
         ``"frequency"``, ``"severity"`` or ``"drift"``; every shape and step
         function must have the same target.
-    wide : WideNonlin or None, default None
-        The structure of a component of the wide family (spec §14.2.5);
-        ``None`` for the narrow family. A smooth shape of a wide component has
-        a positive weight exactly when its anchor is active, and
-        ``nonlinear_share`` is given exactly for the frequency.
 
     Examples
     --------
@@ -1028,7 +893,6 @@ class NonlinComponent:
     mean: float
     sd: float
     target: str = "frequency"
-    wide: WideNonlin | None = None
 
     def __post_init__(self) -> None:
         put = object.__setattr__
@@ -1037,25 +901,6 @@ class NonlinComponent:
         put(self, "steps", tuple(self.steps))
         if tuple(shape.feature for shape in self.smooth) != SMOOTH_FEATURES:
             raise ValueError(f"nonlin: smooth shapes must be those of {SMOOTH_FEATURES}")
-        if self.wide is not None:
-            if not isinstance(self.wide, WideNonlin):
-                raise TypeError(
-                    f"nonlin: wide must be a WideNonlin or None, got {type(self.wide).__name__}"
-                )
-            mismatched = [
-                shape.feature
-                for shape in self.smooth
-                if self.wide.anchors[shape.feature].active != (shape.weight > 0.0)
-            ]
-            if mismatched:
-                raise ValueError(
-                    f"nonlin: the shapes of {mismatched} must have a positive weight exactly "
-                    f"when they are active"
-                )
-            if (self.wide.nonlinear_share is None) != (self.target != "frequency"):
-                raise ValueError(
-                    "nonlin: nonlinear_share is given exactly for a wide frequency component"
-                )
         targets = {shape.target for shape in self.smooth} | {step.target for step in self.steps}
         if targets != {self.target}:
             raise ValueError(f"nonlin: every shape and step function must be for the {self.target}")
@@ -1140,9 +985,7 @@ class NonlinComponent:
             ``shapes`` (knots, spline coefficients before and after
             saturation, moments, weights) and the ``mean`` and ``sd`` of their
             weighted sum; ``steps`` likewise, or ``None`` without step
-            functions; ``mean`` and ``sd``; for a wide component only,
-            ``wide`` (`WideNonlin.to_dict`: ``candidate``,
-            ``nonlinear_share`` and the ``anchors``).
+            functions; ``mean`` and ``sd``.
         """
         steps = None
         if self.steps:
@@ -1152,7 +995,7 @@ class NonlinComponent:
                 "sd": self.step_sd,
             }
         head = {} if self.target == "frequency" else {"target": self.target}
-        data = head | {
+        return head | {
             "step_share": self.step_share,
             "smooth": {
                 "shapes": [shape.to_dict() for shape in self.smooth],
@@ -1163,9 +1006,6 @@ class NonlinComponent:
             "mean": self.mean,
             "sd": self.sd,
         }
-        if self.wide is not None:
-            data["wide"] = self.wide.to_dict()
-        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "NonlinComponent":
@@ -1173,7 +1013,6 @@ class NonlinComponent:
         target = check_target(data.get("target", "frequency"), drift=True)
         smooth = data["smooth"]
         steps = data["steps"]
-        wide = data.get("wide")
         return cls(
             step_share=float(data["step_share"]),
             smooth=tuple(SmoothShape.from_dict(shape, target=target) for shape in smooth["shapes"]),
@@ -1187,7 +1026,6 @@ class NonlinComponent:
             mean=float(data["mean"]),
             sd=float(data["sd"]),
             target=target,
-            wide=None if wide is None else WideNonlin.from_dict(wide),
         )
 
 
@@ -1197,20 +1035,6 @@ def _draw_smooth(dgp_seed: int, reference: Reference, feature: str, target: str)
     anchor_coef, condition = fit_anchor(feature, knots, target=target)
     noise = stream.standard_normal(len(anchor_coef))
     weight = float(stream.uniform(*SMOOTH_WEIGHT_RANGE[feature]))
-    return _finish_smooth(reference, feature, target, knots, anchor_coef, condition, noise, weight)
-
-
-def _finish_smooth(
-    reference: Reference,
-    feature: str,
-    target: str,
-    knots: FloatArray,
-    anchor_coef: FloatArray,
-    condition: float,
-    noise: FloatArray,
-    weight: float,
-) -> SmoothShape:
-    """Turn a fitted anchor, the noise and the weight into a smooth shape (spec §5.3)."""
     minimum = valley_minimum(anchor_coef)
     coef = anchor_coef + NOISE_SCALE * moments(anchor_coef)[1] * noise
     spline = Spline(
@@ -1280,13 +1104,7 @@ def _draw_step(dgp_seed: int, reference: Reference, feature: str, target: str) -
 
 
 def build_nonlin(
-    dgp_seed: int,
-    reference: Reference,
-    step_share: float,
-    *,
-    target: str = "frequency",
-    world_structure: str = "narrow",
-    base: NonlinComponent | None = None,
+    dgp_seed: int, reference: Reference, step_share: float, *, target: str = "frequency"
 ) -> NonlinComponent:
     """Draw the ``nonlin`` component of a world and standardise it on the reference sample.
 
@@ -1296,9 +1114,7 @@ def build_nonlin(
         World seed; the streams ``nonlin/<feature>`` are used, and
         ``nonlin/steps_<feature>`` only if `step_share` is positive
         (``sev_nonlin/...`` for the severity, ``drift_nonlin/...`` for the
-        drift world); under ``"wide"`` also the candidate streams
-        ``nonlin/<feature>/wide`` and ``nonlin/<feature>/wide/c<cc>`` (the
-        severity: ``sev_nonlin/<feature>/wide`` only; the drift world: none).
+        drift world).
     reference : Reference
         The reference sample.
     step_share : float
@@ -1306,69 +1122,26 @@ def build_nonlin(
     target : str, default "frequency"
         ``"frequency"``, ``"severity"`` or ``"drift"``: the stream root, the
         anchors and the shapes (`TARGET_SHAPES`).
-    world_structure : str, default "narrow"
-        The knob ``world_structure``: ``"narrow"`` is the component of v0.4,
-        bit for bit; ``"wide"`` that of spec §14.2.5.
-    base : NonlinComponent or None, default None
-        The base world's wide component, required exactly for the drift world
-        of a wide world, whose candidate, activity, families and parameters
-        it copies (spec §14.2.7).
 
     Returns
     -------
     NonlinComponent
         ``z_nonlin`` is additive in the features, has mean 0 and standard
         deviation 1 on the reference sample, and every feature has the shape
-        of ``TARGET_SHAPES[target]`` in it (an inactive feature of a wide
-        component has the weight 0).
+        of ``TARGET_SHAPES[target]`` in it.
 
     Raises
     ------
-    TypeError
-        If `world_structure` is not a ``str`` or `base` is not a wide
-        `NonlinComponent`.
-    ValueError
-        If `world_structure` is invalid, or `base` is given where it is not
-        required or missing where it is.
     WorldError
         If a shape, a step function or a sum of them is (almost) constant on
-        the reference sample, the data range of a feature is empty, or (wide
-        frequency) none of the `N_CANDIDATES` candidates reaches `NU_MIN`.
-
-    Examples
-    --------
-    >>> from insbench.components import Reference
-    >>> from insbench.components.nonlin import NU_MIN, build_nonlin
-    >>> from insbench.world import reference_sample
-    >>> reference = Reference(*reference_sample(7, n_ref=5_000))
-    >>> wide = build_nonlin(7, reference, 0.0, world_structure="wide").wide
-    >>> wide.anchors["driver_age"].family, wide.nonlinear_share >= NU_MIN
-    ('valley', True)
+        the reference sample.
     """
     target = check_target(target, drift=True)
-    structure = check_world_structure(world_structure)
-    required = check_base(base, target=target, world_structure=structure)
-    if required and (not isinstance(base, NonlinComponent) or base.wide is None):
-        raise TypeError("base must be the wide nonlin component of the base world")
-    if structure == "wide":
-        return _build_wide_nonlin(dgp_seed, reference, step_share, target, base)
+    view = reference.view
     smooth = tuple(_draw_smooth(dgp_seed, reference, name, target) for name in SMOOTH_FEATURES)
     steps: tuple[StepShape, ...] = ()
     if step_share > 0.0:
         steps = tuple(_draw_step(dgp_seed, reference, name, target) for name in STEP_FEATURES)
-    return _assemble(reference, step_share, smooth, steps, target, None)
-
-
-def _assemble(
-    reference: Reference,
-    step_share: float,
-    smooth: tuple[SmoothShape, ...],
-    steps: tuple[StepShape, ...],
-    target: str,
-    wide: WideNonlin | None,
-) -> NonlinComponent:
-    """Combine the shapes and step functions and standardise every part on ``R``."""
-    view = reference.view
     component = NonlinComponent(
         step_share=float(step_share),
         smooth=smooth,
@@ -1380,7 +1153,6 @@ def _assemble(
         mean=0.0,
         sd=1.0,
         target=target,
-        wide=wide,
     )
     # Every constant is measured on the values the evaluation code itself produces.
     largest = sum(shape.weight for shape in smooth)
@@ -1396,102 +1168,3 @@ def _assemble(
         component = replace(component, step_mean=mean, step_sd=sd)
     mean, sd = spread(component(view), scale=1.0, what="the nonlin component")
     return replace(component, mean=mean, sd=sd)
-
-
-def _candidate_anchors(
-    dgp_seed: int, root: str, target: str, candidate: int
-) -> dict[str, AnchorSpec]:
-    """Draw candidate `candidate` of the four smooth features, in `SMOOTH_FEATURES` order."""
-    suffix = () if candidate == 0 else (f"c{candidate:02d}",)
-    return {
-        name: draw_anchor(
-            TARGET_SHAPES[target][name],
-            world_stream(dgp_seed, root, name, "wide", *suffix).random(N_SHAPE_UNIFORMS),
-        )
-        for name in SMOOTH_FEATURES
-    }
-
-
-def _nonlinear_share(reference: Reference, smooth: tuple[SmoothShape, ...]) -> float:
-    r"""Return :math:`\nu = 1 - R^2` of :math:`g_\text{smooth}` on the linear design on ``R``."""
-    probe = _assemble(reference, 0.0, smooth, (), "frequency", None)
-    return 1.0 - linear_share(reference, probe.smooth_part(reference.view))
-
-
-def _build_wide_nonlin(
-    dgp_seed: int,
-    reference: Reference,
-    step_share: float,
-    target: str,
-    base: NonlinComponent | None,
-) -> NonlinComponent:
-    """Build a wide ``nonlin`` component (spec §14.2.5); `base` is the drift world's base."""
-    root = stream_root("nonlin", target)
-    classes = TARGET_SHAPES[target]
-    # The v0.4 draws of <root>/<f>, in v0.4 order, read once per world: they serve every
-    # candidate. The fit of the anchor, between the knots and the noise in v0.4, draws nothing.
-    drawn: dict[str, tuple[FloatArray, FloatArray, float]] = {}
-    for name in SMOOTH_FEATURES:
-        stream = world_stream(dgp_seed, root, name)
-        knots = draw_knots(name, stream.random(N_KNOTS))
-        noise = stream.standard_normal(N_KNOTS + _DEGREE + 1)
-        drawn[name] = (knots, noise, float(stream.uniform(*SMOOTH_WEIGHT_RANGE[name])))
-    spans: dict[str, tuple[float, float]] = {}
-
-    def shapes_of(anchors: Mapping[str, AnchorSpec]) -> tuple[SmoothShape, ...]:
-        shapes = []
-        for name in SMOOTH_FEATURES:
-            spec = anchors[name]
-            span = None
-            if spec.family not in ("anchor", VALLEY_FAMILY):
-                if name not in spans:
-                    spans[name] = data_range(reference, name)
-                span = spans[name]
-            knots, noise, weight = drawn[name]
-            curve = anchor_curve(spec, classes[name], span)
-            anchor_coef, condition = fit_anchor(name, knots, target=target, anchor=curve)
-            shapes.append(
-                _finish_smooth(
-                    reference,
-                    name,
-                    target,
-                    knots,
-                    anchor_coef,
-                    condition,
-                    noise,
-                    weight if spec.active else 0.0,
-                )
-            )
-        return tuple(shapes)
-
-    if base is not None:
-        assert base.wide is not None  # checked by build_nonlin
-        wide = WideNonlin(
-            candidate=base.wide.candidate, nonlinear_share=None, anchors=base.wide.anchors
-        )
-        smooth = shapes_of(wide.anchors)
-    elif target != "frequency":
-        anchors = _candidate_anchors(dgp_seed, root, target, 0)
-        wide = WideNonlin(candidate=0, nonlinear_share=None, anchors=anchors)
-        smooth = shapes_of(anchors)
-    else:
-        best, largest = 0, -math.inf
-        for candidate in range(N_CANDIDATES):
-            anchors = _candidate_anchors(dgp_seed, root, target, candidate)
-            smooth = shapes_of(anchors)
-            share = _nonlinear_share(reference, smooth)
-            if share > largest:
-                best, largest = candidate, share
-            if share >= NU_MIN:
-                wide = WideNonlin(candidate=candidate, nonlinear_share=share, anchors=anchors)
-                break
-        else:
-            raise WorldError(
-                f"none of the {N_CANDIDATES} structure candidates of the wide nonlin component "
-                f"reaches the non-linear share NU_MIN = {NU_MIN} on the reference sample "
-                f"(largest {largest:.6f} at candidate {best})"
-            )
-    steps: tuple[StepShape, ...] = ()
-    if step_share > 0.0:
-        steps = tuple(_draw_step(dgp_seed, reference, name, target) for name in STEP_FEATURES)
-    return _assemble(reference, step_share, smooth, steps, target, wide)

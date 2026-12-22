@@ -214,7 +214,7 @@ TABLE = {
         "Weekly",
         {"schedule": [{"cron": "17 3 * * 1"}], "workflow_dispatch": None},
         READ,
-        dict.fromkeys(("slow", "v03", "v04", "wide", "prerelease")),
+        dict.fromkeys(("slow", "v03", "v04", "prerelease")),
     ),
     "release.yml": Row(
         "Release",

@@ -1,10 +1,10 @@
 {
  "archives": [
   {
-   "bytes": 178168,
+   "bytes": 178100,
    "cell": "L0",
    "name": "suite-tiny-L0-open.zip",
-   "sha256": "a3269b8a32e0e26b71b740efefc6a46c5d45794b936a868ed0da0dc3da2242cf",
+   "sha256": "e119a649062cd03cd0a40fe233f17e4f328d060d2fbc5ef51bd074faa42dd11e",
    "tasks": [
     "L0-O01"
    ],
@@ -21,10 +21,10 @@
    "visibility": "hidden"
   },
   {
-   "bytes": 199137,
+   "bytes": 199069,
    "cell": "L1",
    "name": "suite-tiny-L1-open.zip",
-   "sha256": "0ddc2db5ebda7a116cce7a83b13bc187f82ceca4d6c14e436a7184b3fa82f43c",
+   "sha256": "ce7d7d4d7574cbb1f413e2ba205a6d14d6ccdaac366e43f93cc6bd7698cd3fc9",
    "tasks": [
     "L1-O01"
    ],
@@ -41,10 +41,10 @@
    "visibility": "hidden"
   },
   {
-   "bytes": 410460,
+   "bytes": 410392,
    "cell": "L2",
    "name": "suite-tiny-L2-open.zip",
-   "sha256": "f9dbb1c796087931b26a4c48dc480ac4b74a5e1ccfa10903ccd085af84174ac4",
+   "sha256": "aecca4234df6892fe1925587747bc2706fc79f3597a8aebf913f45ab08779b94",
    "tasks": [
     "L2-O01"
    ],
@@ -61,10 +61,10 @@
    "visibility": "hidden"
   },
   {
-   "bytes": 700712,
+   "bytes": 700644,
    "cell": "L3",
    "name": "suite-tiny-L3-open.zip",
-   "sha256": "cfca26b6e9b65a3ad9b0ab9c1bea83df278821b0ee98f01a4521f78ab2cdb56e",
+   "sha256": "64126729446cbf0059df28468d34d35c96e43ac958973fe3e7a1bb8365b154f7",
    "tasks": [
     "L3-O01"
    ],
@@ -81,10 +81,10 @@
    "visibility": "hidden"
   },
   {
-   "bytes": 981787,
+   "bytes": 981719,
    "cell": "L4",
    "name": "suite-tiny-L4-open.zip",
-   "sha256": "03b1bf100a05d3211a9760fb55b6c4c2181b1079c608aea7480ca6dd94746d72",
+   "sha256": "b5035c84dbf5eb050ef3c75110abfcab7da361b08f405ddf79cd9336a6b2943b",
    "tasks": [
     "L4-O01"
    ],
@@ -101,10 +101,10 @@
    "visibility": "hidden"
   },
   {
-   "bytes": 975337,
+   "bytes": 975269,
    "cell": "L4T",
    "name": "suite-tiny-L4T-open.zip",
-   "sha256": "dc79a02ae74990f742c0dce6d7e6c9fccdc7e98620eaf34ebc3dfabd9bb8ab57",
+   "sha256": "8eb96ca95d737423b233bd1da58618d9c1ffaa0ecca9d8f823caa448aadec3b4",
    "tasks": [
     "L4T-O01"
    ],
@@ -688,7 +688,7 @@
      "sha256": "b96e1955b3f1005d0cf382ee25941c25e2f0347b91c2864c28a1f4b0042a05c3"
     },
     {
-     "bytes": 33452,
+     "bytes": 33384,
      "json": {
       "floats": {
        "abssum": 502549.5982406488,
@@ -701,11 +701,11 @@
        "sumsq": 80165434466.33434,
        "wsum": 256403.99405224284
       },
-      "skeleton_sha256": "85daa792a7ba358b2fe6aaa763ae25d757b74f78cf67e149c69e11feee14ba4c"
+      "skeleton_sha256": "074d787c30b577dfabbd41f102835a4752ff0a92bf0b9df8f3564fe919e542ad"
      },
      "path": "L0-O01/card.json",
      "rows": null,
-     "sha256": "d5ea2519c6f6ea76a7b5bad424426f3661cc9dadd0af586c959a94126c665a69"
+     "sha256": "7b77ccdc50a9eccb4809a2a21385f99831ccbab17395052f4025ba2362d50e13"
     }
    ],
    "task": "L0-O01",
@@ -1522,7 +1522,7 @@
      "sha256": "cbacbcb698a42bc3938d3c82fea1261cdf31990000d528342f051f3459ce21db"
     },
     {
-     "bytes": 54509,
+     "bytes": 54441,
      "json": {
       "floats": {
        "abssum": 514856.3677516454,
@@ -1535,11 +1535,11 @@
        "sumsq": 84700901021.53424,
        "wsum": 214458.53236730694
       },
-      "skeleton_sha256": "0ad358e16ba63b67b7d1ea74e1e32b612c49434bab145b175a7eda8a697db445"
+      "skeleton_sha256": "3d36b2369fd1b0f4da5a3c5f82128584bdedcb7c0ed03d71c4cc59f38e382965"
      },
      "path": "L1-O01/card.json",
      "rows": null,
-     "sha256": "7c1f0e4bac8b9dbe5fb0fa4561605fdbd8e9d44d86ce4db5d43f8bff321f858f"
+     "sha256": "c23e4585d7c546dd99429ba4967dbebaad9f6d6e2900ec74bd2068eaca1b427d"
     }
    ],
    "task": "L1-O01",
@@ -2636,7 +2636,7 @@
      "sha256": "da877a48bbc6ce8f43330067887c72e578cf03685729e09c754196551705d621"
     },
     {
-     "bytes": 72305,
+     "bytes": 72237,
      "json": {
       "floats": {
        "abssum": 495325.9363127343,
@@ -2649,11 +2649,11 @@
        "sumsq": 73514782048.22778,
        "wsum": 312799.1591918773
       },
-      "skeleton_sha256": "728b26b92e7744e6d5b0d09087365eb927934ca1aa9afbdf98aa6890c8c03d13"
+      "skeleton_sha256": "1900d9139af17efc4de491b45c4f920d80a9aa896de4d4b8419c60d4a1ebb6d3"
      },
      "path": "L2-O01/card.json",
      "rows": null,
-     "sha256": "3679e791922889bc338936a53892021daffe20a5867f3657ad6a84697eb2ee45"
+     "sha256": "aca622d50fbc46ec02fd97fe2e22bcbd2cf234aa4ccd63d77aceba4e0644a137"
     }
    ],
    "task": "L2-O01",
@@ -4062,7 +4062,7 @@
      "sha256": "a348504e47ba314967bdb7bbbbecad35ee030073ebcba73e408bcbe35f33ef6a"
     },
     {
-     "bytes": 278783,
+     "bytes": 278715,
      "json": {
       "floats": {
        "abssum": 451042.2947882043,
@@ -4075,11 +4075,11 @@
        "sumsq": 53306467334.89254,
        "wsum": 196548.01366045378
       },
-      "skeleton_sha256": "021715f08c7ef3a3f0b7953f898df85345ce5a69259a1367e94265a60311913a"
+      "skeleton_sha256": "6662c758c85f76d0fc68050367fc5610c98df80859ebe402eaed4ce01c4be500"
      },
      "path": "L3-O01/card.json",
      "rows": null,
-     "sha256": "1850448b74dbdf7e89daa8d404a371c8f7601455d3e8f56722e7feab512f83f8"
+     "sha256": "a67237d707097497c413286df204cccec1bcc4a101bf8faf85504cb9e57beb9d"
     }
    ],
    "task": "L3-O01",
@@ -5856,7 +5856,7 @@
      "sha256": "cf7de6ccafe4f2c190b8c713100c595bb8e7d414a15784671f84963afbc4ad85"
     },
     {
-     "bytes": 314668,
+     "bytes": 314600,
      "json": {
       "floats": {
        "abssum": 430652.5492418732,
@@ -5869,11 +5869,11 @@
        "sumsq": 41917115099.18341,
        "wsum": 153606.14578154485
       },
-      "skeleton_sha256": "3170ee2f4dfb9703223ae26e92e273e47891303fb237a9a2e01f1cddc4e84131"
+      "skeleton_sha256": "8b365bf46aed1aae79c8c5003c77ecc4f8ba117e0120e8611c6e2e6b6a97044e"
      },
      "path": "L4-O01/card.json",
      "rows": null,
-     "sha256": "6332093abe7169b38288b94de314137ef257c94a2d8e56e0589c07fbc95cbba4"
+     "sha256": "3f0be6a3ae354b88a9ddcb5c60343819b99ab40b8979685b58d4a9f4efdcc2a5"
     }
    ],
    "task": "L4-O01",
@@ -7698,7 +7698,7 @@
      "sha256": "42f36fe8002f17b88edbec0c2248e57ca61ece6cbfc420988ca4039f939ab52c"
     },
     {
-     "bytes": 312615,
+     "bytes": 312547,
      "json": {
       "floats": {
        "abssum": 407133.9228788216,
@@ -7711,11 +7711,11 @@
        "sumsq": 35490179482.72528,
        "wsum": 118212.03805421985
       },
-      "skeleton_sha256": "9eeff6ad45322c3f4dfd1b27c447870663a5611f3c4134f67196912d6e37bca4"
+      "skeleton_sha256": "c673a414b3bc13f0279298ff39f8a52b27234f5a41666fcaeba04d507dc2f69d"
      },
      "path": "L4T-O01/card.json",
      "rows": null,
-     "sha256": "7411bb451dc9a9c2ba65d62c27969cbacf08297ba1b9e1960c839604c9e2fe4e"
+     "sha256": "3f82c3b60fe97a6e2da8552c0efa647a4a2f2e02b88488d67c340bf938c57a36"
     }
    ],
    "task": "L4T-O01",

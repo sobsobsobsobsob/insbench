@@ -9,7 +9,7 @@ v0.4, real life (data defects, the clean truth kept separately, level 4), is
 §13, which extends and overrides §1–§12 where they disagree; it was written
 ahead of its implementation, and the earlier sections carry one-line
 pointers to it where it makes an exception. v1.0, the frozen benchmark (the
-data freeze, the knob `world_structure`, the task suite with hidden worlds,
+data freeze, the family-risk statistics, the task suite with hidden worlds,
 the leaderboard, the public interface and semantic versioning), is §14,
 which extends and overrides §1–§13 where they disagree; it was written ahead
 of its implementation, its table "Where §14 overrides earlier sections"
@@ -68,7 +68,7 @@ constant provisional (D-132). The level-4 preset is tuned on `dgp_seed` 0–99
 Owner decisions of 2026-12-17 for v1.0 (§14, where they are cited as O1–O8): an
 off-by-default knob `world_structure` plus declared tracks and the mark
 `family-informative`, with the no-go rule of D-174 (D-171 to D-174 as to
-the route); the public interface at 1.0 with its breaking items and the
+the route; the rule applied on 2026-12-22 and the knob was removed, D-217); the public interface at 1.0 with its breaking items and the
 declaration of internal modules (D-175); CI during the stage, the
 repository private until `1.0.0rc1` (D-185); the master key and the
 leaderboard in this repository (D-186); keyed sample streams for hidden
@@ -7084,9 +7084,10 @@ version 1 (hard invariant 8), and the stage builds around it:
 1. the **data freeze**: a manifest of the v0.4 data,
    `tests/golden/frozen_major_1.json`, written in the first commit of the
    stage and checked from then on (D-177, W1 of §14.14);
-2. an off-by-default **widening knob** `world_structure` (§14.2), with the
-   family-risk statistics FR1 and FR2 and the mark `family-informative`
-   (§14.3);
+2. the **family-risk statistics** FR1 and FR2 and the mark
+   `family-informative` (§14.3): hidden seeds hide a world, not the family,
+   and these numbers say what knowing the family is worth. A wider family of
+   worlds was tried and not adopted (§14.2, D-217);
 3. the **task suite** `suite-2027.1`: six cells × 20 worlds, 48 open and 72
    hidden tasks of 200 000 policies, and two practice suites (§14.4);
 4. **hidden worlds**: every hidden seed derives from one 256-bit master key
@@ -7106,8 +7107,8 @@ version 1 (hard invariant 8), and the stage builds around it:
 6. the **public interface at 1.0** (§14.10): 15 entries in
    `insbench.__all__` (14 names and `__version__`), 12 names in
    `insbench.baselines.__all__`, the provisional
-   package `insbench.suite`, card schema 5; and **semantic versioning with
-   a data clause** (§14.11);
+   package `insbench.suite`; the card keeps schema 4; and **semantic versioning
+   with a data clause** (§14.11);
 7. **published baseline results** on the open tasks of the suite (D-182)
    and a **draft preprint** (D-180);
 8. **CI, the release order and the gates** (§14.13): "Release 1.0.0" is
@@ -7132,14 +7133,17 @@ entry is marked owner-approved in `docs/decisions.md`):
   both qualify, the knob and card schema 5 are removed before `1.0.0rc1`
   and the outcome is "tracks only". The two ranges are registered by the
   lead in a decision entry before any of their worlds is generated
-  (D-171 to D-174, approved as to the route; their constants stay
-  *(prov.)* until that registration; D-170; §14.2, §14.3, §14.14).
+  (D-171 to D-174, approved as to the route; D-170; §14.2, §14.3, §14.14).
+  **Outcome** (2026-12-22, D-217): level 0 did not pass its criteria on the
+  tuning worlds, so the no-go rule applied. The knob and card schema 5 are
+  removed, every cell is narrow, no world of 4000–4019 was built, and FR1 is
+  confirmed on 10000–10999 for the one family that is left.
 - **O2.** The public interface at 1.0 (D-175, §14.10). Added: `evaluate`,
   `evaluate_severity`, `evaluate_pure_premium`, `Calibration`, `WorldError`
   and `ReproducibilityWarning` at the top level (15 entries: 14 names and
   `__version__`); `Dataset.from_frame(frame, *, claims=None,
-  feature_dag=None)`; the knob `world_structure`; the provisional package
-  `insbench.suite` and the command `insbench suite`. Breaking:
+  feature_dag=None)`; the knob `world_structure` (removed again, see O1); the
+  provisional package `insbench.suite` and the command `insbench suite`. Breaking:
   `Dataset.claim_count` may be `None` (an unlabelled part); the prediction
   is positional-only in `Task.evaluate`, `Task.evaluate_severity` and
   `Task.evaluate_pure_premium`; `Null.rate` is removed; the constructor
@@ -7201,27 +7205,25 @@ learning curves on suite cells; baseline results on hidden cells before the
 leaderboard opens; a live leaderboard before the owner opens it; an outside
 participant on the real suite (the acceptance clause is met on the practice
 leaderboard, X10 of §14.14); enforcement of the blind track (tracks are
-declared, D-170); `world_structure="wide"` as a default; the publication of
-the preprint, which is the owner's.
+declared, D-170); a wider family of worlds (tried and not adopted, D-217,
+§14.2); the publication of the preprint, which is the owner's.
 
-**Defaults** (D-171, D-177). `world_structure` is `"narrow"` at every level
-through `_V10_DEFAULTS`, and a seed of type `int` is the default path (a
-`KeyedSeed`, §14.5, is used by the hidden tasks of a suite). At these defaults
+**Defaults** (D-177, D-217). No knob is added: the 29 knobs of v0.4 and their
+presets stay as they are. A seed of type `int` is the default path (a
+`KeyedSeed`, §14.5, is used by the hidden tasks of a suite). On this path
 every output of v0.4 is unchanged bit for bit: `X` (values and dtypes),
 exposure, start dates, `lambda_true`, `mu_true`, `pp_true`, the counts, the
 claims table, both splits, the observed data and `clean_data` of defect
 tasks, the truth table, the ceilings, every baseline prediction, the files
 of `insbench generate`, and every golden file, `rng_raw_streams.json`
-included: no stream root is added (D-172), and `"narrow"` opens no new
-sub-stream. The proof is the frozen manifest
+included: no stream is added. The proof is the frozen manifest
 `tests/golden/frozen_major_1.json` (per golden cell the column digests of
 the data and the truth, and the card without its version fields), written
 by `tools/frozen_manifest.py` from the v0.4 state and checked by
-`tests/test_frozen.py` (D-177). What changes at the defaults is layout
-only: card schema 5, whose one new key is `knobs["world_structure"]`
-(§14.10, D-178); the column `world_structure` of `list_levels()` (§14.2);
-the version (`__version__`, `insbench_version` of a card); and the public
-names of §14.10, none of which changes a value.
+`tests/test_frozen.py` (D-177). What changes on the default path is the
+version (`__version__`, `insbench_version` of a card) and the public names of
+§14.10, none of which changes a value. The card keeps schema 4 and
+`list_levels()` its columns.
 
 Where §14 overrides earlier sections:
 
@@ -7230,9 +7232,8 @@ Where §14 overrides earlier sections:
 | the overview's "Public API" block and its prose (nine names; `claim_count: np.ndarray`; `evaluate(pred_rate, *, on)`) | §14.10 (D-175); the overview is revised to match in its note of 2026-12-17 |
 | hard invariant 2 (the entropy of a stream is the seed) | §14.5: the sample streams of a hidden suite task take their entropy from $E$ (D-160, owner-approved amendment); world streams refuse a `KeyedSeed` |
 | the overview's roadmap item "only the features and the exposure of the test part are published" | §14.6: and the start date (D-161, owner-approved) |
-| §6.1, §10.6, §12.11, §13.11, card (schema 4) | §14.10 (schema 5; schemas 4 and 5 readable, D-178) |
-| §5.7, §10.1, §12.1, §13.1, knobs (29 names) and the columns of `list_levels()` | §14.2 (the 30th knob `world_structure`, D-171) |
-| §2, §10.2, §12.2, §13.2, streams | §14.2 (sub-streams under `"wide"`, no new root, D-172) and §14.5 (keyed sample streams, D-160) |
+| §6.1, §10.6, §12.11, §13.11, card (schema 4) | §14.10.6 (schema 4 stays; the constructor also checks the set of knob names and the type of the seeds, D-178, D-209) |
+| §2, §10.2, §12.2, §13.2, streams | §14.5 (keyed sample streams, D-160) |
 | §6, §10.5, §12.9, §13.8, `Dataset` | §14.10 (`claim_count` may be `None`; `Dataset.from_frame`) |
 | §8, §10.7, evaluation entry points (`Task.evaluate*`, `insbench.metrics.evaluate*`) | §14.10 (prediction positional-only; top-level `insbench.evaluate`, `evaluate_severity`, `evaluate_pure_premium` with required keywords, D-175) |
 | §8.6, §10.8, baselines (`Null.rate`; the LightGBM `params`) | §14.10 (removed; renamed `hyperparameters`) |
@@ -7256,8 +7257,8 @@ symbols (local ones are defined where they are used):
 | $\operatorname{dig}(v)$ | the column digest of a column $v$, kind `exact` or `float`; of a JSON document, the SHA-256 of its skeleton and the float digest of its floats (`insbench/_digest.py`; §14.6, D-161) |
 | $\vartheta_i$ | the row weight $((i \cdot 2654435761) \bmod 2^{32}) / 2^{32}$ of row $i$ in the `wsum` of a float digest (§14.6) |
 | $L$ | a level, 0–4 |
-| $\text{FR1}_{L,s}$, $\text{FR2}$ | the family-risk statistics: of level $L$ and structure $s$, the mean over worlds of $\max(\text{Score}, 0)$ of the zero-data family prior; of a set of tasks, that of the pair-conditional dictionary model minus $S_\text{ref}$ of the same tasks (§14.3, D-173); $\text{FR1}_L$ and $\text{FR2}_L$ without $s$ are those of the structure of the cells of level $L$ |
-| $S_\text{ref}(L, s)$ | the highest mean of $\max(\text{Score}, 0)$ among the fitted baselines of §14.3.4 (three at levels 0–2, four at levels 3–4) on the tuning worlds 0–19 of level $L$ and structure $s$ at 200 000 policies (§14.3.4, D-173); $S_\text{ref}(L)$ without $s$ is that of the structure of the cells of level $L$ |
+| $\text{FR1}_L$, $\text{FR2}$ | the family-risk statistics: of level $L$, the mean over worlds of $\max(\text{Score}, 0)$ of the zero-data family prior; of a set of tasks, that of the pair-conditional dictionary model minus $S_\text{ref}$ of the same tasks (§14.3, D-173) |
+| $S_\text{ref}(L)$ | the highest mean of $\max(\text{Score}, 0)$ among the fitted baselines of §14.3.4 (three at levels 0–2, four at levels 3–4) on the tuning worlds 0–19 of level $L$ at 200 000 policies (§14.3.4, D-173) |
 | $N_\text{w}$, $m_{-i}$, $c_i$ | the number of worlds of a leave-one-out family sample; the mean of $\log\lambda_{w_k}$ over its other $N_\text{w} - 1$ worlds, on the common sample; the exposure-weighted scale of the family prior of world $w_i$ (§14.3.2) |
 | $k_\text{dir}$ | the number of leading directions per pair of the dictionary model, 10 *(prov.)* (§14.3.3) |
 | $c$ | a cell: its index 0–5 in the order `L0`, `L1`, `L2`, `L3`, `L4`, `L4T` in seed formulas (D-157), otherwise its label (D-167) |
@@ -7267,8 +7268,8 @@ symbols (local ones are defined where they are used):
 | $n_\text{test}$ | the number of test policies of a task, 40 000 in `suite-2027.1` (D-158) |
 
 Labels: gates G1–G7 and local checks L1–L5 (§14.13); realism checks R1–R3
-(§14.2); rules R-FR1 and R-FR2 (§14.3); criteria W1–W5 and the checklist
-X1–X14 (§14.14); error codes E101–E900 (§14.7); steps 1–26 of the owner
+(§14.2, not adopted); rules R-FR1 and R-FR2 (§14.3); criteria W1, W3 and W4
+(W2 and W5 lapsed) and the checklist X1–X14 (§14.14); error codes E101–E900 (§14.7); steps 1–26 of the owner
 runbook in `docs/release.md`. A local check L1–L5 is not a level, and cell
 labels are always in code font (`L0` … `L4T`). The upper-case names API,
 CARD5, CLI, CLOSE, DATA, DOCS, KEYED, LB, OPEN, REL, SUBMIT, SUITE-A, WF
@@ -7290,14 +7291,11 @@ world, while $w$ with a component subscript stays a nominal weight (§1,
 §12); $S_w$ with a world subscript is a Score, like $S_s$ of §13.12, while
 $S_i$ with a policy subscript stays the total amount of §10.7 and $S$ alone
 the additive basis of §5.4; $m_c$ and $s_c$ carry a cell subscript, while
-$m_r$ (§4.3), $m_b$ (§12.4) and $s$ (`signal_strength`) keep their meaning,
-except that $s$ as the second index of $\text{FR1}_{L,s}$,
-$S_\text{ref}(L, s)$, $\mathcal K_{L,s}$ and $t(L, s, w)$ is a structure,
-`"narrow"` or `"wide"` (§14.3.1); $N_\text{w}$ is a number of worlds, not a
+$m_r$ (§4.3), $m_b$ (§12.4) and $s$ (`signal_strength`) keep their meaning;
+$N_\text{w}$ is a number of worlds, not a
 claim count; $\mathbf k$ is a spawn key, not the start day $k_i$ of §12.8.
-Local letters keep the meaning given where they are used: in §14.2.2–§14.2.6
-$T$ is a target and $c$ a candidate of the wide `nonlin` (in §14.2.5 also
-the coefficient noise of §5.3), and in §14.2.10 $w$ is a width; in
+Local letters keep the meaning given where they are used: in the tables of
+§14.2 $c$ is a structure candidate; in
 §14.3.3–§14.3.4 $T$ is a set of tasks, $T_p$ a score statistic and
 $k_\text{pca}$ the number of components of the second line; in §14.8.1 $t$
 is the truth, $w$ the weight and $p$ the Tweedie power of a target.
@@ -7320,11 +7318,11 @@ step of the owner runbook in `docs/release.md`):
 | --- | --- | --- |
 | Task suite `suite-2027.1`: levels × worlds, part of the worlds hidden | the definition of `suite-2027.1`: six cells × 20 worlds, 48 open and 72 hidden tasks (D-158, §14.4); its open half built and its manifest committed with `status` `"open-only"` (D-164, §14.6); the practice suites `suite-practice` and `suite-tiny` (§14.4); `insbench.suite` and `insbench suite`, provisional (§14.10) | creating the key (step 17); the hidden build (step 19); merging the manifest pull request (step 20); publishing the release `suite-2027.1` (step 22) |
 | Hidden worlds: unpublished random 128-bit seeds kept in CI secrets; only the features, the exposure and the start date of the test part published; the sample seed of a hidden world secret | the derivation of every hidden seed from $K$ (D-159, §14.5); keyed sample streams `"hmac-sha256-v1"` for every hidden task, the secret relabelling and the renumbering of claims (D-160, §14.5); the published files and the manifest (D-161, §14.6); no stored truth and the truth gate (D-162, §14.6); the pinned scoring environment (D-163, §14.9) | creating $K$ in the owner's own terminal and storing it as the secret `INSBENCH_SUITE_KEY` of the environments `suite-2027-1` and `suite-2027-1-build`, with one offline copy (step 17; D-186) |
-| Widening of the structural randomisation, or separate open and blind tracks | both: the knob `world_structure` and the wide family (D-171, D-172, §14.2); the family-risk statistics and the mark `family-informative` (D-173, §14.3); the acceptance of the wide family (D-174, §14.14.2); the tracks `blind`, `open` and `reference` by declaration (D-170, §14.8) | nothing further (the route is owner-approved) |
+| Widening of the structural randomisation, or separate open and blind tracks | the tracks `blind`, `open` and `reference` by declaration (D-170, §14.8); the family-risk statistics and the mark `family-informative` (D-173, §14.3). Widening was tried in two tuning passes and not adopted (D-171 to D-174, D-217, §14.2) | nothing further (the route and its no-go rule are owner-approved) |
 | Leaderboard: predictions by pull request, scored in GitHub Actions, a table on GitHub Pages | the submission format (D-166, §14.7); the rules `2027.1-r1` (D-167, §14.8); the workflows, the ledger and the site (D-168, D-169, §14.9); the rehearsal with `LocalForge` and the practice key (X5 of §14.14) | Actions billing (step 1); action pinning and token settings (steps 2–3); the repository public at rc1 (step 8); rulesets, vulnerability reporting, Pages, environments, variables and labels (steps 9–13); opening the leaderboard (step 25) |
 | Published results of the baseline models | the seven reference rows of D-170 on the 48 open tasks, with the class ceilings and the standard deviations of paired differences, in `docs/results/suite-2027.1-open.md` (D-182) | none: the reference entries on the hidden cells are scored by the leaderboard when it opens (step 25) |
 | Draft preprint with the methodology; the human publishes it | the draft in `docs/paper/` (D-180) | authors, whether and where to publish, any announcement (step 26) |
-| API stabilisation and the switch to semantic versioning | the public interface and card schema 5 (D-175, D-178, §14.10); the stability contract and `VERIFIED_NUMPY` (D-176, §14.11); `release.yml` and `tools/release_check.py` (D-181, §14.13) | the PyPI pending publisher (step 15); merging "Release 1.0.0" (step 18); the tag `v1.0.0` and the approval of the PyPI run (step 23); merging "Start 1.0.1.dev0" (step 24) |
+| API stabilisation and the switch to semantic versioning | the public interface and the card, still schema 4 (D-175, D-178, D-217, §14.10); the stability contract and `VERIFIED_NUMPY` (D-176, §14.11); `release.yml` and `tools/release_check.py` (D-181, §14.13) | the PyPI pending publisher (step 15); merging "Release 1.0.0" (step 18); the tag `v1.0.0` and the approval of the PyPI run (step 23); merging "Start 1.0.1.dev0" (step 24) |
 | Acceptance: an external participant submits a result without help from a maintainer | the practice suites, the documentation site and the practice leaderboard | finding one outside person and the practice round in public (step 14; X10) |
 | Acceptance: generation of the whole suite is reproduced in CI | `suite-open.yml` and the verify mode of `suite-hidden.yml` (§14.9, §14.13) | starting gate G5 on the release commit (step 21; X11) |
 
@@ -7348,27 +7346,27 @@ a use of its own:
 | `dgp_seed` | Use | Registered by |
 | --- | --- | --- |
 | 0–99 | tuning and probes | D-023 |
-| 100–199 | the margin test of the wide candidate rule (§14.2), nothing else | D-157 |
+| 100–199 | the margin test of the candidate rule of the wide family (§14.2, run with D-195, D-215 and D-216), nothing else | D-157 |
 | 1000–1019 | acceptance of v0.1 and v0.2 (§9, §10.10), including the D-071 criterion at 1 000 000 policies | D-023; D-179 |
 | 2000–2019 | acceptance of v0.3 (§12.12) | D-090 |
 | 3000–3019 | acceptance of v0.4 (§13.12) | D-129 |
-| 4000–4019 | acceptance of the wide family, W2 (§14.14.2) | the registration entry of D-174 |
+| 4000–4019 | was meant for the acceptance of the wide family (W2, lapsed, §14.14.2); never built, and stays reserved (D-217) | — |
 | 5000–5019 | fresh worlds of the D-071 criterion (D-179, §10.10) | D-179 |
-| 10000–10999 | family worlds: the FR1 confirmation (W3) and the `WorldError` scan (W5) (§14.3, §14.14); the reference row `family-dictionary` learns its dictionary from the tuning worlds 20–99, not from this range (§14.3.5) | the registration entry of D-174 |
+| 10000–10999 | family worlds: the FR1 confirmation (W3) (§14.3, §14.14); the reference row `family-dictionary` learns its dictionary from the tuning worlds 20–99, not from this range (§14.3.5) | the registration entry of W3, which names D-174 (§14.14.1) |
 | 27 100 000–27 199 999 | open tasks of `suite-2027.1`: `dgp_seed` $= 27\,100\,000 + 1000c + w$, `seed` = `dgp_seed` + 500, $c = 0..5$, $w = 1..8$ (§14.4) | D-157 |
 | 27 900 000–27 949 999 | open tasks of `suite-practice`: `dgp_seed` $= 27\,900\,000 + 1000c + 1$, `seed` = `dgp_seed` + 500, one open task per cell (§14.4) | D-157 |
 | 27 950 000–27 999 999 | open tasks of `suite-tiny`: `dgp_seed` $= 27\,950\,000 + 1000c + 1$, `seed` = `dgp_seed` + 500, one open task per cell (§14.4) | D-157 |
 
 - No range of this table from 1000 on is used for tuning or probes (the
-  sense of D-023); tuning and probes use `dgp_seed` 0–99, and 0–199 only
-  for the margin test of the wide candidate rule.
-- No world of 4000–4019, 5000–5019 or 10000–10999 is generated, loaded or
-  scored before its registration entry is committed: 4000–4019 and
-  10000–10999 by the registration entry of D-174 (step 5 of D-174); 5000–5019
+  sense of D-023); tuning and probes use `dgp_seed` 0–99. Only the margin test
+  of §14.2 used 100–199.
+- No world of 5000–5019 or 10000–10999 is generated, loaded or
+  scored before its registration entry is committed:
+  10000–10999 by the registration entry of W3, which names D-174 (§14.14.1); 5000–5019
   by D-179 itself, committed with its test before any world of the range
   exists and before world 1015 is run at 1 000 000 policies. After
   registration they are generated only by the tests and the tool named in
-  §14.14.1.
+  §14.14.1. No world of 4000–4019 is generated at all.
 - The worlds of hidden tasks are not in this table: their `dgp_seed` and
   `seed` are 128-bit values derived from $K$, or from the practice key for
   the practice suites (§14.5).
@@ -7377,693 +7375,215 @@ Levels 0–4 are those of v0.4, and §14 adds no criterion to them, except
 that the D-071 criterion of §10.10 runs on 1 000 000 policies and, in
 addition, on the worlds 5000–5019 (D-179).
 
-### 14.2 Knob `world_structure` and the wide family
+### 14.2 The wide family (not adopted)
 
-Decisions: D-171 (the knob; owner-approved as to the route),
-D-172 (the wide family), D-174 (tuning, realism, registration; owner-approved
-as to the route), D-177 (the condition number is recorded here), D-157 (worlds).
-v1.0 adds a second generator family for levels 0–4, selected by one knob. At
-its default `"narrow"` every world is that of v0.4, bit for bit. Under
-`"wide"` a world draws its *structure* (which features act, which shape
-family each monotone feature follows, the driver-age valley, which pairs
-interact) from new sub-streams of `dgp_seed`; the knob value is public and the
-same in every task of a suite cell. A suite cell uses `"wide"` only at a level
-in `WIDE_LEVELS` (§14.4, cell overrides). Every constant of §14.2.10 is
-*(prov.)* until the registration entry of §14.2.11, step 5.
+Decisions: D-171 to D-174 (the design and its no-go rule; owner-approved as to
+the route), D-195, D-211, D-215, D-216 (the implementation, the reading of the
+criteria, the repair between the passes), D-217 (the outcome). Stage v1.0
+tried a second, wider family of worlds and did not adopt it. insbench 1.0 has
+one family, that of v0.1–v0.4, and nothing described in this section is part
+of the package. This section is the record of the experiment. In its tables
+and in §14.3 the family of v0.1–v0.4 is called *narrow*.
 
-Two names are used in the documentation: "level $L$" is the preset (structure
-`"narrow"`: the README, every report of v0.1–v0.4); "suite level $L$" is the
-preset with the overrides of its suite cells (§14.4). No level, preset or
-`LevelPreset` changes; `make_task(level, ..., overrides={"world_structure":
-"wide"})` needs no new argument.
+**Where the full text and the code are.** At commit ff91df2: the design in
+this file (§14.2.1–§14.2.13 there), the code, its tests and the tool
+`benchmarks/wide_tuning.py`. A number between §14.2.1 and §14.2.13 in
+`docs/decisions.md` means the text at that commit. The raw records of the two
+passes are kept with the working notes of the stage, not in the repository.
 
-#### 14.2.1 The knob
+**Why it was tried.** Hidden seeds hide a world, not the family it is drawn
+from. A reader of the generator code can build other worlds of a level and
+learn from them (§14.3). A family whose worlds differ more in structure gives
+such a reader less. The data of levels 0–4 are frozen, so the wider family
+came as a knob, `world_structure`, with the values `"narrow"` (the default,
+bit-identical to v0.4) and `"wide"`. A suite cell would have used `"wide"`
+only at a level that passed every check below.
 
-| Knob | Kind | Valid values | Default | Unit | Meaning |
-| --- | --- | --- | --- | --- | --- |
-| `world_structure` | structure | `"narrow"`, `"wide"` (`config.WORLD_STRUCTURES`) | `"narrow"` at every level | — | the family that draws the structure of the world: `"narrow"` the family of §5, §10.3 and §12 (v0.1–v0.4); `"wide"` the family of §14.2.4–§14.2.7 |
+**What a wide world drew.** In the narrow family every rating feature acts in
+every world, each smooth effect is built around one fixed anchor shape
+(§5.3), and the interaction pairs come from a list of eight (§5.4). A wide
+world drew this structure as well, from new sub-streams of `dgp_seed`:
 
-- **Position.** The field `world_structure: str` is appended to `Knobs` after
-  `exposure_error_rate`: it is the 30th knob, and `KNOB_NAMES` grows from 29
-  to 30 names. The card's `knobs` has 30 keys (card schema 5, §14.10, D-178).
-- **New constants** in `insbench/config.py`, both in `config.__all__`:
+- *which effects are active*: every linear effect outside `driver_age` and
+  `bonus_malus`, and every monotone smooth shape, was on with a fixed
+  probability, the activity;
+- *the size of the linear effects*: coefficients log-uniform on a range, and
+  one random scale per categorical feature;
+- *the shape of the monotone smooth effects*: one of six families (the v0.4
+  anchor, convex, concave, sigmoid, hinge, cap) with random parameters; and a
+  driver-age valley with a random position, depth and steepness;
+- *the interacting pairs*: from 35 of the 36 pairs of the nine truth
+  features, all but `driver_age` × `licence_years`;
+- *step B*, an option with a rule of its own: threshold and hump forms of the
+  numeric factors, and the minimum of two factors next to their product.
 
-  ```python
-  WORLD_STRUCTURES: Final[tuple[str, ...]] = ("narrow", "wide")
-  WIDE_LEVELS: Final[frozenset[int]] = frozenset({0, 1, 2, 3, 4})  # (prov.)
-  ```
+A floor on the non-linear share of the smooth part kept level 1 non-linear:
+a world took the first of up to 50 structure candidates that reached it, and
+none meant `WorldError`. The severity drew its own structure, and a drift
+world shared that of its base world. The scalar knobs, the high-cardinality
+effects, the step functions, order-3 interactions, the features and the
+exposure were not widened.
 
-  `WIDE_LEVELS` is *(prov.)*: the registration entry (§14.2.11, step 5)
-  narrows it to the candidate levels, and the acceptance (§14.14, W2 and W5)
-  narrows it further to the accepted levels. The cells `L4` and `L4T` share the
-  decision of level 4 (§14.4).
-- **Default** through a new block, spliced into the presets of levels 0–2 and
-  into `_LEVEL_3_KNOBS` and `_LEVEL_4_KNOBS` exactly as `_V04_DEFAULTS` is:
+**The protocol** (D-174, fixed before the first run; the reading of every
+criterion in D-211, before pass 1). Tuning worlds `dgp_seed` 0–99 only, 0–199
+for the margin of the candidate rule; `seed` 0; 200 000 policies, and
+1 000 000 where a criterion asks for them. A *pass* is all measurements with
+one set of constants, and there were at most two. Between them only the
+constants of the wide family could change, and only to repair a failed check,
+never to move FR1 or FR2. After the last pass a level was a candidate if it
+met two conditions:
 
-  ```python
-  _V10_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType({"world_structure": "narrow"})
-  ```
+1. *Realism*, each check in at least 95 % of the wide worlds 0–99. R1: for
+   each of the nine truth features, the ratio of its largest to its smallest
+   relativity is at most the largest ratio in the narrow worlds 0–99 of the
+   level. R2: the same for the largest $\lambda$ on the reference sample. R3:
+   `driver_age` and `bonus_malus` each keep an effective relativity range
+   (95th over 5th percentile) of at least 1.25.
+2. *Level criteria*: every criterion of the level (§9, §10.10, §12.12,
+   §13.12), judged as its tuning rule measures it. For drift and for level 4
+   that means a margin of at least 4 sd of the sample noise, not only the
+   right sign.
 
-- **Coercion** (`Knobs.__post_init__`, as `missing_mechanism`, §13.1):
-  `_as_choice("world_structure", value, WORLD_STRUCTURES, upper=False)`. A
-  `numpy.str_` is stored as a plain `str`. A non-string raises `TypeError`
-  (`world_structure must be a str, 'narrow' or 'wide', got 1 (int)`); another
-  string raises `ValueError` with the closest value
-  (`world_structure must be 'narrow' or 'wide', got 'Wide' (did you mean
-  'wide'?)`; `'fixed'` gives `'wide'`, `'NARROW'` gives `'narrow'`).
-- **Cross-constraint** (`Knobs.__post_init__`, right after the coercion):
-  `world_structure == "wide"` with `interaction_order != 2` raises
-  `ValueError("world_structure 'wide' requires interaction_order 2, got
-  interaction_order = 3")`, whatever the inter weight and `n_interactions`.
-  Order-3 terms are not widened (§14.2.7).
-- **Level check** (`resolve_knobs`, after `Knobs(**values)`, the last check):
-  `world_structure == "wide"` at a level not in `WIDE_LEVELS` raises
+A candidate would then have been tested once on the fresh worlds 4000–4019
+(W2), and the family worlds 10000–10999 would have been scanned for
+`WorldError` (W5). **No-go rule** (approved by the owner before the run): if
+levels 0 and 2 are not both candidates after the last pass, the knob is
+removed and the suite uses the narrow family with the tracks of §14.8.4.
 
-  ```python
-  ValueError(
-      f"world_structure 'wide' is not available at level {level}; "
-      f"it is available at levels {', '.join(map(str, sorted(WIDE_LEVELS)))}"
-  )
-  ```
+**The constants of the two passes.** Everything else stayed as designed.
 
-  `Knobs` does not know the level, so this check lives in `resolve_knobs`;
-  every public path (`make_task`, and `insbench generate` through it)
-  resolves knobs there. While `WIDE_LEVELS` holds all five levels the check
-  never fires; its test patches `WIDE_LEVELS`.
-- **Order of the checks** (`resolve_knobs`): the order of §13.1; then, as a
-  sixth step, `world_structure` and its cross-constraint; then the level
-  check.
-- **`list_levels()`** gains one column `world_structure` (`object` dtype,
-  `_OBJECT_KNOBS`), after `exposure_error_rate`, `"narrow"` in rows 0–4. The six
-  fixed columns `level`, `name`, `since`, `available`, `structure`,
-  `description` are unchanged; the frame has $6 + 30$ columns. The hygiene
-  test of D-183 (`tests/test_hygiene.py`) asserts that `set(KNOB_NAMES)` is
-  disjoint from these six names. `insbench levels` prints one more line per
-  level (§14.10).
-- **`FUTURE_KNOBS`** stays empty. Within major 1 a later version may add a
-  value of the knob (a widened range, D-176); the meaning of `"narrow"` and of
-  `"wide"`, including every constant of §14.2.10 after registration, never
-  changes.
-
-#### 14.2.2 Streams
-
-Decision: D-172. No root is added: `rng.STREAMS` and `rng_raw_streams.json`
-stay byte-identical. The new streams are sub-streams
-(`world_stream(dgp_seed, root, *path)`, §2), created only when used (D-024)
-and only under `"wide"`.
-
-| Stream | Domain | Draws, in order | Created iff | Consumer | Used for |
-| --- | --- | --- | --- | --- | --- |
-| `lin/<f>/wide`, `sev_lin/<f>/wide` (the nine truth features) | world | one `random(2)` | `"wide"` and the component's weight > 0 | `build_lin` | $y_{f,1}$: activity; $y_{f,2}$: level scale (categorical $f$; drawn and unused for a numeric $f$) |
-| `nonlin/<f>/wide` (the four smooth features) | world | one `random(7)` | `"wide"`, $w_\text{nonlin} > 0$ | `build_nonlin` | candidate 0: $v_0, \dots, v_6$ (§14.2.5) |
-| `nonlin/<f>/wide/c<cc>`, `cc` = `01` … `49` | world | one `random(7)` | `"wide"`, $w_\text{nonlin} > 0$, frequency, and candidates $0, \dots, cc - 1$ all failed the floor | `build_nonlin` | candidate $cc$ |
-| `sev_nonlin/<f>/wide` | world | one `random(7)` | `"wide"`, $w_\text{nonlin} > 0$ | `build_nonlin` | candidate 0 (the severity has no floor) |
-| `inter/pairs_wide`, `sev_inter/pairs_wide` | world | one `random(35)` | `"wide"`, $w_\text{inter} > 0$ | `select_terms` | ranks of the 35 entries of `WIDE_PAIRS` (§14.2.6); replaces `inter/pairs` |
-| `inter/term_<kk>/wide`, `sev_inter/term_<kk>/wide` | world | one `random(9)` | `"wide"`, $w_\text{inter} > 0$, and step B adopted (§14.2.6) | `build_inter` | $x_0$ (combination), then per factor in pair order $x_\text{form}, x_{p1}, x_{p2}, x_\text{or}$ |
-
-- **Under `"narrow"`** none of these streams is created, and every v0.4
-  stream is read by the same calls in the same order. Tests: the frozen
-  manifest `tests/golden/frozen_major_1.json` (D-177); every golden file unchanged; the
-  stream-spy tests of `tests/test_world.py`
-  (`test_level_0_uses_only_the_reference_and_lin_streams`,
-  `test_level_1_uses_no_step_and_no_interaction_streams`,
-  `test_level_2_uses_the_documented_streams_in_the_documented_order`,
-  `test_zero_weight_components_use_no_streams`) pass unchanged.
-- **Under `"wide"`** every v0.4 world stream that the narrow world of the same
-  knobs reads is read with the same number of draws, except `inter/pairs` and
-  `sev_inter/pairs`, which are not read, and the term streams
-  `inter/term_<kk>` and `sev_inter/term_<kk>`, which are read as §5.4 reads
-  them for the pair the wide selection picked (one uniform, one normal per
-  level of each categorical factor, one more uniform), so their draw counts
-  follow that pair (D-195). One call changes its arguments, not
-  its draw: the magnitude of a numeric `lin` feature is read as
-  `uniform(0.0, 1.0)` (the one 53-bit double that v0.4 maps by
-  `uniform(0.3, 1.0)`; `uniform(0.0, 1.0)` equals `random()` bit for bit).
-  `nonlin/<f>` is read once per world, whatever the number of candidates.
-- **Order of creation under `"wide"`** (it fixes what a stream spy sees; each
-  stream is its own generator, so it changes no value): `lin`: the v0.4
-  streams in v0.4 order, then `lin/<f>/wide` for the nine features in the
-  order `(*NUMERIC_FEATURES, *CATEGORICAL_FEATURES)`; `nonlin`: `nonlin/<f>`
-  for the four features of `SMOOTH_FEATURES`, then for $c = 0, 1, \dots$ up to
-  the accepted candidate the candidate streams of the four features in
-  `SMOOTH_FEATURES` order, then `nonlin/steps_<f>` as in v0.4; `inter`:
-  `inter/pairs_wide`, then per selected term `inter/term_<kk>` and, under step
-  B, `inter/term_<kk>/wide`. The severity follows with the `sev_` roots, after
-  every frequency stream, as in v0.4.
-- **The drift world** (target `"drift"`, §12.8) creates no new stream: it
-  reads `drift_lin`, `drift_nonlin` and `drift_inter/term_<kk>` as in v0.4
-  (numeric `drift_lin/<j>` by `uniform(0.0, 1.0)` in a wide world) and copies
-  every value that the base world drew from a wide stream (§14.2.7).
-- **Collision test.** The new sub-names `wide`, `pairs_wide` and `c01` …
-  `c49` join the crc32 collision test of every root and sub-name; it lives in
-  `tests/test_wide_world.py` (§14.2.13).
-
-#### 14.2.3 Notation and shared helpers
-
-For a uniform $x \in [0, 1)$:
-
-$$
-\operatorname{u}(a, b; x) = a + (b - a)\,x,
-\qquad
-\operatorname{lu}(a, b; x) = a \exp\big(x \log(b/a)\big),
-$$
-
-the second a log-uniform variate on $[a, b)$. Both are computed on Python
-floats with `math.exp` and `math.log` by `uniform_at(low, high, x)` and
-`log_uniform_at(low, high, x)` of `insbench/components/shapes.py` (new,
-internal).
-
-**Data range** of a numeric feature $f$ on $R$ (`data_range(reference,
-feature) -> tuple[float, float]`). With $v_1 < \dots < v_m$ the distinct raw
-values of $f$ on $R$ and $C(v)$ the number of policies of $R$ with a value
-$\le v$ (`Reference.distinct`), integer arithmetic:
-
-$$
-Q_{01} = \min\{v_i : 100\, C(v_i) \ge n_R\},
-\qquad
-Q_{99} = \min\{v_i : 100\, C(v_i) \ge 99\, n_R\},
-\qquad
-t_{01} = t_f(Q_{01}),\ t_{99} = t_f(Q_{99}),
-$$
-
-with $t_f$ the transform of §5.1. If $t_{99} \le t_{01}$ the world is refused
-with `WorldError(f"the data range of {feature!r} on the reference sample is
-empty")` (it does not happen at the default $n_R$). The rescaled argument is
-$u_f(t) = \min(\max((t - t_{01})/(t_{99} - t_{01}), 0), 1)$. The shapes act on
-the data range, not on the logical range: 64 % of the policies have
-bonus-malus 50, and a shape whose bend lies where no policy is would be
-standardised into a spike (D-027).
-
-`check_world_structure(value) -> str` (`shapes.py`) validates the keyword
-`world_structure` of the builders with the messages of §14.2.1.
-
-#### 14.2.4 Component `lin`
-
-For a target $T \in$ {`"frequency"`, `"severity"`} and
-`root = stream_root("lin", T)`:
-
-$$
-x_j \text{ from } \texttt{<root>/<j>},\quad
-|b_j| = \operatorname{lu}(0.5, 1; x_j)
-\quad (\text{the six numeric } j);
-\qquad
-(y_{f,1}, y_{f,2}) \text{ from } \texttt{<root>/<f>/wide}
-\quad (\text{the nine truth features } f),
-$$
-
-$$
-a_f = \begin{cases} 1 & f \in \texttt{CORE\_FEATURES} = (\texttt{driver\_age}, \texttt{bonus\_malus}) \\ \mathbb 1[y_{f,1} < 0.9] & \text{otherwise} \end{cases}
-\qquad
-b_j = \begin{cases} \operatorname{sign}_T(j)\, |b_j| & a_j = 1 \\ +0.0 & a_j = 0 \end{cases}
-$$
-
-$$
-s_v = \operatorname{lu}(0.5, 1.25; y_{v,2}),
-\qquad
-\gamma_{v,l} = \begin{cases} \tau_v\, s_v\, \xi_{v,l} & a_v = 1 \\ +0.0 & a_v = 0 \end{cases}
-\quad (\text{categorical } v),
-$$
-
-with $\operatorname{sign}_T$ = `LINEAR_SIGNS[T]` (§5.1, §10.3), $\tau_v$ =
-`LEVEL_SD`, and $\xi_{v,l}$ the v0.4 normals of `<root>/<v>`
-(`standard_normal(len(CATEGORIES[v]))`, drawn also when $a_v = 0$). An inactive
-effect is a positive zero, never $-0.0$. $y_{j,2}$ of a numeric feature is
-drawn and unused, so the nine wide streams have one layout. Then
-$r_\text{lin}$, its centre and scale, and $z_\text{lin} =
-\operatorname{std}(r_\text{lin})$ exactly as §5.2; the degeneracy guard of
-`build_lin` uses the scale 0.5 (the lower end of the wide range) instead of
-0.3. The two core coefficients are never zero, so $r_\text{lin}$ is never
-constant for lack of an effect.
-
-The drift `lin` of a wide world: see §14.2.7.
-
-#### 14.2.5 Component `nonlin`
-
-For a target $T$, `root = stream_root("nonlin", T)`, the four features $f$ of
-`SMOOTH_FEATURES` and their classes `TARGET_SHAPES[T][f]`.
-
-**v0.4 draws, read once per world.** From `<root>/<f>`: six knot uniforms
-(`random(6)`), ten normals $\xi$ (`standard_normal(10)`), and the weight draw
-$\omega^\circ_f$ = `uniform(*SMOOTH_WEIGHT_RANGE[f])`, exactly as v0.4. They
-serve every candidate.
-
-**Candidates.** Candidate $c \in \{0, \dots, 49\}$ (`N_CANDIDATES = 50`) reads
-seven uniforms $(v_0, \dots, v_6)$ per feature: from `<root>/<f>/wide` for $c =
-0$ and from `<root>/<f>/wide/c<cc>` with `cc = f"{c:02d}"` for $c \ge 1$. $v_6$
-is spare: drawn, never read, so the draw count does not depend on the family.
-
-**Monotone features** (frequency: `vehicle_age` decreasing, `bonus_malus` and
-`density` increasing; severity: `vehicle_age` and `density` decreasing,
-`bonus_malus` increasing):
-
-- activity $a_f = \mathbb 1[v_0 < 0.9]$; weight $\omega_f = \omega^\circ_f$ if
-  $a_f = 1$, else $0.0$;
-- family $F_f$ = `FAMILIES[min(floor(6 * v_1), 5)]`, with
-  `FAMILIES = ("anchor", "convex", "concave", "sigmoid", "hinge", "cap")`
-  (`shapes.py`), each with probability 1/6;
-- with $u = u_f(t)$ (§14.2.3):
-
-| Family | $g(u)$ | Parameters |
-| --- | --- | --- |
-| `anchor` | — (the v0.4 anchor $a(t)$ of §5.3, §10.3 for $f$ and $T$, as a function of $t$) | none |
-| `convex` | $u^p$ | $p = \operatorname{lu}(1.5, 4; v_2)$ |
-| `concave` | $1 - (1 - u)^p$ | $p = \operatorname{lu}(1.5, 4; v_2)$ |
-| `sigmoid` | $1 / \big(1 + \exp(-(u - m)/w)\big)$ | $m = \operatorname{u}(0.2, 0.8; v_2)$, $w = \operatorname{lu}(0.03, 0.15; v_3)$ |
-| `hinge` | $\max(0, u - m)$ | $m = \operatorname{u}(0.2, 0.7; v_2)$ |
-| `cap` | $\min(u, m)$ | $m = \operatorname{u}(0.3, 0.8; v_2)$ |
-
-- the anchor of the world is $a_f(t) = +g(u_f(t))$ for an increasing class and
-  $a_f(t) = -g(u_f(t))$ for a decreasing one; for the family `anchor` it is
-  the v0.4 anchor itself.
-
-**Driver age** (the valley; both targets). Always active ($v_0$ and $v_1$ are
-drawn and unused); $\omega_f = \omega^\circ_f \sim \text{Uniform}(2, 3)$ as in
-v0.4; anchor
-
-$$
-a(A) = e^{-(A - 18)/\tau} + \rho\, \max\Big(0, \frac{A - A_r}{90 - A_r}\Big)^{q},
-\qquad
-\tau = \operatorname{lu}(5, 11; v_2),\ A_r = \operatorname{u}(30, 45; v_3),\
-q = \operatorname{u}(1.5, 3; v_4),\ \rho = \operatorname{lu}(0.5, 1.5; v_5).
-$$
-
-The v0.4 anchor ($\tau = 8$, $A_r = 30$, $q = 2$, $\rho = 1$) lies inside this
-band. $a$ is convex (a sum of convex functions), so it has one minimum.
-
-**Then, unchanged (§5.3).** $\beta^\text{anchor}$ = the least-squares fit of
-the world's anchor on the 1001-point grid of $[l_f, h_f]$ with the world's
-knots: `fit_anchor(feature, knots, *, target="frequency", anchor=None)` gains
-the keyword `anchor` (a callable $t \mapsto a(t)$; `None` is the v0.4 anchor,
-so narrow calls are unchanged). Then the coefficient noise $c =
-\beta^\text{anchor} + 0.5\, \operatorname{sd}(\beta^\text{anchor})\, \xi$, the
-constraint $C_f$ (the valley rule with $i_0$ of $\beta^\text{anchor}$),
-saturation on the coefficients, standardisation, the weight $\omega_f$, and
-$g_\text{smooth} = \operatorname{std} \sum_f \omega_f \tilde f_f$, the step
-part and $z_\text{nonlin}$. Because $C_f$ enforces the class, every shape of a
-wide world has the class `TARGET_SHAPES[T][f]`, and `SmoothShape` needs no
-validator change. An inactive shape is built in full and enters with
-$\omega_f = 0.0$ (allowed: only finiteness of the weight is checked).
-
-**The non-linearity floor** (frequency only). For candidate $c$, with
-$g^{(c)}_\text{smooth}$ = `component.smooth_part(reference.view)` of the
-component built from candidate $c$,
-
-$$
-\nu(c) = 1 - \texttt{linear\_share}\big(R,\ g^{(c)}_\text{smooth}\big)
-$$
-
-(`insbench.components._features.linear_share`, the $R^2$ of the least-squares
-fit on the linear design on $R$). The world uses the smallest $c$ with
-$\nu(c) \ge$ `NU_MIN` $= 0.15$; candidates are built in order and the first
-that qualifies ends the search. If none of the 50 qualifies:
-
-```python
-WorldError(
-    f"none of the {N_CANDIDATES} structure candidates of the wide nonlin component "
-    f"reaches the non-linear share NU_MIN = {NU_MIN} on the reference sample "
-    f"(largest {largest:.6f} at candidate {best})"
-)
-```
-
-The suite's attempt counter (D-159) then moves to the next `dgp_seed`. The
-floor reads $g_\text{smooth}$ only, not the step part, so the accepted
-candidate does not depend on `step_share`. The severity uses candidate 0 and
-computes no $\nu$. The floor makes the level-1 criterion of §9 (additive −
-linear ≥ 0.08) likely, not certain; W2 (§14.14) is the test.
-
-#### 14.2.6 Component `inter`
-
-**Step A** (always part of `"wide"`). The pairs are
-
-```python
-ALL_PAIRS: Final = tuple(itertools.combinations((*NUMERIC_FEATURES, *CATEGORICAL_FEATURES), 2))
-EXCLUDED_PAIRS: Final = frozenset({("driver_age", "licence_years")})
-WIDE_PAIRS: Final = tuple(pair for pair in ALL_PAIRS if pair not in EXCLUDED_PAIRS)  # 35 pairs
-```
-
-(14 numeric × numeric, 18 numeric × categorical, 3 categorical × categorical;
-factors in the order of the linear design, e.g. `("vehicle_age", "density")`,
-not the whitelist's `("density", "vehicle_age")`). For a target $T$,
-`select_terms` reads `random(35)` from `<root>/pairs_wide` and returns
-`argsort(ranks, kind="stable")[:n_interactions]`, positions in `WIDE_PAIRS`
-(prefix-stable in `n_interactions`, as §5.4). `<root>/pairs` is not read.
-Every selected term is drawn from `<root>/term_<kk>` exactly as §5.4: the
-weight `uniform(0.5, 1.5)`, one `standard_normal(len(CATEGORIES[v]))` per
-categorical factor in factor order, then `random()` for the sign. Factors,
-product, the youth prior of D-054 (the term holding `driver_age` and
-`vehicle_power`, index 2 of `WIDE_PAIRS` counted from 0, has the reversed driver-age
-factor and sign $+1$), residualisation on $[D_\text{cat}, S]$ (D-063),
-standardisation and the guards `MAX_CONDITION`, `MIN_RESIDUAL_SHARE`,
-`MIN_RELATIVE_SD` are those of §5.4 and §10.3, unchanged.
-
-`InterComponent` gains the field `pairs: str = "whitelist"`, with values
-`"whitelist"` (the term indices refer to `WHITELISTS[order]`, v0.4) and
-`"wide"` (they refer to `WIDE_PAIRS`; requires `order == 2`). The validator
-checks `term.features == list[term.index - 1]` against the list that `pairs`
-names; `positions` and `build_inter(..., positions=...)` refer to the same
-list. `to_dict` writes `"pairs": "wide"` only for a wide component (the v0.4
-card is unchanged); `from_dict` reads it with the default `"whitelist"`.
-
-**Step B** (forms and combinations). Adopted only if the step-B rule holds
-(§14.2.11, step 1f); until then it is code behind the private module constant
-`insbench.components.inter._WIDE_FORMS: bool = False`, which `wide_tuning.py
-stepb` (§14.3.8) sets in its own process. The registration entry
-(§14.2.11, step 5) fixes the outcome: if adopted the constant is removed and
-step B is unconditional under `"wide"`; otherwise the constant, the stream
-`term_<kk>/wide` and every line of this paragraph are deleted before
-registration.
-
-For term $k$ with factors $(a, b)$, `random(9)` from `<root>/term_<kk>/wide`
-gives $x_0$, then for each factor in factor order $(x_\text{form}, x_{p1},
-x_{p2}, x_\text{or})$; the four uniforms of a categorical factor are drawn and
-unused (its factor is the saturated score of §5.4). For a numeric factor $j$
-with $v = (t_j - c_j)/\sigma_j$ (the standardisation of §5.4) and $v_0 =
-(t_j(Q_q) - c_j)/\sigma_j$, $Q_q = \min\{v_i : C(v_i) \ge q\, n_R\}$ (the
-notation of §14.2.3):
-
-| Form | When | $h(v)$ | Parameters |
+| Constant | Pass 1 (commit 5556d15, digest `119f71526ad2`) | Pass 2 (commit ff91df2, digest `a83a20209428`) | Reason (D-216) |
 | --- | --- | --- | --- |
-| linear | $x_\text{form} < 0.4$ | $v$ | none |
-| threshold | $0.4 \le x_\text{form} < 0.7$ | $\tanh\big(\kappa (v - v_0)\big)$ | $q = \operatorname{u}(0.2, 0.8; x_{p1})$, $\kappa = \operatorname{lu}(2, 6; x_{p2})$ |
-| hump | $x_\text{form} \ge 0.7$ | $\exp\big(-(v - v_0)^2 / (2 w^2)\big)$ | $q = \operatorname{u}(0.2, 0.8; x_{p1})$, $w = \operatorname{u}(0.5, 1.5; x_{p2})$ |
+| activity | 0.7 | 0.9 | R1 at every level, R2 at level 0 |
+| range of the linear coefficients (log-uniform) | (0.15, 1.5) | (0.5, 1.0) | R1 at every level, R2 and R3 at level 0 |
+| range of the scale per categorical feature (log-uniform) | (0.5, 2.0) | (0.5, 1.25) | R1 for `vehicle_brand`, `fuel` and `region` |
+| floor on the non-linear share | 0.25 | 0.15 | worlds stay buildable at activity 0.9 |
 
-$$
-\phi_j = o_j \operatorname{sat}\Big(\frac{h(v) - \operatorname{mean}_R h}{\operatorname{sd}_R h}\Big),
-\qquad
-o_j = \begin{cases} +1 & x_\text{or} < 0.5 \\ -1 & \text{otherwise} \end{cases}
-\qquad
-p_k = \begin{cases} \phi_a \phi_b & x_0 < 0.6 \ (\text{combination } \texttt{"product"}) \\ \min(\phi_a, \phi_b) & \text{otherwise } (\texttt{"minimum"}) \end{cases}
-$$
+The constants of pass 2 were chosen with a simulation of R1–R3 on random
+streams that belong to no `dgp_seed`, before FR1 and FR2 of pass 1 were read
+(D-215, D-216). They were not chosen to repair level 1: its ceiling criterion
+needs a floor of about 0.2 or more, and worlds stay buildable only near 0.15.
+Level 1 was expected to fail pass 2, which D-216 says before the run.
 
-The youth term always uses the product; its forms are monotone (a hump draw
-becomes a threshold with the same uniforms), the driver-age factor is
-$-\operatorname{sat}(\cdot)$ (reversed, $o$ ignored), the other factor has $o
-= +1$, and the sign is $+1$. The moments, residualisation and guards then
-act on $p_k$ as on the product of §5.4. The term's card entry gains
-`"forms"` (per numeric factor `{"form", "q", "kappa" | "width", "orientation"}`,
-the linear form written as `{"form": "linear", "orientation": o}`) and
-`"combine": "minimum"`, written only off the product.
+**Measurements.** Worlds 0–99 at every level; frequency, severity and drift
+world. The narrow worlds gave the same values in both passes, except the build
+times.
 
-**The step-B rule** (D-172; fixed before step A exists). Let $A(\cdot)$ be the mean,
-over tuning worlds 0–9 at level 2 under `"wide"` (200,000 policies, `seed`
-0, `split("random", test_size=0.2)`), of $S_\text{dict} - S_\text{LGBM}$:
-the Score of the pair-conditional dictionary model of §14.3.3
-($k_\text{dir} = 10$ per pair) minus that of `LightGBMPoisson()`. Step B is adopted if and only if
+| Level | Family | Pass | Largest condition number (freq / sev / drift; all fits) | `WorldError` (of 100) | Candidate: share $c = 0$ / largest $c$ | Smallest margin of the candidate rule (worlds 0–199) | `corr_log_lambda_log_mu` P5 / median / P95 | Build time median (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | narrow | 1, 2 | — / — / —; 11.5 | 0 | n/a | n/a | 0.469 / 0.715 / 0.846 | 0.28, 0.29 |
+| 0 | wide | 1 | — / — / —; 11.5 | 0 | n/a | n/a | 0.114 / 0.636 / 0.893 | 0.29 |
+| 0 | wide | 2 | — / — / —; 11.5 | 0 | n/a | n/a | 0.535 / 0.747 / 0.903 | 0.30 |
+| 1 | narrow | 1, 2 | 12.8 / 12.7 / 13.7; 13.7 | 0 | n/a | n/a | 0.594 / 0.727 / 0.839 | 0.44, 0.44 |
+| 1 | wide | 1 | 12.8 / 12.7 / 13.7; 13.7 | 0 | 0.81 / 5 | 0.000519 | 0.551 / 0.774 / 0.914 | 0.84 |
+| 1 | wide | 2 | 12.8 / 12.7 / 13.7; 13.7 | 0 | 0.98 / 1 | 0.001686 | 0.547 / 0.767 / 0.892 | 0.59 |
+| 2 | narrow | 1, 2 | 22.7 / 22.5 / 22.7; 22.7 | 0 | n/a | n/a | 0.391 / 0.568 / 0.716 | 1.16, 1.06 |
+| 2 | wide | 1 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.81 / 5 | 0.000519 (as level 1) | 0.347 / 0.567 / 0.701 | 1.07 |
+| 2 | wide | 2 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.98 / 1 | 0.001686 (as level 1) | 0.469 / 0.583 / 0.691 | 1.13 |
+| 3 | narrow | 1, 2 | 22.7 / 22.5 / 22.7; 22.7 | 0 | n/a | n/a | 0.322 / 0.467 / 0.591 | 1.07, 1.08 |
+| 3 | wide | 1 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.81 / 5 | 0.000519 (as level 1) | 0.261 / 0.464 / 0.569 | 1.23 |
+| 3 | wide | 2 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.98 / 1 | 0.001686 (as level 1) | 0.387 / 0.469 / 0.566 | 1.21 |
+| 4 | narrow | 1, 2 | 22.7 / 22.5 / 22.7; 22.7 | 0 | n/a | n/a | 0.322 / 0.467 / 0.591 | 1.42, 1.50 |
+| 4 | wide | 1 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.81 / 5 | 0.000519 (as level 1) | 0.261 / 0.464 / 0.569 | 1.72 |
+| 4 | wide | 2 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.98 / 1 | 0.001686 (as level 1) | 0.387 / 0.469 / 0.566 | 1.65 |
 
-$$
-A(\text{step A}) - A(\text{step A + B}) \ge 0.010\ \textit{(prov.)}
-$$
+The largest condition number of all fits is 22.7, in the narrow family and in
+both passes, far below `MAX_CONDITION` = $10^4$ (§5.4). No world of either
+family raised `WorldError`. The margin of the candidate rule stayed above the
+limit $10^{-6}$. The first three condition numbers are those of the smooth
+shapes and interactions of the three truths; level 0 has neither ("—"). The
+last one covers every least-squares fit of the builders. Two build times in
+one cell are those of pass 1 and pass 2.
 
-and step A + B breaks no level criterion of §14.2.11, step 1c that step A
-alone meets. The first condition is measured by `wide_tuning.py stepb`
-(§14.2.11, step 1f), the second by the level tools run through
-`wide_tuning.py forms` (§14.3.8); it is measured only if the first holds. A
-criterion that is not measured for both leaves the rule open. Rejecting step
-B also deletes its constants (`FORM_PROBABILITIES` and the ranges of the
-forms).
-
-**Not widened** (D-172): `interaction_order` 3 (the cross-constraint of
-§14.2.1), the weight range, the number of terms (`n_interactions`, ≤ 8).
-
-#### 14.2.7 Severity, drift, and what is not widened
-
-- **Severity** (§10.3). The severity world has its own wide structure from
-  the `sev_` sub-streams of §14.2.2, with the classes and signs of the
-  severity (`SEVERITY_LINEAR_SIGN`, `SEVERITY_SHAPES`): `lin` as §14.2.4,
-  `nonlin` as §14.2.5 with candidate 0 and no floor, `inter` step A (and
-  step B if adopted). The frequency and severity structures of one world are
-  independent draws; `corr_log_lambda_log_mu` (§14.2.12) is reported, not
-  constrained.
-- **Drift** (§12.8, D-104). A drift world of a wide world has the base
-  world's structure: `build_lin(..., target="drift", base=lin)` copies $a_f$
-  and $s_v$ from `base`; `build_nonlin(..., target="drift", base=nonlin)`
-  copies the accepted candidate, activity, family and parameters of every
-  feature; `build_inter(..., target="drift", positions=base.positions,
-  world_structure="wide", base=inter)` reuses the positions in `WIDE_PAIRS`
-  and, under step B, copies forms, parameters and combination. The drift
-  world draws only what v0.4 draws (magnitudes, level normals, knots, noise,
-  weights, scores, signs) from the `drift_` roots, computes no $\nu$ and runs
-  no candidate search. `base` is required exactly when `target == "drift"`
-  and `world_structure == "wide"`; otherwise passing it raises
-  `ValueError("base is only for the drift world of a wide world")`, and
-  omitting it raises `ValueError("the drift world of a wide world shares the
-  base structure: pass base (spec §14.2.7)")`.
-- **Not widened**: the scalars (`signal_strength`, the weights `w_*`,
-  `target_freq`, `step_share`, noise), the high-cardinality components
-  (§12.4, §12.5), the step features and their thresholds (§5.3), order-3
-  interactions, the features and exposures (§4, §12.3), the observation
-  layer (§13), the timeline (§12.8). The knob changes `build_world`, `build_severity` and the drift
-  world only.
-
-#### 14.2.8 Builders and card keys
-
-| Function | Signature (new keywords last) |
-| --- | --- |
-| `build_lin` | `build_lin(dgp_seed, reference, *, target="frequency", world_structure="narrow", base=None) -> LinComponent` |
-| `build_nonlin` | `build_nonlin(dgp_seed, reference, step_share, *, target="frequency", world_structure="narrow", base=None) -> NonlinComponent` |
-| `select_terms` | `select_terms(dgp_seed, order, n_terms, *, target="frequency", world_structure="narrow") -> tuple[int, ...]` |
-| `build_inter` | `build_inter(dgp_seed, reference, *, order, n_terms, target="frequency", positions=None, world_structure="narrow", base=None) -> InterComponent` |
-| `fit_anchor` | `fit_anchor(feature, knots, *, target="frequency", anchor=None) -> tuple[FloatArray, float]` |
-
-`build_world`, `build_severity` and the drift builder pass
-`knobs.world_structure`; with the default every call is the v0.4 call. Card
-keys (a narrow card has none of them; schema 5, §14.10):
-
-| Component | Key | Value |
-| --- | --- | --- |
-| `lin` | `"wide"` | `{"active": {f: bool for the nine features}, "level_scale": {v: float for the three categorical features}}` |
-| `nonlin` | `"wide"` | `{"candidate": int, "nonlinear_share": float or null, "anchors": {f: {"active": bool, "family": str, "parameters": {name: float}}}}`; `nonlinear_share` is $\nu$ of the accepted candidate (null for severity and drift); the family of `driver_age` is `"valley"` with parameters `tau`, `onset`, `power`, `rise` |
-| `inter` | `"pairs"` | `"wide"` |
-| `inter` term | `"forms"`, `"combine"` | step B only (§14.2.6) |
-
-Validators: `LinComponent` refuses a wide component whose inactive feature
-has a non-zero coefficient or level effect, or whose core feature is
-inactive; `NonlinComponent` refuses `active != (weight > 0)` and an unknown
-family. `World.from_dict` rebuilds a wide world from the card alone, without
-streams, as for a narrow world.
-
-#### 14.2.9 Direction guarantee and class ceilings
-
-- **Direction.** Under `"narrow"` the guarantee of §5.3 and
-  `World.main_effect` is unchanged. Under `"wide"` the documentation states:
-  "the direction of the main effect is guaranteed for `driver_age` (down to a
-  minimum, then up) and `bonus_malus` (non-decreasing) only; any other
-  feature may have no effect". Every active monotone shape still has its
-  class (the constraint $C_f$ of §5.3), and an active `lin` coefficient its
-  sign; an inactive feature has a zero effect. The docstring of
-  `World.main_effect` gains this sentence.
-- **Class ceilings** (§8.7). The two classes (linear, additive), their
-  designs (`linear_class_design`, `additive_class_design`) and
-  `class_ceilings` are unchanged and gain no argument; the values change
-  because the truth changes. The additive class holds every pair-free
-  effect of a wide world (lin, smooth shapes on the 20-knot splines up to
-  their approximation error, steps); every selected pair, whitelisted or
-  not, lies outside it. The level criteria of §9 keep their thresholds.
-
-#### 14.2.10 Constants
-
-Every value is *(prov.)* (D-172) until the registration entry of §14.2.11,
-step 5, which records the final values and the commit; after it they are
-frozen with the data (D-177). The upper bound of `WIDE_COEFFICIENT_RANGE`
-and the valley band are the first to move under the realism checks (D-172).
-
-| Constant | Module | Value | Meaning |
-| --- | --- | --- | --- |
-| `WORLD_STRUCTURES` | `config` | `("narrow", "wide")` | values of the knob |
-| `WIDE_LEVELS` | `config` | `frozenset({0, 1, 2, 3, 4})` *(prov.)* | levels at which `"wide"` is accepted |
-| `CORE_FEATURES` | `components.shapes` | `("driver_age", "bonus_malus")` | always active; the only guaranteed directions |
-| `WIDE_ACTIVITY` | `components.shapes` | 0.9 *(prov.)* | $P(a_f = 1)$ outside the core (`lin` and monotone `nonlin`) |
-| `WIDE_COEFFICIENT_RANGE` | `components.lin` | $(0.5, 1.0)$, log-uniform *(prov.)* | $\lvert b_j \rvert$ |
-| `LEVEL_SCALE_RANGE` | `components.lin` | $(0.5, 1.25)$, log-uniform *(prov.)* | $s_v$ |
-| `FAMILIES` | `components.shapes` | `anchor`, `convex`, `concave`, `sigmoid`, `hinge`, `cap`, each 1/6 *(prov.)* | monotone shape families |
-| `DATA_RANGE_PERCENT` | `components.shapes` | $(1, 99)$ *(prov.)* | $Q_{01}$, $Q_{99}$ |
-| `POWER_RANGE` | `components.shapes` | $(1.5, 4.0)$, log-uniform *(prov.)* | $p$ of `convex`, `concave` |
-| `SIGMOID_CENTRE_RANGE` | `components.shapes` | $(0.2, 0.8)$ *(prov.)* | $m$ of `sigmoid` |
-| `SIGMOID_WIDTH_RANGE` | `components.shapes` | $(0.03, 0.15)$, log-uniform *(prov.)* | $w$ of `sigmoid` |
-| `HINGE_RANGE` | `components.shapes` | $(0.2, 0.7)$ *(prov.)* | $m$ of `hinge` |
-| `CAP_RANGE` | `components.shapes` | $(0.3, 0.8)$ *(prov.)* | $m$ of `cap` |
-| `VALLEY_TAU_RANGE` | `components.shapes` | $(5, 11)$, log-uniform *(prov.)* | $\tau$ |
-| `VALLEY_ONSET_RANGE` | `components.shapes` | $(30, 45)$ *(prov.)* | $A_r$ |
-| `VALLEY_POWER_RANGE` | `components.shapes` | $(1.5, 3.0)$ *(prov.)* | $q$ |
-| `VALLEY_RISE_RANGE` | `components.shapes` | $(0.5, 1.5)$, log-uniform *(prov.)* | $\rho$ |
-| `N_CANDIDATES` | `components.nonlin` | 50 *(prov.)* | candidates of the floor |
-| `NU_MIN` | `components.nonlin` | 0.15 *(prov.)* | the non-linearity floor |
-| `WIDE_PAIRS` | `components.inter` | 35 pairs | the pair list of `"wide"` |
-| `FORM_PROBABILITIES` | `components.inter` | linear 0.4, threshold 0.3, hump 0.3 *(prov.)* | step B |
-| `THRESHOLD_QUANTILE_RANGE` | `components.inter` | $(0.2, 0.8)$ *(prov.)* | $q$ of threshold and hump |
-| `THRESHOLD_SLOPE_RANGE` | `components.inter` | $(2, 6)$, log-uniform *(prov.)* | $\kappa$ |
-| `HUMP_WIDTH_RANGE` | `components.inter` | $(0.5, 1.5)$ *(prov.)* | $w$ of hump |
-| `PRODUCT_PROBABILITY` | `components.inter` | 0.6 *(prov.)* | $P(\text{combination product})$ |
-
-Constants of the procedure (in `benchmarks/wide_tuning.py`, not in the
-package): the step-B margin 0.010 *(prov.)*; the R3 floor 1.25 *(prov.)*; the
-share 95 % of R1–R3 (D-174); at most two passes (D-174).
-
-**Tuning record** (filled by WIDE-T; one row per constant that moved):
-
-| Pass | Constant | From | To | Failed check or criterion it repairs |
-| --- | --- | --- | --- | --- |
-| 1 | none (first measurement) | — | — | — |
-| 2 | `WIDE_ACTIVITY` | 0.7 | 0.9 | R1 at every level, R2 at level 0 (D-216) |
-| 2 | `WIDE_COEFFICIENT_RANGE` | $(0.15, 1.5)$ | $(0.5, 1.0)$ | R1 at every level, R2 and R3 at level 0 |
-| 2 | `LEVEL_SCALE_RANGE` | $(0.5, 2.0)$ | $(0.5, 1.25)$ | R1 for `vehicle_brand`, `fuel` and `region` |
-| 2 | `NU_MIN` | 0.25 | 0.15 | keeps worlds buildable at activity 0.9 (D-216) |
-
-#### 14.2.11 Tuning, realism, registration (D-174)
-
-The steps run in this order; no world of 4000–4019 or 10000–10999 is built
-before step 5 (D-174; invariant 9). Every run below uses `seed` 0,
-200,000 policies and `split("random", test_size=0.2)` unless stated, and
-`--override world_structure=wide` (§14.3.8).
-
-1. **Measure** (tuning worlds only, real builders):
-   a. FR1 (§14.3.2) and the class ceilings on `dgp_seed` 0–99 at levels
-      0–4 (`family_risk.py fr1`; `score_table.py run --ceilings-only`);
-   b. the baselines of `score_table.py` on worlds 0–19 under `"narrow"` and
-      `"wide"` at levels 0–4 and for the cell `L4T`; these give
-      $S_\text{ref}(L, s)$ (§14.3.4);
-   c. every level criterion as its tuning rule measures it on tuning
-      worlds: §9 (levels 0–2; D-023, D-058), L3.1–L3.3 with the L3.3 rule of
-      D-098, the drift criterion (§12.12, `drift_table.py`), the level-4
-      chain L4.1–L4.3 (§13.12, `level4_tuning.py --candidates 7`, the
-      level-4 preset, D-140) and `L4T`, the severity criteria (§10.10); the
-      checks that are defined on 1,000,000 policies with
-      `wide_tuning.py criteria`. Drift and level 4 are judged by their tuning
-      rules (margins of at least 4 noise sd), not by the sign alone; the
-      reading of every criterion is fixed in D-211;
-   d. `corr_log_lambda_log_mu`, the largest condition number, the count of
-      `WorldError`, the build time (`wide_tuning.py measure`, §14.2.12);
-   e. the margin of the candidate rule on 0–199 (`wide_tuning.py margin`);
-   f. the step-B rule (§14.2.6; `wide_tuning.py stepb`).
-2. **Realism checks** (fixed here, before step 1 runs; `wide_tuning.py
-   summary`). Over worlds $w$ = 0–99 at level $L$, with $R$ the reference
-   sample of $w$. For a numeric feature $f$, $M_f$ = `World.main_effect(f,
-   values)` on the distinct raw values of $f$ on $R$ in $[Q_{01}, Q_{99}]$
-   (§14.2.3); for a categorical feature $v$, $M_v(l) = (s/\operatorname{sd}_R
-   \eta)\sqrt{w_\text{lin}}\, d_{v,l}$ with $d$ = `lin.design_coefficients()`
-   and $d_{v,0} = 0$. The relativity ratio is $\rho_f(w) = \exp(\max M_f -
-   \min M_f)$; $\rho^\text{narrow}_f(L) = \max_w \rho_f(w)$ over the narrow
-   worlds 0–99 at level $L$; $\lambda_\text{max}(w) = \max_R$
-   `world.lambda_true(X_R)`.
-   - **R1**: for each of the nine truth features $f$, $\rho_f(w) \le
-     \rho^\text{narrow}_f(L)$ in at least 95 % of the wide worlds.
-   - **R2**: $\lambda_\text{max}(w) \le \max_{w'} \lambda_\text{max}(w')$
-     over the narrow worlds 0–99 at level $L$, in at least 95 % of the wide
-     worlds.
-   - **R3**: for each core feature, $\exp(P_{95} - P_5) \ge 1.25$
-     *(prov.)* in at least 95 % of the wide worlds, with $P_{95}$, $P_5$ the
-     95th and 5th percentiles (`numpy.percentile`, linear) of $M_f$ over the
-     policies of $R$.
-
-   R1 and R2 bound the upper side; an inactive feature has $\rho_f = 1$ by
-   design (D-172), and the lower side of the core is R3. A failed check is
-   repaired in the constants of §14.2.10 only; realism wins over FR1
-   (D-174).
-3. **Passes.** A pass is step 1 and step 2 with one set of constants. At most
-   two passes over 0–99 in total. Between passes only
-   constants of §14.2.10 change, and only to repair a failed level criterion
-   or realism check. No constant is changed to move FR1 or FR2 after the
-   first measurement (D-173).
-4. **Exit.** A level that fails a criterion of step 1c or a check of step 2
-   after the last pass is not a candidate level: `WIDE_LEVELS` loses it and
-   its suite cells are narrow (§14.4). **No-go:** if levels 0 and 2 are not
-   both candidate levels, the knob, `_V10_DEFAULTS`, the wide code of
-   §14.2.2–§14.2.9 and card schema 5 are removed before rc1, and the suite
-   uses narrow cells with the tracks of D-170 ("tracks only", D-174).
-5. **Registration.** The lead writes one entry in `docs/decisions.md`
-   (the next free number; its heading contains the word "registration" and
-   its text names D-174) before any world of 4000–4019 or 10000–10999 exists. It
-   holds the commit of the final constants, every value of §14.2.10, the
-   outcome of the step-B rule, the candidate levels (the new `WIDE_LEVELS`),
-   $S_\text{ref}(L, s)$ for both structures, the criteria of W2 and the
-   consequences of a failure (§14.14). From this commit on the constants
-   carry no *(prov.)*.
-6. **Acceptance**: W1–W5 of §14.14 (W2 on 4000–4019 with `seed =
-   dgp_seed`; W3 and W5 on 10000–10999). A level that fails W2 or W5 leaves
-   `WIDE_LEVELS`; nothing is retuned.
-7. **Snapshots.** Golden files of the wide family (`tests/golden/wide/`) are
-   written after acceptance, for the accepted levels only.
-
-#### 14.2.12 Measurements
-
-Filled by package WIDE-T from the runs of steps 1–3 of §14.2.11
-(`wide_tuning.py summary`); every
-cell is "—" until then. Worlds 0–99, five levels, both structures, frequency,
-severity and drift world.
-
-| Level | Structure | Largest condition number (freq / sev / drift) | `WorldError` (of 100) | Candidate: share $c = 0$ / largest $c$ | Margin $\min \lvert \nu - \texttt{NU\_MIN} \rvert$ (0–199) | `corr_log_lambda_log_mu` P5 / median / P95 | Build time median (s) |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | narrow | — | — | n/a | n/a | — | — |
-| 0 | wide | — | — | — | — | — | — |
-| 1 | narrow | — | — | n/a | n/a | — | — |
-| 1 | wide | — | — | — | — | — | — |
-| 2 | narrow | — | — | n/a | n/a | — | — |
-| 2 | wide | — | — | — | — | — | — |
-| 3 | narrow | — | — | n/a | n/a | — | — |
-| 3 | wide | — | — | — | — | — | — |
-| 4 | narrow | — | — | n/a | n/a | — | — |
-| 4 | wide | — | — | — | — | — | — |
-
-The largest condition number over all rows is the value D-177 records; it
-must stay below `MAX_CONDITION` = $10^4$ (§5.4). The candidate margin must
-exceed $10^{-6}$ (§14.2.13).
-
-| Level | R1: features failing (share) | R2: share within | R3 `driver_age` / `bonus_malus` share | Criteria of step 1c | Pass | Candidate level |
+| Level | Pass | R1: features failing (share within) | R2: share within | R3: `driver_age` / `bonus_malus` share | Level criteria | Candidate level |
 | --- | --- | --- | --- | --- | --- | --- |
-| 0 | — | — | — | — | — | — |
-| 1 | — | — | — | — | — | — |
-| 2 | — | — | — | — | — | — |
-| 3 | — | — | — | — | — | — |
-| 4 | — | — | — | — | — | — |
+| 0 | 1 | `driver_age` (0.82), `licence_years` (0.91), `bonus_malus` (0.89), `vehicle_age` (0.88), `vehicle_power` (0.84), `density` (0.93), `vehicle_brand` (0.93), `fuel` (0.91), `region` (0.87) | 0.85 | 0.94 / 0.88 | fail: drift F | no |
+| 0 | 2 | none | 0.99 | 1.00 / 1.00 | fail: drift F | no |
+| 1 | 1 | `driver_age` (0.92), `licence_years` (0.94), `vehicle_power` (0.84), `vehicle_brand` (0.93), `fuel` (0.89), `region` (0.86) | 0.98 | 1.00 / 0.71 | fail: drift F | no |
+| 1 | 2 | none | 0.97 | 1.00 / 0.90 | fail: additive − linear | no |
+| 2 | 1 | `driver_age` (0.86), `licence_years` (0.93), `vehicle_age` (0.92), `vehicle_power` (0.84), `density` (0.94), `vehicle_brand` (0.93), `fuel` (0.90), `region` (0.87) | 1.00 | 1.00 / 1.00 | hold (15 of 15) | no |
+| 2 | 2 | none | 1.00 | 1.00 / 1.00 | hold (15 of 15) | yes |
+| 3 | 1 | `driver_age` (0.86), `licence_years` (0.92), `vehicle_age` (0.92), `vehicle_power` (0.84), `vehicle_brand` (0.93), `fuel` (0.90), `region` (0.87) | 0.99 | 1.00 / 1.00 | hold (15 of 15) | no |
+| 3 | 2 | none | 0.99 | 1.00 / 1.00 | 12 of 15 hold, 3 not measured | no verdict |
+| 4 | 1 | `driver_age` (0.86), `licence_years` (0.92), `vehicle_age` (0.92), `vehicle_power` (0.84), `vehicle_brand` (0.93), `fuel` (0.90), `region` (0.87) | 0.99 | 1.00 / 1.00 | hold (4 of 4) | no |
+| 4 | 2 | none | 0.99 | 1.00 / 1.00 | fail: L4.2 (2 of 4 hold, L4.3 not measured) | no |
 
-| Step-B rule (level 2, worlds 0–9) | $A(\text{step A})$ | $A(\text{step A + B})$ | Difference | Step B adopted |
+| Pass | Level | Criterion that failed or was not measured | Result |
+| --- | --- | --- | --- |
+| 1 | 0 | drift setting F (§12.12): margin at least 4 noise sd for every model | fails: 17 of 20 worlds pass; failing worlds 2, 9, 16; margin / sd from 3.1 to 11.3 |
+| 1 | 1 | drift setting F (§12.12): margin at least 4 noise sd for every model | fails: 19 of 20 worlds pass; failing world 13; margin / sd from 3.65 to 11.8 |
+| 2 | 0 | drift setting F (§12.12): margin at least 4 noise sd for every model | fails: 19 of 20 worlds pass; failing world 15; margin / sd from 3.82 to 7.44 |
+| 2 | 1 | additive − linear ≥ 0.08 (§9) | fails: 98 of 100 worlds pass; failing worlds 48, 76; values from 0.07545 to 0.3367 |
+| 2 | 3 | drift setting F (§12.12): margin at least 4 noise sd for every model | not measured |
+| 2 | 3 | drift setting S (§12.12): margin at least 4 noise sd for every model | not measured |
+| 2 | 3 | drift setting P (§12.12): margin at least 4 noise sd for every model | not measured |
+| 2 | 4 | L4.3 (a)–(d) and the realised defect shares (§13.10) | not measured |
+| 2 | 4 | L4.2: every drop at least 4 noise sd (§13.10) | fails: `GammaGLM` (severity) passes in 3 of 20 worlds; smallest ratio 1.41 (world 2) |
+
+A row "not measured" says that the runs were stopped, because level 0 had
+failed and they could no longer change the outcome (D-217). Level 3 therefore
+has no verdict. At level 4 the other five models of L4.2 keep 4 sd in 20 of 20
+worlds (smallest ratio 5.74, `LightGBMTweedie`).
+
+| Step B (level 2, worlds 0–9) | $A(\text{step A})$ | $A(\text{step A + B})$ | Difference | Adopted |
 | --- | --- | --- | --- | --- |
-| | — | — | — | — |
+| pass 1 | −0.0056 | −0.0138 | 0.0082 | no |
+| pass 2 | −0.0077 | −0.0120 | 0.0043 | no |
 
-#### 14.2.13 Tests
+$A$ is the mean advantage, in Score, of the dictionary model of §14.3.3 over
+`LightGBMPoisson`. Step B was to be added if it lowered $A$ by at least 0.010.
 
-| File | Tests |
-| --- | --- |
-| `tests/test_config.py` | knob position 30 and default `"narrow"` at levels 0–4; coercion of `numpy.str_`; the `TypeError` and `ValueError` messages of §14.2.1 with the closest-value hint; the cross-constraint with `interaction_order` 3; the level check with `WIDE_LEVELS` patched to `{0}`; `list_levels()` column and dtype |
-| `tests/test_wide_lin.py` | draws of `lin/<f>/wide` (`("random", 2)` × 9, order); `uniform(0.0, 1.0)` equals the v0.4 double; core always active; inactive effects exactly `+0.0`; range of $\lvert b_j \rvert$; card round trip; validator refusals |
-| `tests/test_wide_nonlin.py` | the six families and the valley on hand-made uniforms; class of every built shape on the 1001-point grid; candidate order and streams `c01` …; $\nu \ge$ `NU_MIN` of the accepted candidate; `WorldError` message with a patched `NU_MIN` = 1; severity reads candidate 0 only; drift copies the base; slow: margin $> 10^{-6}$ on 0–199 at level 1 |
-| `tests/test_wide_inter.py` | `WIDE_PAIRS` (35, order, excluded pair); `pairs_wide` draws `("random", 35)` and prefix stability; youth term at index 2; `pairs` field and its validator; drift positions; under step B: forms, combination, youth monotone forms |
-| `tests/test_wide_world.py` | crc32 collision test of every root and sub-name with `wide`, `pairs_wide`, `c01` … `c49`; the stream-spy order of §14.2.2 at levels 0–4; no wide stream under `"narrow"`; `World.from_dict(world.to_dict())` bit-identical for wide worlds 0–4; `make_task(..., overrides={"world_structure": "wide"})` at levels 0–4 |
-| `tests/test_frozen.py` (against `tests/golden/frozen_major_1.json`, D-177), `tests/test_world.py` | unchanged: the narrow data (W1) |
-| `tests/test_acceptance_wide.py` | slow, marker `wide`: W2, W3 and W5 (§14.14.2), run only with `--runslow --runwide` and the registration entry present |
+FR1 and FR2 of the wide family are in §14.3.7. They had no part in the
+verdict.
+
+**Outcome** (D-217, 2026-12-22). After pass 2, level 2 was a candidate and
+level 0 was not. The no-go rule applied: the knob, the code of the wide
+family and card schema 5 were removed before `1.0.0rc1`, and every cell of
+`suite-2027.1` uses the one family (§14.4). It was close at level 0: one world
+of twenty misses the limit of 4 sd, with 3.82. The runs were not repeated,
+because a second try after a failure would have been a third pass (invariant
+9). The worlds 4000–4019 were never built.
+
+Little is lost by it. The constants of pass 2, which pass every realism check
+except R3 at level 1, change FR1 little: at levels 0–4 it is 0.9357, 0.9210,
+0.7049, 0.6041 and 0.6214 in the wide family, against 0.9144, 0.9541, 0.7329,
+0.6202 and 0.6380 in the narrow one. The constants of pass 1 lowered it more
+(0.7148 at level 0) and failed the realism checks at every level. A wider
+family remains possible after 1.0, as a new knob that is off by default, with
+a new design, new tuning worlds and its own registration (§14.11.2).
 
 ### 14.3 Family-risk statistics and the mark
 
 Decisions: D-173 (FR1, FR2, the rules R-FR1 and R-FR2), D-170 (reference rows
-and the mark), D-174 (when they are measured). A reader of the generator code
-can build any number of worlds of a level and learn from them. FR1 and FR2
-measure what that buys on a cell; they decide the mark `family-informative`
-of the cell (key `family_informative`, §14.3.6) and nothing else. They are no acceptance gate, and no
-constant of §14.2.10 is tuned to them after their first measurement.
+and the mark), D-174 (when they are measured), D-217 (one family). A reader of
+the generator code can build any number of worlds of a level and learn from
+them. FR1 and FR2 measure what that buys on a cell; they decide the mark
+`family-informative` of the cell (key `family_informative`, §14.3.6) and
+nothing else. They are no acceptance gate, and no constant of the generator is
+tuned to them. Their definitions had a second index, the family of the worlds,
+while the wide family of §14.2 was tried; that index is gone.
 
 #### 14.3.1 Notation
 
-- $\mathcal K_{L,s}$ = `resolve_knobs(L, {"world_structure": s})` for level $L$ and
-  structure $s \in$ {`"narrow"`, `"wide"`}.
-- $t(L, s, w)$ = `make_task(L, n_policies=200_000, dgp_seed=w, seed=0,
-  overrides={"world_structure": s})`, with `(train, test) =
-  task.split("random", test_size=0.2)`.
+- $\mathcal K_L$ = `resolve_knobs(L)`, the preset of level $L$. The cells of
+  `suite-2027.1` have no overrides (§14.4), so these are their knobs too.
+- $t(L, w)$ = `make_task(L, n_policies=200_000, dgp_seed=w, seed=0)`, with
+  `(train, test) = task.split("random", test_size=0.2)`.
 - The truth of world $w$ on rows with features $X$, start dates and
   exposures $e$: $\lambda_w$ = `build_world(knobs, w).lambda_period(X,
-  start_date, e)` with `knobs` $= \mathcal K_{L,s}$, the value `Task` reports as `lambda_true` (§12.8); at
+  start_date, e)` with `knobs` $= \mathcal K_L$, the value `Task` reports as `lambda_true` (§12.8); at
   levels 3–4 it includes the hc effects of world $w$ on the rows' codes.
 - $\operatorname{Score}(\hat\lambda; \lambda, e)$ =
   `insbench.metrics.score(pred_rate, lambda_true, exposure)` (§8.2).
 - Reserved worlds (§14.1, D-157): 1000–1019, 2000–2019, 3000–3019, 4000–4019,
-  5000–5019, 10000–10999. Tuning worlds: 0–99 (0–199 for the margin of
-  §14.2.11, step 1e).
+  5000–5019, 10000–10999. Tuning worlds: 0–99.
 
 #### 14.3.2 FR1, the zero-data family prior
 
-**Common sample** of level $L$ and structure $s$: the rows of the test part of
-$t(L, s, 0)$ (40,000 policies); at level 4 their clean features
+**Common sample** of level $L$: the rows of the test part of
+$t(L, 0)$ (40,000 policies); at level 4 their clean features
 (`task.clean_data(test)`, §13.8). Worlds $w_1, \dots, w_{N_\text{w}}$:
-tuning $N_\text{w} = 100$ (0–99, §14.2.11 step 1a); confirmation
+tuning $N_\text{w} = 100$ (0–99); confirmation
 $N_\text{w} = 1000$ (10000–10999, W3 of §14.14, after registration). With $\ell_k = \log \lambda_{w_k}$ on the common
 sample and $\Sigma = \sum_k \ell_k$ (summed in the order of $k$, float64):
 
@@ -8078,17 +7598,24 @@ S_i = \operatorname{Score}(\hat\lambda_i; \lambda_{w_i}, e),
 $$
 
 $$
-\mathrm{FR1}_{L,s} = \frac{1}{N_\text{w}} \sum_{i=1}^{N_\text{w}} \max(S_i, 0),
+\mathrm{FR1}_L = \frac{1}{N_\text{w}} \sum_{i=1}^{N_\text{w}} \max(S_i, 0),
 \qquad
-\operatorname{median}_{L,s} = \operatorname{median}_i S_i,
+\operatorname{median}_L = \operatorname{median}_i S_i,
 \qquad
-\operatorname{above}_{L,s} = \frac{1}{N_\text{w}} \#\{i : S_i > \operatorname{cap}(L, s)\},
+\operatorname{above}_L = \frac{1}{N_\text{w}} \#\{i : S_i > \operatorname{cap}(L)\},
 $$
 
-with $\operatorname{cap}(L, s) = S_\text{ref}(L, s) - 0.08$ (§14.3.4). $c_i$
+with $\operatorname{cap}(L) = S_\text{ref}(L) - 0.08$ (§14.3.4). $c_i$
 balances the prior on the truth of world $w_i$, not on claims: FR1 has zero
 data and the oracle level. The standard error of $\mathrm{FR1}$ at $N_\text{w} = 1000$
-is about 0.0025 (D-174).
+is about 0.0025 by the design estimate (D-174). The spread over the tuning
+worlds (sd of $\max(S_i, 0)$ from 0.026 at level 1 to 0.051 at level 2, in the
+runs of §14.3.7) gives less: about 0.001 to 0.002, and 0.003 to 0.005 at
+$N_\text{w} = 100$.
+
+A world that raises `WorldError` is left out of the sums, $N_\text{w}$ counts
+the worlds that were built, and the output names the others (`world_errors`).
+This holds for W3 too; no tuning world raised one (§14.12.7).
 
 #### 14.3.3 FR2, the pair-conditional dictionary model
 
@@ -8098,14 +7625,14 @@ rows are prepared by `insbench.baselines._defects` exactly as for
 `PoissonGLM` (§13.9). $\tilde A$ = the columns of `additive_class_design(X)`
 (§8.7) except `intercept`, on all rows.
 
-**Pair list.** $P_s$ = `PAIRS` for `"narrow"`, `WIDE_PAIRS` for `"wide"`.
+**Pair list.** $P_0$ = `PAIRS`, the eight pairs of §5.4.
 
 **Dictionary** (`build_dictionary`). Dictionary worlds $D$ = 20–99
 *(prov.)*, term numbers `01` and `02` *(prov.)*, so $J = 2\lvert D\rvert = 160$ columns
 per pair. For pair $p$, world $d \in D$ and term number $kk$: the term that
 `build_inter` draws for $p$ at term number $kk$ in world $d$ (frequency,
 `_draw_term` on $R_d$ = `Reference(*reference_sample(d, n_ref=50_000))`
-*(prov.)*, under step B with the forms of `inter/term_<kk>/wide` of $d$),
+*(prov.)*),
 and its unsigned, unweighted value $\tilde p = \operatorname{sat}((\text{product}
 - \text{mean})/\text{sd})$ on the rows. With $V_p$ the $n \times J$ matrix
 of these values on all $n$ rows:
@@ -8145,9 +7672,9 @@ is halved, at most 30 times. At level 4 the missing indicators that the
 defect rules of the baselines keep join $\tilde A$ in the fit, but not the
 design $B$ on which the dictionary is residualised (D-211). **Pair selection**: $P = \emptyset$; repeated
 `knobs.n_interactions` times (0 at levels 0–1, where the model is the ridge
-additive GLM): fit; for every $p \in P_s \setminus P$, $u_p = D_p^\top (y -
+additive GLM): fit; for every $p \in P_0 \setminus P$, $u_p = D_p^\top (y -
 \hat\mu)$ and $T_p = u_p^\top (D_p^\top \operatorname{diag}(\hat\mu) D_p)^{+}
-u_p$; add the $p$ with the largest $T_p$ (ties: first in $P_s$); after the
+u_p$; add the $p$ with the largest $T_p$ (ties: first in $P_0$); after the
 last addition, fit again. **Prediction** on the test rows: $\hat\lambda =
 \exp(\beta_0 + \tilde A \hat\beta + \sum_{p \in P} D_p \hat\gamma_p)$;
 $S_\text{dict} = \operatorname{Score}(\hat\lambda; \lambda_\text{true}, e)$.
@@ -8166,7 +7693,7 @@ the matrix of $r_k$, $k \ne i$; $C_{k_\text{pca}}(i)$ = the class ceiling
 (§8.7, `kl_projection`) of $\lambda_{w_i}$ on the design $[B, U]$;
 
 $$
-\mathrm{FR2}^\text{PCA}_{L,s} = \max_{k_\text{pca} \in \{10, 20, 40, 80\}} \Big[\frac{1}{N_\text{w}} \sum_i C_{k_\text{pca}}(i) - (p_B + k_\text{pca}) \cdot 0.00025\Big]
+\mathrm{FR2}^\text{PCA}_L = \max_{k_\text{pca} \in \{10, 20, 40, 80\}} \Big[\frac{1}{N_\text{w}} \sum_i C_{k_\text{pca}}(i) - (p_B + k_\text{pca}) \cdot 0.00025\Big]
 $$
 
 with 0.00025 *(prov.)* the cost per parameter; the best $k_\text{pca}$ is reported.
@@ -8181,43 +7708,55 @@ $b$ over the baselines of `score_table.COMPETITORS` that `score_table.py`
 fits at level $L$ (`PoissonGLM`, `PoissonGAM`, `LightGBMPoisson`; also
 `PoissonGLMM` at levels 3–4), fitted on the training part and scored on the
 test part; at level 4 the entry `observed` (the published data, §13.9).
-$S_\text{ref}(L, s) = S_\text{ref}(T_{L,s})$ with $T_{L,s}$ the tasks $t(L,
-s, w)$, $w$ = 0–19 (D-173); measured in step 1b of §14.2.11 and recorded in
-the registration entry.
+$S_\text{ref}(L) = S_\text{ref}(T_L)$ with $T_L$ the tasks $t(L, w)$,
+$w$ = 0–19 (D-173). It is measured (§14.3.7) and is fixed by the registration
+entry of W3 (§14.14.1) before any world of 10000–10999 is built. For `L4T` it
+is the same maximum over the out-of-time Scores of the fits of L4.1; that value
+is reported and enters no rule, because R-FR1 is judged per level. A failed
+fit counts as Score 0. A missing world or baseline is a gap, and then R-FR1
+and R-FR2 are not judged (D-211).
 
 | Rule | Unit | Holds when | Decides |
 | --- | --- | --- | --- |
-| R-FR1 | level $L$, structure $s$ | $\mathrm{FR1}_{L,s} \le S_\text{ref}(L, s) - 0.08$ (margin fixed by D-173), FR1 of the confirmation ($N_\text{w} = 1000$) | the mark |
+| R-FR1 | level $L$ | $\mathrm{FR1}_L \le S_\text{ref}(L) - 0.08$ (margin fixed by D-173), FR1 of the confirmation ($N_\text{w} = 1000$) | the mark |
 | R-FR2 | cell | $\mathrm{FR2}(T_\text{cell}) \le -0.02$ (D-173) | the mark |
 
 $T_\text{cell}$ is the set of the 8 open tasks of the cell (§14.4); $S_\text{dict}$
 there is the Score of the reference row `family-dictionary`, and
 $S_\text{ref}(T_\text{cell})$ comes from the rows `baseline-glm`,
 `baseline-gam`, `baseline-lightgbm` and, at levels 3–4, `baseline-glmm`
-(D-170). The tuning values ($\mathrm{FR1}$ with $N_\text{w} = 100$,
-$\mathrm{FR2}(T_{L,s})$) are reported in §14.3.7.
+(D-170). The tuning values are reported in §14.3.7. The margins 0.08 and 0.02
+were fixed before any measurement and have no source (D-173).
 
-No constant of the wide family can meet R-FR2: a dictionary of pair terms
-learned from other worlds of the family recovers the pair structure that any
-constant of §14.2.10 draws (D-173; in the prototype on wide worlds 0–9 at
-level 2 the dictionary model with $k_\text{dir} = 10$ scored 0.903 against 0.877 for
-`LightGBMPoisson` *(prov.)*). No constant was tuned to FR1 or FR2.
+D-173 expected that no constant of a wide family could meet R-FR2, because a
+dictionary learned from other worlds recovers whatever pair structure the
+family draws. The tuning runs on the wide family did not bear this out in
+full: R-FR2 failed at levels 2 and 3 and held at levels 0, 1 and 4, in both
+passes (§14.3.7). At levels 0 and 1 this says nothing about the family: they
+have no interactions, so the model learns nothing from other worlds and is a
+ridge additive GLM (§14.3.3). There only R-FR1 measures what reading the
+generator gains. For the family of insbench FR2 is not measured yet.
 
 #### 14.3.5 Reference rows `family-prior` and `family-dictionary`
 
 `leaderboard/baselines/run.py` (D-182) loads `benchmarks/family_risk.py` with
 `importlib.util.spec_from_file_location` (`benchmarks` is not a package) and
 calls, with `knobs = resolve_knobs(level, overrides)` and the overrides of the
-cell (§14.4):
+cell (§14.4; none in `suite-2027.1`):
 
 | Function | Signature | Returns |
 | --- | --- | --- |
 | `family_prior` | `family_prior(train: Dataset, test: Dataset, knobs: Knobs, worlds: Sequence[int] = range(0, 100)) -> FloatArray` | $\hat\lambda = c \exp(m)$ on the test rows, $m$ the mean over `worlds` of $\log \lambda_w$, $c = \sum_\text{train} y / \sum_\text{train} e \exp(m)$ (balanced on the training claims) |
-| `build_dictionary` | `build_dictionary(X: pd.DataFrame, knobs: Knobs, worlds: Sequence[int] = range(20, 100), *, k: int = 10) -> Dictionary` | the $D_p$ of every pair of $P_s$ on the rows `X` (training then test) |
+| `build_dictionary` | `build_dictionary(X: pd.DataFrame, knobs: Knobs, worlds: Sequence[int] = range(20, 100), *, k: int = 10) -> Dictionary` | the $D_p$ of every pair of $P_0$ on the rows `X` (training then test) |
 | `family_dictionary` | `family_dictionary(train: Dataset, test: Dataset, knobs: Knobs, dictionary: Dictionary) -> FloatArray` | $\hat\lambda$ of §14.3.3 on the test rows |
 
-At level 4 both rows read the rows prepared as in §14.3.3. The default
-`worlds` are *(prov.)*; a world of `RESERVED_WORLDS` raises the `ValueError`
+At level 4 both rows read the rows prepared as in §14.3.3. The runner takes
+the dictionary from `cached_dictionary(rows, knobs, worlds)`, which calls
+`build_dictionary` for the pairs of the level and gives an empty one at levels
+without interactions. The dictionary depends on the rows of the task and is
+computed per task; the log frequencies of the worlds of `family-prior` do not
+depend on the claims and are kept once per level and overrides in the output
+directory (D-225). The default `worlds` are *(prov.)*; a world of `RESERVED_WORLDS` raises the `ValueError`
 of the guard of `score_table.py` (`"<worlds>: reserved worlds of v1.0
 (4000-4019, 5000-5019, 10000-10999; D-157), used only by their registered
 acceptance tests; tune on dgp_seed 0-99"`).
@@ -8226,9 +7765,10 @@ acceptance tests; tune on dgp_seed 0-99"`).
 
 | Field | Where | Type | Value |
 | --- | --- | --- | --- |
-| `cells.<label>.family_informative` | `leaderboard/rules/suite-2027.1.json` (D-170) | bool, `null` until set (shown as "mark pending", §14.8.4) | true iff R-FR1 fails for the level and structure of the cell, or R-FR2 fails for the cell |
+| `cells.<label>.family_informative` | `leaderboard/rules/suite-2027.1.json` (D-170) | bool, `null` until set (shown as "mark pending", §14.8.4) | true iff R-FR1 fails for the level of the cell, or R-FR2 fails for the cell |
 
-- The cells `L4` and `L4T` use the FR1 of level 4 (§14.4).
+- The cells `L4` and `L4T` both use the FR1 and the $S_\text{ref}$ of level 4,
+  that is of the random split (§14.4). They can differ in R-FR2 only.
 - **When and by whom.** Set once by the lead with `family_risk.py mark
   --write` (§14.3.8), after W3 (§14.14) and after the reference rows of
   D-170 are scored on the open tasks (X6 of §14.14.3, after package BASE),
@@ -8237,35 +7777,95 @@ acceptance tests; tune on dgp_seed 0-99"`).
   (§14.8.6): the mark changes no Score, ranking or quota.
 - **Effect.** The site shows it next to the cell. It changes no ranking,
   track, eligibility, acceptance result or constant.
-- Expected *(prov.)*: levels 1–4 marked, level 0 not (D-170).
+- **What to expect.** D-170 expected marks at levels 1–4 and none at level 0,
+  before anything was measured. On the tuning worlds R-FR1 fails at levels 0, 1
+  and 4 and holds at levels 2 and 3 (§14.3.7). If W3 confirms this, `L0`, `L1`,
+  `L4` and `L4T` carry the mark whatever W4 says, and W4 decides `L2` and `L3`.
+  Level 0 is close to its limit: 0.9144 against 0.9086, with a standard error
+  of about 0.004.
 
 #### 14.3.7 Results
 
-Filled by WIDE-T (tuning, steps 1–3 of §14.2.11) and by the confirmation
-run of W3 (§14.14); "—" until then.
+**Measured on the tuning worlds** (D-217; `family_risk.py` and
+`score_table.py`, 2026-12-22). FR1 was computed in both passes of §14.2, with
+equal results. The baselines were fitted in pass 1; pass 2 reused these fits
+and refitted two of the tasks, which agree (D-216, D-217). These values decide
+no mark: the final FR1 comes from W3 and the final FR2 from W4 (§14.14.2).
 
-| Level | Structure | Worlds | $N_\text{w}$ | FR1 | Median | Above cap | $S_\text{ref}$ | Cap | R-FR1 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0–4 | narrow | 0–99 | 100 | — | — | — | — | — | — |
-| 0–4 | wide | 0–99 | 100 | — | — | — | — | — | — |
-| 0–4 | cell structure | 10000–10999 | 1000 | — | — | — | — | — | — |
+$S_\text{ref}(L)$ on worlds 0–19: the mean of $\max(\text{Score}, 0)$ of each
+baseline. n/a: `PoissonGLMM` enters at levels 3–4 only.
 
-| Level | Structure | Tasks | Mean $\max(S_\text{dict}, 0)$ | $S_\text{ref}$ | FR2 | R-FR2 | $\mathrm{FR2}^\text{PCA}$ (best $k_\text{pca}$) |
+| Level or cell | Tasks | `PoissonGLM` | `PoissonGAM` | `LightGBMPoisson` | `PoissonGLMM` | $S_\text{ref}$ | Cap ($S_\text{ref} - 0.08$) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0–4 | wide | 0–19 | — | — | — | — | — |
+| 0 | 20 | 0.9886 | 0.9739 | 0.9292 | n/a | 0.9886 (`PoissonGLM`) | 0.9086 |
+| 1 | 20 | 0.8091 | 0.9786 | 0.9491 | n/a | 0.9786 (`PoissonGAM`) | 0.8986 |
+| 2 | 20 | 0.6989 | 0.7245 | 0.8907 | n/a | 0.8907 (`LightGBMPoisson`) | 0.8107 |
+| 3 | 20 | 0.1216 | 0.1362 | 0.7555 | 0.6613 | 0.7555 (`LightGBMPoisson`) | 0.6755 |
+| 4 | 20 | 0.0213 | 0.0513 | 0.6597 | 0.5553 | 0.6597 (`LightGBMPoisson`) | 0.5797 |
+| `L4T` | 20 | 0.0107 | 0.0312 | 0.6532 | 0.5524 | 0.6532 (`LightGBMPoisson`) | 0.5732 |
 
-| Cell | Level | Structure | R-FR1 | R-FR2 | `family_informative` |
+FR1:
+
+| Level | Worlds | $N_\text{w}$ | FR1 | Median | Above cap | $S_\text{ref}$ | Cap | R-FR1 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0–99 | 100 | 0.9144 | 0.9248 | 0.660 | 0.9886 (`PoissonGLM`) | 0.9086 | fails on the tuning worlds |
+| 1 | 0–99 | 100 | 0.9541 | 0.9593 | 0.940 | 0.9786 (`PoissonGAM`) | 0.8986 | fails on the tuning worlds |
+| 2 | 0–99 | 100 | 0.7329 | 0.7388 | 0.040 | 0.8907 (`LightGBMPoisson`) | 0.8107 | holds on the tuning worlds |
+| 3 | 0–99 | 100 | 0.6202 | 0.6206 | 0.140 | 0.7555 (`LightGBMPoisson`) | 0.6755 | holds on the tuning worlds |
+| 4 | 0–99 | 100 | 0.6380 | 0.6370 | 0.880 | 0.6597 (`LightGBMPoisson`) | 0.5797 | fails on the tuning worlds |
+
+A prediction that uses the generator code and no data of the task, except that
+its total is set to the true one ($c_i$, §14.3.2), is thus
+above the cap at levels 0, 1 and 4: it scores 0.9144 at level 0, 0.9541 at
+level 1 and 0.6380 at level 4, against 0.9886, 0.9786 and 0.6597 for the best
+fitted baseline.
+
+**FR2 on this family: not measured.** The runs of the stage measured FR2 on
+the wide family only. W4 measures it per cell on the open tasks of
+`suite-2027.1`.
+
+**W3 and W4** ("—" until they are run):
+
+| Level | Worlds | $N_\text{w}$ | FR1 | Median | Above cap | $S_\text{ref}$ | Cap | R-FR1 (W3) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0–4 | 10000–10999 | 1000 | — | — | — | — | — | — |
+
+| Cell | Level | R-FR1 (W3) | FR2 | R-FR2 (W4) | `family_informative` |
 | --- | --- | --- | --- | --- | --- |
-| one row per cell of §14.4 | — | — | — | — | — |
+| `L0` | 0 | — | — | — | — |
+| `L1` | 1 | — | — | — | — |
+| `L2` | 2 | — | — | — | — |
+| `L3` | 3 | — | — | — | — |
+| `L4` | 4 | — | — | — | — |
+| `L4T` | 4 | — | — | — | — |
+
+**Record of the wide family** (§14.2, not adopted). Baselines and FR2 on
+worlds 0–19, FR1 and the global-PCA line on worlds 0–99, with the constants of
+each pass. Nothing in insbench or in the suite uses these values.
+
+| Pass | Level or cell | `PoissonGLM` | `PoissonGAM` | `LightGBMPoisson` | `PoissonGLMM` | $S_\text{ref}$ | Cap | FR1 | Median | Above cap | R-FR1 | Mean $\max(S_\text{dict}, 0)$ | FR2 | R-FR2 | $\mathrm{FR2}^\text{PCA}$ (best $k_\text{pca}$) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 0.9881 | 0.9735 | 0.9342 | n/a | 0.9881 | 0.9081 | 0.7148 | 0.7786 | 0.020 | holds | 0.9252 | −0.0629 | holds | 0.9287 (10) |
+| 1 | 1 | 0.7574 | 0.9780 | 0.9496 | n/a | 0.9780 | 0.8980 | 0.8904 | 0.9164 | 0.660 | holds | 0.9421 | −0.0360 | holds | 0.9287 (10) |
+| 1 | 2 | 0.6994 | 0.7271 | 0.9027 | n/a | 0.9027 | 0.8227 | 0.6462 | 0.6583 | 0.000 | holds | 0.9073 | 0.0046 | fails | 0.8498 (80) |
+| 1 | 3 | 0.1837 | 0.2005 | 0.7762 | 0.6650 | 0.7762 | 0.6962 | 0.5491 | 0.5678 | 0.000 | holds | 0.7689 | −0.0073 | fails | 0.7080 (80) |
+| 1 | 4 | 0.0685 | 0.1095 | 0.6789 | 0.5660 | 0.6789 | 0.5989 | 0.5670 | 0.5770 | 0.410 | holds | 0.6354 | −0.0435 | holds | 0.7030 (80) |
+| 1 | `L4T` | 0.0408 | 0.0808 | 0.6701 | 0.5645 | 0.6701 | 0.5901 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| 2 | 0 | 0.9891 | 0.9736 | 0.9331 | n/a | 0.9891 | 0.9091 | 0.9357 | 0.9585 | 0.770 | fails | 0.9304 | −0.0587 | holds | 0.9287 (10) |
+| 2 | 1 | 0.8190 | 0.9791 | 0.9487 | n/a | 0.9791 | 0.8991 | 0.9210 | 0.9450 | 0.770 | fails | 0.9441 | −0.0351 | holds | 0.9287 (10) |
+| 2 | 2 | 0.7261 | 0.7454 | 0.9076 | n/a | 0.9076 | 0.8276 | 0.7049 | 0.7107 | 0.000 | holds | 0.9097 | 0.0021 | fails | 0.8530 (80) |
+| 2 | 3 | 0.2177 | 0.2245 | 0.7883 | 0.6879 | 0.7883 | 0.7083 | 0.6041 | 0.6088 | 0.000 | holds | 0.7789 | −0.0095 | fails | 0.7165 (80) |
+| 2 | 4 | 0.0874 | 0.1227 | 0.6949 | 0.5892 | 0.6949 | 0.6149 | 0.6214 | 0.6253 | 0.580 | fails | 0.6460 | −0.0489 | holds | 0.7129 (80) |
+| 2 | `L4T` | 0.0623 | 0.0909 | 0.6838 | 0.5899 | 0.6838 | 0.6038 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 
 #### 14.3.8 Tools
 
-**`benchmarks/family_risk.py`** (new):
+**`benchmarks/family_risk.py`**:
 
 ```bash
-python benchmarks/family_risk.py fr1 fr1.jsonl --levels 0 1 2 3 4 --structure wide --first 0 --last 99 --workers 4
-python benchmarks/family_risk.py fr2 fr2.jsonl --levels 0 1 2 3 4 --structure wide --first 0 --last 19 --workers 2 [--pca]
-python benchmarks/family_risk.py summary fr1.jsonl fr2.jsonl --scores scores_wide.jsonl scores_narrow.jsonl
+python benchmarks/family_risk.py fr1 fr1.jsonl --levels 0 1 2 3 4 --first 0 --last 99 --workers 4
+python benchmarks/family_risk.py fr2 fr2.jsonl --levels 0 1 2 3 4 --first 0 --last 19 --workers 2 [--pca]
+python benchmarks/family_risk.py summary fr1.jsonl fr2.jsonl --scores scores_0_19.jsonl
 python benchmarks/family_risk.py confirm confirm.jsonl --registered D-NNN --workers 4
 python benchmarks/family_risk.py mark --confirm confirm.jsonl --scores scores_0_19.jsonl --rows rows.jsonl \
     --registered D-NNN --rules leaderboard/rules/suite-2027.1.json [--write]
@@ -8273,51 +7873,33 @@ python benchmarks/family_risk.py mark --confirm confirm.jsonl --scores scores_0_
 
 | Command | Output (one JSON object per line) |
 | --- | --- |
-| `fr1` | per world `{"kind": "world", "level", "structure", "dgp_seed", "score", "balance"}`; per level `{"kind": "fr1", "level", "structure", "first", "last", "n", "fr1", "median"}` |
-| `fr2` | per task `{"kind": "task", "level", "structure", "dgp_seed", "score_dict", "pairs", "k", "dictionary_worlds", "seconds"}`; with `--pca` per level `{"kind": "pca", "level", "structure", "k", "mean_ceiling", "fr2_pca"}` |
-| `summary` | prints the tables of §14.3.7 from `fr1`, `fr2` and one or more `score_table.py` files of the same tasks, and the table of $S_\text{ref}(L, s)$ with `L4T`; writes nothing |
-| `confirm` | W3 and W5 on worlds 10000–10999, the one command allowed on them: for every level 0–4 and the structure of its cells (§14.4), the `fr1` lines with $N_\text{w} = 1000$; for every level of `WIDE_LEVELS`, `{"kind": "world_error", "level", "structure", "count", "dgp_seeds"}` |
-| `mark` | $S_\text{ref}(L, s)$ from `--scores` (the `score_table.py` file of the tuning tasks 0–19, both structures), R-FR1 from `--confirm`, R-FR2 from `--rows` (the scored reference rows of the open tasks, D-170); prints `{"<label>": bool}`; with `--write` sets `cells.<label>.family_informative` in the rules file |
+| `fr1` | per world `{"kind": "world", "level", "dgp_seed", "score", "balance"}`; per level `{"kind": "fr1", "level", "first", "last", "n", "fr1", "median", "world_errors"}` |
+| `fr2` | per task `{"kind": "task", "level", "dgp_seed", "score_dict", "pairs", "k", "dictionary_worlds", "seconds"}`; with `--pca` per level `{"kind": "pca", "level", "k", "mean_ceiling", "fr2_pca"}` |
+| `summary` | prints the tables of §14.3.7 from `fr1`, `fr2` and one or more `score_table.py` files of the same tasks, and the table of $S_\text{ref}(L)$ with `L4T`; writes nothing. With the file of `confirm` in place of the `fr1` file it prints the verdicts of W3; an `fr2` file that does not exist counts as empty |
+| `confirm` | W3 on worlds 10000–10999, the one command allowed on them: for every level 0–4 the `fr1` lines with $N_\text{w} = 1000$ |
+| `mark` | $S_\text{ref}(L)$ from `--scores` (the `score_table.py` file of the tuning tasks 0–19), R-FR1 from `--confirm`, R-FR2 from `--rows` (the scored reference rows of the open tasks, D-170; one line `{"row": "<name>", "task": "<cell>-O<ww>", "score": <frequency Score>}` per row and task); prints `{"<label>": bool}` on stdout and, on stderr, one table row per cell with $N_\text{w}$, FR1, $S_\text{ref}(L)$, the cap, FR2 and the verdicts of both rules (§14.3.7), then every $S_\text{ref}(L)$ in full precision, to be compared with the registration entry; with `--write` sets `cells.<label>.family_informative` in the rules file |
 
 Refusals (`ValueError`, exit status 2): `fr1` and `fr2` with a world outside
 0–99 (reserved worlds with the message of the guard of `score_table.py`) or
 with a task world among the dictionary worlds; `confirm` and `mark` unless
 `docs/decisions.md` has an entry `## D-NNN` for the given number, with
-$NNN \ge 210$, a heading that contains the word "registration" or
+$NNN \ge 218$, a heading that contains the word "registration" or
 "registered" and a section that mentions D-174 (`f"{command} needs the registration entry {number} in docs/decisions.md
-(spec §14.2.11, step 5)"`); `mark --write` when a cell already has a value
+(spec §14.14.1)"`); `mark` when a level has no confirmation line, when FR1 there
+is not finite or when $N_\text{w}$ and the number of its `world_errors` do not
+add up to 1000, when $S_\text{ref}$ of a level is incomplete, or when a cell
+lacks a Score on one of its 8 open tasks; `mark --write` when a cell already has a value
 other than `null` (`f"family_informative is set once; cell {label!r} already has it"`).
 Exit status 1 means that some jobs failed; the finished lines are kept, and
 the same command computes only what is missing.
 
-**`benchmarks/wide_tuning.py`** (new):
-
-```bash
-python benchmarks/wide_tuning.py measure measure.jsonl --levels 0 1 2 3 4 --first 0 --last 99 --workers 4
-python benchmarks/wide_tuning.py margin margin.jsonl --first 0 --last 199 --workers 4
-python benchmarks/wide_tuning.py stepb stepb.jsonl --first 0 --last 9 --workers 2
-python benchmarks/wide_tuning.py criteria criteria.jsonl --levels 0 1 2 3 4 --first 0 --last 19
-python benchmarks/wide_tuning.py forms score_table run forms_models.jsonl --levels 2 --override world_structure=wide
-python benchmarks/wide_tuning.py summary measure.jsonl margin.jsonl stepb.jsonl --scores ... --drift ... \
-    --level4 ... --criteria ... [--forms-scores ... --forms-drift ... --forms-level4 ... --forms-criteria ...]
-```
-
-| Command | Output |
-| --- | --- |
-| `measure` | per (level, structure, world): `{"level", "structure", "dgp_seed", "seconds", "world_error", "condition": {"frequency", "severity", "drift"}, "candidate", "nonlinear_share", "corr_log_lambda_log_mu", "lambda_max", "relativity": {feature: rho}, "core_range": {"driver_age", "bonus_malus"}}`; `world_error` is the message or null; `corr_log_lambda_log_mu` the Pearson correlation of $\log \lambda_\text{true}$ and $\log \mu_\text{true}$ over $R$ |
-| `margin` | per world at level 1, wide: `{"dgp_seed", "shares", "candidate", "margin"}`, `shares` the $\nu(c)$ of every candidate tried, `margin` $= \min_c \lvert \nu(c) - \texttt{NU\_MIN} \rvert$ |
-| `stepb` | per (world, variant `"A"` or `"A+B"`): `{"dgp_seed", "variant", "score_dict", "score_lightgbm"}`; the variant `"A+B"` sets `_WIDE_FORMS` in its own process |
-| `criteria` | per (level, structure, world): the criteria that are defined on 1,000,000 policies (D-211) |
-| `forms` | runs one of the level tools, `family_risk.py` or a mode of this tool with `_WIDE_FORMS` set in every process; the name of the output file must start with `forms_` |
-| `summary` | prints the tables of §14.2.12, the verdicts of R1–R3 per level, every criterion of step 1c, the step-B rule, the candidate levels and the no-go rule; writes nothing. A verdict needs every line of its protocol; `--partial` is for rehearsals |
-
-`measure`, `criteria` and `stepb` refuse worlds outside 0–99, `margin`
-outside 0–199 (`ValueError`, exit status 2; reserved worlds with the message
-of the guard of `score_table.py`). Every line of `family_risk.py` and
-`wide_tuning.py` also holds `version`, `forms` (step B on or off) and
-`constants`, a 12-digit digest of the constants of §14.2.10; extending a file
-that was computed with other values is refused. The lines of the level tools
-hold no digest, so every pass writes into its own directory.
+The files of the two tuning passes of §14.2 name a `structure` in every line
+and stay readable. Their narrow lines count as lines of this tool; their wide
+lines are left out, and `summary` says how many. The $S_\text{ref}$ of §14.3.7 comes from
+the three narrow score files of pass 1 (`models_narrow_013.jsonl`,
+`models_narrow_2.jsonl`, `models_narrow_4.jsonl`). `mark` takes the same files
+as `--scores`, so that the marks use the registered values. Every line of `fr1`,
+`fr2` and `confirm` also holds `n_policies` and `version`.
 
 **`--override KEY=VALUE`** (repeatable) on `score_table.py`, `drift_table.py`,
 `level4_tuning.py`, `learning_curves.py` and `realism.py`: `KEY` in
@@ -8332,13 +7914,12 @@ are unchanged.
 
 | File | Tests |
 | --- | --- |
-| `tests/test_family_risk.py` | FR1 on a hand-made $3 \times n$ matrix of $\lambda$ against the closed form; $\sum e \hat\lambda_i = \sum e \lambda_{w_i}$; $D_p$ columns of unit RMS and orthogonal to $[\mathbf 1, \tilde A]$; the pair selection picks a planted pair; `family_prior` and `family_dictionary` on `make_task(2, n_policies=5_000, dgp_seed=0)` with worlds 1–4 (finite, positive, one value per test row); every refusal of §14.3.8, with the messages |
-| `tests/test_acceptance_wide.py` | slow, marker `wide`: W2 (§14.2.13), and W3 and W5 through the functions of `family_risk.py confirm`, only with `--runslow --runwide` and the registration entry present |
+| `tests/test_family_risk.py` | FR1 on a hand-made $3 \times n$ matrix of $\lambda$ against the closed form; $\sum e \hat\lambda_i = \sum e \lambda_{w_i}$; $D_p$ columns of unit RMS and orthogonal to $[\mathbf 1, \tilde A]$; the pair selection picks a planted pair; `family_prior` and `family_dictionary` on `make_task(2, n_policies=5_000, dgp_seed=0)` with worlds 1–4 (finite, positive, one value per test row); the marks, the table of `mark` and its two outputs; every refusal of §14.3.8, with the messages |
 
 ### 14.4 Suite: composition and definition
 
 Decisions: D-158 (composition), D-157 (seed blocks), D-160 and D-161
-(owner: sample streams and `start_date`), D-174 (cell overrides), D-175
+(owner: sample streams and `start_date`), D-217 (no cell overrides), D-175
 (provisional names). A *suite* is a frozen list of tasks. A *cell* is one
 (level preset, cell overrides, split kind) triple; a *task* is one world of
 a cell: one `dgp_seed`, one sample seed, one split of one size. An *open*
@@ -8353,25 +7934,22 @@ seeds derive from the master key $K$ (§14.5). The *published id* is the
 
 | Cell | $c$ | Level | Split kind | Overrides | Open | Hidden |
 | --- | --- | --- | --- | --- | --- | --- |
-| `L0` | 0 | 0 | `"random"` | $O_0$ | 8 | 12 |
-| `L1` | 1 | 1 | `"random"` | $O_1$ | 8 | 12 |
-| `L2` | 2 | 2 | `"random"` | $O_2$ | 8 | 12 |
-| `L3` | 3 | 3 | `"random"` | $O_3$ | 8 | 12 |
-| `L4` | 4 | 4 | `"random"` | $O_4$ | 8 | 12 |
-| `L4T` | 5 | 4 | `"out_of_time"` | $O_4$ | 8 | 12 |
+| `L0` | 0 | 0 | `"random"` | `{}` | 8 | 12 |
+| `L1` | 1 | 1 | `"random"` | `{}` | 8 | 12 |
+| `L2` | 2 | 2 | `"random"` | `{}` | 8 | 12 |
+| `L3` | 3 | 3 | `"random"` | `{}` | 8 | 12 |
+| `L4` | 4 | 4 | `"random"` | `{}` | 8 | 12 |
+| `L4T` | 5 | 4 | `"out_of_time"` | `{}` | 8 | 12 |
 
-$O_L$ = `{"world_structure": "wide"}` if level $L$ is in `WIDE_LEVELS`
-(the set fixed by the registration entry of D-174, §14.2) and `{}`
-otherwise; `L4` and `L4T` share the decision of level 4. Under the no-go
-rule of D-174 the knob does not exist and every $O_L$ is `{}`. 120 tasks:
-48 open, 72 hidden.
+No cell has overrides (D-217): the worlds of a cell are those of its level
+preset. 120 tasks: 48 open, 72 hidden.
 
 - **One task = one world = one sample = one split.** No `dgp_seed` and no
   sample seed occurs in two tasks of a suite, open or hidden. `L4` and
   `L4T` are different worlds, not two splits of one task.
 - **Knobs are identical within a cell:** the resolved knobs of a task are
   `resolve_knobs(level, overrides)` of its cell (D-158); no per-world knob.
-  Every per-world structural choice comes from a world stream (§14.2).
+  Every per-world structural choice comes from a world stream (§2).
 - **Sizes.** $n$ = 200 000 policies; the test part has
   $\lfloor 0.2 n + 1/2 \rfloor$ = 40 000 policies (§3.1), the training part
   160 000 policies; at level 4 the training part also holds the copies of
@@ -8414,7 +7992,7 @@ $$
   seed=..., overrides=O)` with plain integer seeds; it has plain sample
   streams and generator ids, so this one public call reproduces it, for
   example `make_task(2, n_policies=200_000, dgp_seed=27102003,
-  seed=27102503).split("random", 0.2)` (with $O_2$ = `{}`).
+  seed=27102503).split("random", 0.2)`.
 - If the world of an open task raises `WorldError`, the task takes
   $w = 9, 10, \dots$ (the first that builds) with the same label; the
   package DATA does this once, before the open manifest is written, and the
@@ -8437,7 +8015,7 @@ shown):
  ],
  "generator": "1.0.0",
  "key_commitment": "<64 lower-case hex> | null",
- "knob_names": ["target_freq", "signal_strength", "...", "world_structure"],
+ "knob_names": ["target_freq", "signal_strength", "...", "exposure_error_rate"],
  "n_policies": 200000,
  "practice": false,
  "sample_streams": {"hidden": "hmac-sha256-v1", "open": "plain"},
@@ -8462,7 +8040,7 @@ shown):
 | `n_policies` | int | policies per task: 200 000 (`suite-2027.1`, `suite-practice`), 2 000 (`suite-tiny`) |
 | `test_size` | str | the test share as a decimal literal, `"0.2"`; enters the descriptor as this string (§14.5) and `Task.split` as `float(test_size)` |
 | `targets` | list of str | `["frequency", "severity", "pure_premium"]` |
-| `knob_names` | list of str | the knobs bound into `knobs_sha256` (§14.5), distinct, in `KNOB_NAMES` order. `suite-2027.1`: `KNOB_NAMES` of insbench 1.0.0 (29 names, plus `world_structure` if the knob exists at 1.0.0). Practice suites: the 29 names of insbench 0.4 (§13.1), so that their descriptors do not depend on the outcome of D-174 |
+| `knob_names` | list of str | the knobs bound into `knobs_sha256` (§14.5), distinct, in `KNOB_NAMES` order. `suite-2027.1`: `KNOB_NAMES` of insbench 1.0.0, which are the 29 names of insbench 0.4 (§13.1). Practice suites: the same 29 names |
 | `build` | int | 1. A deliberate rebuild of a suite would change it and with it every hidden seed (D-159); in 1.x it is never changed for `suite-2027.1` |
 | `generator` | str | the declared insbench version of the builder, `"1.0.0"` for all three suites; a field of the descriptor (D-159) |
 | `key_commitment` | str or null | $F(K, \texttt{"insbench.suite.v1"}, \texttt{"commitment"}, \text{suite})$ in lower-case hex (§14.5); for the practice suites the commitment of the practice key; for `suite-2027.1` `null` until the pull request "suite-2027.1 key commitment" (D-164) |
@@ -8563,7 +8141,7 @@ public practice key `000102…1f` (§14.5) and carry `"practice": true`.
 
 | | `suite-practice` | `suite-tiny` |
 | --- | --- | --- |
-| cells | the six cells of the table above, every `overrides` `{}`, so that they do not depend on D-174 | the same |
+| cells | the six cells of the table above, every `overrides` `{}` | the same |
 | tasks per cell | `O01` and `H01` (12 tasks) | the same |
 | `n_policies`, `test_size` | 200 000, `"0.2"` | 2 000, `"0.2"` (400 test policies) |
 | open seeds (D-157) | `dgp_seed` = 27 900 000 + 1000 $c$ + 1, `seed` = `dgp_seed` + 500 | 27 950 000 + 1000 $c$ + 1, + 500 |
@@ -8610,8 +8188,8 @@ DATA, `tests/suite/test_suite_2027_1.py`):
   the three names; each validation rule above has a failing example;
 - `suite-2027.1`: 6 cells, 120 tasks, 48 open and 72 hidden, unique labels,
   open seeds equal to the formula of D-157 (or the recorded replacements),
-  no seed in another reserved range, overrides equal to $O_L$ of the
-  registered `WIDE_LEVELS`, `generator` `"1.0.0"`, `build` 1;
+  no seed in another reserved range, every
+  `overrides` `{}`, `generator` `"1.0.0"`, `build` 1;
 - practice suites: 12 tasks each, the seeds and commitments of the table,
   every `overrides` `{}`;
 - `open_task` equals `make_task` with the recorded arguments
@@ -8957,6 +8535,10 @@ computation short of breaking HMAC-SHA-256.
 | level-4 clean `density` of a test row with a defective published value | the clean value | needs a break of PCG64DXSM of `features/density` and the order |
 | Scores | what the leaderboard returns | §14.8 (floor, whole cells, grid, quotas) |
 | never derivable | $K$, $T$, `dgp_seed`, `seed`, test counts and claims, $\lambda$, $\mu$, `pp` of any policy, the frailties | — |
+
+The table is about exact values. The family of worlds is public, so the truth of
+a hidden task can be predicted to some extent without any of its data; FR1
+measures how well (§14.3).
 
 `docs/suite.md` (package DOCS) lists the three residuals in these words.
 
@@ -11755,11 +11337,11 @@ of D-223 and not repeated since.
 | `tests/test_baseline_runner.py` (BASE) | the rows and their targets; the declarations; the files of `finalize` pass `read_submission`; refused and unconverged fits; stale files of another suite, code or data are refused; no world outside 0-99 is built; the page is a function of `open_scores.jsonl`; all rows on `suite-practice` (slow) |
 | `tests/test_workflows.py` (WF) | parses every workflow with PyYAML (never skipped, D-183) and holds it against 22 rules, each shown to work by a broken copy of a workflow: the table of §14.9.1 (triggers, top and job permissions, environments, guards, whose conditions are also evaluated for the cases that matter by a small reader of the expressions, which was not compared with GitHub's own); `INSBENCH_SUITE_KEY` in exactly one step of one job per workflow, and in no other file; `jobs.score.environment` is exactly `${{ vars.LEADERBOARD_ENV }}`; no `pull_request_target`, no checkout of a pull-request ref, no cache, no `actions/setup-python` in a key workflow; the composite action is the only installer in jobs with a key environment; those jobs run on `ubuntu-24.04`; sparse checkouts without `insbench/` in `validate` and `score`; the credentials of the ledger checkouts; no `${{ github.event` or `head_ref` in a `run:`; every `uses:` has a 40-hex ref; fixed runner labels and timeouts; what each artifact is called and holds, and that every download has an upload; the contexts that GitHub allows at a place; `pages.yml` has the `workflow_run` trigger, the commented `schedule`, no key environment, and `continue-on-error` on the ledger checkout. It also runs the shell steps with stand-ins for `uv`, `gh` and insbench, and checks the lock files: header, a hash for every package, the dependencies of `pyproject.toml`, the build back end |
 
-### 14.10 Public interface at 1.0 and card schema 5
+### 14.10 Public interface at 1.0 and the card schema
 
 Decisions: D-175 (owner-approved: the whole interface bundle, the breaking
-items included, and the declaration of internal modules), D-178 (card
-schema 5), D-176 (§14.11), D-039, D-060, D-150. The public Python API of
+items included, and the declaration of internal modules), D-178 (reading of
+cards) and D-217 (card schema 4 stays), D-176 (§14.11), D-039, D-060, D-150. The public Python API of
 major 1 is exactly two export lists, `insbench.__all__` and
 `insbench.baselines.__all__` (stable), plus the namespace `insbench.suite`
 (provisional). Type annotations of stable names are part of the contract
@@ -11779,14 +11361,14 @@ since 0.4. Both pins of the top-level list change together:
 | Name | Kind | Signature at 1.0 | Notes |
 | --- | --- | --- | --- |
 | `make_task` | function | `make_task(level: int = 0, *, n_policies: int = 100_000, dgp_seed: int = 0, seed: int = 0, overrides: Mapping[str, object] \| None = None) -> Task` | unchanged; seeds may be Python or numpy integers, not `bool` (`check_seed`); raises `TypeError`, `ValueError`, `NotImplementedError`, `WorldError`; calls `check_numpy()` once before any draw and may warn `ReproducibilityWarning` (§14.11.4) |
-| `list_levels` | function | `list_levels() -> pd.DataFrame` | columns `level, name, since, available, structure, description`, then one per knob in `KNOB_NAMES` order (30 with `world_structure`, §14.2); columns may be added in a minor release, select them by name |
+| `list_levels` | function | `list_levels() -> pd.DataFrame` | columns `level, name, since, available, structure, description`, then one per knob in `KNOB_NAMES` order (29, §13.1); columns may be added in a minor release, select them by name |
 | `postcode_table` | function | `postcode_table(n_postcodes: int) -> pd.DataFrame` | unchanged (D-088) |
 | `Task` | class | constructor internal | members in §14.10.3; identity equality, hashable |
 | `Dataset` | class (frozen dataclass) | `Dataset(policy_id, X, exposure, claim_count, claims=None, start_date=None)`; field annotations `policy_id: NDArray[np.int64]`, `X: pd.DataFrame`, `exposure: NDArray[np.float64]`, `claim_count: NDArray[np.int64] \| None`, `claims: pd.DataFrame \| None`, `start_date: NDArray[np.datetime64] \| None` | the only public constructor among the data classes; field order frozen; `claim_count` has no default and may be `None` (§14.10.2) |
 | `Report` | class (frozen dataclass) | constructor not covered | 15 fields and `to_dict()` (§14.10.3) |
 | `Calibration` | class (frozen dataclass) | constructor not covered | re-export of `insbench.metrics.Calibration`, the type of `Report.calibration` |
 | `Ceilings` | class (frozen dataclass) | constructor not covered | 6 fields and `to_dict()` |
-| `Card` | class (frozen dataclass) | constructor not covered | schema 5 (§14.10.6) |
+| `Card` | class (frozen dataclass) | constructor not covered | schema 4 (§14.10.6) |
 | `WorldError` | exception | `class WorldError(RuntimeError)` | re-export of `insbench.components.WorldError` (defined in `insbench/components/_numerics.py`, `__module__` unchanged); raised by `make_task` when a world cannot be built |
 | `ReproducibilityWarning` | warning | `class ReproducibilityWarning(UserWarning)` | defined in `insbench/_numpy.py` (§14.11.4) |
 | `evaluate` | function | `evaluate(pred_rate: ArrayLike, /, *, lambda_true: ArrayLike, exposure: ArrayLike, claim_count: ArrayLike) -> Report` | re-export of `insbench.metrics.evaluate`, whose prediction becomes positional-only; every keyword is required |
@@ -11938,7 +11520,7 @@ appended at the end.
 | `Calibration` | fields `overall: float, by_decile: tuple[float, ...], exposure_share: tuple[float, ...], max_abs_log_ratio: float`; `to_dict()` | | stable |
 | `Ceilings` | fields `linear, additive, best_constant_excess, linear_excess, additive_excess, n_policies`; `to_dict()` | | stable; `__repr__` not covered |
 | `Card` | the 14 fields; `linear_coefficients`, `severity_linear_coefficients` (properties, `dict[str, float]`); `to_dict()`; `to_json(*, indent: int \| None = 2) -> str`; `from_dict(data: Mapping[str, Any]) -> Card`; `from_json(text: str \| bytes) -> Card`; value equality | | stable |
-| `Card` | class attributes `schema_version` (5), `data_license`, `disclaimer` | | stable: the public path to these values |
+| `Card` | class attributes `schema_version` (4), `data_license`, `disclaimer` | | stable: the public path to these values |
 | `Card` | constructor, `__str__`, `__repr__`, the bytes of `to_json()` | | not covered |
 | `Model`, `FrequencyModel` | `fit`, `predict` | §14.10.1 | stable |
 | `Null` | `constant -> float`, `target -> str` | properties | stable |
@@ -12031,8 +11613,8 @@ is JSON written with `json.dumps(snapshot, indent=1, sort_keys=True) +
  "classes": {"insbench.Dataset": {"bases": ["object"], "equality": "value", "hashable": false,
                                   "fields": [["policy_id", "NDArray[np.int64]"], "..."],
                                   "members": {"from_frame": "classmethod", "to_frame": "method"}}},
- "card": {"schema_version": 5, "min_readable_schema": 4,
-          "keys": ["schema_version", "..."], "knobs": ["target_freq", "...", "world_structure"]},
+ "card": {"schema_version": 4, "min_readable_schema": 4,
+          "keys": ["schema_version", "..."], "knobs": ["target_freq", "...", "exposure_error_rate"]},
  "cli": {"stable": {"generate": ["--dgp-seed", "..."], "levels": []},
          "provisional": {"suite": {"build": ["..."], "...": ["..."]}},
          "exit_codes": [0, 1, 2, 130]}}
@@ -12074,51 +11656,43 @@ its SHA-256 is the constant `PUBLIC_API_1_0_0_SHA256` of
 `tools/release_check.py`, checked in the fast suite
 (`tests/test_release_files.py`) and by `release_check source` (§14.13.6).
 
-#### 14.10.6 Card schema 5
+#### 14.10.6 Card schema 4
 
-Decision: D-178. One package (CARD5), one commit. In `insbench/card.py`:
+Decisions: D-178 (package CARD5), D-209, D-217. In `insbench/card.py`:
 
 ```python
-SCHEMA_VERSION: Final[int] = 5
+SCHEMA_VERSION: Final[int] = 4
 MIN_READABLE_SCHEMA: Final[int] = 4
-_UPGRADERS: Final[Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]]] = {4: _upgrade_4_to_5}
+_UPGRADERS: Final[Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]]] = MappingProxyType({})
 ```
 
-- **Content.** Schema 5 adds exactly one thing: the knob `world_structure`
-  (§14.2) in `knobs`, the 30th and last key in `KNOB_NAMES` order, and its
-  copy in `world["knobs"]` (checked equal by `__post_init__`, §13.11). No
-  top-level key is added: `Card` keeps its 14 fields, and there is no
-  `sample_streams` key (a hidden task never has a card; its sample-stream
-  scheme is recorded in `task.json`, §14.6). Under `"narrow"`,
-  `World.to_dict()` has exactly the keys of 0.4; the entries that a wide
-  world adds inside `world` are those of §14.2 (nested keys of `world`
-  are not part of the strict key check, §13.11).
+- **Content.** The layout of insbench 0.4 (§13.11), unchanged: 14 fields, 29
+  knobs in `knobs`, and their copy in `world["knobs"]` (checked equal by
+  `__post_init__`). There is no `sample_streams` key: a hidden task never has
+  a card, and its sample-stream scheme is recorded in `task.json` (§14.6). A
+  schema 5 with the knob of §14.2 existed during the stage only. It was never
+  released and went with the knob (D-217).
 - **Reading.** `Card.from_dict` (and `from_json` through it) reads
   `schema_version` first (`_count`, as today), then: a version above
   `SCHEMA_VERSION` or below `MIN_READABLE_SCHEMA` is refused with the
   messages below; a version from `MIN_READABLE_SCHEMA` to
   `SCHEMA_VERSION - 1` is upgraded by applying `_UPGRADERS[v]` until it is
-  `SCHEMA_VERSION`; the result is validated exactly as a schema-5 card
-  (strict top-level keys, strict knob set, world consistent with `knobs`
+  `SCHEMA_VERSION`; the result is validated exactly as a card of the current
+  schema (strict top-level keys, strict knob set, world consistent with `knobs`
   and `dgp_seed`). The strict knob set is checked by the constructor after
-  the world checks: `ValueError("knobs must be the 30 knobs of
-  schema_version 5 (missing: ...; unexpected: ...)")`, names as a set (D-209).
+  the world checks: `ValueError("knobs must be the 29 knobs of
+  schema_version 4 (missing: ...; unexpected: ...)")`, names as a set (D-209).
   The constructor accepts only `SCHEMA_VERSION`.
-- **`_upgrade_4_to_5(data)`**, a pure function: a deep copy of `data` in
-  which `knobs["world_structure"] = "narrow"` is appended, the same is
-  appended to `world["knobs"]` when `world` is a mapping with a mapping
-  `knobs` that lacks it (one that holds it is left alone, so that a
-  contradiction is reported by the world check, not repaired; D-209), and
-  `schema_version` is 5. Nothing else changes, in particular
-  not `insbench_version`, `numpy_version` or a seed. A schema-4 mapping
-  whose `knobs` already holds `world_structure` raises
-  `ValueError("the card has schema_version 4 but its knobs hold
-  world_structure, a knob of schema_version 5")`. Contract of every
+- **Upgraders.** `_UPGRADERS` is empty while the two constants are equal: a
+  card of insbench 0.4 has schema 4 and is read as it is, its
+  `insbench_version` included. The chain stays for a later schema. Contract of every
   upgrader $n \to n+1$: it adds exactly the values that the newer writer
   produces for the same task and changes nothing else; a change that
   cannot be upgraded this way is a major change (§14.11.2).
 - **Messages** (`_OLD_LAYOUTS` unchanged for 1, 2 and 3), with
-  `<lo>` = `MIN_READABLE_SCHEMA` and `<hi>` = `SCHEMA_VERSION`:
+  `<lo>` = `MIN_READABLE_SCHEMA` and `<hi>` = `SCHEMA_VERSION`; while the two
+  are equal, `<lo> to <hi>` is just `<lo>`, so that the text reads `this
+  version of insbench reads schema_version 4`:
   - older than readable: `the card has schema_version <v>; this version of
     insbench reads schema_version <lo> to <hi>. Version <v> is <layout>;
     regenerate the card with this version of insbench: make_task with the
@@ -12137,39 +11711,16 @@ _UPGRADERS: Final[Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]]] = {4
   `Task.card()` of a task with a keyed seed raises, and no card of a
   hidden task can be written. JSON integers are `int`, so every card read
   from JSON passes.
-- **Fixtures.** `tests/golden/cards_schema4/schema4_l{0,1,2,3,4}_d0.json`:
-  `make_task(level, n_policies=2_000, dgp_seed=0, seed=0).card().to_json()
-  + "\n"`, written by the code of commit 9b877de (the v0.4 state, for
-  example from `git archive 9b877de` in a scratch directory) before any
-  file of this stage changes `KNOB_NAMES`, and never rewritten.
-- **Tests** (`tests/test_card.py`): each fixture, read with
-  `Card.from_json`, equals the card that the current code writes for the
-  same call once the two version strings are copied from the fixture,
-  compared by the JSON digest of `insbench/_digest.py` (skeleton SHA-256
-  and float digest at rtol 1e-10, §14.6), so the test holds on every
-  platform; JSON round trip of a schema-5 card at levels 0-4; schemas 1-3
+- **Tests** (`tests/test_card.py`): JSON round trip of a schema-4 card at
+  levels 0-4; a card whose `insbench_version` is `0.4.0` is read unchanged;
+  schemas 1-3
   and `SCHEMA_VERSION + 1` refused with the messages above, through
-  `from_dict`, `from_json` and the constructor; a schema-4 mapping refused
-  by the constructor; a seed of type `bool`, `numpy.int64` and an `int`
-  subclass refused; a synthetic upgrader registered by the test is applied
-  exactly once.
-- **Pins that change in the same commit:** `tests/test_config.py:250-252`
-  (29 → 30 knobs, the slices of `KNOB_NAMES`), `tests/test_card.py:101-106`
-  (`SCHEMA_VERSION == 5`, the JSON prefix, `"card schema version 5"`, 30
-  knobs), `tests/test_card.py:401-418` (the three refusal texts, and the
-  newer schema becomes 6), `:507-510` and `:927-931` (the message
-  patterns), `:602-603`, `tests/test_level3.py:146, 149`,
-  `tests/test_api.py:98`, the docstring of `SCHEMA_VERSION`
-  (`insbench/card.py:31-45`, gains "Version 5 (insbench 1.0, spec §14.10)
-  adds the knob `world_structure`: 30 knobs") and the `schema_version`
-  default in the `Card` docstring; §13.11's "the 29 knobs" (its
-  items `knobs` and `world`) reads 30 from schema 5. The knob enters `KNOB_NAMES` in the
-  same commit as schema 5, so no commit writes a schema-4 card with 30
-  knobs.
-- **No-go** (D-174). If the knob is removed before rc1, schema 5 goes with
-  it: `SCHEMA_VERSION` stays 4, `MIN_READABLE_SCHEMA` is 4, `_UPGRADERS` is
-  empty and the chain is tested with the synthetic upgrader only; the seed
-  rule stays.
+  `from_dict`, `from_json` and the constructor; a missing and an unexpected knob
+  refused; a seed of type `bool`, `numpy.int64` and an `int`
+  subclass refused; the upgrade chain on a later schema that the test patches in,
+  with a synthetic knob: each registered upgrader is applied
+  exactly once and in order. That cards of insbench 0.4 have this layout and these values is
+  pinned by `tests/golden/frozen_major_1.json` (W1, §14.14.2).
 
 #### 14.10.7 Changes against 0.4
 
@@ -12187,9 +11738,6 @@ CHANGELOG lists them under the stage's section:
   `insbench.ReproducibilityWarning` (new; `make_task` warns on a numpy
   outside `VERIFIED_NUMPY`, §14.11.4).
 - `Dataset.from_frame(frame, *, claims=None, feature_dag=None)`.
-- The knob `world_structure` (`"narrow"` default, `"wide"`, §14.2), its
-  `list_levels()` column, card schema 5; `Card.from_dict` and
-  `Card.from_json` read cards of schema 4 and upgrade them.
 - The provisional package `insbench.suite` and the provisional command
   `insbench suite`.
 - `LightGBMPoisson.hyperparameters`, `LightGBMTweedie.hyperparameters`.
@@ -12206,8 +11754,9 @@ CHANGELOG lists them under the stage's section:
 - `LightGBMPoisson(**hyperparameters)`, `LightGBMTweedie(**hyperparameters)`:
   the attribute `params` (a mutable `dict`) is replaced by the read-only
   property `hyperparameters`, which returns a copy.
-- Card schema 5; `Card` refuses a seed whose type is not exactly `int`
-  (numpy integers were accepted).
+- The card keeps schema 4. `Card` refuses a seed whose type is not exactly
+  `int` (numpy integers were accepted) and knobs whose names are not exactly
+  the 29 knobs.
 - `Task.__repr__` prints `seed=<keyed>` for a keyed sample seed (§14.5).
 - Every module other than `insbench` and `insbench.baselines` is declared
   internal.
@@ -12298,7 +11847,7 @@ published files and the manifest, §14.6).
 | Axis | Identifier | Changes when |
 | --- | --- | --- |
 | Package | `MAJOR.MINOR.PATCH` (`insbench.__version__`) | §14.11.2 |
-| Card schema | integer `schema_version` (`Card.schema_version`; 5 at 1.0.0) | a knob is added, or a key of the card changes meaning or goes away; every 1.y reads every card written by a 1.x with x ≤ y, from schema 4 on (§14.10.6) |
+| Card schema | integer `schema_version` (`Card.schema_version`; 4 at 1.0.0) | a knob is added, or a key of the card changes meaning or goes away; every 1.y reads every card written by a 1.x with x ≤ y, from schema 4 on (§14.10.6) |
 | Suite | `suite-YYYY.N` (`suite-2027.1`) | a new set of tasks is cut; a published suite never changes, and an error is corrected by a new suite (§14.4) |
 | Leaderboard rules | rule version (`2027.1-r1`), recorded in every result; the submission format has its own integer `schema` (1) | the scoring rule, a limit or the submission format changes (§14.8) |
 
@@ -12455,7 +12004,7 @@ is open or that a value is provisional, the status of this section applies.
 **Owner answers of 2026-12-17.** The owner chose the recommended option on
 each of the eight questions of the stage; the answers are listed at the
 head of §14 and cited as O1–O8: O1 the route of widening (D-171 to
-D-174), O2 the public interface (D-175), O3 CI (D-185), O4 key custody and
+D-174; not adopted after the tuning, D-217), O2 the public interface (D-175), O3 CI (D-185), O4 key custody and
 the home of the leaderboard (D-186, D-165), O5 the amendments of owner
 text (D-160, D-161), O6 the data freeze (D-177), O7 the leaderboard rules
 (D-166 to D-168), O8 D-071 (D-179).
@@ -12509,7 +12058,7 @@ Row *n* is the *n*-th top-level bullet of §11, in the order of §11.
 | 18 | `LightGBMTweedie` with the hyperparameters of `LightGBMPoisson` | v0.2 | deferred to 1.x, additive | `LightGBMTweedie` uses the hyperparameters of `LightGBMPoisson` and overfits below about 100 000 policies (median Score −5.25, −3.12 and −10.05 at 10 000 policies at levels 0, 1 and 2); do not use it as a small-sample reference. Hyperparameters of its own may come in a minor release, listed under "Baseline results" in the changelog. |
 | 19 | Constants of D-091 without a source | v0.3 | frozen by default (O6, D-177) | The constants of D-091 (the Zipf exponent 1, the Webster allocation and the model count; the copula ρ 0.95, the size tilt 0.5, the Matérn 3/2 family, the nugget 0.1, `spatial_range` 0.15 and `n_postcodes` 2000; the two hc weights; the drift rates, κ and the inflation settings of §12.8 and §12.12) have the status `frozen, no source`. |
 | 20 | Policy-weighted centring within the brand | v0.3 | frozen by default (O6, D-177) | The effect of a vehicle model is centred within its brand with policy weights, so the spread of the effects depends on the rank of the model (for B12 at 400 models the sd of $z_\text{vm}$ is about 0.69 for rank 001 and 1.11 for rank 006). |
-| 21 | Vehicle model given the brand only; no hc interaction | v0.3 | frozen by default (O6, D-177) | The vehicle model depends on the brand only, and no interaction term involves a vehicle model or a postcode, in the wide family too (D-172 does not widen the high-cardinality components). |
+| 21 | Vehicle model given the brand only; no hc interaction | v0.3 | frozen by default (O6, D-177) | The vehicle model depends on the brand only, and no interaction term involves a vehicle model or a postcode. |
 | 22 | Independent hc effects of frequency and severity | v0.3 | frozen by default (O6, D-177) | The hc effects of the frequency and the severity are independent draws (D-108); a correlated severity effect has no source. |
 | 23 | L3.1 a foregone conclusion | v0.3 | frozen by default (O6, D-177) | L3.1 certifies learnability only (the flat GLM loses about 0.7 of the Score); L3.2 carries the information (§12.12). The criterion is kept as run (invariant 9). |
 | 24 | No ceiling of the hc structure | v0.3 | deferred to 1.x, additive | Level 3 is certified by L3.3 on $R$; a public diagnostic of the hc structure (a ceiling with nested indicators of the hc features, or a field `additive_coarse`) may be added in a minor release. |
@@ -12658,9 +12207,7 @@ and the v0.3 section"), which keeps its text. The nine freMTPL2 aggregates
 of D-132 have no Status cell: they are the sources. A value derived exactly
 from a sourced aggregate by a model assumption keeps that fact as its
 qualifier (`exposure_error_rate` at level 4: `frozen, no source; derived
-exactly from the sourced share of exposure above 1 (D-138)`). The constants
-of the wide family (D-172) enter with the status `frozen, no source` at
-their registration (D-174, §14.2). The opening paragraph of
+exactly from the sourced share of exposure above 1 (D-138)`). The opening paragraph of
 `docs/calibration.md` calls every unsourced value a design choice frozen
 for insbench 1.x (D-177) where it now says "provisional working value", and
 its "Status values" paragraph becomes:
@@ -12692,11 +12239,12 @@ same world in every 1.x (row 8), and the stability page promises the float
 tolerance for the verified environments, not per world (D-176, D-177).
 
 Measured so far (a probe of the design review, not re-run by the lead; tuning worlds `dgp_seed` 0–29, `seed` 0,
-levels 1, 2 and 4, 1 170 solves, `world_structure` `"narrow"`): largest
+levels 1, 2 and 4, 1 170 solves): largest
 $\kappa$ 22.4 (the `inter` fit), medians 8.6 to 11.4 by kind of fit. The
-measurement of record, the largest $\kappa$ over `dgp_seed` 0–99 at levels
-0–4 under both values of `world_structure`, is made in step 1 of D-174 and
-recorded in §14.2, with the count of `WorldError`.
+measurement of record is that of the tuning runs of §14.2 (2026-12-22, `dgp_seed` 0–99 at levels
+0–4, every fit of the frequency, the severity and the drift world): largest
+$\kappa$ 11.5 at level 0, 13.7 at level 1 and 22.7 at levels 2–4, and no
+`WorldError` in 100 worlds of any level.
 
 #### 14.12.8 Not delivered in this stage, and why
 
@@ -12827,14 +12375,12 @@ Python 3.14, `uv pip install -e ".[dev,baselines,parquet]"`.
 | `slow` | `python -m pytest --runslow` | the fast suite, the statistical tests and the acceptance of v0.1 and v0.2 on `dgp_seed` 1000-1019 (§9, §10.10), including the D-071 criterion on 1,000,000 policies in 1000-1019 and in 5000-5019 (D-179, two tests of `tests/test_acceptance.py`) | 120 *(prov.)* |
 | `v03` | `python -m pytest --runslow --runv03 --rundrift -m v03_acceptance` | the v0.3 acceptance on 2000-2019 (§12.12), the drift criterion included (its tests carry `v03_acceptance` and `drift`) | 300 *(prov.)* |
 | `v04` | `python -m pytest --runslow --runv04 -m v04_acceptance` | the v0.4 acceptance on 3000-3019 (§13.12) | 120 |
-| `wide` | `python -m pytest --runslow --runwide -m wide` | W2, W3, W5 on 4000-4019 and 10000-10999 (§14.14); the step has `if: ${{ hashFiles('tests/test_acceptance_wide.py') != '' }}`, so the job is green and empty until the registered tests exist and under the no-go outcome of D-174 | 350 *(prov.)* |
 | `prerelease` | `uv pip install --prerelease allow -e ".[dev,baselines,parquet]"`; `python -m pytest --runslow --ignore=tests/test_acceptance.py` | upcoming numpy, scipy and pandas releases; `continue-on-error: true`; the early warning of §14.11.4 | 30 |
 
 - There is no `d071` job and no `d071` marker (D-179): the D-071
   criterion is an ordinary slow test inside `slow`.
 - Memory: the drift criterion (5.9 GB footprint) and `v04` (6.1 GB peak,
-  D-154) fit the 8 GB of a private Linux runner only just; `wide` is
-  unmeasured *(prov.)*. If a job exceeds its timeout or memory on its first
+  D-154) fit the 8 GB of a private Linux runner only just. If a job exceeds its timeout or memory on its first
   run, it is split into a matrix over levels; no test is changed.
 - Public repositories: GitHub disables scheduled workflows after 60 days
   without activity (runbook step 26).
@@ -12899,7 +12445,7 @@ the hidden build waits for approval.
 | G1 | lint and types; the fast suite with coverage ≥ 90 % on Linux for Python 3.11-3.14; core dependencies only; minimum versions | `ci.yml`: `lint`, `test`, `core-only`, `minimum-versions` |
 | G2 | every golden snapshot and the frozen manifest of major 1 on `ubuntu-24.04`, `windows-2025` and `macos-15`, at the lower bounds (Python 3.11, numpy 2.1) and the newest versions (Python 3.14); on Linux at every other pair of `VERIFIED_NUMPY` | `ci.yml`: `golden`, `golden-numpy` |
 | G3 | the fast suite on macOS and Windows, at the newest versions and the lower bounds | `ci.yml`: `test-os` |
-| G4 | the jobs `slow`, `v03`, `v04` and `wide` green, started by `workflow_dispatch` | `nightly.yml` |
+| G4 | the jobs `slow`, `v03` and `v04` green, started by `workflow_dispatch` | `nightly.yml` |
 | G5 | `suite-2027.1` regenerated and verified at commit X+1, both halves: "Suite (open)" (the 48 open tasks on three systems at both ends of the numpy range, by column digest) and "Suite (hidden)" in mode `verify` (the 72 hidden tasks). A run of "Suite (hidden)" whose summary says `manifest not complete` is green and verified nothing: it does not count | `suite-open.yml`, `suite-hidden.yml` (§14.9) |
 | G6 | `mkdocs build --strict`; `uv build`, twine check, `release_check dist` and `source`, the wheel smoke test; in the fast suite the API snapshot, deprecation, documentation and release-file tests | `ci.yml`: `docs`, `package`, `test` |
 | G7 | the D-071 criterion as decided on 2026-12-17 has been run and reported (D-179): its two tests (1,000,000 policies; worlds 1000-1019 and 5000-5019) ran locally before rc1 (X12 of §14.14) and in the run of `slow` that G4 names, and §10.10, `docs/acceptance.md` and the release record state the result per world, pass or fail | lead (X12); `nightly.yml`: `slow` |
@@ -12936,9 +12482,9 @@ no Linux and no Windows run is possible locally (no container runtime).
 
 - The modules of L1-L3 are `tests/golden`, `tests/test_rng.py` and
   `tests/test_frozen.py`; from the run after CARD5 on also
-  `tests/test_reproducibility.py`, `tests/test_card.py`,
-  `tests/suite/test_keyed.py` and `tests/test_wide_world.py`, which hold the
-  schema-4 card fixtures, the keyed-stream goldens and the wide worlds
+  `tests/test_reproducibility.py`, `tests/test_card.py` and
+  `tests/suite/test_keyed.py`, which hold the reproducibility tests, the
+  card tests and the keyed-stream goldens
   (D-210).
 - L1-L3 run in wave 0 on the untouched v0.4 data, so that a platform or
   numpy difference is found before anything new is pinned; again after
@@ -13057,7 +12603,7 @@ nothing else and is merged before the tag; `release_check` reads it from
 | G1 | CI: lint, test, core-only, minimum-versions | <run URL> | green |
 | G2 | CI: golden, golden-numpy | <run URL> | green |
 | G3 | CI: test-os | <run URL> | green |
-| G4 | Weekly: slow, v03, v04, wide | <run URL> | green |
+| G4 | Weekly: slow, v03, v04 | <run URL> | green |
 | G5 | Suite (open); Suite (hidden), mode verify | <run URL>; <run URL> | green |
 | G6 | CI: docs, package, test | <run URL> | green |
 | G7 | Weekly: slow, the D-071 criterion (D-179) | <run URL> | run and reported: <result per world set> |
@@ -13098,10 +12644,10 @@ Decision: D-185 (owner-approved, 2026-12-17).
 
 ### 14.14 Acceptance protocol for v1.0
 
-Decisions: D-184, D-174 (owner-approved as to the route), D-179 (owner),
+Decisions: D-184, D-174 (owner-approved as to the route), D-217 (the no-go), D-179 (owner),
 D-177 (owner), D-185 (owner), D-181, D-157. v1.0 changes no data of levels
-0–4, so its protocol has three parts: the criteria of the wide family on
-fresh pre-registered worlds (W1–W5), the D-071 criterion at its decided
+0–4, so its protocol has three parts: the frozen data and the family-risk
+rules (W1, W3, W4; W2 and W5 lapsed with the wide family), the D-071 criterion at its decided
 size, and a checklist of the deliverables (X1–X14). The overview's two
 acceptance clauses are X10 (an external participant submits without help)
 and X11 (generation of the whole suite is reproduced in CI). Invariant 9
@@ -13112,14 +12658,18 @@ changed after its run.
 
 | `dgp_seed` | Criteria | Registered (before any world of the range exists) | Generated by |
 | --- | --- | --- | --- |
-| 4000–4019 | W2 | the registration entry of D-174: the commit of the final wide constants, the candidate levels (`WIDE_LEVELS`), the criteria W2–W5 and their consequences | `tests/test_acceptance_wide.py` only |
-| 10000–10999 | W3, W5 | the same entry | `tests/test_acceptance_wide.py` and `benchmarks/family_risk.py confirm` (worlds only: `build_world`, `lambda_true` on one common sample, §14.3; no claims) |
+| 4000–4019 | none: W2 lapsed (D-217) | never; never built | nothing; the range stays reserved and refused |
+| 10000–10999 | W3 | a registration entry of its own that names D-174: the commit of the generator, $S_\text{ref}(L)$ and the cap of every level, the rule R-FR1 and its consequence | `benchmarks/family_risk.py confirm` only (worlds only: `build_world`, `lambda_true` on one common sample, §14.3; no claims) |
 | 5000–5019 | the D-071 criterion (§10.10, D-179) | D-179 itself | `tests/test_acceptance.py` only |
 | 1000–1019, 2000–2019, 3000–3019 | the criteria of §9, §10.10, §12.12 and §13.12, unchanged, with the D-071 criterion at 1 000 000 policies on 1000–1019 | D-023, D-090, D-129 | their acceptance modules, re-run by gate G4 (§14.13) |
 
-- **Order** (D-174 step 5; D-179). The registration entry of D-174 is
-  committed before any world of 4000–4019 or 10000–10999 is generated; W2,
-  W3 and W5 are then run once and their results committed as measured.
+- **Order** (D-174 step 5; D-217; D-179). The registration entry of W3 is
+  committed before any world of 10000–10999 is generated. It is an entry of
+  `docs/decisions.md` after D-217 with the word "registration" in its
+  heading, it names D-174, and it fixes $S_\text{ref}(L)$ and the caps of
+  §14.3.7 for the levels 0–4. W3 is then run once, with `insbench/` and
+  `benchmarks/` as at the commit that the entry names, and its results are
+  committed as measured.
   D-179 and the two tests of the D-071 criterion are committed before any
   world of 5000–5019 exists and before world 1015 is run at 1 000 000
   policies; the criterion is then run once and its results committed as
@@ -13154,34 +12704,26 @@ changed after its run.
   5000–5019 or 10000–10999 before anything is computed (a `ValueError`
   whose message names the three ranges and D-157; exit status 2), with no
   protocol mode. `benchmarks/level4_tuning.py` accepts `dgp_seed` and
-  `seed` in 0–99 only, `benchmarks/wide_tuning.py` in 0–99, and in 0–199
-  for its command `margin` (§14.3.8, §14.2.11 step 1e).
+  `seed` in 0–99 only.
   `benchmarks/family_risk.py` refuses every acceptance range (1000–1019,
   2000–2019, 3000–3019, 4000–4019, 5000–5019) and builds the worlds
-  10000–10999 only in its command `confirm` (W3, W5), after the
-  registration entry of D-174; the dictionary of the reference row
+  10000–10999 only in its command `confirm` (W3), after the
+  registration entry of W3; the dictionary of the reference row
   `family-dictionary` comes from the tuning worlds 20–99 (§14.3.5). The property
   tests never draw these values (`ACCEPTANCE_SEEDS` of
   `tests/test_properties.py`).
 
-#### 14.14.2 Criteria of the wide family
+#### 14.14.2 Frozen data and family risk (W1, W3, W4)
 
-A level is a **candidate** if it passes every level criterion and the
-realism checks R1–R3 on the tuning worlds after at most two tuning passes
-(D-174 steps 1–4, §14.2); the candidates are recorded in the registration
-entry. A candidate **qualifies** if it passes W2 and W5. A qualifying level
-is in `WIDE_LEVELS`, and its suite cells have the overrides
-`{"world_structure": "wide"}`; every other level refuses `"wide"`
-(`ValueError`, §14.2) and its cells have `{}`. `L4` and `L4T` share the
-decision of level 4 (§14.4).
+The letters are those of D-174, which planned five criteria. W2 (the level
+criteria of the wide family on worlds 4000–4019) and W5 (no `WorldError` of
+the wide family on 10000–10999) lapsed with that family (D-217, §14.2).
 
 | # | Criterion | Worlds | Consequence of failure, fixed in advance |
 | --- | --- | --- | --- |
-| W1 | The data under `"narrow"` equal those of v0.4: `tests/test_frozen.py` green against `tests/golden/frozen_major_1.json`, and every file of `tests/golden/data` unchanged in git | the golden cells | the stage does not close |
-| W2 | At each candidate level, every criterion of its level in the table below, under `"wide"` | 4000–4019 (single-world checks: 4000) | the level does not qualify; nothing is retuned |
-| W3 | R-FR1: $\text{FR1}_{L,s} \le S_\text{ref}(L, s) - 0.08$, by leave-one-out over $N_\text{w} = 1000$ worlds (standard error about 0.0025 *(prov.)*), at each level 0–4, $s$ the structure its cells use (§14.3.4) | 10000–10999 | the cells of the level carry `family-informative` |
-| W4 | R-FR2: $\text{FR2}_L \le -0.02$ per cell, on the 8 open tasks of the cell, from the reference row `family-dictionary` and the fitted baseline rows of §14.3.4 (three at levels 0–2, four at levels 3–4; D-173) | open tasks of `suite-2027.1` | the cell carries `family-informative` (expected at levels 2–4 *(prov.)*) |
-| W5 | No `WorldError` in `build_world(resolve_knobs(L, {"world_structure": "wide"}), d)` for any $d$ at any candidate level $L$ | 10000–10999 | the level does not qualify |
+| W1 | The data equal those of v0.4: `tests/test_frozen.py` green against `tests/golden/frozen_major_1.json`, and every file of `tests/golden/data` unchanged in git | the golden cells | the stage does not close |
+| W3 | R-FR1: $\text{FR1}_L \le S_\text{ref}(L) - 0.08$, by leave-one-out over $N_\text{w} = 1000$ worlds (standard error about 0.0025 *(prov.)*), at each level 0–4 (§14.3.4) | 10000–10999 | the cells of the level carry `family-informative` |
+| W4 | R-FR2: $\text{FR2} \le -0.02$ per cell, on the 8 open tasks of the cell, from the reference row `family-dictionary` and the fitted baseline rows of §14.3.4 (three at levels 0–2, four at levels 3–4; D-173) | open tasks of `suite-2027.1` | the cell carries `family-informative` |
 
 W1 admits one exception (D-177): if gate G2 finds a platform difference
 in a snapshot of v0.1–v0.4, the repair is in the numerics of the
@@ -13189,56 +12731,33 @@ generator, the snapshot and the frozen manifest are regenerated, and the
 change is logged in `CHANGELOG.md` as the last data change before the
 freeze.
 
-**W2, the criteria per level.** Each criterion keeps the data, models,
-thresholds and implementation of its section, with three substitutions:
-`{"world_structure": "wide"}` is added to the overrides of every
-`make_task` call, next to those the criterion already uses (the drift
-settings of §12.12, the twin of §13.12); the world list 1000–1019,
-2000–2019 or 3000–3019 becomes 4000–4019; a single world 1000, 2000 or 3000
-becomes 4000. `seed` = `dgp_seed` throughout. The unchanged-data checks
-(§10.10 "Frequency unchanged", §12.12 "Unchanged data", §13.12 A1 and A2)
-belong to W1 and the fast suite, not to W2. The registration entry of
-D-174 repeats this table for the candidate levels.
+**No-go** (D-174 step 4, owner-approved; applied on 2026-12-22, D-217).
+Levels 0 and 2 were not both candidates after the second tuning pass, so the
+knob `world_structure` and card schema 5 were removed before `1.0.0rc1` and
+every cell is narrow. The outcome "tracks only" is recorded in X3. The marks
+are decided by R-FR1 and R-FR2 on the one family that is left (§14.3).
 
-| Level (cells) | Criteria under `"wide"` |
-| --- | --- |
-| 0 (`L0`) | §9 level 0: linear ceiling ≥ 1 − 10⁻⁶, `PoissonGLM` Score ≥ 0.95, Wald p ≥ 0.001; §10.10 severity coefficients on 1 000 000 policies (D-179), robust joint Wald p ≥ 0.001; §9 frequency within ±2 % and §10.10 mean severity within ±5 % in its three settings (1 000 000 policies, world 4000); the drift criterion of §12.12 at level 0; the `Null` and `Oracle` checks of §9 and §10.10 |
-| 1 (`L1`) | §9 level 1: additive ceiling ≥ 0.98, additive − linear ≥ 0.08; frequency and mean severity (world 4000); drift at level 1; `Null` and `Oracle` checks |
-| 2 (`L2`) | §9 level 2: 1 − additive ≥ 0.08; frequency and mean severity (world 4000); drift at level 2; `Null` and `Oracle` checks |
-| 3 (`L3`) | §12.12: L3.1 and L3.2 in at least 18 of 20 worlds, L3.3 in every world, frequency at level 3 (world 4000); drift at level 3 |
-| 4 (`L4`, `L4T`) | §13.12: L4.1, L4.2 (at least 18 of 20 worlds), L4.3 (a)–(d), the frequency check at level 4 (world 4000), with A3 as the check of the protocol; L4.1, A3 and L4.3 (c) on both split kinds, which covers the cell `L4T` |
-
-**No-go** (D-174 step 4, owner-approved). If levels 0 and 2 do not both
-qualify, the knob `world_structure` and card schema 5 are removed before
-`1.0.0rc1`, every cell is narrow, and the outcome "tracks only" is recorded
-in X3; the marks are then decided by R-FR1 and R-FR2 on the narrow
-family (§14.3).
-
-**After acceptance** (D-174 step 7). Golden snapshots of the wide family
-are written for the qualifying levels only. The mark of each cell is
+**The marks.** The mark of each cell is
 written once into `leaderboard/rules/suite-2027.1.json`, key
 `cells.<label>.family_informative` (true when W3 fails for its level or W4
-for the cell), before the leaderboard opens (D-170). No constant of D-172
-is tuned to FR1 or FR2 (D-173).
+for the cell), before the leaderboard opens (D-170). No constant of the
+generator is tuned to FR1 or FR2 (D-173, D-177).
 
 **Implementation.**
 
-- `tests/test_acceptance_wide.py` holds W2, W3 and W5 exactly as
-  registered. Every test is marked `slow` and `wide` and is skipped unless
-  both `--runslow` and `--runwide` are given (`tests/conftest.py`, the
-  pattern of D-124), so a routine `pytest --runslow` never generates the
-  worlds 4000–4019 or 10000–10999; `pytest --runslow --runwide -m wide`
-  runs the protocol. On failure each test prints the per-world table of its
-  level (the criterion value, the margin, the world).
+- W1 is in the fast suite (`tests/test_frozen.py`, the golden tests).
+- W3 is computed by `benchmarks/family_risk.py confirm`, which refuses to
+  start before the registration entry is in the decision log (§14.3.8). No
+  test builds a world of 10000–10999.
 - W4 is computed by `leaderboard/baselines/run.py`, which calls
   `benchmarks/family_risk.py` for the rows `family-prior` and
-  `family-dictionary` (D-170, D-182).
-- W1 is in the fast suite (`tests/test_frozen.py`, the golden tests).
-- **Runtime** *(prov.)*, from the v0.3 and v0.4 measurements on the narrow
-  family: W2 about 1.5 h (the §12.12 level-3 table 4.5 min and drift
-  26 min, the §13.12 module 16 min, levels 0–2 a few minutes), peak
-  resident set about 6 GB; W3 and W5 about 1 h (1 000 world builds per
-  level at 0.2–0.8 s, one evaluation of λ each). The D-071 criterion: 40
+  `family-dictionary` (D-170, D-182). `family_risk.py mark` then judges R-FR2
+  from the scored rows and R-FR1 from the file of `confirm` (§14.3.8).
+- **Runtime** *(prov.)*. W3: about 1.5 h in one process, by
+  scaling the tuning runs (100 worlds per level at five levels: 8 and 9
+  minutes, peak 0.8 and 1.0 GB). Its peak memory is not measured; the truths of
+  1000 worlds on the common sample take 0.32 GB and are held twice for a moment.
+  The D-071 criterion: 40
   worlds of 1 000 000 policies at level 0, about 2 min.
 
 #### 14.14.3 Checklist
@@ -13247,7 +12766,7 @@ is tuned to FR1 or FR2 (D-173).
 | --- | --- | --- | --- |
 | X1 | Fast suite green: `ruff check .`, `ruff format --check .`, `mypy`, `pytest --cov` with coverage ≥ 90 %, including the API, deprecation, documentation, paper, release-file, workflow, hygiene and frozen-manifest tests | lead, local | `1.0.0rc1` |
 | X2 | Default path frozen: W1 | lead, local | `1.0.0rc1` |
-| X3 | Wide family: W2, W3 and W5 run once after the registration entry of D-174 and reported, or the no-go outcome recorded | lead, local | `1.0.0rc1` |
+| X3 | Wide family: the no-go outcome recorded (done on 2026-12-22, D-217, §14.2). Family risk: W3 run once after its registration entry and reported | lead, local | `1.0.0rc1` |
 | X4 | Suite: the derivation vectors (`tests/suite/vectors.json`, §14.5); `suite-tiny` and `suite-practice` build, verify and round-trip, their hidden tasks with `sample_streams` `"hmac-sha256-v1"`; for every open task of `suite-tiny`, `load_part` equals the corresponding part of `open_task(t).split(kind, test_size)` under `Dataset.__eq__`; the open half of `suite-2027.1` builds and equals the committed open manifest; a task rebuilt with another `dgp_seed` raises `SuiteMismatch("exact")` | lead, local | `1.0.0rc1` |
 | X5 | `python -m leaderboard.rehearsal` with `LocalForge` and the practice key: build, verify, fit, pack, check, validate, reserve, score, record, site; and the hostile cases (25 stale pull requests, an unreadable head, a deleted fork) | lead, local | `1.0.0rc1` |
 | X6 | Baseline results on the 48 open tasks: the seven reference rows of D-170, the class ceilings, the standard deviation of paired differences per pair of baselines (D-182); W4 from these rows; the marks written (§14.14.2) | lead, local | `1.0.0rc1` |
@@ -13277,8 +12796,8 @@ before rc1 (D-179), so the rc1 report already gives its result.
   release commit.
 - Results are written as measured, in the form of the "Results" of §13.12
   (date, commit, per-world tables with the median and the smallest margin
-  with its world, run time, peak memory): W2 per candidate level, W3 per
-  level and structure, W5 as counts, W4 per cell, and the resulting marks,
+  with its world, run time, peak memory): W3 per
+  level, W4 per cell, and the resulting marks,
   in this section and in `docs/acceptance.md`; the FR1 and FR2 tables also
   in §14.3. The D-071 result (the Wald p of every world of 1000–1019 and
   5000–5019, world 1015 named) is written in §10.10, pass or fail, and its
@@ -13288,4 +12807,4 @@ before rc1 (D-179), so the rc1 report already gives its result.
 - The tables required by the overview's stage report (the Scores of the
   baselines and the class ceilings by level) come from X6; learning curves
   on suite cells are not produced in this stage (D-182).
-- No threshold of X1–X14 or of W1–W5 is changed after its run.
+- No threshold of X1–X14 or of W1, W3 and W4 is changed after its run.

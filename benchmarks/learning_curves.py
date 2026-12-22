@@ -157,8 +157,8 @@ ACCEPTANCE_WORLDS_V03 = range(2000, 2020)
 ACCEPTANCE_WORLDS_V04 = range(3000, 3020)
 """Pre-registered acceptance worlds of the v0.4 criteria (spec §13.12, D-129): protocol only."""
 RESERVED_WORLDS = (range(4000, 4020), range(5000, 5020), range(10000, 11000))
-"""Reserved worlds of v1.0 (D-157): the wide family (D-174), the D-071 criterion (D-179) and
-the family worlds. No protocol of this tool runs on them: refused as worlds and as seeds."""
+"""Reserved worlds of v1.0 (D-157): 4000-4019, never built (D-217), the D-071 criterion (D-179)
+and the family worlds. No protocol of this tool runs on them: refused as worlds and as seeds."""
 MODELS = ("PoissonGLM", "PoissonGAM", "LightGBMPoisson")
 """Frequency models fitted at every size at levels 0-2, by class name in insbench.baselines."""
 NOHC = "PoissonGLM-nohc"
@@ -1127,7 +1127,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         metavar="KEY=VALUE",
         help="one knob override, repeatable; VALUE as JSON, else a string "
-        "(e.g. world_structure=wide); merged with --overrides",
+        "(e.g. severity_family=lognormal); merged with --overrides",
     )
     run_parser.add_argument(
         "--target",

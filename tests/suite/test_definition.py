@@ -43,7 +43,6 @@ COMMITMENTS = {
     "suite-practice": "28edc3e966301270f64d663c6cb1890bbdf5977fc72462ee3725b5d90133e154",
     "suite-tiny": "655d74962af6584f160e87ea3ec08dcb1b685a2862253d94caa3bac3dda5c0ef",
 }
-KNOBS_OF_0_4 = [name for name in KNOB_NAMES if name != "world_structure"]
 
 
 def tiny_document() -> dict[str, Any]:
@@ -75,7 +74,7 @@ def test_practice_suites(name: str) -> None:
     assert definition.n_policies == n_policies
     assert definition.test_size == "0.2"
     assert definition.targets == ("frequency", "severity", "pure_premium")
-    assert list(definition.knob_names) == KNOBS_OF_0_4
+    assert definition.knob_names == KNOB_NAMES
     assert len(definition.knob_names) == 29
     assert definition.build == 1
     assert definition.generator == "1.0.0"
@@ -130,7 +129,7 @@ def test_task_spec_and_select() -> None:
     with pytest.raises(TypeError):
         spec.overrides["frailty_var"] = 0.1  # type: ignore[index]
     knobs = spec.knobs()
-    assert list(knobs) == KNOBS_OF_0_4
+    assert tuple(knobs) == KNOB_NAMES
     assert knobs["missing_rate"] == 0.1
     assert [s.task for s in tiny.select(cell="L2")] == ["L2-O01", "L2-H01"]
     assert len(tiny.select(visibility="hidden")) == 6
@@ -216,6 +215,11 @@ def _delete(key: str) -> Callable[[dict[str, Any]], None]:
     return lambda document: document.pop(key)
 
 
+def _override_an_unrecorded_knob(document: dict[str, Any]) -> None:
+    document["knob_names"].remove("exposure_error_rate")
+    document["cells"][0]["overrides"] = {"exposure_error_rate": 0.1}
+
+
 def _swap_tasks(document: dict[str, Any]) -> None:
     tasks = document["tasks"]
     tasks[0], tasks[1] = tasks[1], tasks[0]
@@ -271,7 +275,7 @@ RULES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "cell index": (_set(("cells", 1, "index"), 7), "index must equal its position"),
     "cell split": (_set(("cells", 0, "split"), "temporal"), "split must be"),
     "override outside knob_names": (
-        _set(("cells", 0, "overrides"), {"world_structure": "wide"}),
+        _override_an_unrecorded_knob,
         "overrides outside knob_names",
     ),
     "n_open": (_set(("cells", 0, "n_open"), 2), "exactly n_open open tasks"),

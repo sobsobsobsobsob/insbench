@@ -117,8 +117,10 @@ Usage::
         --workers 2                     # its step 2: the L3.2 gap on tuning worlds 0-19
     python benchmarks/score_table.py run models4.jsonl --levels 4 --first 0 --last 4 --seed 0 \
         --workers 2                     # level 4: three Scores per model, L4.1-L4.3
-    python benchmarks/score_table.py run scores_wide.jsonl --levels 0 1 2 3 4 --first 0 \
-        --last 19 --seed 0 --override world_structure=wide   # S_ref of the wide family
+    python benchmarks/score_table.py run scores_0_19.jsonl --levels 0 1 2 3 4 --first 0 \
+        --last 19 --seed 0              # S_ref of family_risk.py (spec §14.3.4)
+    python benchmarks/score_table.py run lognormal.jsonl --levels 2 --first 0 --last 19 \
+        --seed 0 --override severity_family=lognormal   # one knob off its preset
     python benchmarks/score_table.py run v04.jsonl --levels 4 --first 3000 --last 3019 \
         --workers 2                     # the v0.4 acceptance worlds, for the stage report
     python benchmarks/score_table.py summary scores.jsonl
@@ -173,8 +175,8 @@ ACCEPTANCE_WORLDS_V03 = range(2000, 2020)
 ACCEPTANCE_WORLDS_V04 = range(3000, 3020)
 """Pre-registered acceptance worlds of the v0.4 criteria (spec §13.12, D-129): protocol only."""
 RESERVED_WORLDS = (range(4000, 4020), range(5000, 5020), range(10000, 11000))
-"""Reserved worlds of v1.0 (D-157): the wide family (D-174), the D-071 criterion (D-179) and
-the family worlds. No protocol of this tool runs on them: refused as worlds and as seeds."""
+"""Reserved worlds of v1.0 (D-157): 4000-4019, never built (D-217), the D-071 criterion (D-179)
+and the family worlds. No protocol of this tool runs on them: refused as worlds and as seeds."""
 MODELS = ("Null", "PoissonGLM", "PoissonGAM", "LightGBMPoisson")
 """Frequency models fitted at levels 0-2 unless ``--ceilings-only``, by class name."""
 NOHC = "PoissonGLM-nohc"
@@ -348,8 +350,8 @@ def parse_override(text: str) -> tuple[str, Any]:
     -------
     tuple
         ``(KEY, value)``: ``VALUE`` parsed as JSON, otherwise the text itself
-        (``world_structure=wide`` gives ``"wide"``, ``signal_strength=0.5``
-        gives ``0.5``).
+        (``severity_family=lognormal`` gives ``"lognormal"``,
+        ``signal_strength=0.5`` gives ``0.5``).
 
     Raises
     ------
@@ -394,10 +396,10 @@ def merge_overrides(
 
 
 def check_override_worlds(dgp_seeds: Iterable[int]) -> None:
-    """Refuse ``--override`` on the acceptance worlds of v0.1-v0.4 (D-174, spec §14.14.1).
+    """Refuse ``--override`` on the acceptance worlds of v0.1-v0.4 (D-211, spec §14.3.8).
 
-    The wide family is measured on tuning worlds only. ``--overrides`` keeps its
-    rule of v0.4: a warning on 1000-1019 and 2000-2019, a refusal on 3000-3019.
+    The protocols run on the presets only. ``--overrides`` keeps its rule of
+    v0.4: a warning on 1000-1019 and 2000-2019, a refusal on 3000-3019.
 
     Raises
     ------
@@ -2444,7 +2446,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         metavar="KEY=VALUE",
         help="one knob override, repeatable; VALUE as JSON, else a string "
-        "(e.g. world_structure=wide); merged with --overrides",
+        "(e.g. severity_family=lognormal); merged with --overrides",
     )
     run_parser.add_argument(
         "--ceilings-only", action="store_true", help="compute the ceilings, fit no model"

@@ -27,9 +27,8 @@ training part of 160,000) and the three targets: claim frequency, severity and p
 | `L4` | 4 | random | 8 | 12 |
 | `L4T` | 4 | out of time | 8 | 12 |
 
-That is 120 tasks: 48 open and 72 hidden. The knobs are identical within a cell; whether a
-cell uses the wide family of worlds (the knob `world_structure`) is fixed by the registration
-decision D-174 and recorded in the suite definition.
+That is 120 tasks: 48 open and 72 hidden. The knobs are identical within a cell: they are those
+of its level preset, without overrides.
 
 - **One task is one world, one sample and one split.** No `dgp_seed` and no sample seed occurs
   in two tasks of a suite. `L4` and `L4T` are different worlds, not two splits of one task.
@@ -74,7 +73,9 @@ them later.
 The `dgp_seed` and the sample seed of a hidden task are 128-bit values derived from the master
 key; its sample streams are keyed, its policies are relabelled by a secret permutation, and the
 claims are renumbered (spec §14.5, D-159, D-160). The test part of a hidden task has no claim
-counts and no claims.
+counts and no claims. This hides the world of the task, not the family of worlds it is drawn from:
+the generator is public, and [Limitations](limitations.md#the-family-of-worlds-is-public) says
+what knowing the family is worth.
 
 ## Practice suites
 

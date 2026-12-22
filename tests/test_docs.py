@@ -22,12 +22,14 @@
   the references that are still there, for removal. Doctest lines may import them.
 * ``docs/limitations.md`` carries the disposition of every row of spec section 14.12 whose
   status is frozen, deferred to 1.x or post-1.0, and every Status cell of
-  ``docs/calibration.md`` holds one of the three values of spec section 14.12.6.
+  ``docs/calibration.md`` holds one of the three values of spec section 14.12.6. The page also
+  says what hidden seeds do not hide, with the FR1 numbers of spec section 14.3.7 (D-217).
 """
 
 import doctest
 import importlib.util
 import inspect
+import itertools
 import os
 import re
 import subprocess
@@ -794,6 +796,27 @@ def test_limitations_page_has_every_sentence() -> None:
     assert not unnamed, f"rows of spec section 14.12.2 not named on the page: {unnamed}"
 
 
+def _table_rows(text: str, header: str) -> list[list[str]]:
+    """Return the cells of the first table of `text` whose header line starts with `header`."""
+    lines = text[text.index(header) :].splitlines()[2:]
+    rows = itertools.takewhile(lambda line: line.startswith("|"), lines)
+    return [[cell.strip() for cell in line.strip("|").split("|")] for line in rows]
+
+
+def test_limitations_page_states_the_family_risk() -> None:
+    # D-217: hidden seeds hide the world and not the family; the FR1 table is that of spec §14.3.7.
+    text = LIMITATIONS.read_text(encoding="utf-8")
+    assert "Hidden seeds hide the world, not the family." in text
+    assert "A wider family was tried and not adopted." in text
+    page = _table_rows(text, "| Level | FR1 |")
+    spec = (DOCS / "spec.md").read_text(encoding="utf-8")
+    results = spec[spec.index("#### 14.3.7 ") : spec.index("#### 14.3.8 ")]
+    source = _table_rows(results, r"| Level | Worlds | $N_\text{w}$ | FR1 |")
+    assert [row[:4] for row in page] == [[row[0], row[3], row[6], row[7]] for row in source]
+    assert [row[4] for row in page] == [row[8].split()[0] for row in source]
+    assert [row[4] for row in page] == ["fails", "fails", "holds", "holds", "fails"]
+
+
 # --- calibration statuses --------------------------------------------------------------------
 
 
@@ -833,9 +856,9 @@ def test_calibration_statuses_are_those_of_the_freeze() -> None:
     for _, match, _ in statuses:
         if match is not None:
             counts[match["status"]] += 1
-    # Spec section 14.12.6: 2, 74 and 3 rows at the freeze, and one pointer row; the constants
-    # of the wide family enter later with the status `frozen, no source`.
+    # Spec section 14.12.6: 2, 74 and 3 rows at the freeze, and one pointer row (D-217: no
+    # constant of the wide family enters).
     assert counts["sourced"] == 2
     assert counts["not calibrated"] == 3
-    assert counts["frozen, no source"] >= 74
+    assert counts["frozen, no source"] == 74
     assert len(pointers) == 1

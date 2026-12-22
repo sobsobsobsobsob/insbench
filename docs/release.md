@@ -76,7 +76,8 @@ steps run in the job `package` of `ci.yml`.
 ### Step 5. (void: answered on 2026-12-17)
 
 The questions on widening and the public interface (OQ1, OQ2) were answered on
-2026-12-17 (O1, O2 of spec §14).
+2026-12-17 (O1, O2 of spec §14). The widening was then tried and not adopted
+(2026-12-22, D-217).
 
 ### Step 6. (void: answered on 2026-12-17)
 
@@ -150,7 +151,9 @@ Settings → Pages → Build and deployment → Source: "GitHub Actions", or
 
 Settings → Environments → New environment. Deployment branches and tags: "Selected
 branches and tags", with the rules given here, so that a workflow on any other branch
-cannot use the environment.
+cannot use the environment. If one of these environments already exists, open it and set its
+rule before you put a secret into it: GitHub creates a missing environment without any
+protection when a run names it, and the monthly run of `suite-hidden.yml` may have done so.
 
 | Environment | Rule | Required reviewers | Secret |
 | --- | --- | --- | --- |
@@ -187,6 +190,13 @@ download the files (`gh release edit suite-practice --draft=false --repo OWNER/R
 it holds nothing secret, since the practice key is public. Find one outside person and
 send only the link to the documentation site; do not answer questions. The lead
 records what the person had to ask.
+
+In this round the lead also checks on GitHub what could only be tried locally (D-224):
+
+- a pull request from a fork starts "Submission check", and its summary names the right suite;
+- the scoring run finds that check, scores the entry and opens or closes the pull request;
+- a run whose job `score` fails leaves the outcomes that spec §14.9.2 gives for `record`;
+- the times of all jobs against their time limits, which are provisional.
 
 ### Step 15. PyPI
 
@@ -289,9 +299,11 @@ gh variable set LEADERBOARD_ENV --body suite-2027-1
 
 The lead opens the reference pull requests (label `leaderboard:reference`); then
 `gh workflow run leaderboard-score.yml --ref main -f mode=reference` (the first run
-creates the branch `leaderboard-data`). Read the table on the site. Check that no
+creates the branch `leaderboard-data`). Check that the run really started and was not
+cancelled: GitHub keeps one waiting run per group, so a sweep can replace it while it waits;
+then start it again. Read the table on the site. Check that no
 cell of `leaderboard/rules/suite-2027.1.json` on `main` has `family_informative`
-`null` (the lead writes the marks once, from the acceptance of the wide family, before
+`null` (the lead writes the marks once, from the results of W3 and W4, before
 the leaderboard opens; D-170, D-174); then
 `gh variable set LEADERBOARD_ENABLED --body true`.
 

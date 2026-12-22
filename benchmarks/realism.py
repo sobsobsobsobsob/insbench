@@ -74,8 +74,8 @@ Usage::
     python benchmarks/realism.py run quick.jsonl --levels 0 --first 0 --last 4 \
         --settings default heavy_tail --n-policies 50000
     python benchmarks/realism.py run defects.jsonl --levels 4 --settings default --workers 3
-    python benchmarks/realism.py run wide.jsonl --first 0 --last 19 --seed 0 \
-        --override world_structure=wide --workers 3   # the wide family (D-174)
+    python benchmarks/realism.py run frailty.jsonl --first 0 --last 19 --seed 0 \
+        --override frailty_var=0.5 --workers 3   # one knob off its preset
     python benchmarks/realism.py summary realism.jsonl
 
 ``--override KEY=VALUE`` (repeatable; spec §14.3.8) adds a knob override on top of each
@@ -140,7 +140,7 @@ ACCEPTANCE_RANGES = (
     (range(10000, 11000), "D-157, D-174"),
 )
 """Every range of reserved worlds with the decision that fixes it: the acceptance worlds of
-v0.1-v0.4 and the reserved worlds of v1.0 (wide family, D-071, family worlds; D-157)."""
+v0.1-v0.4 and the reserved worlds of v1.0 (4000-4019, never built, D-217; D-071; family worlds)."""
 FREMTPL2_CLAIMANT_COPY_BOUND = 0.0137
 """freMTPL2: at most this share of the rows with claims has a zero-claim twin with the same
 features and exposure (D-132, spec §13.7); the bound for ``duplicate_rate``."""
@@ -603,8 +603,8 @@ def parse_override(text: str) -> tuple[str, Any]:
 
     Examples
     --------
-    >>> parse_override("world_structure=wide"), parse_override("tail_prob=0.05")
-    (('world_structure', 'wide'), ('tail_prob', 0.05))
+    >>> parse_override("severity_family=lognormal"), parse_override("tail_prob=0.05")
+    (('severity_family', 'lognormal'), ('tail_prob', 0.05))
     """
     key, separator, value = text.partition("=")
     if not separator or key not in KNOB_NAMES:
@@ -1526,7 +1526,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         metavar="KEY=VALUE",
         help="one knob override on top of each setting's, repeatable; VALUE as JSON, else a "
-        "string (e.g. world_structure=wide)",
+        "string (e.g. severity_family=lognormal)",
     )
     summary_parser = commands.add_parser("summary", help="print the Markdown summary of a file")
     summary_parser.add_argument("path", help="output file of run")

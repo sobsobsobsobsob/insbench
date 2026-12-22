@@ -51,7 +51,6 @@ pytest --runslow --runv03 --rundrift -m drift   # the drift criterion alone
 pytest --runslow --runv03 --rundrift -m v03_acceptance   # the v0.3 acceptance with drift (weekly job v03)
 pytest --runslow --runv04  # also the v0.4 acceptance on worlds 3000-3019
 pytest --runslow --runv04 -m v04_acceptance     # the v0.4 acceptance alone (weekly job v04)
-pytest --runslow --runwide -m wide              # the wide-family acceptance (weekly job wide)
 python tools/release_check.py source --dry-run  # version, CITATION.cff, classifier, CHANGELOG (job package)
 ```
 
@@ -63,15 +62,16 @@ verified numpy releases); `test-os` (the whole suite on macOS and Windows, not
 on pull requests while the repository is private); `docs` (`mkdocs build
 --strict`); and `package` (`uv build`, `twine check`, `tools/release_check.py`
 and a smoke test of the wheel). The weekly workflow `nightly.yml` runs the jobs
-`slow`, `v03`, `v04`, `wide` and `prerelease`. Every action is pinned to a full
-commit SHA with its release named in a comment (`tests/test_hygiene.py`,
+`slow`, `v03`, `v04` and `prerelease`. Every action is pinned to a full commit
+SHA with its release named in a comment (`tests/test_hygiene.py`,
 `tests/test_release_files.py`).
 
-The fast suite takes about 400 s in one process in v0.4 (4381 passed, 147
-skipped with `pytest -q`; 4372 passed in 384 s before the level-4 golden
-snapshots, D-153). The tests of v0.4
-add about 90-100 s to it, mostly in the property and stream-spy tests, whose
-cost is building the worlds.
+The fast suite takes about 760 s in one process (6671 passed, 153 skipped with
+`pytest -q`, without coverage, on a laptop running other jobs, 2026-12-22, during
+the stage v1.0), with a peak resident set of 2.9 GB. In v0.4 it took about 400 s
+(4381 passed, 147 skipped; 4372 passed in 384 s before the level-4 golden
+snapshots, D-153). The tests of v0.4 add about 90-100 s to it, mostly in the
+property and stream-spy tests, whose cost is building the worlds.
 
 `pytest --runslow` includes `tests/test_acceptance.py`, the acceptance
 protocols of v0.1 ([docs/spec.md](docs/spec.md) §9: class ceilings in 20

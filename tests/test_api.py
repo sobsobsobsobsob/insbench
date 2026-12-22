@@ -216,7 +216,7 @@ def test_card_linear_coefficients_stay_properties():
     # v0.1 API: Card.linear_coefficients is a property (frequency); v0.2 adds the severity one.
     assert isinstance(insbench.Card.linear_coefficients, property)
     assert isinstance(insbench.Card.severity_linear_coefficients, property)
-    assert insbench.card.SCHEMA_VERSION == 5  # spec §14.10.6
+    assert insbench.card.SCHEMA_VERSION == 4  # spec §14.10.6
     assert insbench.card.MIN_READABLE_SCHEMA == 4
 
 
