@@ -254,7 +254,8 @@ and commit ff91df2 the code.
 
 ### Changed
 
-- Version 1.0.0.dev0.
+- Version 1.0.0rc1, the first release candidate. No release candidate is tagged
+  or uploaded (D-181).
 - Acceptance (D-179): the level-0 severity coefficient criterion (GammaGLM,
   robust clustered joint Wald p ≥ 0.001, threshold unchanged) runs on
   1,000,000 policies instead of 200,000 in the worlds 1000-1019; the other
@@ -342,7 +343,7 @@ and commit ff91df2 the code.
 
 ### Data changes
 
-- 1.0.0.dev0 changes no generated value: every level-0-4 value equals that
+- 1.0.0 changes no generated value: every level-0-4 value equals that
   of 0.4.0.dev0 (the golden tests and the frozen manifest check it).
 
 ## Development history before 1.0 (versions 0.1.0.dev0 to 0.4.0.dev0, never released)

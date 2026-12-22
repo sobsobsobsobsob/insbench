@@ -13,7 +13,7 @@ abstract: >-
   suite with open and hidden tasks, made for a public leaderboard.
 authors:
   - name: "The insbench contributors"
-version: 1.0.0.dev0
+version: 1.0.0rc1
 license: MIT
 repository-code: "https://github.com/sobsobsobsobsob/insbench"
 keywords:
