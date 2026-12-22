@@ -294,8 +294,8 @@ and commit ff91df2 the code.
 - Every module other than `insbench` and `insbench.baselines` is declared
   internal (package docstring) (D-175).
 - `ci.yml` triggers. Pull requests ignore only `leaderboard/submissions/**`. A
-  weekly schedule (Mondays 04:37 UTC) runs `test-os` weekly while the
-  repository is private (D-185).
+  weekly schedule (Mondays 04:37 UTC) runs every job, also `test-os`, which a
+  private repository skips on pull requests (D-185).
 - `nightly.yml` is the weekly workflow `Weekly` (Mondays 03:17 UTC) with jobs
   `slow` (including the D-071 criterion), `v03` (the drift criterion included;
   the job `drift` is folded into it), `v04` and `prerelease`.

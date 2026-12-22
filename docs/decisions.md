@@ -8753,9 +8753,10 @@ lead noticed it only at 16:42 UTC. The runs of the day were red. Runbook steps 1
 
 - **The data are the same everywhere.** Every golden snapshot and the frozen manifest
   passed on Linux and Windows at both ends of the numpy range, on Linux at numpy 2.2,
-  2.3 and 2.4, and on macOS; the 48 open tasks of `suite-2027.1` and all of
-  `suite-practice` were reproduced on Linux and Windows. No generated value changes
-  here.
+  2.3 and 2.4, and on macOS. Six of the 48 open tasks of `suite-2027.1`, one per
+  cell, and all 12 tasks of `suite-practice` were reproduced on Linux and Windows; a
+  run for a pull request rebuilds no more. All 48 were rebuilt on macOS only, locally.
+  No generated value changes here.
 - **The library.** (1) The two readers of the suite files passed `float_precision` to
   `pandas.read_csv`, which pandas 3.1 deprecates; they pass it only before 3.1. The
   default parser of pandas 3.1.2 read 1.2 million doubles back bit for bit. (2)
@@ -8773,8 +8774,8 @@ lead noticed it only at 16:42 UTC. The runs of the day were red. Runbook steps 1
   say that they need the baseline extra.
 - **Manifests.** The README in the data files gave the deprecated option as the first
   advice. It is corrected, so the manifests of `suite-tiny` and `suite-practice` were
-  built again: the README, the recorded version and the archives and card files that
-  contain them differ, no data file and no column digest does. The manifest of
+  built again: the README, the recorded version and the archives, task files and card
+  files that contain them differ, no data file and no column digest does. The manifest of
   `suite-2027.1` records no README before the hidden build.
 - **Why it was not seen locally.** The development environment holds pandas 3.0.6 and
   git 2.50.1. The whole suite now also runs before a push in throwaway environments

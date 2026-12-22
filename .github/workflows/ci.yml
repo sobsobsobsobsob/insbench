@@ -18,7 +18,7 @@ on:
     paths-ignore: ["leaderboard/submissions/**"]
   workflow_dispatch:
   schedule:
-    - cron: "37 4 * * 1"  # Mondays 04:37 UTC: the weekly run of test-os while private
+    - cron: "37 4 * * 1"  # Mondays 04:37 UTC: a weekly run of every job
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

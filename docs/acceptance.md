@@ -10,9 +10,8 @@ of this page is changed after its run.
 GitHub Actions runs for the repository since 2026-12-22 (D-238). A result on this page was
 measured locally unless it names a run.
 
-!!! note "To be completed when they are run"
-    The result of W1 and the state of X1–X14 are written here as measured. The results of the
-    D-071 criterion, of W3 and of W4 exist so far.
+`1.0.0rc1` is accepted locally: X1–X8 and X12 hold. X9–X11 and X13 are pending, because they need
+the release commit, an outside person and the owner.
 
 ## Pre-registered worlds
 
@@ -55,6 +54,10 @@ training policies and 43,987 to 45,049 claims. The per-world table is in spec §
 | W1 | The data equal those of v0.4: `tests/test_frozen.py` green and every golden data file unchanged | the golden cells | the stage does not close |
 | W3 | The zero-data family prior FR1 stays at least 0.08 below the reference Score, at each level | 10000–10999 | the cells of the level carry the mark `family-informative` |
 | W4 | The pair-conditional dictionary model FR2 is at most −0.02 per cell, on the 8 open tasks of the cell | open tasks of `suite-2027.1` | the cell carries `family-informative` |
+
+**Result of W1**: holds. `tests/test_frozen.py` is green in every environment of X1 and X8, and no
+golden data file of v0.4 changed since its merge (`git diff 9b877de 43d37a8 -- tests/golden/data`
+shows one new file, `keyed_streams.json`, for streams that v0.4 did not have).
 
 **Result of W3** (as measured, D-228): the one run of 2026-12-22 at commit `3e37b7c`
 (`family_risk.py confirm --registered D-227 --workers 4`, macOS arm64, Python 3.12.15, numpy
@@ -109,19 +112,38 @@ both passes are in spec §14.2. The code is in the history at commit `ff91df2`.
 
 | # | Criterion | Needed for | State |
 | --- | --- | --- | --- |
-| X1 | Fast suite green, with coverage ≥ 90 % | `1.0.0rc1` | to be reported |
-| X2 | Default path frozen: W1 | `1.0.0rc1` | to be reported |
+| X1 | Fast suite green, with coverage ≥ 90 % | `1.0.0rc1` | done: 7282 passed, 153 skipped, coverage 98 % |
+| X2 | Default path frozen: W1 | `1.0.0rc1` | done: W1 holds |
 | X3 | Wide family: the no-go outcome recorded; family risk: W3 run once and reported | `1.0.0rc1` | done: no-go recorded (D-217), W3 reported (D-228) |
-| X4 | Suite: derivation vectors; `suite-tiny` and `suite-practice` build, verify and round-trip; the open half of `suite-2027.1` equals its committed manifest | `1.0.0rc1` | to be reported |
-| X5 | Leaderboard rehearsal with a local forge and the practice key, including the hostile cases | `1.0.0rc1` | to be reported |
+| X4 | Suite: derivation vectors; `suite-tiny` and `suite-practice` build, verify and round-trip; the open half of `suite-2027.1` equals its committed manifest | `1.0.0rc1` | done: 12 practice tasks and 48 open tasks verified, 0 mismatches |
+| X5 | Leaderboard rehearsal with a local forge and the practice key, including the hostile cases | `1.0.0rc1` | done: 25 steps and 9 checks, on both practice suites |
 | X6 | Baseline results on the 48 open tasks (D-182); W4; the marks written | `1.0.0rc1` | done: 48 open tasks, W4 and the marks (D-234) |
-| X7 | Release rehearsal, including `mkdocs build --strict` and the API snapshot | `1.0.0rc1` | to be reported |
-| X8 | Local reproducibility L1–L3: lower bounds; numpy 2.2, 2.3 and 2.4; x86-64 | `1.0.0rc1` | to be reported |
-| X9 | Gates G1–G4 and G6 green on runners on the release commit | `1.0.0` | pending (needs Actions) |
+| X7 | Release rehearsal, including `mkdocs build --strict` and the API snapshot | `1.0.0rc1` | done: checks L4 and L5 pass |
+| X8 | Local reproducibility L1–L3: lower bounds; numpy 2.2, 2.3 and 2.4; x86-64 | `1.0.0rc1` | done: checks L1, L2 and L3 pass |
+| X9 | Gates G1–G4 and G6 green on runners on the release commit | `1.0.0` | pending (runbook steps 18 and 21): counts on the release commit only |
 | X10 | Practice round in public: an outside person submits using only the documentation | `1.0.0` | pending (owner) |
-| X11 | Gate G5: the open half reproduced on three systems; the hidden half verified | `1.0.0` | pending (needs Actions) |
+| X11 | Gate G5: the open half reproduced on three systems; the hidden half verified | `1.0.0` | pending (runbook steps 19–21): the hidden half needs the owner's key |
 | X12 | The D-071 criterion run on 1000–1019 and 5000–5019 at 1,000,000 policies and reported | `1.0.0` | done locally: pass (above) |
 | X13 | Tag, PyPI, suite release, reference entries scored, leaderboard switched on | the end of the stage | pending (owner) |
 | X14 | Preprint read by the owner | none | pending (owner) |
+
+**Evidence for X1–X8** (2026-12-22, commit `43d37a8`, macOS arm64, Python 3.12.15 and numpy 2.5.3
+unless named otherwise). Later commits of the stage change documents and one
+comment only. X3, X6 and X12 were measured once, at the commits named in their results above.
+
+| # | Command | Result | Time, peak memory |
+| --- | --- | --- | --- |
+| X1 | `ruff check .`, `ruff format --check .`, `mypy` | clean | — |
+| X1 | `pytest --cov`, in four parallel parts | 7282 passed, 153 skipped (152 need `--runslow`, one waits for the release pull request); coverage 98 % | 6.6 min, 2.6 GB |
+| — | the statistical tests outside the acceptance modules, `pytest --runslow -m slow`; also with Python 3.14, numpy 2.5.5 and pandas 3.1.2 | 56 passed on each | 17 min, 4.4 GB |
+| X4 | `insbench suite build --suite suite-practice --all --archives`, then `verify --all --full` | the manifest equals the committed one byte for byte; 12 tasks, 0 mismatches | 107 s, 1.2 GB |
+| X4 | `insbench suite verify --suite suite-2027.1 --open --regenerate` | 48 tasks, 0 mismatches | 86 s, 0.9 GB |
+| X4 | derivation vectors, round trip and build of `suite-tiny`: `tests/suite`, part of X1 | pass | — |
+| X5 | `python -m leaderboard.rehearsal`, for `suite-tiny` and `suite-practice` | 25 steps, 9 checks each | 73 s and 205 s, 1.2 GB |
+| X7 | `uv build`, `twine check --strict`, `tools/release_check.py dist` and `source --dry-run`, smoke test of the wheel on Python 3.14, numpy 2.5.5 (L4) | D1–D5 and S1–S10 hold | 23 s, 0.3 GB |
+| X7 | `mkdocs build --strict` with an empty results directory, Python 3.14 (L5) | no warning | 2 s |
+| X8 | the whole fast suite on Python 3.11 with the lowest versions, numpy 2.1.0 (L1) | 7271 passed, 164 skipped (11 more than X1, for want of pyarrow and the documentation tools) | 8 min in three parallel parts |
+| X8 | the frozen-data tests at numpy 2.2, 2.3 and 2.4, Python 3.13 (L2) | 444 passed on each | 2 min, 0.8 GB |
+| X8 | the frozen-data tests on x86-64 under Rosetta 2, Python 3.12, numpy 2.5.5 (L3) | 444 passed | 2 min, 0.9 GB |
 
 `1.0.0rc1` needs X1–X8; the tag `v1.0.0` needs X9–X12; the stage is complete with X13.

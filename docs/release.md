@@ -9,8 +9,9 @@ longer applies stays as "(void)".
   checkout, `gh` finds the repository itself and `--repo OWNER/REPO` may be left out.
 - Menu labels are GitHub's and PyPI's as read on 2026-12-17; a label may have been
   renamed since. The `gh` command beside a click does the same thing.
-- Steps 1-4 make CI run now; steps 5-16 belong to `1.0.0rc1` (5, 6 and 16 are void);
-  steps 17-26 are the release. Every step is yours; where the lead prepares a pull
+- State of 2026-12-22 (D-238): steps 1 and 3 and the first part of step 8 are done. Open
+  now: 2, 4, 9, 10, 15 and the approval setting of step 8; then 7 and 11-14 (5, 6 and 16
+  are void). Steps 17-26 are the release. Every step is yours; where the lead prepares a pull
   request or a record for it, the step says so. No agent creates a key, a secret, a
   tag, a release, or anything public.
 
@@ -90,6 +91,12 @@ X12 with their evidence; X9-X11, X13 and X14 with their state and the step of ea
 Merge it with "Create a merge commit", not with squash or rebase: the decision log cites
 commits of the stage. `main` then carries version `1.0.0rc1`.
 
+- GitHub at times has no free macOS runner and cancels the job after 15 minutes. Start
+  the cancelled jobs again (`gh run rerun <run id> --failed`) until the checks of step 9
+  are green. The same holds for the gates of step 21.
+- The merge starts the workflow `Site`. Its last job deploys to GitHub Pages and fails,
+  harmlessly, if step 11 has not been done.
+
 ### Step 8. Make the repository public
 
 (done on 2026-12-22, before the release candidate; D-238. The choice below is open.)
@@ -165,7 +172,8 @@ Settings → Environments → New environment. Deployment branches and tags: "Se
 branches and tags", with the rules given here, so that a workflow on any other branch
 cannot use the environment. If one of these environments already exists, open it and set its
 rule before you put a secret into it: GitHub creates a missing environment without any
-protection when a run names it, and the monthly run of `suite-hidden.yml` may have done so.
+protection when a run names it, and the workflow `Site` (after step 7) or the monthly run of
+`suite-hidden.yml` may have done so.
 
 | Environment | Rule | Required reviewers | Secret |
 | --- | --- | --- | --- |

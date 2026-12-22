@@ -100,7 +100,8 @@ pandoc: they read `paper.md` and `references.bib` as text.
 
 - The title, the authors and the date line.
 - The table `hidden`: the hidden half of the suite is not built and the leaderboard is not open.
-- The table `reproducibility`: no run on another platform has taken place (gate G2, package REL).
+- The table `reproducibility`: the runs that count are those on the release commit (gate G2, package
+  REL). The first runs of the stage branch passed on Linux and Windows (D-238).
 - Figures: none yet. A figure enters with the script that draws it from recorded data.
 - Appendices (notation, the knob table, the card schema, the acceptance protocols): not written.
 
