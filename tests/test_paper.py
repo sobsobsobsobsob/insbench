@@ -10,6 +10,11 @@ The checks read the Markdown and the BibTeX file as text and need no pandoc:
   ``docs/paper/tables``;
 - every pending table block names its producer, and a generated table, once it exists, is the
   block's content;
+- ``docs/paper/make_tables.py`` reproduces the committed tables byte for byte, and the numbers of
+  those tables occur in the documents that they name;
+- the numbers of the abstract, of the two hand-written tables of the wider family and of the
+  paragraphs that quote a generated table are those of the cells that the text names;
+- every reference to a section of the paper is a link whose number is that of the section;
 - no sentence of the must-not-claim list (``MUST_NOT_CLAIM``) occurs in any Markdown file of
   ``docs/paper``, and each pattern of the list is itself tested on a sentence it must catch and
   one it must let pass;
@@ -19,7 +24,9 @@ The checks read the Markdown and the BibTeX file as text and need no pandoc:
 
 from __future__ import annotations
 
+import math
 import re
+import runpy
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +40,8 @@ PAPER = PAPER_DIR / "paper.md"
 README = PAPER_DIR / "README.md"
 BIB = PAPER_DIR / "references.bib"
 TABLES = PAPER_DIR / "tables"
+MAKE_TABLES = PAPER_DIR / "make_tables.py"
+RESULTS = ROOT / "docs" / "results" / "suite-2027.1-open.md"
 SPEC = ROOT / "docs" / "spec.md"
 DECISIONS = ROOT / "docs" / "decisions.md"
 MKDOCS = ROOT / "mkdocs.yml"
@@ -55,6 +64,7 @@ REQUIRED_SECTIONS = (
     "The suite with hidden worlds",
     "The leaderboard and its rules",
     "Results",
+    "Discussion",
     "Reproducibility and versioning",
     "Limitations",
     "Availability",
@@ -63,14 +73,20 @@ REQUIRED_SECTIONS = (
 
 # Packages that may produce a table of the paper (spec §14, notation: package names).
 KNOWN_PRODUCERS = frozenset({"BASE", "CLOSE", "LB", "REL", "PAPER"})
-# Tables the results must wait for: the open baseline results (BASE, D-182), family risk after
-# its confirmation run (CLOSE, D-173, D-174), and the hidden cells (after the leaderboard opens).
+# The tables of the paper with the package whose numbers they hold: the open baseline results
+# (BASE, D-182, D-234), family risk after its confirmation run (CLOSE, D-228, D-234), the hidden
+# cells (after the leaderboard opens) and the platforms of gate G2 (after its runs, D-185).
 # The wide family was not adopted (D-217): its numbers are quoted from spec §14.2 and §14.3.7.
 REQUIRED_TABLES = {
     "base_open": "BASE",
     "family_risk": "CLOSE",
     "hidden": "LB",
+    "levels": "PAPER",
+    "acceptance": "PAPER",
+    "reproducibility": "REL",
 }
+# The tables that docs/paper/make_tables.py writes; the others wait for a run of their producer.
+SCRIPT_TABLES = frozenset({"levels", "acceptance", "base_open", "family_risk"})
 
 # --- BibTeX -------------------------------------------------------------------------------
 
@@ -471,8 +487,8 @@ MUST_NOT_CLAIM: tuple[Claim, ...] = (
         r"|boosted (?:trees?|models?)|the GLM|the GAM|the baselines?)\b"
         rf"{_gap(50)}\b(?:outperforms?|beats?|wins?|dominates?|is best|scores? best"
         r"|ranks? first)\b",
-        "baseline results on the suite come from package BASE and are not yet measured; no model "
-        "outside the baselines was run",
+        "the open tasks give the Scores of fixed library settings on one family (D-182, D-234): "
+        "the text gives the Scores and names no winner; no model outside the baselines was run",
         "LightGBM outperforms the GLM at level 2.",
         "The ranking among the baselines is a result, not a criterion.",
     ),
@@ -548,6 +564,44 @@ MUST_NOT_CLAIM: tuple[Claim, ...] = (
         "On the hidden cells LightGBM reached a mean of 0.9.",
         "No hidden-cell result exists before the leaderboard opens.",
     ),
+    Claim(
+        "validated-on-real",
+        r"\b(?:is|are|was|were|has been|have been)(?: (?!(?:not|never)\b)\w+)? "
+        r"(?:validated|verified|confirmed|tested|checked) (?:on|against|with) "
+        r"(?:an? |the |several |two |three )?(?:real|actual|public)(?:[- ]world)? "
+        r"(?:portfolios?|data|datasets?|claims)\b",
+        "no real portfolio was used for validation; nine aggregates of freMTPL2 set constants of "
+        "the data defects (D-132, D-177)",
+        "The generator was validated on a real portfolio.",
+        "insbench has not been validated on a real portfolio.",
+    ),
+    Claim(
+        "mark-separates-cells",
+        r"\b(?:some|two|three|four|five)(?: of the (?:six )?)? ?cells "
+        r"(?:are marked|(?:carry|have) the mark)\b"
+        r"|\b(?:the )?(?:unmarked|other two) cells? (?:is|are|do|does)\b",
+        "all six cells of suite-2027.1 carry the mark family-informative (D-234)",
+        "Four cells carry the mark family-informative.",
+        "All six cells carry the mark family-informative.",
+    ),
+    Claim(
+        "no-go-without-cost",
+        r"\b(?:little|nothing) (?:is|was|has been) lost\b"
+        rf"|\b(?:the no-go|dropping|removing)\b{_gap(60)}\bcosts? (?:little|nothing)\b",
+        "by FR2 the wide family was the better one at levels 2 to 4 (D-229 corrects D-217)",
+        "Little is lost by dropping the wider family.",
+        "Dropping the wider family gave up some protection against readers of the code.",
+    ),
+    Claim(
+        "verdict-on-glms",
+        r"(?<![\w-])(?:GLMs?|GAMs?|generali[sz]ed linear models?|additive models?)\b"
+        rf"{_gap(40)}\b(?:fails?|breaks? down|(?:is|are) (?:unsuitable|useless|unable|inferior)"
+        r"|cannot (?:handle|model|cope))\b",
+        "the flat GLM and GAM fit one free coefficient per postcode by default (D-225): their low "
+        "Scores at levels 3 and 4 are no verdict on the model classes",
+        "GLMs fail at levels 3 and 4.",
+        "The two low rows are the price of an unpenalised coefficient, not a verdict on GLMs.",
+    ),
 )
 
 
@@ -566,6 +620,10 @@ MORE_CATCHES: dict[str, tuple[str, ...]] = {
     "hidden-unbreakable": ("The hidden seeds can never be recovered.",),
     "realistic": ("The generator mirrors real portfolios.", "It reproduces real claims."),
     "leaderboard-secure": ("Hidden worlds are secure.",),
+    "validated-on-real": ("The levels were carefully tested against real data.",),
+    "mark-separates-cells": ("Four of the six cells are marked.",),
+    "no-go-without-cost": ("Dropping the wider family costs little.",),
+    "verdict-on-glms": ("An additive model cannot handle postcodes.",),
 }
 MORE_PASSES: dict[str, tuple[str, ...]] = {
     "leaderboard-open": (
@@ -574,6 +632,7 @@ MORE_PASSES: dict[str, tuple[str, ...]] = {
     ),
     "pypi": ("insbench is not on PyPI.", "The package was not uploaded to PyPI."),
     "realistic": ("Generative models that imitate a real portfolio pursue another aim.",),
+    "validated-on-real": ("No real portfolio was used for validation.",),
 }
 
 
@@ -634,6 +693,23 @@ def test_required_sections_in_order() -> None:
         m.group(1).strip() for m in re.finditer(r"^# (.+?)(?:\s+\{[^}]*\})?\s*$", body, re.M)
     ]
     assert headings == list(REQUIRED_SECTIONS)
+
+
+_HEADING = re.compile(r"^# (?P<title>.+?)\s+\{(?P<attributes>[^}]*)\}\s*$", re.M)
+_SECTION_LINK = re.compile(r"\[Section (?P<number>\d+)\]\(#(?P<id>[a-z-]+)\)")
+
+
+def test_section_references_point_to_their_sections() -> None:
+    text = _without_code_and_comments(_read(PAPER))
+    headings = [m.group("attributes") for m in _HEADING.finditer(text)]
+    assert len(headings) == len(REQUIRED_SECTIONS), "every section needs an identifier {#...}"
+    numbered = [attributes for attributes in headings if attributes != "-"]
+    numbers = {attributes.lstrip("#"): n for n, attributes in enumerate(numbered, start=1)}
+    links = list(_SECTION_LINK.finditer(text))
+    assert links, "the paper has no reference to a section"
+    for link in links:
+        assert numbers.get(link.group("id")) == int(link.group("number")), link.group(0)
+    assert not re.search(r"\bSections? \d", _SECTION_LINK.sub(" ", text)), "a bare section number"
 
 
 # --- Tests: citations ----------------------------------------------------------------------
@@ -789,6 +865,305 @@ def test_table_blocks_are_pending_or_generated() -> None:
         else:
             assert block.body.startswith("Pending:"), f"table {block.name}: pending text"
             assert block.producer in block.body, f"table {block.name}: name the producer"
+
+
+def test_make_tables_reproduces_the_committed_tables(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # run_path leaves no byte code beside the script; --out leaves paper.md alone.
+    paper = PAPER.read_bytes()
+    main = runpy.run_path(str(MAKE_TABLES))["main"]
+    assert main(["--out", str(tmp_path)]) == 0
+    capsys.readouterr()
+    assert {path.stem for path in tmp_path.iterdir()} == SCRIPT_TABLES
+    for path in sorted(tmp_path.iterdir()):
+        committed = TABLES / path.name
+        assert committed.is_file(), f"run {MAKE_TABLES.relative_to(ROOT)}: {path.name} is missing"
+        assert path.read_bytes() == committed.read_bytes(), (
+            f"{path.name} is out of date: run python {MAKE_TABLES.relative_to(ROOT)}"
+        )
+    assert PAPER.read_bytes() == paper
+
+
+def test_only_the_tables_without_a_run_are_pending() -> None:
+    pending = {
+        block.name for block in _table_blocks(_read(PAPER)) if block.body.startswith("Pending:")
+    }
+    assert pending == set(REQUIRED_TABLES) - _generated_tables()
+    assert _generated_tables() >= SCRIPT_TABLES
+
+
+def _numbers_missing(text: str, source: str) -> list[str]:
+    """The decimals, percentages and counts of ``text`` that ``source`` does not hold."""
+    found = [m.group(0) for r in (_NUMBER, _PERCENT, _N_OF_M) for m in r.finditer(text)]
+    return [number for number in found if not _contains_number_text(source, number)]
+
+
+def test_acceptance_table_quotes_its_sources() -> None:
+    # Independent of the check in the script: every row against the sections that it names.
+    lines = [line for line in _read(TABLES / "acceptance.md").splitlines() if line[:3] == "| v"]
+    assert len(lines) > 15
+    for line in lines:
+        *cells, sources = (cell.strip() for cell in line.strip("|").split("|"))
+        refs = [
+            f"spec:{ref[1:]}" if ref.startswith("§") else f"decisions:{ref}"
+            for ref in sources.split(", ")
+        ]
+        source = " ".join(_source_text(ref) for ref in refs)
+        row = " ; ".join(cells[1:])
+        assert not _numbers_missing(row, source), f"not in {sources}: {row}"
+    assert sum("**fails**" in line for line in lines) == 1, "the failure of v0.2 stays on record"
+
+
+def test_result_tables_quote_their_sources() -> None:
+    counts = "is above the additive ceiling in this many open worlds"
+    kept = [line for line in _read(TABLES / "base_open.md").splitlines() if counts not in line]
+    assert not _numbers_missing("\n".join(kept), _read(RESULTS))
+    risk = _read(TABLES / "family_risk.md")
+    source = " ".join(map(_source_text, ("spec:14.3.4", "spec:14.3.7", "decisions:D-228")))
+    assert not _numbers_missing(risk, source)
+
+
+def test_worlds_above_the_additive_ceiling_are_counted_from_the_results() -> None:
+    # The one derived line of base_open.md, counted here from the per-world tables again.
+    section = _read(RESULTS).split("### Every world, frequency")[1].split("\n## ")[0]
+    cells: list[str] = []
+    for table in re.findall(r"(?:^\|.*\n)+", section, re.M):
+        rows = [[c.strip() for c in line.strip("|").split("|")] for line in table.splitlines()]
+        values = {row[0]: row[1:] for row in rows}
+        pairs = zip(values["`baseline-lightgbm`"], values["*additive ceiling*"], strict=True)
+        above = [float(model) > float(ceiling) for model, ceiling in pairs]
+        cells.append(f"{sum(above)} of {len(above)} (`{rows[0][0]}`)")
+    assert len(cells) == 6
+    assert f"in this many open worlds: {', '.join(cells)}." in _read(TABLES / "base_open.md")
+
+
+# --- Tests: the numbers of the text against the cells that it names ---------------------------
+# A span only says that its number occurs in the source. These tests look up the cell itself.
+
+_LEVELS = ("0", "1", "2", "3", "4")
+_CELLS = ("L0", "L1", "L2", "L3", "L4", "L4T")
+
+
+def _rows(text: str, *header: str) -> dict[str, dict[str, str]]:
+    """The only pipe table of ``text`` with the columns ``header``, by the first cell of a row.
+
+    Spans are replaced by their text, minus signs are unified, code and emphasis marks dropped.
+    """
+    text = _SPAN.sub(r"\1", text.replace("\u2212", "-")).replace("`", "")
+    found = []
+    for table in re.findall(r"(?:^ *\|.*(?:\n|\Z))+", text, re.M):
+        names, _, *rows = (
+            [cell.strip().strip("*") for cell in line.strip().strip("|").split("|")]
+            for line in table.splitlines()
+        )
+        if set(header) <= set(names):
+            found.append({row[0]: dict(zip(names, row, strict=True)) for row in rows})
+    assert len(found) == 1, f"{len(found)} tables with the columns {header}"
+    return found[0]
+
+
+def _paragraphs(text: str) -> dict[str, str]:
+    """The text after each bold lead ``**Lead.**`` up to the next lead, heading or table."""
+    parts = re.split(r"^(?=\*\*[A-Z0-9]|#|<!-- table:)", _FENCED.sub(_blank, text), flags=re.M)
+    leads = [(re.match(r"\*\*([^*]+)\*\*", part), part) for part in parts]
+    return {" ".join(lead[1].split()): part for lead, part in leads if lead}
+
+
+class _Page:
+    """The numbers of the results page, as they are written there."""
+
+    def __init__(self) -> None:
+        text = _read(RESULTS)
+        self.parts = {
+            name: re.split(rf"^#+ {name}$", text, flags=re.M)[1].split("\n#")[0]
+            for name in (
+                "Frequency",
+                "Pure premium",
+                "Paired differences, frequency",
+                "Resolution, frequency",
+            )
+        }
+
+    def mean(self, entry: str, cell: str, target: str = "Frequency") -> str:
+        return _rows(self.parts[target], "Entry", *_CELLS)[entry][cell].split()[0]
+
+    def pair(self, first: str, second: str, cell: str) -> tuple[str, str, str]:
+        """Mean, standard deviation and half-width of the paired difference."""
+        name = f"{first} - {second}"
+        mean, _, sd = _rows(self.parts["Paired differences, frequency"], "Pair")[name][cell].split()
+        half = _rows(self.parts["Resolution, frequency"], "Pair")[name][cell]
+        return mean.lstrip("+"), sd, half
+
+
+def test_abstract_rounds_the_numbers_of_the_body() -> None:
+    (abstract,) = re.findall(r"^abstract: \|\n(.*?)^\S", _read(PAPER), re.S | re.M)
+    prior = _rows(_section(SPEC, "14.3.7"), "FR1", "R-FR1 (W3)")
+    sref = r"$S_\text{ref}$"
+    levels = ("0", "1", "4")
+    cells = [prior[level]["FR1"] for level in levels] + [prior[level][sref] for level in levels]
+    assert [span.text for span in _spans(abstract)] == [f"{float(c.split()[0]):.2f}" for c in cells]
+    assert {prior[level]["R-FR1 (W3)"] for level in levels} == {"fails"}
+    (worlds,) = {row[r"$N_\text{w}$"] for row in prior.values()}
+    assert f"on {worlds} registered worlds per level" in " ".join(abstract.split())
+    # "at level 3 by less than the standard error of the difference", over 8 open worlds
+    mean, sd, _ = _Page().pair("baseline-lightgbm", "family-dictionary", "L3")
+    assert "at level 3 by less than the standard error" in " ".join(abstract.split())
+    assert -float(sd) / math.sqrt(8) < float(mean) < 0
+
+
+def test_wider_family_tables_quote_the_cells_that_they_name() -> None:
+    spec, log = _section(SPEC, "14.3.7"), _decision("D-229")
+    adopted = _rows(spec, "FR1", "R-FR1", "Above cap", "Worlds", "Median", r"$N_\text{w}$")
+    record = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in _normalise_lines(spec)
+        if re.match(r"\| [12] \| [0-4] \|", line)
+    ]
+    wide = {(row[0], row[1]): row for row in record}  # by pass and level
+    assert len(wide) == 10
+    dictionary = _rows(log, "Level", "Dictionary model", "Second line, this family")
+    text = _read(PAPER)
+    prior = _rows(text, "Level", "FR1, adopted")
+    second = _rows(text, "Level", "FR2, adopted")
+    assert tuple(prior) == tuple(second) == _LEVELS
+    for level in _LEVELS:
+        one, two, fitted = wide["1", level], wide["2", level], dictionary[level]
+        assert list(prior[level].values())[1:4] == [adopted[level]["FR1"], one[8], two[8]]
+        line = [fitted["Second line, this family"], one[15].split()[0], two[15].split()[0]]
+        assert list(second[level].values())[1:] == [
+            fitted["Dictionary model"],
+            fitted["FR2"],
+            one[13],
+            two[13],
+            *line,
+        ]
+        # The text: the line is above every fitted model of the adopted family at levels 2 to 4,
+        # and below the dictionary model of the wider family at levels 2 and 3.
+        best = max(float(fitted["Dictionary model"]), float(fitted["Best baseline"]))
+        assert (float(line[0]) > best) == (level in "234")
+        if level in "23":
+            assert all(float(row[12]) > float(row[15].split()[0]) for row in (one, two))
+    lost = [span.text for span in _spans(_paragraphs(text)["What was lost."])]
+    gains = {
+        level: [float(dictionary[level]["FR2"]) - float(wide[p, level][13]) for p in "12"]
+        for level in "234"
+    }
+    falls = [
+        float(dictionary[level]["Second line, this family"]) - float(wide[p, level][15].split()[0])
+        for level in "234"
+        for p in "12"
+    ]
+    assert lost[:4] == [
+        *(f"{min(gain):.3f} to {max(gain):.3f}" for gain in gains.values()),
+        f"{min(falls):.2f} to {max(falls):.2f}",
+    ]
+    assert lost[4:] == [
+        wide["1", "3"][12],
+        wide["2", "3"][12],
+        dictionary["3"]["Dictionary model"],
+        wide["1", "2"][12],
+        wide["2", "2"][12],
+        wide["1", "2"][15].split()[0],
+        wide["2", "2"][15].split()[0],
+    ]
+
+
+def _normalise_lines(text: str) -> list[str]:
+    return [_normalise(line) for line in text.splitlines()]
+
+
+def test_paragraphs_quote_the_cells_that_they_name() -> None:
+    page = _Page()
+    glm, gam, boosted, mixed = (f"baseline-{name}" for name in ("glm", "gam", "lightgbm", "glmm"))
+    prior, dictionary = "family-prior", "family-dictionary"
+    linear, additive = "linear ceiling", "additive ceiling"
+    m, pair, amount = page.mean, page.pair, "Pure premium"
+    fr1 = _rows(_section(SPEC, "14.3.7"), "FR1", "R-FR1 (W3)")
+    errors = _rows(_decision("D-228"), "Level", "Standard error", "FR1 - cap")
+    marks = _rows(_section(SPEC, "14.3.7"), "Cell", "R-FR2 (W4)")
+    wins = r"Tasks with $S_\text{dict}$ above the baseline"
+    shown = [(glm, gam), (gam, boosted), (boosted, mixed), (boosted, prior), (boosted, dictionary)]
+    halves = [pair(*names, cell)[2] for names in shown for cell in _CELLS]
+    mixed_halves = [pair(boosted, mixed, cell)[2] for cell in ("L3", "L4", "L4T")]
+    behind = [pair(boosted, prior, cell)[0] for cell in ("L2", "L3", "L4", "L4T")]
+    closest = min(errors.values(), key=lambda row: abs(float(row["FR1 - cap"])))
+    expected = {
+        "Levels 0 to 2.": [m(glm, "L0"), m(gam, "L1"), m(boosted, "L2"), m(additive, "L2")],
+        "Levels 3 and 4: the two flat models.": [
+            m(glm, "L3"),
+            m(gam, "L3"),
+            max(m(entry, cell) for entry in (glm, gam) for cell in ("L4", "L4T")),
+            *(m(mixed, cell) for cell in ("L3", "L4", "L4T")),
+        ],
+        "The boosted model and the additive ceiling.": [
+            *(m(entry, c) for c in ("L2", "L3", "L4", "L4T") for entry in (boosted, additive)),
+            "3 of 8",  # counted in the test of the generated table
+            m(linear, "L3"),
+        ],
+        "Severity and pure premium.": [
+            m(entry, cell, amount) for cell in ("L0", "L2") for entry in (glm, boosted)
+        ],
+        "Uncertainty.": [
+            "95 %",
+            min(halves),
+            max(halves),
+            min(mixed_halves),
+            max(mixed_halves),
+        ],
+        "The prior without data.": [
+            fr1["1"]["FR1"],
+            fr1["1"][r"$S_\text{ref}$"].split()[0],
+            closest["FR1 - cap"],
+            fr1["4"]["FR1"],
+            m(prior, "L4"),
+            pair(boosted, prior, "L4")[0],
+        ],
+        "The prior with data.": [
+            marks["L2"][wins],
+            marks["L2"]["FR2"],
+            pair(boosted, dictionary, "L2")[1],
+            marks["L3"]["FR2"],
+            marks["L3"][wins],
+            pair(boosted, dictionary, "L3")[1],
+            marks["L4"]["FR2"],
+            pair(boosted, dictionary, "L4")[1],
+        ],
+        "What it cannot show.": [
+            m(prior, "L0"),
+            m(glm, "L0"),
+            m(prior, "L1"),
+            m(gam, "L1"),
+            min(behind),
+            max(behind),
+        ],
+        "Why the Score needs the two family rows.": [
+            m(prior, "L1"),
+            m(boosted, "L1"),
+            *pair(boosted, prior, "L1")[:2],
+            m(dictionary, "L2"),
+        ],
+        "What the baseline table does not say.": ["0.033"],  # row L4.2 of the acceptance table
+        "Resolution with 12 hidden worlds.": [
+            pair(boosted, mixed, "L3")[0],
+            pair(boosted, mixed, "L3")[2],
+            pair(boosted, dictionary, "L3")[0],
+            pair(boosted, dictionary, "L3")[2],
+        ],
+    }
+    paragraphs = _paragraphs(_read(PAPER))
+    quoted = {
+        lead: [_normalise(s.text) for s in _spans(part) if s.src.startswith("table:")]
+        for lead, part in paragraphs.items()
+    }
+    assert {lead: numbers for lead, numbers in quoted.items() if numbers} == expected
+    in_errors = float(closest["FR1 - cap"]) / float(closest["Standard error"])
+    without_data = " ".join(paragraphs["The prior without data."].split())
+    assert f"at level {closest['Level']}, which is {in_errors:.0f} standard errors" in without_data
+    # "within 0.06 of the best fitted baseline in every cell"
+    for cell, row in marks.items():
+        best = float(row[r"$S_\text{ref}(T_\text{cell})$"].split()[0])
+        assert best - max(float(m(prior, cell)), float(m(dictionary, cell))) < 0.06
 
 
 # --- Tests: claims -------------------------------------------------------------------------

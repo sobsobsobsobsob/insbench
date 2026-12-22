@@ -52,6 +52,11 @@ D-228; baselines on the tuning worlds 0–19, 200,000 policies) gives:
 | 3 | 0.6225 | 0.7555 (`LightGBMPoisson`) | 0.6755 | holds |
 | 4 | 0.6393 | 0.6597 (`LightGBMPoisson`) | 0.5797 | fails |
 
+At level 4 this comparison favours the prior: FR1 is computed on the clean features and the true
+total, while the baselines read the published, defective records. The reference entry
+`family-prior`, which reads the published records too, has 0.53 in the cell `L4`, and the best
+baseline 0.67 ([Results](results/index.md)). The rule was fixed this way before the run.
+
 **With the claims of the task it is worth more.** A second statistic, FR2, takes a model that
 learns the shapes of the pair effects from 80 other worlds of the public generator and their
 strengths from the training claims of the task. FR2 is its mean Score minus that of the best
@@ -116,8 +121,9 @@ a new major version or a knob that is off by default.
   Every standardised summand of `nonlin` is saturated by 3·tanh(v/3); this is part of the
   generator and is frozen.
 - **The driver-age U of level 1** (D-053). It is exaggerated on purpose: about 4.9 at age 20 and
-  4.8 at age 90 against the minimum (medians over `dgp_seed` 0–99, range 2.9–9.2), where real
-  portfolios show roughly 1.5 to 2 (both rough figures without a source). It is a property of
+  4.8 at age 90 against the minimum (medians over `dgp_seed` 0–99; range 2.9–9.2 at age 90), where
+  real portfolios show roughly 3 to 5 at age 20 and 1.5 to 2 for the oldest drivers (rough figures
+  without a source). It is a property of
   the benchmark, so that non-linear shapes carry a measurable share of the attainable Score; it
   is not a calibration claim.
 - **`bonus_malus` and `vehicle_brand`** (D-055). They are not paired across
@@ -154,8 +160,8 @@ a new major version or a knob that is off by default.
   interaction term involves a vehicle model or a postcode.
 - **Independent hc effects** (row 22). The hc effects of the frequency and the severity are
   independent draws (D-108); a correlated severity effect has no source.
-- **L3.1** (row 23). L3.1 certifies learnability only (the flat GLM loses about 0.7 of the
-  Score); L3.2 carries the information (spec §12.12). The criterion is kept as run.
+- **L3.1** (row 23). L3.1 certifies learnability only (the flat GLM scores 0.55 lower,
+  the median over the acceptance worlds); L3.2 carries the information (spec §12.12). The criterion is kept as run.
 - **The nugget** (row 27). The postcode field has a nugget of 0.1; a world whose field fails its
   positive-definiteness guard raises `WorldError` (spec §12.5). The periodised Matérn field is
   not adopted.

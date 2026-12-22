@@ -142,11 +142,11 @@ and commit ff91df2 the code.
   `insbench.baselines` (41 were missing). The examples use only the public API
   and run in the fast suite (D-230).
 - Draft preprint in docs/paper (D-180), not published. It has a working title,
-  an authors placeholder, an abstract, sections from the introduction to
-  availability, and results sections that name the generated tables that will
-  fill them (BASE, CLOSE, LB, REL, PAPER). It cites 37 references, each
-  checked against its record on 2026-12-17. Build with pandoc
-  (docs/paper/README.md).
+  an authors placeholder, an abstract and all sections up to availability.
+  `docs/paper/make_tables.py` writes four of its tables from the specification
+  and the results page; the tables of the hidden cells and of the platforms wait
+  for the leaderboard and for CI. It cites 37 references, each checked against
+  its record on 2026-12-17. Build with pandoc (docs/paper/README.md).
 - Tests/test_paper.py, which needs no pandoc. It checks that every citation
   resolves to an entry with a `verified` record, that every number in the
   prose carries a source span found verbatim in docs/spec.md or

@@ -1328,8 +1328,8 @@ features belong to neither):
   features, so a pairwise class would have ceiling 1 by construction; it is
   not computed.
 
-In v0.3 both classes stay on the ten base features: `vehicle_model` and
-`postcode` belong to neither (§12.6, D-097).
+In v0.3 both classes stay on the nine base features of the truth:
+`vehicle_model` and `postcode` belong to neither (§12.6, D-097).
 
 **Meaning.** additive − linear is the share of the attainable Score (the
 oracle's 1) that needs non-linear main effects. 1 − additive is the share
@@ -5102,7 +5102,22 @@ process, two BLAS threads; the measurements on tuning worlds follow them).
   the noise estimate a second one on `seed` 1–20 of `dgp_seed` 0 (about
   45 min each per confirmed candidate).
 
-**Results:** to be filled in after the acceptance run.
+**Results** (the one run of 2026-12-16 at commit 69250f5, version 0.3.0.dev0,
+macOS arm64; computed again from its raw records on 2026-12-22, when they were
+entered here). Worlds 2000–2019, 200 000 policies, `seed = dgp_seed`:
+
+| Criterion | Worlds in which it holds | Median | Smallest (world) |
+| --- | --- | --- | --- |
+| L3.1: `PoissonGLMM` − flat `PoissonGLM` | 20 of 20 | 0.5535 | 0.4254 (2003) |
+| L3.2: `PoissonGLMM` − `PoissonGLM` without the hc columns | 20 of 20 | 0.0763 | 0.0613 (2005) |
+| L3.3: share of `vehicle_model` + `postcode`, at least 0.08 | 20 of 20 | 0.1759 | 0.1679 (2018) |
+| Drift F: Score at random − out of time, over all fitted models and levels | 20 of 20 at each level | — | 0.1280 (`PoissonGAM`, level 1, 2014) |
+| Drift S: the same | 20 of 20 at each level | — | 0.2493 (`GammaGLM`, level 1, 2007) |
+| Drift P: the same | 20 of 20 at each level | — | 0.1876 (`LightGBMTweedie`, level 1, 2010) |
+
+The frequency of 1 000 000 policies at level 3 was within ±2 % and the 24 cases
+of unchanged data passed. The run took 4.5 min and 2.2 GB without drift, 30 min
+and 4.8 GB for the 12 drift tests. All criteria hold.
 
 ## 13. Real life (v0.4)
 
@@ -7544,7 +7559,8 @@ of twenty misses the limit of 4 sd, with 3.82. The runs were not repeated,
 because a second try after a failure would have been a third pass (invariant
 9). The worlds 4000–4019 were never built.
 
-Little is lost by it. The constants of pass 2, which pass every realism check
+By FR1 little is lost by it. By FR2 more is lost at levels 2 to 4 (D-229,
+§14.3.7). The constants of pass 2, which pass every realism check
 except R3 at level 1, change FR1 little: at levels 0–4 it is 0.9357, 0.9210,
 0.7049, 0.6041 and 0.6214 in the wide family, against 0.9144, 0.9541, 0.7329,
 0.6202 and 0.6380 in the narrow one. The constants of pass 1 lowered it more

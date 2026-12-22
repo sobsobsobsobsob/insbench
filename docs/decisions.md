@@ -8397,7 +8397,11 @@ worlds without the tool and got the same floats.
 - **What it means.** A prediction from the public generator code, with no
   claim of the task and only its total set right, scores 0.92 at level 0, 0.95
   at level 1 and 0.64 at level 4, where the best fitted baseline reaches 0.99,
-  0.98 and 0.66 on the tuning worlds. The Score of a leaderboard entry
+  0.98 and 0.66 on the tuning worlds. At level 4 the two are not on the same
+  data: FR1 reads the clean features and the true total, the baselines read the
+  published, defective records. The reference row `family-prior`, which reads
+  the published records too, has 0.53 in `L4` (D-234). The rule was fixed with
+  the clean features before the run and stands. The Score of a leaderboard entry
   at these levels therefore says little about what the entry learned from the
   data; the tracks and the reference row `family-prior` show it.
 - The raw file `confirm.jsonl` stays in the working notes; its SHA-256 is
@@ -8434,9 +8438,12 @@ the open tasks of the suite.
   levels 2 to 4: the lead of the dictionary was 0.018 to 0.020 smaller at level
   2, 0.009 to 0.011 at level 3 and 0.018 to 0.023 at level 4, and the second
   line was 0.05 to 0.07 lower. So the no-go costs some protection against
-  readers of the generator code. The verdict stands: the family failed its
-  realism checks in the last allowed pass, FR2 had no part in that rule, and
-  even the wide family failed R-FR2 at levels 2 and 3.
+  readers of the generator code. The verdict stands: level 0 missed the drift
+  criterion in the last allowed pass (3.82 of 4 noise sd in one world; level 1
+  also missed a realism check), FR2 had no part in that rule, and even the wide
+  family failed R-FR2 at levels 2 and 3. The fall of the second line says little
+  at levels 2 and 3, because the dictionary model of the wide family lies above
+  its own line there.
 - **What the documents say.** The limitations page, spec §14.3.7 and the paper
   give this table. Entries that use the generator code or other worlds declare
   it and stand in their own track (D-170); the reference row
@@ -8594,15 +8601,17 @@ Carries out D-182, W4 of D-174 and the marks of D-170.
   `mark --write`, once: `family_informative` is true for all six cells. They
   change no Score, ranking or quota, and the rules version stays 2027.1-r1.
 - **What it means.** The mark no longer separates cells: it holds for the whole
-  suite. A model that uses the public generator comes within 0.06 of the best
-  baseline in every cell and beats it in two. A reader has to look at the
-  tracks and at the two `family` rows instead.
+  suite. The dictionary model comes within 0.06 of the best baseline in every
+  cell and beats it in two; in `L0` and `L1` there are no interactions, so it
+  takes nothing from other worlds there. The prior, which sees no claim but the
+  total, is within 0.06 in `L0` and `L1` and 0.14 to 0.17 below in the other
+  four cells. A reader has to look at the tracks and at the two `family` rows.
 - **Resolution** of a cell (half-width of the 95 % interval of a mean paired
   difference over 12 hidden worlds, frequency), in place of the provisional
   values of D-158: 0.003 to 0.010 between `baseline-glm` and `baseline-gam` at
   levels 2 to 4; 0.012 to 0.031 between `baseline-lightgbm` and
-  `baseline-glmm`; up to 0.055 for pairs with one of the two flat models at
-  levels 3 and 4. The sentence of the rules that differences of 0.01 to 0.02 are
+  `baseline-glmm`; up to 0.055 for pairs of fitted models with one of the two
+  flat models at levels 3 and 4. The sentence of the rules that differences of 0.01 to 0.02 are
   no evidence stands.
 - **Alternatives:** none open. The rules, the margins and the tasks were fixed
   before the run.

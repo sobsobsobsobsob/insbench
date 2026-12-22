@@ -60,7 +60,9 @@ training policies and 43,987 to 45,049 claims. The per-world table is in spec §
 (`family_risk.py confirm --registered D-227 --workers 4`, macOS arm64, Python 3.12.15, numpy
 2.5.3; 1598 s, 1.1 GB peak resident memory in the main process). 1,000 worlds were built at each
 level and none raised `WorldError`. The rule fails at levels 0, 1 and 4, so the cells `L0`, `L1`,
-`L4` and `L4T` carry the mark. The smallest distance to a cap is 8 standard errors (level 0).
+`L4` and `L4T` carry the mark. The smallest distance to a cap is 8 standard errors (level 0). At
+level 4 FR1 reads the clean features, while the baselines behind the cap read defective records
+([Limitations](limitations.md#the-family-of-worlds-is-public)).
 
 | Level | FR1 | Standard error | Median | Worlds above the cap | Cap | FR1 − cap | Rule |
 | --- | --- | --- | --- | --- | --- | --- | --- |

@@ -12,7 +12,32 @@ agent.
 | --- | --- |
 | `paper.md` | the paper: pandoc Markdown with a YAML metadata block, citations as `[@key]`, mathematics as `$...$` |
 | `references.bib` | the bibliography; only entries whose source was opened and checked |
-| `tables/` | generated tables, one Markdown file per table block of `paper.md` (none yet) |
+| `make_tables.py` | the script that writes the tables of the next row and puts them into `paper.md` |
+| `tables/` | generated tables, one Markdown file per table block of `paper.md`: `levels`, `acceptance`, `base_open`, `family_risk` |
+
+## Tables
+
+From the root of the repository, with insbench installed:
+
+```bash
+python -B docs/paper/make_tables.py             # write tables/*.md and fill their blocks in paper.md
+python -B docs/paper/make_tables.py --out DIR   # write the four files to DIR only
+```
+
+The script needs the standard library and insbench. It measures nothing and builds no world, and two
+runs give the same bytes. `-B` keeps byte code out of this directory.
+
+| Table | Read from |
+| --- | --- |
+| `levels` | `insbench.list_levels()`; the meaning of each knob is text of the script |
+| `acceptance` | the results of spec §9, §10.10, §12.12 and §13.12 and of D-179. The rows are text of the script; it stops when a number of a row is not in the sources that the row names |
+| `base_open` | `docs/results/suite-2027.1-open.md` |
+| `family_risk` | spec §14.3.7 and D-228 |
+
+When one of these documents changes, run the script again and read the prose around the table: the
+script does not update sentences. The two tables of the wider family are written by hand in
+`paper.md`, with a span on every number; the tests compare each of their cells with spec §14.3.7 and
+D-229.
 
 ## Build
 
@@ -33,8 +58,9 @@ pandoc: they read `paper.md` and `references.bib` as text.
    cited. Every entry has the field `verified = {YYYY-MM-DD: <what was read and what it
    confirmed>}`. The field is a custom one, not `note`, so that the record of the check is never
    printed in the rendered bibliography (BibTeX styles such as plain print `note`; every style
-   ignores an unknown field). A source that was not opened and checked does not enter;
-   an idea that needs it goes to the open points of the package report instead.
+   ignores an unknown field). What the text says about a source must not go beyond this field. A
+   source that was not opened and checked does not enter; an idea that needs it goes to the open
+   points of the package report instead.
 2. **Numbers.** Every decimal number, number in scientific notation, percentage and count of the
    form "n of m" in the prose (outside code and comments) sits in a span that names its source:
    - `[0.331]{.measured src="decisions:D-179"}` for a measurement;
@@ -44,9 +70,13 @@ pandoc: they read `paper.md` and `references.bib` as text.
    of `docs/decisions.md`) or `table:<name>` (the generated file `tables/<name>.md`). The test
    requires the span text to appear verbatim in that source. Integers such as world ranges and
    sizes fixed by the design need no span. A sign does not hide a number (`-0.02` needs a span).
+   A span only shows that its number occurs in the source. For the abstract, the tables of the wider
+   family and every paragraph that quotes a generated table, the tests also look up the cell that the
+   sentence names. A new paragraph with such a number needs an entry in
+   `test_paragraphs_quote_the_cells_that_they_name`.
    The body of a table block whose generated file exists is not checked for spans: its numbers
    are those of the generated file, which rule 3 compares with the block.
-3. **Tables.** A table that a later run produces is a block
+3. **Tables.** Every table that is generated, or that waits for a run, is a block
 
    ```text
    <!-- table: <name> | producer: <package> | source: <where the numbers come from> -->
@@ -54,21 +84,23 @@ pandoc: they read `paper.md` and `references.bib` as text.
    <!-- end table: <name> -->
    ```
 
-   Once `tables/<name>.md` exists, the block must hold exactly its content. The blocks of the
-   packages BASE (`base_open`) and CLOSE (`family_risk`) and the hidden cells (`hidden`) are
-   required.
-4. **Claims.** `MUST_NOT_CLAIM` in `tests/test_paper.py` lists statements that no Markdown file of
+   Once `tables/<name>.md` exists, the block must hold exactly its content. The six blocks
+   `levels`, `acceptance`, `base_open`, `family_risk`, `hidden` and `reproducibility` are required,
+   and only the last two may be pending. `make_tables.py` must reproduce the four files byte for
+   byte, and their numbers must occur in the documents that they name.
+4. **Sections.** Every section has an identifier (`# Results {#results}`), and a reference to it is
+   a link that carries its number, `[Section 9](#results)`. The number must be that of the section.
+5. **Claims.** `MUST_NOT_CLAIM` in `tests/test_paper.py` lists statements that no Markdown file of
    this directory may make, each with its reason and with a sentence the pattern must catch and one
    it must let pass. Extend the list rather than weakening a pattern.
-5. **Authors.** The metadata block keeps the single author line of the placeholder until the owner
+6. **Authors.** The metadata block keeps the single author line of the placeholder until the owner
    sets the authors; no e-mail address appears in this directory.
 
 ## What is still a placeholder
 
 - The title, the authors and the date line.
-- The tables `levels` and `acceptance` (package PAPER, final wave), `base_open` (package BASE),
-  `family_risk` (package CLOSE, after the confirmation run W3), `hidden` (after the
-  leaderboard opens) and `reproducibility` (gate G2, package REL).
+- The table `hidden`: the hidden half of the suite is not built and the leaderboard is not open.
+- The table `reproducibility`: no run on another platform has taken place (gate G2, package REL).
 - Figures: none yet. A figure enters with the script that draws it from recorded data.
 - Appendices (notation, the knob table, the card schema, the acceptance protocols): not written.
 
