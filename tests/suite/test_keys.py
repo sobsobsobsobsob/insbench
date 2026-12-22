@@ -18,7 +18,9 @@ import numpy as np
 import pytest
 
 import insbench.suite._build as build_module
-from insbench.config import KNOB_NAMES
+import insbench.suite._definition as definition_module
+import insbench.suite._keys as keys_module
+from insbench.config import KNOB_NAMES, Knobs, resolve_knobs
 from insbench.suite import get_suite
 from insbench.suite._build import build_task
 from insbench.suite._definition import SuiteDefinition, TaskSpec
@@ -178,7 +180,7 @@ DESCRIPTOR_CHANGES: dict[str, dict[str, Any]] = {
     "split kind": {"split_kind": "out_of_time"},
     "test size": {"test_size": "0.25"},
     "a knob": {"overrides": {"frailty_var": 0.25}},
-    "knob names": {"knob_names": tuple(KNOB_NAMES)},
+    "knob names": {"knob_names": KNOB_NAMES[:-1]},
     "sample streams": {"sample_streams": "plain"},
     "build": {"build": 2},
     "generator": {"generator": "1.0.1"},
@@ -196,25 +198,61 @@ def test_changing_any_descriptor_field_changes_the_task_key_and_both_seeds(field
     assert sample_seed(a) != sample_seed(b)
 
 
-def test_a_knob_outside_knob_names_at_its_default_changes_no_seed() -> None:
-    # world_structure (v1.0) is a running knob outside the 29 recorded names of the practice
-    # suites: at its default it moves nothing, and the vectors computed under 0.4's knob set hold.
+@dataclasses.dataclass(frozen=True)
+class LaterKnobs:
+    """The knobs of a later insbench: the 29 of this one and ``colour``."""
+
+    knobs: Knobs
+    colour: object
+
+    def to_dict(self) -> dict[str, object]:
+        return {**self.knobs.to_dict(), "colour": self.colour}
+
+
+@pytest.fixture
+def later_knob(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Play a later insbench that has one knob more, ``colour`` with the default ``"red"``."""
+
+    def resolve(level: int, overrides: Any = None) -> LaterKnobs:
+        known = dict(overrides or {})
+        colour = known.pop("colour", "red")
+        return LaterKnobs(resolve_knobs(level, known), colour)
+
+    for module in (keys_module, definition_module):
+        monkeypatch.setattr(module, "KNOB_NAMES", (*KNOB_NAMES, "colour"))
+        monkeypatch.setattr(module, "resolve_knobs", resolve)
+    return "colour"
+
+
+def test_a_knob_outside_knob_names_at_its_default_changes_no_seed(later_knob: str) -> None:
+    # A knob added after the suite was defined is outside the 29 recorded names: at its default
+    # it moves nothing, and the vectors computed without it hold.
     spec = practice_spec()
-    assert "world_structure" in KNOB_NAMES
-    assert "world_structure" not in spec.knob_names
+    assert spec.knob_names == KNOB_NAMES
+    assert later_knob in keys_module.KNOB_NAMES
     check_descriptor(spec)
     assert task_key(PRACTICE_KEY, spec).hex() == VECTORS["task_key"]
+
+
+def test_a_knob_outside_knob_names_off_its_default_is_a_mismatch(later_knob: str) -> None:
+    # Rule 2 alone sees it: the descriptor holds the recorded names only, so its hash agrees.
+    spec = dataclasses.replace(practice_spec(), overrides={later_knob: "blue"})
+    assert descriptor_sha256(spec.descriptor()) == spec.descriptor_sha256
+    with pytest.raises(SuiteMismatch) as caught:
+        check_descriptor(spec)
+    assert caught.value.kind == "descriptor"
+    assert str(caught.value) == "L2-H01: descriptor"
 
 
 @pytest.mark.parametrize(
     "changes",
     [
         {"overrides": {"frailty_var": 0.25}},  # a changed knob in knob_names: rule 3
-        {"overrides": {"world_structure": "wide"}},  # a knob outside knob_names moved: rule 2
+        {"overrides": {"no_such_knob": 1}},  # an override that this insbench does not know
         {"knob_names": (*VECTORS["knob_names"], "no_such_knob")},  # rule 1
         {"level": 3},  # any other descriptor field: rule 3
     ],
-    ids=["knob-in-names", "knob-outside-names", "unknown-name", "level"],
+    ids=["knob-in-names", "unknown-override", "unknown-name", "level"],
 )
 def test_descriptor_check_raises_suite_mismatch(changes: dict[str, Any]) -> None:
     spec = dataclasses.replace(practice_spec(), **changes)

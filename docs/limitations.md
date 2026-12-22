@@ -29,6 +29,41 @@ None at 1.0.0. A bug in the generator whose fix would change data is not fixed w
 version: it is listed here, a fix may be offered through a knob that is off by default, and a
 fix on the default path is 2.0.0 and starts a new suite ([Stability](stability.md#generated-data)).
 
+## The family of worlds is public
+
+**Hidden seeds hide the world, not the family.** The generator is open source. Anyone can read in
+the code which effects a level has, their shapes, the eight interaction pairs it draws from and
+every distribution, and can build any number of other worlds of the same level. A method can use
+this on the hidden tasks. No technical measure prevents it: the rules ask for declarations
+(`uses_generator_code`, `uses_other_worlds`), and tracks are declared, not verified
+([Rules](leaderboard/rules.md)).
+
+**How much it is worth.** The statistic FR1 (spec §14.3) is the mean Score of a prediction that
+uses the generator code and no data of the task, except that its total is set to the true one; a
+Score below 0 counts as 0. A level passes the rule R-FR1 if FR1 is at
+least 0.08 below the best fitted baseline. On the tuning worlds (`dgp_seed` 0–99 for FR1, 0–19 for
+the baselines; 200,000 policies) levels 0, 1 and 4 fail it:
+
+| Level | FR1 | Best fitted baseline | Limit (baseline − 0.08) | R-FR1 on the tuning worlds |
+| --- | --- | --- | --- | --- |
+| 0 | 0.9144 | 0.9886 (`PoissonGLM`) | 0.9086 | fails |
+| 1 | 0.9541 | 0.9786 (`PoissonGAM`) | 0.8986 | fails |
+| 2 | 0.7329 | 0.8907 (`LightGBMPoisson`) | 0.8107 | holds |
+| 3 | 0.6202 | 0.7555 (`LightGBMPoisson`) | 0.6755 | holds |
+| 4 | 0.6380 | 0.6597 (`LightGBMPoisson`) | 0.5797 | fails |
+
+These values decide no mark. The marks `family-informative` of the suite come from a confirmation
+on 1,000 other worlds (W3) and from the open tasks of the suite (W4); neither has been run
+([Acceptance](acceptance.md)). A second statistic, FR2, asks what a model gains when it learns its
+pair effects from other worlds. Levels 0 and 1 have no pair effects, so there it cannot show such
+a gain. It has not been measured on this family yet.
+
+**A wider family was tried and not adopted.** Stage v1.0 tried worlds that also draw which
+features act, the shapes of the effects and the interacting pairs. After the second and last tuning
+pass such worlds missed their criteria at levels 0, 1 and 4, met them at level 2, and were not
+measured completely at level 3. The no-go rule fixed before the runs then applied, because it
+needs level 0 (D-217; spec §14.2 has the numbers). insbench 1.0 has one family.
+
 ## Constants without a source
 
 **Every constant of the generator without a source has the status `frozen, no source`.** No
@@ -94,8 +129,7 @@ a new major version or a knob that is off by default.
   brand with policy weights, so the spread of the effects depends on the rank of the model (for
   B12 at 400 models the sd of the model effect is about 0.69 for rank 001 and 1.11 for rank 006).
 - **No hc interaction** (row 21). The vehicle model depends on the brand only, and no
-  interaction term involves a vehicle model or a postcode, in the wide family too (D-172 does
-  not widen the high-cardinality components).
+  interaction term involves a vehicle model or a postcode.
 - **Independent hc effects** (row 22). The hc effects of the frequency and the severity are
   independent draws (D-108); a correlated severity effect has no source.
 - **L3.1** (row 23). L3.1 certifies learnability only (the flat GLM loses about 0.7 of the
@@ -272,7 +306,8 @@ Besides the items above (spec §14 and §14.12.8):
   number of policies for levels 0–4 are in the stage reports of v0.1 to v0.4);
 - baseline results on the hidden cells of a suite before the leaderboard opens;
 - enforcement of the blind track: tracks are declared, not verified (D-170);
-- `world_structure="wide"` as a default.
+- a wider family of worlds: it was tried and not adopted
+  ([The family of worlds is public](#the-family-of-worlds-is-public), D-217).
 
 ## Readings confirmed by the freeze
 

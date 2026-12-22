@@ -1269,11 +1269,10 @@
    "missing_mechanism",
    "error_rate",
    "duplicate_rate",
-   "exposure_error_rate",
-   "world_structure"
+   "exposure_error_rate"
   ],
   "min_readable_schema": 4,
-  "schema_version": 5
+  "schema_version": 4
  },
  "classes": {
   "insbench.Calibration": {

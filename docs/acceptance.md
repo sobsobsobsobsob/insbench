@@ -1,7 +1,7 @@
 # Acceptance of v1.0
 
 v1.0 changes no data of levels 0–4, so its acceptance protocol has three parts (spec §14.14,
-D-184): the criteria of the wide family on fresh pre-registered worlds (W1–W5), the D-071
+D-184): the frozen data and the family-risk rules (W1, W3, W4), the D-071
 severity criterion at its decided size, and a checklist of the deliverables (X1–X14). The
 overview's two acceptance clauses are X10 (an external participant submits without help) and
 X11 (generation of the whole suite is reproduced in CI). No threshold, criterion or world list
@@ -10,17 +10,16 @@ of this page is changed after its run.
 Until GitHub Actions runs for the repository, every result on this page is verified locally
 and CI is pending (D-185).
 
-!!! note "To be completed by the packages WIDE-T and CLOSE"
-    The results of W1–W5 and the state of X1–X14 are written here as measured when they are
-    run: the date, the commit, the per-world tables with the median and the smallest margin
+!!! note "To be completed when they are run"
+    The results of W1, W3 and W4 and the state of X1–X14 are written here as measured: the date, the commit, the per-world tables with the median and the smallest margin
     with its world, the run time and the peak memory. Only the D-071 result exists so far.
 
 ## Pre-registered worlds
 
 | `dgp_seed` | Criteria | Registered before any world of the range exists |
 | --- | --- | --- |
-| 4000–4019 | W2 | the registration entry of D-174 |
-| 10000–10999 | W3, W5 | the registration entry of D-174 |
+| 4000–4019 | none (W2 lapsed, D-217); never built, and stays reserved | — |
+| 10000–10999 | W3 | a registration entry that names D-174, not written yet |
 | 5000–5019 | the D-071 criterion | D-179 |
 | 1000–1019, 2000–2019, 3000–3019 | the criteria of v0.1–v0.4, unchanged, with the D-071 criterion at 1,000,000 policies on 1000–1019 | D-023, D-090, D-129 |
 
@@ -49,24 +48,34 @@ World 1015 has p = 0.331 (W = 42.29 on 39 degrees of freedom, 44,487 training cl
 the 40 is below 0.05, as expected under the null (about 2 of 40). Each world has 800,000
 training policies and 43,987 to 45,049 claims. The per-world table is in spec §10.10.
 
-## Criteria of the wide family (W1–W5)
-
-A level is a *candidate* for the wide family (the knob `world_structure`) if it passes every
-level criterion and the realism checks on the tuning worlds; a candidate *qualifies* if it
-passes W2 and W5.
+## Frozen data and family risk (W1, W3, W4)
 
 | # | Criterion | Worlds | Consequence of failure, fixed in advance |
 | --- | --- | --- | --- |
-| W1 | The data under `"narrow"` equal those of v0.4: `tests/test_frozen.py` green and every golden data file unchanged | the golden cells | the stage does not close |
-| W2 | At each candidate level, every criterion of its level, under `"wide"` | 4000–4019 | the level does not qualify; nothing is retuned |
+| W1 | The data equal those of v0.4: `tests/test_frozen.py` green and every golden data file unchanged | the golden cells | the stage does not close |
 | W3 | The zero-data family prior FR1 stays at least 0.08 below the reference Score, at each level | 10000–10999 | the cells of the level carry the mark `family-informative` |
 | W4 | The pair-conditional dictionary model FR2 is at most −0.02 per cell, on the 8 open tasks of the cell | open tasks of `suite-2027.1` | the cell carries `family-informative` |
-| W5 | No world of a candidate level fails to build | 10000–10999 | the level does not qualify |
 
-If levels 0 and 2 do not both qualify, the knob `world_structure` is removed before `1.0.0rc1`,
-every cell is narrow, and the outcome "tracks only" is recorded (D-174, owner-approved).
+**Results of W3 and W4:** not run yet. W3 needs its registration entry first. On the tuning
+worlds 0–99, which decide no mark, the rule of W3 fails at levels 0, 1 and 4 and holds at levels
+2 and 3 (spec §14.3.7).
 
-**Results:** not run yet.
+**The wide family: not adopted** (2026-12-22, D-217). The plan of the stage had a second, wider
+family of worlds behind a knob `world_structure`, with two more criteria: W2, the level criteria
+on the worlds 4000–4019, and W5, no world that fails to build. Its no-go rule was approved by the
+owner before the runs (D-174): if levels 0 and 2 do not both pass on the tuning worlds after at
+most two tuning passes, the knob is removed. After the second pass:
+
+| Level | Realism checks | Level criteria on the tuning worlds | Candidate |
+| --- | --- | --- | --- |
+| 0 | hold | the drift margin is below 4 noise sd in 1 of 20 worlds (3.82) | no |
+| 1 | `bonus_malus` has too small an effect in 10 of 100 worlds (at most 5 allowed) | additive − linear below 0.08 in 2 of 100 worlds | no |
+| 2 | hold | hold | yes |
+| 3 | hold | 12 of 15 hold, 3 not measured | no verdict |
+| 4 | hold | the severity `GammaGLM` misses 4 noise sd in 17 of 20 worlds | no |
+
+Level 0 failed, so the knob was removed before `1.0.0rc1` and W2 and W5 lapsed. The numbers of
+both passes are in spec §14.2. The code is in the history at commit `ff91df2`.
 
 ## Checklist (X1–X14)
 
@@ -74,7 +83,7 @@ every cell is narrow, and the outcome "tracks only" is recorded (D-174, owner-ap
 | --- | --- | --- | --- |
 | X1 | Fast suite green, with coverage ≥ 90 % | `1.0.0rc1` | to be reported |
 | X2 | Default path frozen: W1 | `1.0.0rc1` | to be reported |
-| X3 | Wide family: W2, W3 and W5 run once and reported, or the no-go outcome recorded | `1.0.0rc1` | to be reported |
+| X3 | Wide family: the no-go outcome recorded; family risk: W3 run once and reported | `1.0.0rc1` | no-go recorded (D-217); W3 to be reported |
 | X4 | Suite: derivation vectors; `suite-tiny` and `suite-practice` build, verify and round-trip; the open half of `suite-2027.1` equals its committed manifest | `1.0.0rc1` | to be reported |
 | X5 | Leaderboard rehearsal with a local forge and the practice key, including the hostile cases | `1.0.0rc1` | to be reported |
 | X6 | Baseline results on the 48 open tasks (D-182); W4; the marks written | `1.0.0rc1` | to be reported |

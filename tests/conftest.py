@@ -77,14 +77,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "preset is tuned and recorded (D-129, D-139, D-140; spec 13.12)",
     )
     parser.addoption(
-        "--runwide",
-        action="store_true",
-        default=False,
-        help="run the acceptance criteria of the wide family (W2, W3, W5 of spec 14.14) on the "
-        "reserved worlds dgp_seed 4000-4019 and 10000-10999 (marked wide; also slow, so it needs "
-        "--runslow too); only after the registration entry of D-174 step 5",
-    )
-    parser.addoption(
         "--update-golden",
         action="store_true",
         default=False,
@@ -95,7 +87,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     run_slow, run_drift = config.getoption("--runslow"), config.getoption("--rundrift")
     run_v03, run_v04 = config.getoption("--runv03"), config.getoption("--runv04")
-    run_wide = config.getoption("--runwide")
     skip_slow = pytest.mark.skip(reason="statistical test; run with --runslow")
     skip_drift = pytest.mark.skip(reason="drift acceptance (about 0.5-1 h); run with --rundrift")
     skip_v03 = pytest.mark.skip(
@@ -106,16 +97,10 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         reason="v0.4 acceptance worlds 3000-3019; run with --runslow --runv04 once the level-4 "
         "preset is recorded (D-129, D-139, D-140)"
     )
-    skip_wide = pytest.mark.skip(
-        reason="wide-family acceptance worlds 4000-4019 and 10000-10999; run with --runslow "
-        "--runwide after the registration entry (D-174 step 5)"
-    )
     for item in items:
         v04 = item.get_closest_marker("v04_acceptance") is not None
-        wide = item.get_closest_marker("wide") is not None
-        # A v0.4 or wide-family acceptance test needs --runslow even if its slow marker were
-        # forgotten.
-        if not run_slow and ("slow" in item.keywords or v04 or wide):
+        # A v0.4 acceptance test needs --runslow even if its slow marker were forgotten.
+        if not run_slow and ("slow" in item.keywords or v04):
             item.add_marker(skip_slow)
         if not run_drift and item.get_closest_marker("drift") is not None:
             item.add_marker(skip_drift)
@@ -123,5 +108,3 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(skip_v03)
         if not run_v04 and v04:
             item.add_marker(skip_v04)
-        if not run_wide and wide:
-            item.add_marker(skip_wide)

@@ -55,8 +55,8 @@ pandoc: they read `paper.md` and `references.bib` as text.
    ```
 
    Once `tables/<name>.md` exists, the block must hold exactly its content. The blocks of the
-   packages BASE (`base_open`) and WIDE-T (`wide_measurements`, `wide_acceptance`,
-   `family_risk`) and the hidden cells (`hidden`) are required.
+   packages BASE (`base_open`) and CLOSE (`family_risk`) and the hidden cells (`hidden`) are
+   required.
 4. **Claims.** `MUST_NOT_CLAIM` in `tests/test_paper.py` lists statements that no Markdown file of
    this directory may make, each with its reason and with a sentence the pattern must catch and one
    it must let pass. Extend the list rather than weakening a pattern.
@@ -67,7 +67,7 @@ pandoc: they read `paper.md` and `references.bib` as text.
 
 - The title, the authors and the date line.
 - The tables `levels` and `acceptance` (package PAPER, final wave), `base_open` (package BASE),
-  `wide_measurements`, `wide_acceptance` and `family_risk` (package WIDE-T), `hidden` (after the
+  `family_risk` (package CLOSE, after the confirmation run W3), `hidden` (after the
   leaderboard opens) and `reproducibility` (gate G2, package REL).
 - Figures: none yet. A figure enters with the script that draws it from recorded data.
 - Appendices (notation, the knob table, the card schema, the acceptance protocols): not written.

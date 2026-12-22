@@ -13,7 +13,7 @@ versions of 1.0.0) were never released and carry no promise.
 | Axis | Identifier | Changes when |
 | --- | --- | --- |
 | Package | `MAJOR.MINOR.PATCH` (`insbench.__version__`) | see [What a release may change](#what-a-release-may-change) |
-| Card schema | integer `schema_version` (`Card.schema_version`; 5 at 1.0.0) | a knob is added, or a key of the card changes meaning or goes away; every 1.y reads every card written by a 1.x with x ≤ y, from schema 4 on |
+| Card schema | integer `schema_version` (`Card.schema_version`; 4 at 1.0.0) | a knob is added, or a key of the card changes meaning or goes away; every 1.y reads every card written by a 1.x with x ≤ y, from schema 4 on |
 | Suite | `suite-YYYY.N` (`suite-2027.1`) | a new set of tasks is cut; a published suite never changes, and an error is corrected by a new suite |
 | Leaderboard rules | rule version (`2027.1-r1`), recorded in every result; the submission format has its own integer `schema` (1) | the scoring rule, a limit or the submission format changes |
 
@@ -114,8 +114,10 @@ linear-algebra library).
 
 ## World cards
 
-Every 1.y reads a card of schema 4 or later written by any 1.x: `Card.from_dict` and
-`Card.from_json` upgrade an older schema. The upgrade is lossless: the result equals the card
+insbench 1.0 writes cards of schema 4, the layout of insbench 0.4, and reads them as they are.
+Every 1.y reads a card of schema 4 or later written by any 1.x: once a release raises the
+schema, `Card.from_dict` and
+`Card.from_json` upgrade an older one. The upgrade is lossless: the result equals the card
 that 1.y writes for the same task, except for the two version strings (`insbench_version` and
 `numpy_version`), which keep their values. A card of a newer schema is refused, and so are the
 schemas 1 to 3 of the development versions. Seeds are integers below `2**128` and of type

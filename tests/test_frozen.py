@@ -193,22 +193,23 @@ def test_a_changed_card_float_is_detected():
     assert all(line.startswith("floats/") for line in problems)
 
 
-def test_the_card_is_mapped_back_to_schema_4():
-    # D-193: the knob world_structure of v1.0 is dropped where it has its default "narrow"
-    # (both copies of the knobs), and the schema version is 4; the manifest is not rewritten.
+def test_the_card_is_compared_as_it_is_written():
+    # The cards of insbench 1.0 have the layout of the manifest (schema 4, 29 knobs; D-217),
+    # so nothing is mapped: only the two version strings are left out. The manifest holds a
+    # card of every level.
+    assert {cell.level for cell in tool.CELLS} == {0, 1, 2, 3, 4}
     task = tool.build_task(next(cell for cell in tool.CELLS if cell.label == "severity_targets"))
     card = task.card().to_dict()
-    assert card["knobs"]["world_structure"] == card["world"]["knobs"]["world_structure"] == "narrow"
     document = tool.card_document(task)
-    assert "world_structure" not in document["knobs"]
-    assert "world_structure" not in document["world"]["knobs"]
-    assert document["schema_version"] == tool.FROZEN_SCHEMA_VERSION == 4
-    wide = insbench.make_task(
-        level=0, n_policies=500, dgp_seed=0, seed=0, overrides={"world_structure": "wide"}
-    )
-    document = tool.card_document(wide)
-    assert document["knobs"]["world_structure"] == "wide"
-    assert document["world"]["knobs"]["world_structure"] == "wide"
+    assert {name: card.pop(name) for name in tool.VERSION_FIELDS}.keys().isdisjoint(document)
+    assert document == card
+    assert document["schema_version"] == 4
+    assert len(document["knobs"]) == 29
+    expected = RECORDS["severity_targets"]["card"]
+    differs = ["skeleton_sha256: keys or non-float values differ"]
+    assert compare_json_digest(expected, json_digest({**document, "schema_version": 5})) == differs
+    more = {**document, "knobs": {**document["knobs"], "colour": "red"}}
+    assert compare_json_digest(expected, json_digest(more)) == differs
 
 
 # --- the digest -------------------------------------------------------------------------

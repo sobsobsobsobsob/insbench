@@ -76,7 +76,8 @@ steps run in the job `package` of `ci.yml`.
 ### Step 5. (void: answered on 2026-12-17)
 
 The questions on widening and the public interface (OQ1, OQ2) were answered on
-2026-12-17 (O1, O2 of spec §14).
+2026-12-17 (O1, O2 of spec §14). The widening was then tried and not adopted
+(2026-12-22, D-217).
 
 ### Step 6. (void: answered on 2026-12-17)
 
@@ -291,7 +292,7 @@ The lead opens the reference pull requests (label `leaderboard:reference`); then
 `gh workflow run leaderboard-score.yml --ref main -f mode=reference` (the first run
 creates the branch `leaderboard-data`). Read the table on the site. Check that no
 cell of `leaderboard/rules/suite-2027.1.json` on `main` has `family_informative`
-`null` (the lead writes the marks once, from the acceptance of the wide family, before
+`null` (the lead writes the marks once, from the results of W3 and W4, before
 the leaderboard opens; D-170, D-174); then
 `gh variable set LEADERBOARD_ENABLED --body true`.
 

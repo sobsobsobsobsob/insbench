@@ -10,7 +10,8 @@ RESERVED_SEEDS = (
     range(5000, 5020),
     range(10000, 11000),
 )
-"""The acceptance worlds of v0.1-v0.4, the wide-family, D-071 and family worlds of v1.0."""
+"""The acceptance worlds of v0.1-v0.4, and those reserved for v1.0:
+4000-4019 (never built, D-217), the D-071 worlds and the family worlds."""
 
 
 def not_reserved(seed: int) -> bool:

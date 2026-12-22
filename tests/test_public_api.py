@@ -601,10 +601,10 @@ def _synthetic() -> dict[str, Any]:
             }
         },
         "card": {
-            "schema_version": 5,
+            "schema_version": 4,
             "min_readable_schema": 4,
             "keys": ["schema_version", "level"],
-            "knobs": ["target_freq", "world_structure"],
+            "knobs": ["target_freq", "exposure_error_rate"],
         },
         "cli": {
             "program": ["--version"],
@@ -644,7 +644,7 @@ BREAKS: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
         "field removed or moved: insbench.Dataset.x",
     ),
     "card key removed": (lambda s: s["card"]["keys"].pop(), "card key removed: level"),
-    "knob removed": (lambda s: s["card"]["knobs"].pop(), "knob removed: world_structure"),
+    "knob removed": (lambda s: s["card"]["knobs"].pop(), "knob removed: exposure_error_rate"),
     "option removed": (
         lambda s: s["cli"]["stable"]["generate"].remove("--out"),
         "option removed: insbench generate --out",

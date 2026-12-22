@@ -15,11 +15,12 @@ abstract: |
   class, define five levels of difficulty by what a class cannot reach rather than by which model
   wins; the criteria of every level are checked on acceptance worlds that are never used for
   tuning and whose ranges were registered before the worlds were first generated. Stage v1.0
-  freezes the generator and adds an optional wider structural family (kept only for the levels
-  that pass their criteria on fresh worlds), statistics that measure
+  freezes the generator and adds statistics that measure
   what knowledge of the generator family alone predicts, a task suite of six cells with 48 open
   and 72 hidden tasks whose seeds derive from a secret key, and the rules and pipeline of a
-  leaderboard that accepts predictions by pull request. This draft describes the design; its
+  leaderboard that accepts predictions by pull request. A wider structural family was tried under
+  a rule fixed in advance, failed it and was not adopted; the numbers are reported. This draft
+  describes the design; its
   results sections name the generated tables that will fill them.
 bibliography: references.bib
 link-citations: true
@@ -63,8 +64,8 @@ the benchmark built on it. Its contributions are:
    model class cannot reach (Section 4);
 3. five levels whose criteria were fixed before their acceptance worlds were generated, with the
    record of the one criterion that failed and of how it was decided (Section 5);
-4. an optional wider structural family and two statistics of family risk that are reported, not
-   tuned away (Section 6);
+4. two statistics of family risk that are reported, not tuned away, and the record of a wider
+   structural family that was tried and not adopted (Section 6);
 5. a frozen task suite whose hidden worlds derive from a secret key, and the rules of a
    leaderboard in which the precision of the published numbers, the fields returned and the
    number of submissions are treated as security parameters (Sections 7 and 8).
@@ -303,23 +304,12 @@ Pending: the acceptance criteria of v0.1 to v0.4 and their recorded results, quo
 PAPER from the specification.
 <!-- end table: acceptance -->
 
-# Widening the family and measuring family risk
+# Measuring family risk and trying a wider family
 
 Every world of a level shares one skeleton: the same features, the same component types, the same
 directions of the main effects. A reader of the generator code can build any number of worlds of a
-level and learn from them. Stage v1.0 addresses this in two ways that are reported side by side.
-
-**The knob `world_structure`.** Its default `"narrow"` is the family of v0.1 to v0.4, unchanged
-bit for bit. Under `"wide"` a world also draws its structure: which features act, which of six
-monotone shape families each smooth effect follows, the shape of the driver-age valley, and which
-of 35 feature pairs interact, all from new sub-streams of `dgp_seed`. The direction of a main
-effect is then guaranteed only for driver age and bonus-malus (specification §14.2). The wide
-family is accepted level by level: its constants are tuned in at most two passes on the tuning
-worlds, two realism checks bound its relativities and its largest frequency by those of the
-narrow family and a third requires a minimum effect of each core feature, and a level
-enters the suite in its wide form only if it then passes its level criteria on the fresh worlds
-4000-4019, registered before they are generated. If levels 0 and 2 do not both qualify, the knob is
-removed before the release candidate (D-174).
+level and learn from them. Stage v1.0 measures what that is worth. It also tried a wider family of
+worlds, in which such knowledge should be worth less, and did not adopt it.
 
 **Family risk.** Two statistics measure what knowledge of the family is worth on a task
 (specification §14.3, D-173). FR1 is the mean Score, floored at zero, of a zero-data family
@@ -330,10 +320,37 @@ pair terms learned from other worlds, minus $S_\text{ref}$, the best mean floore
 fitted baselines on the same tasks. A cell carries the mark `family-informative` when FR1 is above
 $S_\text{ref}$ minus [0.08]{.fixed src="spec:14.3.4"}, or FR2 is above
 [-0.02]{.fixed src="spec:14.3.4"}. The mark is shown on the leaderboard and changes no Score, rank
-or rule. Both margins are fixed by D-173, and no constant was tuned to FR1 or FR2. The widening is
-not meant to remove the advantage of reading the generator: the specification states that no
-constant of the wide family can meet the rule on FR2. That advantage is measured and reported, and
-the tracks of Section 8 make it visible.
+or rule. Both margins are fixed by D-173, and no constant was tuned to FR1 or FR2.
+
+On the tuning worlds FR1 is
+[0.9144]{.measured src="spec:14.3.7"},
+[0.9541]{.measured src="spec:14.3.7"},
+[0.7329]{.measured src="spec:14.3.7"},
+[0.6202]{.measured src="spec:14.3.7"}
+and [0.6380]{.measured src="spec:14.3.7"}
+at levels 0 to 4, against the limits
+[0.9086]{.measured src="spec:14.3.7"},
+[0.8986]{.measured src="spec:14.3.7"},
+[0.8107]{.measured src="spec:14.3.7"},
+[0.6755]{.measured src="spec:14.3.7"}
+and [0.5797]{.measured src="spec:14.3.7"}.
+The rule on FR1 fails there at levels 0, 1 and 4 and holds at levels 2 and 3. These values decide
+no mark. The marks come from a confirmation run on the family worlds 10000-10999 and from the
+open tasks of the suite, and neither has been run. FR2 has been measured on the wider family only.
+
+**A wider family that was not adopted.** Behind an optional knob a world also drew its structure:
+which features act, which of six monotone shape families each smooth effect follows, the shape of
+the driver-age valley, and which of 35 feature pairs interact. The default stayed the family of
+v0.1 to v0.4, unchanged bit for bit. The protocol was fixed before the first run (D-174). The
+constants could be tuned in at most two passes on the tuning worlds. Realism checks bounded the
+relativities and the largest frequency by those of the existing family and required a minimum
+effect of driver age and bonus-malus. Every level had to meet its own criteria as well. The
+no-go rule, approved by the owner, said that the knob is dropped if levels 0 and 2 do not both
+pass. In the first pass the relativities were too large at every level. The second pass used
+narrower constants. Level 2 then met every check, but at level 0 the loss of Score under drift
+was only [3.82]{.measured src="spec:14.2"} standard deviations of the sampling noise in one of twenty
+worlds, where four were required. The rule applied and the knob was dropped (D-217,
+specification §14.2). Section 9 gives the numbers.
 
 # The suite with hidden worlds
 
@@ -422,8 +439,8 @@ until the owner opens it (D-167).
 # Results
 
 The results below are produced by the packages of the stage and by the owner's release steps.
-Each table is generated, and every number quoted from it in the text will be marked with the table
-as its source.
+Each pending table is generated, and every number quoted from it in the text will be marked with
+the table as its source. The numbers of the wider family are quoted from the specification.
 
 ## Baselines on the open tasks
 
@@ -436,23 +453,35 @@ paired differences per pair of baselines, generated by package BASE (D-182).
 The standard deviation of paired differences fixes the resolution of a cell mean, which the design
 estimated only provisionally (D-158).
 
-## The wide family
+## The wider family: a negative result
 
-<!-- table: wide_measurements | producer: WIDE-T | source: docs/spec.md §14.2.12 -->
-Pending: the tuning measurements of the wide family on the tuning worlds (condition numbers,
-world errors, realism checks R1 to R3, the candidate levels), generated by package WIDE-T.
-<!-- end table: wide_measurements -->
+The table gives both statistics on the tuning worlds and what each level failed in the second
+pass (specification §14.2 and §14.3.7).
 
-<!-- table: wide_acceptance | producer: WIDE-T | source: docs/spec.md §14.14.2 -->
-Pending: the acceptance of the wide family (W2 on the worlds 4000-4019 per candidate level, W5 as
-counts), generated by package WIDE-T after the registration entry of D-174.
-<!-- end table: wide_acceptance -->
+| Level | FR1, adopted family | FR1, wider, pass 1 | FR1, wider, pass 2 | FR2, wider, pass 1 | FR2, wider, pass 2 | Failed or missing in pass 2 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | [0.9144]{.measured src="spec:14.3.7"} | [0.7148]{.measured src="spec:14.3.7"} | [0.9357]{.measured src="spec:14.3.7"} | [-0.0629]{.measured src="spec:14.3.7"} | [-0.0587]{.measured src="spec:14.3.7"} | drift margin [3.82]{.measured src="spec:14.2"} noise sd in one world, limit 4 |
+| 1 | [0.9541]{.measured src="spec:14.3.7"} | [0.8904]{.measured src="spec:14.3.7"} | [0.9210]{.measured src="spec:14.3.7"} | [-0.0360]{.measured src="spec:14.3.7"} | [-0.0351]{.measured src="spec:14.3.7"} | effect of bonus-malus large enough in a share [0.90]{.measured src="spec:14.2"} of the worlds, [95 %]{.fixed src="spec:14.2"} required; additive ceiling gain too small in two worlds |
+| 2 | [0.7329]{.measured src="spec:14.3.7"} | [0.6462]{.measured src="spec:14.3.7"} | [0.7049]{.measured src="spec:14.3.7"} | [0.0046]{.measured src="spec:14.3.7"} | [0.0021]{.measured src="spec:14.3.7"} | none |
+| 3 | [0.6202]{.measured src="spec:14.3.7"} | [0.5491]{.measured src="spec:14.3.7"} | [0.6041]{.measured src="spec:14.3.7"} | [-0.0073]{.measured src="spec:14.3.7"} | [-0.0095]{.measured src="spec:14.3.7"} | three of the level criteria were not measured |
+| 4 | [0.6380]{.measured src="spec:14.3.7"} | [0.5670]{.measured src="spec:14.3.7"} | [0.6214]{.measured src="spec:14.3.7"} | [-0.0435]{.measured src="spec:14.3.7"} | [-0.0489]{.measured src="spec:14.3.7"} | severity GLM: drop of at least 4 noise sd in only [3 of 20]{.measured src="spec:14.2"} worlds, smallest [1.41]{.measured src="spec:14.2"}; one check not measured |
+
+Two points stand out. First, the constants that made the worlds pass the realism checks at four
+of the five levels also brought FR1 back near the values of the adopted family, and at level 0
+above it. The constants of the first pass lowered FR1 more and failed the realism checks at every
+level. Second, the rule on FR2 held at levels 0, 1 and 4 and failed at levels 2 and 3 in both
+passes, although the design had expected it to fail for every wide family (D-173). Levels 0 and 1
+have no interactions, so there the dictionary model learns nothing from other worlds and the rule
+says nothing about the family. The noise runs
+of level 3 were stopped when level 0 had failed, so level 3 has no verdict. The attempt says that
+this wider family, with these constants, did not meet the criteria. It does not say that no wider
+family can.
 
 ## Family risk
 
-<!-- table: family_risk | producer: WIDE-T | source: docs/spec.md §14.3.7 -->
-Pending: FR1 per level and structure on the tuning worlds and on the family worlds 10000-10999,
-FR2 per cell, and the resulting marks, generated by package WIDE-T.
+<!-- table: family_risk | producer: CLOSE | source: docs/spec.md §14.3.7 -->
+Pending: FR1 per level on the family worlds 10000-10999, FR2 per cell on the open tasks, and the
+resulting marks, generated by package CLOSE after the registration entry of the confirmation run.
 <!-- end table: family_risk -->
 
 ## Hidden cells
@@ -487,8 +516,11 @@ of the manifest.
 # Limitations
 
 1. **The family.** Every world of a level shares one skeleton. Hidden seeds hide a world, not the
-   family: a method tuned on the open worlds is tuned to the family. The family-risk statistics
-   of Section 6 measure this, and the widening does not remove it.
+   family: a method tuned on the open worlds is tuned to the family. Anyone can read the family in
+   the code. On the tuning worlds a prediction that uses no data of the task, apart from the true
+   total, is above the limit of
+   the rule on FR1 at levels 0, 1 and 4 (Section 6). A wider family was tried and not adopted, so
+   what remains is the mark and the declared tracks.
 2. **The critique of simulated benchmarks.** The components of the truth are a linear part,
    additive shapes and pairwise products, so a GLM, a GAM and a boosted model each meet a level
    built for their class [@curth2021doing]. The ceilings make this explicit; a ranking on insbench
@@ -523,11 +555,10 @@ the repository is private; by the owner's decision it becomes public at the rele
 tag and no upload to a package index exists, the hidden half of the suite has not been built, and
 the leaderboard is switched off. Where the code, the suite and this text are archived, and under
 which identifiers, is decided by the owner at publication. An open task of the suite is reproduced
-by one call with the seeds and the overrides that the suite definition records for it, for
+by one call with the seeds that the suite definition records for it, for
 example
-`make_task(2, n_policies=200_000, dgp_seed=27102003, seed=27102503, overrides=O2)` followed by
-`.split("random", 0.2)`, where `O2` is `{"world_structure": "wide"}` if level 2 enters the suite in
-its wide form and `{}` otherwise (specification §14.4).
+`make_task(2, n_policies=200_000, dgp_seed=27102003, seed=27102503)` followed by
+`.split("random", 0.2)` (specification §14.4).
 
 # References {-}
 

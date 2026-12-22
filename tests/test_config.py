@@ -19,8 +19,6 @@ from insbench.config import (
     MAX_NOISE_FEATURES,
     MISSING_MECHANISMS,
     SEVERITY_FAMILIES,
-    WIDE_LEVELS,
-    WORLD_STRUCTURES,
     Knobs,
     LevelPreset,
     check_level,
@@ -84,8 +82,6 @@ SPEC_ALL_LEVELS = {
     "error_rate": 0.0,
     "duplicate_rate": 0.0,
     "exposure_error_rate": 0.0,
-    # Spec §14.2.1: the knob of v1.0, "narrow" at every level.
-    "world_structure": "narrow",
 }
 V03_KNOBS = (
     "n_vehicle_models",
@@ -104,7 +100,6 @@ V04_KNOBS = (
     "duplicate_rate",
     "exposure_error_rate",
 )
-V10_KNOBS = ("world_structure",)
 
 # Spec §5.7 and §10.1: knob -> (low, high, low is excluded).
 SPEC_INTERVALS = {
@@ -217,7 +212,7 @@ def base(**changes):
 # --- presets ---------------------------------------------------------------------
 
 
-def test_knob_names_are_the_v01_to_v10_knobs_in_card_order():
+def test_knob_names_are_the_v01_to_v04_knobs_in_card_order():
     assert KNOB_NAMES == (
         "target_freq",
         "signal_strength",
@@ -251,13 +246,10 @@ def test_knob_names_are_the_v01_to_v10_knobs_in_card_order():
         "error_rate",
         "duplicate_rate",
         "exposure_error_rate",
-        # v1.0, appended (spec §14.2.1).
-        "world_structure",
     )
-    assert len(KNOB_NAMES) == 30
-    assert KNOB_NAMES[-14:-6] == V03_KNOBS
-    assert KNOB_NAMES[-6:-1] == V04_KNOBS == config._V04_KNOBS
-    assert KNOB_NAMES[-1:] == V10_KNOBS
+    assert len(KNOB_NAMES) == 29
+    assert KNOB_NAMES[-13:-5] == V03_KNOBS
+    assert KNOB_NAMES[-5:] == V04_KNOBS == config._V04_KNOBS
     assert tuple(f.name for f in dataclasses.fields(Knobs)) == KNOB_NAMES
 
 
@@ -863,7 +855,7 @@ def test_to_dict_is_json_ready_and_round_trips(level):
             assert all(type(w) is float for w in value)
         elif name in INTEGER_KNOBS or name in SPEC_COUNTS:
             assert type(value) is int
-        elif name in ("severity_family", "missing_mechanism", "world_structure"):
+        elif name in ("severity_family", "missing_mechanism"):
             assert type(value) is str
         else:
             assert type(value) is float
@@ -1283,11 +1275,9 @@ def test_v04_knobs_are_off_at_levels_0_to_3(level):
 
 
 # The v0.3 presets of levels 0-3, written out independently of insbench.config (spec §7,
-# §10.1, §12.1, §12.7): v0.4 appends the five defaults and changes nothing else; v1.0
-# appends world_structure (spec §14.2.1).
-LATER_KNOBS = (*V04_KNOBS, *V10_KNOBS)
+# §10.1, §12.1, §12.7): v0.4 appends the five defaults and changes nothing else.
 V03_PRESETS = {
-    level: {name: value for name, value in SPEC_ALL_LEVELS.items() if name not in LATER_KNOBS}
+    level: {name: value for name, value in SPEC_ALL_LEVELS.items() if name not in V04_KNOBS}
     | SPEC_PRESETS[level]
     for level in (0, 1, 2)
 }
@@ -1297,10 +1287,10 @@ V03_PRESETS = {
 def test_v04_presets_are_the_v03_presets_plus_the_five_defaults(level):
     data = resolve_knobs(level).to_dict()
     if level == 3:
-        v03 = {name: value for name, value in SPEC_LEVEL_3.items() if name not in LATER_KNOBS}
+        v03 = {name: value for name, value in SPEC_LEVEL_3.items() if name not in V04_KNOBS}
     else:
         v03 = V03_PRESETS[level]
-    assert list(data)[:24] == [name for name in KNOB_NAMES if name not in LATER_KNOBS]
+    assert list(data)[:24] == [name for name in KNOB_NAMES if name not in V04_KNOBS]
     assert {name: data[name] for name in list(data)[:24]} == {
         name: list(value) if name == "weights" else value for name, value in v03.items()
     }
@@ -1686,9 +1676,9 @@ def test_list_levels_layout():
     ]
     assert levels.shape == (5, 6 + len(KNOB_NAMES))
     # Spec §12.1: the eight v0.3 columns follow freq_sev_dependence, the counts as Int64.
-    v03 = list(levels.columns[-14:-6])
+    v03 = list(levels.columns[-13:-5])
     assert v03 == list(V03_KNOBS)
-    assert levels.columns[-15] == "freq_sev_dependence"
+    assert levels.columns[-14] == "freq_sev_dependence"
     assert [str(levels[name].dtype) for name in v03] == [
         "Int64",
         "float64",
@@ -1700,7 +1690,7 @@ def test_list_levels_layout():
         "float64",
     ]
     # Spec §13.1: the five v0.4 columns follow inflation, the mechanism as object.
-    v04 = list(levels.columns[-6:-1])
+    v04 = list(levels.columns[-5:])
     assert v04 == list(V04_KNOBS)
     assert [str(levels[name].dtype) for name in v04] == [
         "float64",
@@ -1709,10 +1699,6 @@ def test_list_levels_layout():
         "float64",
         "float64",
     ]
-    # Spec §14.2.1: world_structure is the last column, object dtype, "narrow" at every level.
-    assert list(levels.columns[-1:]) == list(V10_KNOBS)
-    assert levels["world_structure"].dtype == object
-    assert levels["world_structure"].tolist() == ["narrow"] * 5
     assert list(levels.index) == [0, 1, 2, 3, 4]
     assert levels["level"].dtype == np.int64
     assert levels["level"].tolist() == [0, 1, 2, 3, 4]
@@ -1720,7 +1706,7 @@ def test_list_levels_layout():
     assert levels["available"].tolist() == [True, True, True, True, True]
     assert levels["since"].tolist() == ["0.1", "0.1", "0.1", "0.3", "0.4"]
     for name in KNOB_NAMES:
-        if name in ("weights", "severity_family", "missing_mechanism", "world_structure"):
+        if name in ("weights", "severity_family", "missing_mechanism"):
             assert levels[name].dtype == object
         elif name in INTEGER_KNOBS or name in SPEC_COUNTS:
             assert str(levels[name].dtype) == "Int64"
@@ -1810,9 +1796,6 @@ def valid_overrides(draw):
         "freq_sev_dependence": rho,
         "severity_family": draw(st.sampled_from(["gamma", "lognormal"])),
         "missing_mechanism": draw(st.sampled_from(["MCAR", "MAR", "MNAR"])),
-        # Spec §14.2.1: "wide" needs interaction_order 2, the order of every preset, so a
-        # "wide" drawn with order 2 is consistent with or without the order in the overrides.
-        "world_structure": draw(st.sampled_from(["narrow", "wide"])) if order == 2 else "narrow",
         "weights": weights,
         "interaction_order": order,
         "n_interactions": draw(st.integers(minimum, MAX_INTERACTIONS[order])),
@@ -1895,138 +1878,3 @@ def test_any_other_key_is_rejected_with_the_list_of_valid_knobs(key):
         resolve_knobs(0, {key: 0.5})
     if error is ValueError:
         assert "Valid knobs: " + ", ".join(KNOB_NAMES) in str(info.value)
-
-
-# --- world_structure (v1.0, spec §14.2.1) ---------------------------------------------
-
-
-@pytest.mark.parametrize("level", [0, 1, 2, 3, 4])
-def test_world_structure_is_knob_30_and_narrow_at_every_level(level):
-    assert KNOB_NAMES.index("world_structure") == 29  # the 30th knob, after the v0.4 knobs
-    assert KNOB_NAMES[KNOB_NAMES.index("exposure_error_rate") + 1] == "world_structure"
-    knobs = resolve_knobs(level)
-    assert knobs.world_structure == "narrow"
-    assert LEVELS[level].knobs.world_structure == "narrow"
-    assert knobs.to_dict()["world_structure"] == "narrow"
-    assert list(knobs.to_dict())[-1] == "world_structure"
-
-
-def test_world_structure_constants():
-    assert WORLD_STRUCTURES == ("narrow", "wide")
-    assert frozenset({0, 1, 2, 3, 4}) == WIDE_LEVELS  # (prov.)
-    assert {"WORLD_STRUCTURES", "WIDE_LEVELS"} <= set(config.__all__)
-    assert dict(config._V10_DEFAULTS) == {"world_structure": "narrow"}
-    assert config.FUTURE_KNOBS == {}
-
-
-@pytest.mark.parametrize("level", [0, 1, 2, 3])
-def test_v10_presets_are_the_v04_presets_plus_narrow(level):
-    data = resolve_knobs(level).to_dict()
-    assert list(data)[:-1] == [name for name in KNOB_NAMES if name not in V10_KNOBS]
-    assert data["world_structure"] == "narrow"
-    wide = resolve_knobs(level, {"world_structure": "wide"}).to_dict()
-    assert {name: value for name, value in wide.items() if name != "world_structure"} == {
-        name: value for name, value in data.items() if name != "world_structure"
-    }
-
-
-@pytest.mark.parametrize("value", ["narrow", "wide", np.str_("wide"), np.str_("narrow")])
-@pytest.mark.parametrize("level", [0, 1, 2, 3, 4])
-def test_world_structure_accepts_the_two_names(level, value):
-    knobs = resolve_knobs(level, {"world_structure": value})
-    assert knobs.world_structure == value
-    assert type(knobs.world_structure) is str  # a numpy.str_ is stored as a plain str
-    assert type(knobs.to_dict()["world_structure"]) is str
-    assert Knobs.from_dict(json.loads(json.dumps(knobs.to_dict()))) == knobs
-
-
-@pytest.mark.parametrize("value", [1, 0.5, None, True, b"wide", ["wide"], np.array("wide")])
-def test_world_structure_of_wrong_kind(value):
-    with pytest.raises(TypeError) as info:
-        resolve_knobs(2, {"world_structure": value})
-    assert str(info.value) == (
-        f"world_structure must be a str, 'narrow' or 'wide', got {value!r} ({type(value).__name__})"
-    )
-
-
-def test_world_structure_type_message_of_the_spec():
-    with pytest.raises(TypeError) as info:
-        resolve_knobs(0, {"world_structure": 1})
-    assert str(info.value) == "world_structure must be a str, 'narrow' or 'wide', got 1 (int)"
-
-
-@pytest.mark.parametrize(
-    ("value", "closest"),
-    [
-        ("Wide", "wide"),  # case-sensitive: a wrong case is refused
-        ("WIDE", "wide"),
-        ("NARROW", "narrow"),
-        ("Narrow", "narrow"),
-        ("fixed", "wide"),  # spec §14.2.1
-        ("wide ", "wide"),
-        ("narow", "narrow"),
-        (np.str_("Wide"), "wide"),
-    ],
-)
-def test_unknown_world_structure_names_the_closest(value, closest):
-    with pytest.raises(ValueError, match="world_structure must be") as info:
-        resolve_knobs(2, {"world_structure": value})
-    assert str(info.value) == (
-        f"world_structure must be 'narrow' or 'wide', got {value!r} (did you mean {closest!r}?)"
-    )
-
-
-def test_world_structure_value_message_of_the_spec():
-    with pytest.raises(ValueError, match="world_structure must be") as info:
-        resolve_knobs(2, {"world_structure": "Wide"})
-    assert str(info.value) == (
-        "world_structure must be 'narrow' or 'wide', got 'Wide' (did you mean 'wide'?)"
-    )
-
-
-@pytest.mark.parametrize("level", [0, 1, 2, 3, 4])
-def test_wide_requires_interaction_order_2(level):
-    overrides = {"world_structure": "wide", "interaction_order": 3}
-    with pytest.raises(ValueError, match="requires interaction_order 2") as info:
-        resolve_knobs(level, overrides)
-    assert str(info.value) == (
-        "world_structure 'wide' requires interaction_order 2, got interaction_order = 3"
-    )
-    # The same check in Knobs itself, and "narrow" with order 3 stays valid.
-    with pytest.raises(ValueError, match="requires interaction_order 2"):
-        Knobs(**base(**overrides))
-    assert resolve_knobs(level, {"interaction_order": 3}).world_structure == "narrow"
-    assert resolve_knobs(level, {"world_structure": "wide"}).interaction_order == 2
-
-
-def test_world_structure_is_checked_after_the_v04_knobs():
-    # The coercion of world_structure follows the v0.4 loop (spec §14.2.1): an invalid rate
-    # is reported first.
-    with pytest.raises(ValueError, match="missing_rate must be in"):
-        resolve_knobs(2, {"missing_rate": 0.7, "world_structure": "Wide"})
-
-
-def test_wide_is_refused_outside_wide_levels(monkeypatch):
-    monkeypatch.setattr(config, "WIDE_LEVELS", frozenset({0}))
-    assert resolve_knobs(0, {"world_structure": "wide"}).world_structure == "wide"
-    for level in (1, 2, 3, 4):
-        assert resolve_knobs(level, {"world_structure": "narrow"}).world_structure == "narrow"
-        with pytest.raises(ValueError, match="is not available at level") as info:
-            resolve_knobs(level, {"world_structure": "wide"})
-        expected = f"world_structure 'wide' is not available at level {level}; "
-        assert str(info.value) == expected + "it is available at levels 0"
-    monkeypatch.setattr(config, "WIDE_LEVELS", frozenset({1, 3}))
-    with pytest.raises(ValueError, match=r"available at levels 1, 3$"):
-        resolve_knobs(4, {"world_structure": "wide"})
-
-
-def test_level_check_comes_after_the_cross_constraint(monkeypatch):
-    monkeypatch.setattr(config, "WIDE_LEVELS", frozenset({0}))
-    with pytest.raises(ValueError, match="requires interaction_order 2"):
-        resolve_knobs(2, {"world_structure": "wide", "interaction_order": 3})
-
-
-def test_list_levels_rows_with_wide_can_be_used_as_overrides():
-    levels = list_levels()
-    overrides = {name: levels.loc[2, name] for name in KNOB_NAMES} | {"world_structure": "wide"}
-    assert resolve_knobs(2, overrides) == resolve_knobs(2, {"world_structure": "wide"})

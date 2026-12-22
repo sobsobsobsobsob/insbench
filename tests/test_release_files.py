@@ -3,8 +3,8 @@
 * The rules of ``ci.yml``, ``nightly.yml`` and ``release.yml`` that ``tests/test_hygiene.py``
   does not cover: fixed runner labels, a timeout on every job, the triggers, the condition
   of ``test-os``, the ``golden-numpy`` matrix, the required check names of the runbook, the
-  weekly jobs, the tag pattern and the ``publish`` job. The shell logic of the release guard,
-  of the source checks and of the job ``wide`` runs here with bash (not on Windows).
+  weekly jobs, the tag pattern and the ``publish`` job. The shell logic of the release guard
+  and of the source checks runs here with bash (not on Windows).
 * ``tools/release_check.py``: S1-S7 on the tree; ``source --tag`` and ``manifest-commit``
   (the rule X..X+1 of D-164) on temporary git repositories; ``dist`` on minimal wheels and
   sdists written here (the real build is checked by the job ``package``).
@@ -53,7 +53,6 @@ WEEKLY = {
     "slow": ("python -m pytest --runslow", 120),
     "v03": ("python -m pytest --runslow --runv03 --rundrift -m v03_acceptance", 300),
     "v04": ("python -m pytest --runslow --runv04 -m v04_acceptance", 120),
-    "wide": ("python -m pytest --runslow --runwide -m wide", 350),
     "prerelease": ("python -m pytest --runslow --ignore=tests/test_acceptance.py", 30),
 }
 """Command and timeout of each job of the weekly workflow (spec §14.13.3)."""
@@ -325,14 +324,7 @@ def test_weekly_triggers_and_jobs():
     assert [j for j, job in NIGHTLY["jobs"].items() if "continue-on-error" in job] == ["prerelease"]
 
 
-def wide_step() -> dict[str, Any]:
-    return step_named(NIGHTLY["jobs"]["wide"], "Wide-family acceptance (W2, W3, W5)")
-
-
-def test_wide_job_waits_for_the_registered_tests():
-    assert wide_step()["if"] == "${{ hashFiles('tests/test_acceptance_wide.py') != '' }}"
-    empty = step_named(NIGHTLY["jobs"]["wide"], "No registered wide-family tests yet")
-    assert empty["if"] == "${{ hashFiles('tests/test_acceptance_wide.py') == '' }}"
+# --- release.yml -----------------------------------------------------------------------
 
 
 def run_bash(
@@ -358,22 +350,6 @@ def run_bash(
         text=True,
         check=False,
     )
-
-
-@ON_POSIX
-@pytest.mark.parametrize(("pytest_status", "job_status"), [(0, 0), (1, 1), (2, 2), (5, 0)])
-def test_wide_job_treats_no_selected_test_as_green_with_a_warning(
-    tmp_path, pytest_status, job_status
-):
-    fake_python = f'echo "$@" > "{tmp_path}/args"\nexit {pytest_status}\n'
-    done = run_bash(wide_step()["run"], tmp_path, {}, fake_python)
-    assert done.returncode == job_status
-    arguments = (tmp_path / "args").read_text().split()
-    assert arguments == ["-m", "pytest", "--runslow", "--runwide", "-m", "wide"]
-    assert ("::warning" in done.stdout) == (pytest_status == 5)
-
-
-# --- release.yml -----------------------------------------------------------------------
 
 
 def test_release_triggers():

@@ -89,8 +89,8 @@ Usage::
     python benchmarks/level4_tuning.py summary screen4.jsonl confirm4.jsonl
     python benchmarks/level4_tuning.py screen smoke.jsonl --first 0 --last 1 \
         --n-policies 20000                       # a smoke test, no verdict
-    python benchmarks/level4_tuning.py screen screen4w.jsonl --candidates 0 \
-        --override world_structure=wide --workers 4   # the chain under the wide family (D-174)
+    python benchmarks/level4_tuning.py screen screen4n.jsonl --candidates 0 \
+        --override n_noise_features=20 --workers 4   # the chain with one knob off the preset
 
 ``--override KEY=VALUE`` (repeatable; spec §14.3.8) adds a knob override to every task, on
 top of the candidate's (and of the twin's): such lines gain ``"overrides"`` (canonical JSON
@@ -1329,7 +1329,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             default=None,
             metavar="KEY=VALUE",
             help="one knob override on top of the candidate's, repeatable; VALUE as JSON, else "
-            "a string (e.g. world_structure=wide)",
+            "a string (e.g. severity_family=lognormal)",
         )
         if name == "confirm":
             sub.add_argument(

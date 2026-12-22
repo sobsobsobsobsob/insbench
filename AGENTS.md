@@ -17,7 +17,7 @@ invariants → the rest of the overview → decisions recorded in
 ```bash
 pip install -e ".[dev,baselines,parquet]"   # on macOS, LightGBM also needs: brew install libomp
 ruff check . && ruff format --check . && mypy
-pytest --cov                # fast suite (about 400 s in one process: 4381 passed, 147 skipped)
+pytest --cov                # fast suite (about 760 s in one process: 6671 passed, 153 skipped)
 pytest --runslow            # with statistical tests and the acceptance protocols of v0.1 and v0.2 (not yet
                             # measured for v0.3 and v0.4; acceptance about 75 s in v0.2, plus about 50 s (prov.)
                             # for the D-179 severity criterion on 1,000,000 policies in worlds 1000-1019 and
@@ -35,7 +35,8 @@ python benchmarks/score_table.py run tuning.jsonl --levels 0 1 2 --first 0 --las
 python benchmarks/score_table.py run tuning3.jsonl --levels 3 --first 0 --last 99 --seed 0 --ceilings-only
 # tune presets against the ceiling and share criteria on dgp_seed 0-99 only (--ceilings-only fits no model);
 # acceptance worlds 1000-1019 (D-023), 2000-2019 (D-090) and 3000-3019 (D-129) are never used for tuning;
-# 4000-4019, 5000-5019 and 10000-10999 (D-157) are reserved for v1.0 and built only by their registered tests
+# 5000-5019 and 10000-10999 (D-157) are reserved for v1.0 and built only by their registered test or tool;
+# 4000-4019 stay reserved and are never built (D-217)
 python benchmarks/score_table.py run scores.jsonl --levels 0 1 2 --first 0 --last 19 \
     --targets frequency severity pure_premium                       # Scores for reports
 python benchmarks/score_table.py run models3.jsonl --levels 3 --first 0 --last 19 --seed 0 \

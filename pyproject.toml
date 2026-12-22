@@ -138,7 +138,6 @@ markers = [
     "drift: the drift acceptance criterion of v0.3 (about 0.5-1 h, about 5 GB); also marked slow, skipped unless --rundrift is given (nightly CI job drift)",
     "v03_acceptance: a v0.3 acceptance criterion on the pre-registered worlds dgp_seed 2000-2019; also marked slow, skipped unless --runv03 is given (only once the level-3 preset and the drift settings are recorded, D-098 and D-107)",
     "v04_acceptance: a v0.4 acceptance criterion on the pre-registered worlds dgp_seed 3000-3019; also marked slow, skipped unless both --runslow and --runv04 are given (only once the level-4 preset is tuned and recorded, D-129, D-139 and D-140)",
-    "wide: an acceptance criterion of the wide family (W2, W3, W5 of spec section 14.14) on the reserved worlds dgp_seed 4000-4019 and 10000-10999; also marked slow, skipped unless both --runslow and --runwide are given (only after the registration entry of D-174 step 5)",
 ]
 xfail_strict = true
 # D-176: the verified-numpy warning is filtered by its message with a builtin category,

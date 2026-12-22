@@ -2,12 +2,12 @@ name: Weekly
 
 # Spec §14.13.3 (D-181, D-185; the file keeps its name nightly.yml, which other documents
 # cite). After the data freeze only a dependency can change, and a week is early enough. Gate
-# G4 is the jobs slow, v03, v04 and wide green in one run started by workflow_dispatch on the
-# release commit (gate G7 reads the D-071 criterion from slow); prerelease is the early warning
-# for upcoming numpy, scipy and pandas releases.
+# G4 is the jobs slow, v03 and v04 green in one run started by workflow_dispatch on the release
+# commit (gate G7 reads the D-071 criterion from slow); prerelease is the early warning for
+# upcoming numpy, scipy and pandas releases.
 # Memory: the drift criterion (5.9 GB footprint) and v04 (6.1 GB peak, D-154) fit the 8 GB of
-# a private Linux runner only just; wide is unmeasured (prov.). A job that exceeds its timeout
-# or memory on its first run is split into a matrix over levels; no test is changed.
+# a private Linux runner only just. A job that exceeds its timeout or memory on its first run is
+# split into a matrix over levels; no test is changed.
 
 on:
   schedule:
@@ -26,8 +26,8 @@ jobs:
     # The fast suite, the statistical tests and the acceptance protocols of v0.1 and v0.2 on
     # the worlds 1000-1019 (spec sections 9 and 10.10), including the D-071 criterion on
     # 1,000,000 policies in the worlds 1000-1019 and 5000-5019 (D-179, two tests of
-    # tests/test_acceptance.py; about 2 min, peak about 1 GB). The v0.3, v0.4 and wide-family
-    # acceptance tests need --runv03, --runv04 and --runwide and run in the jobs below.
+    # tests/test_acceptance.py; about 2 min, peak about 1 GB). The v0.3 and v0.4
+    # acceptance tests need --runv03 and --runv04 and run in the jobs below.
     name: Slow suite (acceptance of v0.1 and v0.2, D-071)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -81,42 +81,6 @@ jobs:
       - run: uv pip install -e ".[dev,baselines,parquet]"
       - run: python -m pytest --runslow --runv04 -m v04_acceptance
 
-  wide:
-    # W2, W3 and W5 of the wide family on the reserved worlds 4000-4019 and 10000-10999 (spec
-    # section 14.14), exactly as registered by the entry of D-174 step 5. Until
-    # tests/test_acceptance_wide.py exists (and under the no-go outcome of D-174) the job is
-    # green and empty. Runtime and memory are unmeasured (prov.).
-    name: Wide-family acceptance
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
-        with:
-          python-version: "3.14"
-          activate-environment: true
-      - run: uv pip install -e ".[dev,baselines,parquet]"
-      - name: No registered wide-family tests yet
-        if: ${{ hashFiles('tests/test_acceptance_wide.py') == '' }}
-        run: |
-          echo "wide: tests/test_acceptance_wide.py does not exist; nothing to run" >> "$GITHUB_STEP_SUMMARY"
-      - name: Wide-family acceptance (W2, W3, W5)
-        if: ${{ hashFiles('tests/test_acceptance_wide.py') != '' }}
-        # pytest exits 5 when no test is selected: then no test carries the marker wide. That
-        # leaves the job green with a warning on the run page; a run with this warning is not
-        # evidence for gate G4 (docs/release.md).
-        run: |
-          status=0
-          python -m pytest --runslow --runwide -m wide || status=$?
-          if [ "$status" -eq 5 ]; then
-            echo "::warning title=No wide tests::pytest selected no test marked wide (exit status 5)"
-            echo "wide: no test is marked wide (pytest exit status 5)" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          exit "$status"
-
   prerelease:
     # Non-blocking: a failure here means an upcoming dependency release changes a golden
     # snapshot or breaks a test, before users see it (spec section 14.11.4).
@@ -135,7 +99,7 @@ jobs:
       - run: uv pip install --prerelease allow -e ".[dev,baselines,parquet]"
       - name: Versions
         run: python -c "import numpy, scipy, pandas, pyarrow; print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__, 'pyarrow', pyarrow.__version__)"
-      # The acceptance protocols run in the jobs above (the v0.3, v0.4 and wide-family modules
-      # are skipped here without their options); here the question is whether upcoming
+      # The acceptance protocols run in the jobs above (the v0.3 and v0.4 modules are
+      # skipped here without their options); here the question is whether upcoming
       # releases change data or break tests.
       - run: python -m pytest --runslow --ignore=tests/test_acceptance.py
