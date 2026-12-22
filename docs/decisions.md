@@ -7681,6 +7681,10 @@ pass 2 starts and before FR1 and FR2 of pass 1 are read.
 
 ## D-217 · 2026-12-22 · No-go for the wide family: the suite uses the narrow family and the tracks
 
+Extended by D-229 (2026-12-22): "What is lost" looks at FR1 only. By FR2,
+measured later on the family of insbench, more is lost at levels 2 to 4. The
+decision does not change.
+
 Applies the no-go rule of D-174, step 4 (owner-approved as to the route),
 after pass 2, the last pass. Written before any code is removed.
 
@@ -8392,3 +8396,44 @@ worlds without the tool and got the same floats.
   data; the tracks and the reference row `family-prior` show it.
 - The raw file `confirm.jsonl` stays in the working notes; its SHA-256 is
   b2ce67325d1ed337e1e6cdf66dab1c04478c8148644451263f8162bed4c859a1.
+
+## D-229 · 2026-12-22 · FR2 of the family of insbench on the tuning worlds, and what the no-go costs
+
+D-217 and D-226 left FR2 of the remaining family unmeasured. It was run after
+D-228 with the code of commit 3e37b7c on the tuning worlds only
+(`family_risk.py fr2 --levels 0 1 2 3 4 --first 0 --last 19 --pca`; 200,000
+policies, dictionary from worlds 20-99, 28 min, 2 processes). The lead
+recomputed the means from the raw lines. The values decide no mark; W4 does, on
+the open tasks of the suite.
+
+| Level | Dictionary model | Best baseline | FR2 | Worlds in which the dictionary wins | FR2, wide family (pass 1, pass 2) | Second line, this family | Second line, wide (pass 1, pass 2) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0.9267 | 0.9886 | -0.0620 | 0 of 20 | -0.0629, -0.0587 | 0.9287 | 0.9287, 0.9287 |
+| 1 | 0.9439 | 0.9786 | -0.0347 | 0 of 20 | -0.0360, -0.0351 | 0.9287 | 0.9287, 0.9287 |
+| 2 | 0.9130 | 0.8907 | 0.0223 | 19 of 20 | 0.0046, 0.0021 | 0.9209 | 0.8498, 0.8530 |
+| 3 | 0.7572 | 0.7555 | 0.0017 | 11 of 20 | -0.0073, -0.0095 | 0.7741 | 0.7080, 0.7165 |
+| 4 | 0.6339 | 0.6597 | -0.0258 | 1 of 20 | -0.0435, -0.0489 | 0.7666 | 0.7030, 0.7129 |
+
+- **Reading.** The dictionary model is a fitted model: it learns the shapes of
+  the interactions from other worlds of the public generator and their
+  strengths from the claims of the task. At level 2 it beats every baseline of
+  the package. R-FR2 (at most -0.02) fails at levels 2 and 3 here. If W4
+  agrees, all six cells of `suite-2027.1` carry the mark `family-informative`.
+- **The second line is no Score of a model.** It is the ceiling of a class with
+  the leading directions of 99 other worlds, less an assumed cost of 0.00025
+  *(prov.)* per parameter. It says what a better use of the generator code
+  might reach: more than the best baseline at levels 2, 3 and 4.
+- **Correction to D-217, "What is lost".** That paragraph compared FR1, where
+  the two families are close. By FR2 the wide family was the better one at
+  levels 2 to 4: the lead of the dictionary was 0.018 to 0.020 smaller at level
+  2, 0.009 to 0.011 at level 3 and 0.018 to 0.023 at level 4, and the second
+  line was 0.05 to 0.07 lower. So the no-go costs some protection against
+  readers of the generator code. The verdict stands: the family failed its
+  realism checks in the last allowed pass, FR2 had no part in that rule, and
+  even the wide family failed R-FR2 at levels 2 and 3.
+- **What the documents say.** The limitations page, spec §14.3.7 and the paper
+  give this table. Entries that use the generator code or other worlds declare
+  it and stand in their own track (D-170); the reference row
+  `family-dictionary` shows on the leaderboard what that is worth.
+- **After 1.0:** a family that varies the interactions more, as a new knob
+  value with its own registration, is the measure that this table supports.
