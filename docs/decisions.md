@@ -7507,3 +7507,41 @@ Implements D-166 to D-168 (package SUBMIT; spec §14.7, §14.8.1-§14.8.3).
 - **One world per cell** (practice suites): the spread is 0.0.
 - `sketch` and the automatic part of `derived_from` belong to package LB
   (spec §14.9.6), not to SUBMIT as SYNTHESIS §6.4 has it.
+
+## D-215 · 2026-12-22 · Pass 1 of the wide family fails the realism checks; how the repair is chosen
+
+Follows D-173, D-174 and D-211. Written after the realism part of pass 1 and
+before the constants of pass 2 are chosen. Pass 2 is the last pass.
+
+- **Pass 1** (constants digest `119f71526ad2`, commit 5556d15, worlds 0-99):
+  - R1 fails at every level: 6 to 9 of the nine features exceed the largest
+    narrow relativity in more than 5 % of the wide worlds (`vehicle_power` in
+    16 %, `region` in 13-14 %, `driver_age` in 8-18 %).
+  - R2 fails at level 0 (0.85). R3 fails at level 0 (0.94 for `driver_age`,
+    0.88 for `bonus_malus`) and at level 1 (0.71 for `bonus_malus`).
+  - Step B: difference 0.0082 against 0.010, not adopted at these constants.
+  - No criterion of step 1c that is fully measured has failed; the drift
+    noise and the level-4 screen are still running.
+- **Cause.** A component has a fixed variance, so when 30 % of the effects
+  are switched off the others grow beyond the narrow range; the coefficient
+  bound 1.5 and the level scale 2 add to it. `bonus_malus` at level 1 loses
+  its range when its smooth shape is inactive.
+- **How the constants of pass 2 are chosen.** Trying constants on worlds 0-99
+  would be further passes in disguise. A simulation is used instead: the real
+  builders with an extra element in the key of every random stream, so that
+  no `dgp_seed` of the package, tuning or reserved, is built. It computes the
+  quantities of R1-R3 and nothing else: no Score, no FR1, no FR2. The narrow
+  bounds are those measured in pass 1. At the constants of pass 1 it gives
+  the shares of pass 1 within sampling error.
+- **Rule.** Only constants of spec §14.2.10 move. Every simulated share of
+  R1-R3 must be at least 0.98 at levels 0-3 (level 4 has the truth features
+  of level 3), so that a check on 100 worlds with the limit 0.95 passes with
+  a probability of about 0.98 or more. Among the sets that reach this, the one
+  that keeps the family widest is taken. If none does, the set that covers
+  levels 0 and 2 is taken, and a level that fails leaves the candidates.
+- **FR1 and FR2 of pass 1** are not read before the constants of pass 2 are
+  committed. The values seen in rehearsals before pass 1 (D-211) play no part.
+- **Step B in pass 2.** A pass is step 1 and step 2 with one set of constants
+  (spec §14.2.11, step 3), so pass 2 measures the step-B rule again, and all
+  verdicts, this one included, are those of the last pass. This gives step B
+  a second chance, which is stated here before the result is known.
