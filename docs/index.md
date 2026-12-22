@@ -13,9 +13,10 @@ Score a whole model class can reach (its *ceiling*) can be computed. A Score of 
 oracle, 0 is the best constant prediction.
 
 !!! note "Status"
-    This is the development version 1.0.0.dev0 of the frozen benchmark: levels 0–4 of v0.4
-    are frozen (their data never change within major version 1), and the task suite, the
-    hidden worlds and the leaderboard are being built. Nothing is released yet; the stability
+    This is the development version 1.0.0.dev0 of the frozen benchmark. Levels 0–4 of v0.4
+    are frozen: their data never change within major version 1. The 48 open tasks of the
+    [suite](suite.md) `suite-2027.1` can be used from the package. Its 72 hidden tasks do not
+    exist yet, and the leaderboard is switched off. Nothing is released yet; the stability
     promise of [Stability](stability.md) applies from 1.0.0.
 
 ## Install
@@ -56,7 +57,8 @@ same data in every 1.x release in a verified environment ([Stability](stability.
 ## Where to go next
 
 - [Quickstart](quickstart.md): data, truth, ceilings, the three targets, dates and data defects.
-- [Suite](suite.md): the frozen task suite `suite-2027.1` with open and hidden worlds.
+- [Suite](suite.md): the frozen task suite `suite-2027.1` with open and hidden worlds, and an
+  example from the data to a submission file.
 - [Leaderboard](leaderboard/index.md): how to [submit](leaderboard/submit.md) and the
   [rules](leaderboard/rules.md).
 - [API reference](api/index.md) and [Stability](stability.md): what is public and what a

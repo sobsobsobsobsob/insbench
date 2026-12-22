@@ -10,6 +10,9 @@ namespace (spec §14.10, D-175):
 | `insbench.suite` | provisional | [insbench.suite](suite.md) |
 | the command `insbench` | stable, except `insbench suite` (provisional) | [Command line](cli.md) |
 
+`insbench.suite.__all__` has 11 names; the page also lists the types that appear in their
+signatures.
+
 **Stable** names are covered by the contract of [Stability](../stability.md): their parameters
 (names, order, kinds, defaults, type annotations), documented return values, the fields and
 `to_dict()` keys of the result objects, and the exception classes named in "Raises" sections.

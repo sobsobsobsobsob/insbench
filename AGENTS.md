@@ -17,7 +17,7 @@ invariants → the rest of the overview → decisions recorded in
 ```bash
 pip install -e ".[dev,baselines,parquet]"   # on macOS, LightGBM also needs: brew install libomp
 ruff check . && ruff format --check . && mypy
-pytest --cov                # fast suite (about 760 s in one process: 7063 passed, 152 skipped)
+pytest --cov                # fast suite (about 13 min in one process: 7111 passed, 153 skipped)
 pytest --runslow            # with statistical tests and the acceptance protocols of v0.1 and v0.2 (not yet
                             # measured for v0.3 and v0.4; acceptance about 75 s in v0.2, plus about 50 s (prov.)
                             # for the D-179 severity criterion on 1,000,000 policies in worlds 1000-1019 and

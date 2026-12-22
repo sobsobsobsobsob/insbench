@@ -62,7 +62,7 @@ markdown_extensions:
         kwds:
           case: lower
   # Keeps $...$ and $$...$$ out of the Markdown parser, so formulas show as their TeX source.
-  # No MathJax is loaded (it would have to be vendored under docs/; an open point of D-180).
+  # No MathJax is loaded, so pages for users write formulas as text (D-233).
   - pymdownx.arithmatex:
       generic: true
   - pymdownx.details

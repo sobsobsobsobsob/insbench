@@ -4,8 +4,8 @@
   installed): no broken link, anchor or reference, no page outside the navigation except the
   generated pages listed under ``not_in_nav`` of ``mkdocs.yml``.
 * The API reference has one ``:::`` directive for every name of ``insbench.__all__`` and
-  ``insbench.baselines.__all__`` (the provisional ``insbench.suite`` joins when its exports are
-  final).
+  ``insbench.baselines.__all__``, and one for every name of ``insbench.suite.__all__`` and every
+  type that its signatures name.
 * ``.github/workflows/pages.yml`` has the triggers, permissions, guard and steps of spec
   sections 14.9.1 and 14.9.9 (the general workflow rules are in ``tests/test_hygiene.py``).
 * The fenced ``pycon`` blocks of the pages run and print what they show. They are collected
@@ -44,6 +44,7 @@ import yaml
 
 import insbench
 import insbench.baselines
+import insbench.suite
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
@@ -131,6 +132,29 @@ def test_reference_covers_the_stable_api() -> None:
             f"docs/api/{page}: missing {sorted(public - set(names))}, "
             f"not public {sorted(set(names) - public)}"
         )
+
+
+SUITE_TYPES = (
+    "CellScore",
+    "Manifest",
+    "Problem",
+    "Rules",
+    "Submission",
+    "SubmissionError",
+    "SuiteMismatch",
+    "TruthSource",
+    "TruthTable",
+)
+"""The types in the signatures of ``insbench.suite``, not in its ``__all__`` (spec 14.10.4)."""
+
+
+def test_reference_covers_the_provisional_namespace() -> None:
+    text = (DOCS / "api" / "suite.md").read_text(encoding="utf-8")
+    names = DIRECTIVE.findall(_blank_code(text, inline=False))
+    assert all(hasattr(insbench.suite, name) for name in SUITE_TYPES)
+    assert sorted(names) == sorted(
+        f"insbench.suite.{name}" for name in (*insbench.suite.__all__, *SUITE_TYPES)
+    )
 
 
 # --- the workflow of the site ----------------------------------------------------------------
@@ -662,7 +686,7 @@ LIMITATION_SENTENCES: tuple[tuple[int | str, str], ...] = (
     (32, "κ = −0.12 (D-107, D-125) is a stress setting"),  # noqa: RUF001
     (35, "encodes the hc features as integer codes in category order"),
     (36, "ξ = ζ = 1 are stress settings, not realistic trends"),
-    (37, "Under concept drift s holds exactly on $R$ at τ = 0 and τ = T"),
+    (37, "Under concept drift s holds exactly on R at τ = 0 and τ = T"),
     (38, "stays unimodal under concept drift empirically, not by construction"),
     (40, "A year has 365 days and a leap day is a label"),
     (41, "Concept drift acts on the frequency only"),
@@ -711,6 +735,27 @@ def test_limitations_page_has_every_sentence() -> None:
         if f"(row {row})" not in page
     ]
     assert not unnamed, f"rows of spec section 14.12.2 not named on the page: {unnamed}"
+
+
+FORMULA = re.compile(r"\$[^$\n]+\$")
+
+
+def test_pages_for_users_have_no_tex() -> None:
+    # The site loads no MathJax: a formula would show as its source. The reference record may.
+    record = {"spec.md", "decisions.md", "calibration.md", "release.md", "PROJECT_OVERVIEW.md"}
+    pages = [
+        path
+        for path in sorted(DOCS.rglob("*.md"))
+        if path.relative_to(DOCS).parts[0] not in {*record, "paper", "release-records"}
+    ]
+    assert len(pages) >= 14
+    found = {
+        str(path.relative_to(DOCS)): match.group()
+        for path in pages
+        for match in [FORMULA.search(_blank_code(path.read_text(encoding="utf-8"), inline=True))]
+        if match
+    }
+    assert found == {}
 
 
 def _table_rows(text: str, header: str) -> list[list[str]]:

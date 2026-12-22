@@ -103,16 +103,16 @@ a new major version or a knob that is off by default.
 
 ### Truth, worlds and the generator
 
-- **λ off the reference sample** (row 2). The truth is normalised on the reference sample $R$;
-  outside the region $R$ covers, λ is finite and positive but not bounded by its range on $R$:
-  at level 2 a corner of the feature box reaches 65.1 claims a year against 1.32 on $R$.
+- **λ off the reference sample** (row 2). The truth is normalised on the reference sample R;
+  outside the region R covers, λ is finite and positive but not bounded by its range on R:
+  at level 2 a corner of the feature box reaches 65.1 claims a year against 1.32 on R.
 - **Subnormal `frailty_var`** (row 9). A positive `frailty_var` below the smallest normal float
   is raised to it, not rejected (spec §5.5).
 - **Memory with many noise features** (row 10). The budget of 10 s and 2 GB at 1 000 000
   policies holds for the level presets; with `n_noise_features` 200 the sampling of the noise
   columns alone needs about 1.9 GB there, and about 1.6 GB more when `missing_rate` > 0.
 - **The saturation of `nonlin`** (D-027, approved with the owner's revision of 2026-12-12).
-  Every standardised summand of `nonlin` is saturated by $3\tanh(v/3)$; this is part of the
+  Every standardised summand of `nonlin` is saturated by 3·tanh(v/3); this is part of the
   generator and is frozen.
 - **The driver-age U of level 1** (D-053). It is exaggerated on purpose: about 4.9 at age 20 and
   4.8 at age 90 against the minimum (medians over `dgp_seed` 0–99, range 2.9–9.2), where real
@@ -183,8 +183,8 @@ a new major version or a knob that is off by default.
   realistic trends; `target_freq`, s, `target_sev` and the reference statistics describe the
   portfolio at `ORIGIN` (the start of the window), not the drifting portfolio.
 - **s and `target_freq` under concept drift** (row 37). Under concept drift s holds exactly on
-  $R$ at τ = 0 and τ = T, and `target_freq` at τ = 0; between them the sd of log λ dips and the
-  $R$-mean has a Jensen term, both stored in the card (spec §12.8).
+  R at τ = 0 and τ = T, and `target_freq` at τ = 0; between them the sd of log λ dips and the
+  R-mean has a Jensen term, both stored in the card (spec §12.8).
 - **The driver-age valley under drift** (row 38). The driver-age valley stays unimodal under
   concept drift empirically, not by construction.
 - **365-day years** (row 40). A year has 365 days and a leap day is a label: a 365-day policy
@@ -227,14 +227,14 @@ a new major version or a knob that is off by default.
 - **Ceilings of the severity and the pure premium** (row 16). Class ceilings exist for the
   frequency only; linear and additive ceilings of the severity and the pure premium may be
   added in a minor release.
-- **A ceiling of the hc structure** (row 24). Level 3 is certified by L3.3 on $R$; a public
+- **A ceiling of the hc structure** (row 24). Level 3 is certified by L3.3 on R; a public
   diagnostic of the hc structure (a ceiling with nested indicators of the hc features, or a
   field `additive_coarse`) may be added in a minor release.
 - **A ceiling of the observed data** (row 52). The class ceilings use the clean features and
   the clean exposure (spec §13.8); an observed additive ceiling or the missing-data ceiling of
   spec §11 may be offered as a diagnostic in a minor release.
 - **The frequency check of level 4** (row 68). The level-4 frequency check compares the claim
-  draw with the period truth, not the calibration of β₀; a β₀ check (the τ = 0 truth on $R$
+  draw with the period truth, not the calibration of β₀; a β₀ check (the τ = 0 truth on R
   against `target_freq`) may be added as a test.
 
 ### Baseline models

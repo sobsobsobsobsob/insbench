@@ -28,10 +28,10 @@ no calibration table, no claim count.
 
 ## Aggregation per cell
 
-For a cell (suite cell, target, part) with the world Scores $S_w$:
+For a cell (suite cell, target, part) with the world Scores S:
 
-- each world Score is floored at 0: $S^+_w = \max(S_w, 0)$;
-- the cell mean $m_c$ and the spread $s_c$ (the standard deviation over worlds, not a standard
+- each world Score is floored at 0: max(S, 0);
+- the cell mean and the spread (the standard deviation over worlds, not a standard
   error) are computed from the floored Scores, and the number of floored worlds is published;
 - hidden cells are published to **2 decimals**, and never per world;
 - open cells are published to **4 decimals**, with the unfloored Score of every world.
@@ -57,8 +57,8 @@ Rounding is half-even on the exact binary value (Python's `round`).
   open to hidden worlds.
 - Reference rows are interleaved by sort key, marked "ref", and not ranked.
 
-**Reading the table.** $s_c$ is a spread over worlds; the standard error of $m_c$ is about
-$s_c/\sqrt{12}$, while two entries share their worlds, so their difference is more precise than
+**Reading the table.** The `sd` is a spread over worlds; the standard error of a hidden
+cell mean is about `sd` / √12, while two entries share their worlds, so their difference is more precise than
 the two spreads suggest. The floor biases the mean upward for a model whose world Scores lie
 near or below 0; `n_floored` is printed next to every such mean. **Differences of 0.01–0.02 on
 the table are not evidence** (see the residual below).
@@ -75,7 +75,7 @@ declarations cannot be verified without the code and are not enforced.
 | `reference` | maintainers | a pull request with the label `leaderboard:reference` by an owner, member or collaborator of the repository; outside the quotas |
 
 The reference rows are `baseline-null`, `baseline-glm`, `baseline-gam`, `baseline-lightgbm`,
-`baseline-glmm`, `family-prior` and `family-dictionary`, all made from the published files
+`baseline-glmm`, `family-prior` and `family-dictionary`, all made from the data of the published files
 ([Results](../results/index.md)); the two family rows also use the generator code, which is
 their point.
 

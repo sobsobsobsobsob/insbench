@@ -29,7 +29,7 @@ them, and tuning and probes use `dgp_seed` 0–99 only.
 
 ## The D-071 severity criterion
 
-In each world $d$ of 1000–1019 and of 5000–5019: `make_task(0, n_policies=1_000_000,
+In each world `d` of 1000–1019 and of 5000–5019: `make_task(0, n_policies=1_000_000,
 dgp_seed=d, seed=d)`, the training part of `split("random", test_size=0.2)` (800,000 policies),
 a `GammaGLM()` fitted on it and `coefficient_recovery(task, gamma, target="severity")`.
 Criterion: the robust joint Wald p-value is at least 0.001 in every world (D-071 as amended by

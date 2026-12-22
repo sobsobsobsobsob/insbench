@@ -173,6 +173,24 @@ gap is what it loses to estimation on a finite sample:
 Baseline numbers are results, not part of the stability contract: they may differ in the last
 digits between versions of statsmodels and of the linear-algebra library.
 
+## Fixed tasks for comparison
+
+If you want to compare your results with those of others, use the tasks of a frozen
+[suite](suite.md) instead of seeds of your own. `open_task` makes one of its open tasks. This
+namespace is provisional: it may change in a minor release.
+
+```pycon
+>>> from insbench.suite import get_suite, open_task
+>>> [spec.task for spec in get_suite("suite-2027.1").select(cell="L1", visibility="open")]
+['L1-O01', 'L1-O02', 'L1-O03', 'L1-O04', 'L1-O05', 'L1-O06', 'L1-O07', 'L1-O08']
+>>> fixed = open_task("L1-O01", suite="suite-tiny")
+>>> fixed.level, len(fixed.data)
+(1, 2000)
+```
+
+`suite-tiny` is a small suite for trying things out. The tasks of `suite-2027.1` have 200,000
+policies each.
+
 ## The command line
 
 The command `insbench` (also `python -m insbench`) writes the data of a task to files:
