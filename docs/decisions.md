@@ -7587,3 +7587,57 @@ pass 2 starts and before FR1 and FR2 of pass 1 are read.
   is rerun to confirm it.
 - **Scripts** of the simulation are kept with the working notes of the stage,
   not in the repository.
+
+## D-217 · 2026-12-22 · No-go for the wide family: the suite uses the narrow family and the tracks
+
+Applies the no-go rule of D-174, step 4 (owner-approved as to the route),
+after pass 2, the last pass. Written before any code is removed.
+
+- **Result of pass 2** (constants of D-216, digest `a83a20209428`, commit
+  ff91df2, worlds 0-99):
+
+  | Level | Realism R1-R3 | Level criteria | Candidate |
+  | --- | --- | --- | --- |
+  | 0 | hold | drift F fails: margin below 4 noise sd in world 15 (`PoissonGLM` 3.82, `PoissonGAM` 3.91) | no |
+  | 1 | R3 fails for `bonus_malus` (0.90 against 0.95) | additive - linear below 0.08 in worlds 48 and 76 (smallest 0.0755) | no |
+  | 2 | hold | hold (15 of 15) | yes |
+  | 3 | hold | 12 of 15 hold, 3 not measured | open |
+  | 4 | hold | L4.2 fails: the severity `GammaGLM` keeps 4 sd in 3 of 20 worlds (smallest 1.41) | no |
+
+  Step B: difference 0.0043 against 0.010, rejected.
+- **Decision.** Levels 0 and 2 are not both candidate levels, so the rule
+  applies: the knob `world_structure`, the wide code of spec
+  §14.2.2-§14.2.9, `_V10_DEFAULTS` and card schema 5 are removed before
+  `1.0.0rc1`. Every cell of `suite-2027.1` is narrow (no overrides). The
+  tracks and reference rows of D-170 stay, and so do FR1, FR2 and the mark
+  `family-informative`, now decided on the narrow family.
+- **It was close at level 0.** One world of twenty misses by 5 %, and the
+  noise sd comes from 20 runs, so its own standard error is about 16 %. A
+  repetition could pass. It is not repeated: the threshold, the worlds and
+  the noise runs were fixed before the run (D-107, D-211), D-216 named this
+  case in advance, and a second try after a failure would be a third pass.
+  The number was recomputed from the raw records without the summary tool; it
+  fails with the population formula of the sd as well (3.92).
+- **Not measured.** The noise runs of level 3 and the level-4 screen were
+  stopped when level 0 had failed, because they could no longer change the
+  outcome. Level 3 therefore has no verdict.
+- **What is lost.** Little, by the numbers of pass 2, which had no part in the
+  verdict. With the constants that pass the realism checks, FR1 is 0.936 wide
+  against 0.914 narrow at level 0, 0.921 against 0.954 at level 1, 0.705
+  against 0.733 at level 2, 0.604 against 0.620 at level 3 and 0.621 against
+  0.638 at level 4. The widest constants, those of pass 1, lowered FR1 more
+  (0.715 at level 0) and failed the realism checks at every level.
+- **Reuse of the narrow runs** (D-216): two narrow tasks (levels 0 and 2,
+  world 0) were rerun with the code of pass 2 and equal pass 1 in every field
+  except the run times.
+- **Reserved worlds.** 4000-4019 (W2) were never built and stay reserved. W2
+  and W5 lapse with the family. W3 stays, for the narrow family: a separate
+  registration entry that names D-174 fixes S_ref and the caps before any
+  world of 10000-10999 is built.
+- **Record.** The code and the tools of the experiment stay in the history at
+  commit ff91df2; spec §14.2 keeps the design in short and the tables of both
+  passes.
+- **Alternatives:** repeat the noise runs or loosen the 4 sd (invariant 9);
+  keep the knob for level 2 alone (D-174 rules it out); a new design with new
+  tuning worlds, possible after 1.0 as a new knob value with its own
+  registration.
