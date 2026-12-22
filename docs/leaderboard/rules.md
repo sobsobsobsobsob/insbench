@@ -1,7 +1,8 @@
 # Rules 2027.1-r1
 
-The rules of the leaderboard of `suite-2027.1`, version `2027.1-r1`, approved by the owner
-(spec §14.8, D-167, D-168, D-170). Values marked *(prov.)* are provisional: a limit of the rules
+The rules of the leaderboard of `suite-2027.1`, version `2027.1-r1` (spec §14.8, D-168, D-170). The
+owner approved them on 2026-12-17 (D-167); the later changes of D-223 (the order of the queue, the
+comparison of files, withdrawal) wait for approval. Values marked *(prov.)* are provisional: a limit of the rules
 changes only with a new rules version ([Rules versions](#rules-versions)), and the numbers of
 the probing analysis are re-measured before this page is final. The data are synthetic: a rank
 says nothing about real tariffs or portfolios.
@@ -76,8 +77,8 @@ declarations cannot be verified without the code and are not enforced.
 
 The reference rows are `baseline-null`, `baseline-glm`, `baseline-gam`, `baseline-lightgbm`,
 `baseline-glmm`, `family-prior` and `family-dictionary`, all made from the data of the published files
-([Results](../results/index.md)); the two family rows also use the generator code, which is
-their point.
+([Results](../results/index.md)); the two family rows also use the generator code and other worlds
+that it makes, which is their point.
 
 | Declaration | `true` means |
 | --- | --- |
@@ -100,13 +101,14 @@ a withdrawn entry. The comment and a note of the row say "n of m files agree wit
 "similar" is no accusation and changes no rank. Two people who fit the same model to the same
 training part get the same predictions, and nearly equal models often agree too: on 160,000
 training rows, a `PoissonGLM` with and one without a single useless column agreed in up to 64 of
-the 64 rows. Different kinds of models did not come near 48. The absence of the badge shows
+the 64 rows. Different kinds of models agreed in at most 4 rows, with one exception: at levels 0 to 2
+`PoissonGLM` and `PoissonGLMM` are the same model and agree in all 64. The absence of the badge shows
 nothing either: averages of entries and copies with enough changes are not found. Whatever is
 built on predictions of other entries must be declared in `derived_from`.
 
 **The mark `family-informative`.** Hidden seeds hide the world of a task, not the family of worlds
 that the generator draws from. A cell is marked when knowing the family helps on it: a prediction
-without any data of the task comes within 0.08 of the best fitted baseline (rule R-FR1), or a
+that sees the features of the task but none of its claims, with only its total set to the true one, comes within 0.08 of the best fitted baseline (rule R-FR1), or a
 model that learned its pair effects from other worlds comes within 0.02 of it or beats it (rule
 R-FR2; spec §14.3). The mark is set once, from a measured run, before the leaderboard
 opens, and never changed for the suite; until then it is shown as "mark pending".
@@ -122,7 +124,7 @@ Every count is scoped to the suite.
 | E501 | at most 3 scored submissions per account in any 90 days | deferred until a slot opens |
 | E502 | at most 3 scored submissions per UTC day over all accounts *(prov.)* | deferred to the next UTC day |
 | E503 | at most 10 rejected submissions per account in any 7 days | deferred until fewer than 10 lie in the last 7 days; until then the files of the pull request are not looked at |
-| E504 | the check "Submission check" of the current head commit has run and is completed, started by the author of the pull request | deferred until it has run; for a first contribution GitHub can ask a maintainer to approve the run |
+| E504 | the check "Submission check" of the current head commit has run and is completed, started by the author of the pull request | deferred until it has run; GitHub can ask a maintainer to approve the run, also after a new push |
 | E504 | the account was created at least 30 days *(prov.)* before the pull request was opened, or a maintainer adds the label `leaderboard:allow-new-account` | deferred until the label is added |
 
 Quotas defer a submission; they never reject it, so it need not be pushed again. A reservation
@@ -192,7 +194,7 @@ until they are re-measured with the fitted baselines on the open worlds of the s
   issue; the outcome is an amendment, which the site shows; the owner decides appeals. Grounds
   for withdrawal: false declarations, more than one account, out-of-bounds behaviour. A rescore
   after a defect applies to every entry that is not withdrawn.
-- **Withdrawal**: you can also ask for it yourself, in an issue. The entry leaves the tables.
+- **Withdrawal**: you can also ask for it yourself, with the issue form "Contact the maintainers". The entry leaves the tables.
   The site then shows only the number of the pull request, the date and a fixed reason, without
   your method, your name or the submission id. The record stays in the public ledger, and so do
   the pull request and its files; the submission id stays taken, and the submission still counts

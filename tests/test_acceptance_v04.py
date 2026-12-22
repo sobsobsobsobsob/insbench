@@ -210,10 +210,10 @@ comparison is with the period truth λ, not ``target_freq``: under concept drift
 EXCESS_RTOL: Final = 1e-12
 """§13.12 A3: relative tolerance of the recomputed Excess.
 
-The spec's value. The recomputation sums the same terms as the metric in
-another order and with ``log1p``; both are accurate to about 1e-15 relative per
-term (§8.1), and the sum of 40,000 positive terms keeps that order, so 1e-12
-leaves three orders of magnitude for the order of summation.
+The spec's value. The metric is accurate to about 1e-15 relative per term
+(§8.1). The recomputation uses the plain log1p form, which loses relative
+accuracy as mu approaches y; such terms are tiny in the sum. The largest
+relative difference of the two sums on tuning worlds was 4.1e-16 (D-154).
 """
 
 A2_DGP_SEED: Final = 3000
@@ -252,9 +252,9 @@ def _evaluator(task: Task, target: str) -> Callable[..., Any]:
 def _recomputed_excess(task: Task, prediction: np.ndarray, test: Dataset) -> float:
     r"""Return :math:`\sum 2e\,h(\lambda, \hat\lambda) / \sum e` of §8.1, from the clean truth.
 
-    ``h(y, mu) = (mu - y) - y log1p((mu - y) / y)``, the form of §8.1 that keeps
-    its accuracy for mu near y; λ from ``task.truth(test)``, e the clean
-    exposure of ``task.clean_data(test)``.
+    ``h(y, mu) = (mu - y) - y log1p((mu - y) / y)``: the plain log1p form, not the
+    series that §8.1 uses for mu near y, so that no code is shared with the metric.
+    λ is from ``task.truth(test)``, e is the clean exposure of ``task.clean_data(test)``.
     """
     lam = task.truth(test)["lambda_true"].to_numpy(dtype=float)
     exposure = np.asarray(task.clean_data(test).exposure, dtype=float)

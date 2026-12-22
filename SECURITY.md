@@ -46,9 +46,9 @@ the discussion stay private between you and the maintainers until a fix or
 an advisory is published.
 
 If that form is not available (it needs a public repository with the
-feature switched on), open an ordinary GitHub issue that says only that you
-have something to report privately, with no details; a maintainer then opens
-a private security advisory and invites you to it.
+feature switched on), open an issue with the form "Contact the maintainers"
+that says only that you have something to report privately, with no details; a
+maintainer then opens a private security advisory and invites you to it.
 
 **Do not open a public issue or pull request that demonstrates a leak**, and
 do not submit predictions to the leaderboard that use one. Probing the scorer

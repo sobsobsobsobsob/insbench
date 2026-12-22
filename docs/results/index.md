@@ -43,8 +43,8 @@ participant and declare in `submission.json` what they use:
 | `baseline-gam` | `PoissonGAM` |
 | `baseline-lightgbm` | `LightGBMPoisson` |
 | `baseline-glmm` | `PoissonGLMM` |
-| `family-prior` | the zero-data family prior FR1 (spec §14.3); uses the generator code, which is its point |
-| `family-dictionary` | the pair-conditional dictionary model FR2 (spec §14.3); uses the generator code |
+| `family-prior` | the zero-data family prior FR1 (spec §14.3); uses the generator code and other worlds, which is its point |
+| `family-dictionary` | the pair-conditional dictionary model FR2 (spec §14.3); uses the generator code and other worlds |
 
 The page of the results lists the models of the severity and the pure premium.
 

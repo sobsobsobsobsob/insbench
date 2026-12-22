@@ -18,15 +18,15 @@ invariants → the rest of the overview → decisions recorded in
 pip install -e ".[dev,baselines,parquet]"   # on macOS, LightGBM also needs: brew install libomp
 ruff check . && ruff format --check . && mypy
 pytest --cov                # fast suite (about 13 min in one process: 7111 passed, 153 skipped)
-pytest --runslow            # with statistical tests and the acceptance protocols of v0.1 and v0.2 (not yet
-                            # measured for v0.3 and v0.4; acceptance about 75 s in v0.2, plus about 50 s (prov.)
-                            # for the D-179 severity criterion on 1,000,000 policies in worlds 1000-1019 and
-                            # 5000-5019); skips every v0.3 and v0.4 acceptance test
+pytest --runslow            # with statistical tests and the acceptance protocols of v0.1 and v0.2 (acceptance
+                            # about 75 s in v0.2, plus 38 s and 1.4 GB for the D-179 severity criterion on
+                            # 1,000,000 policies in worlds 1000-1019 and 5000-5019); skips every v0.3 and v0.4
+                            # acceptance test
 pytest --runslow --runv03   # also the v0.3 acceptance on worlds 2000-2019 except drift (acceptance module 4.5 min;
                             # the whole run 16 min and 4.6 GB on a 10-core laptop)
 pytest --runslow --runv03 --rundrift -m drift   # the v0.3 drift criterion alone (about 26 min, 5.2 GB)
 pytest --runslow --runv04   # also the v0.4 acceptance on worlds 3000-3019 (acceptance module 16 min, 6.1 GB)
-pytest --runslow --runv04 -m v04_acceptance     # the v0.4 acceptance alone (nightly job v04)
+pytest --runslow --runv04 -m v04_acceptance     # the v0.4 acceptance alone (weekly job v04)
 pytest 'tests/golden/test_golden_<module>.py::<test>[<case>]' --update-golden   # only for intended data
 # changes and only on the affected cases (node id or -k): it rewrites every file it covers, meta line with the
 # insbench version included, even within one module (CONTRIBUTING.md); record the change in CHANGELOG

@@ -343,6 +343,10 @@ def key_workflow_problems(document: dict[Any, Any]) -> list[str]:
     return problems
 
 
+@pytest.mark.skipif(
+    (ROOT / "PKG-INFO").is_file(),
+    reason="an unpacked sdist carries no .github/ (spec §14.13.6)",
+)
 def test_workflows_exist():
     assert {path.name for path in WORKFLOWS} >= {"ci.yml", "nightly.yml"}
 

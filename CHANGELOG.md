@@ -24,8 +24,8 @@ and commit ff91df2 the code.
 
 ### Added
 
-- V1.0 stage "Frozen benchmark" opens (D-157): spec §14 and decisions
-  D-157 to D-194; the overview revised with the owner's decisions of
+- V1.0 stage "Frozen benchmark" opens (D-157): spec §14 and the
+  decisions from D-157 on; the overview revised with the owner's decisions of
   2026-12-17.
 - `insbench._digest` (internal): column digests for manifests. Exact columns
   use SHA-256 of a canonical byte form, `datetime64` included; float columns
@@ -116,8 +116,7 @@ and commit ff91df2 the code.
   stability contract of spec §14.11), limitations (scope and known
   limitations, one disposition per frozen, deferred or post-1.0 item of spec
   §14.12), suite, acceptance, results/, leaderboard/{index,submit,rules} and
-  the API reference api/. The pages for the suite, the leaderboard, the
-  results and `insbench.suite` are skeletons with the facts of spec §14.
+  the API reference api/.
 - `.github/workflows/pages.yml` ("Site"). It builds the site with the
   leaderboard table from the ledger branch and deploys it to GitHub Pages from
   `main`, once the repository is public (D-169). It is not enabled.
@@ -141,6 +140,9 @@ and commit ff91df2 the code.
 - An example in the docstring of every stable public object of `insbench` and
   `insbench.baselines` (41 were missing). The examples use only the public API
   and run in the fast suite (D-230).
+- Corrections of the README, the notebook and the public pages after an audit
+  (D-236); a test runs the code of the notebook; an issue form "Contact the
+  maintainers".
 - Release checks S9, S10 and T5 of `tools/release_check.py`, a separate job for
   code without pinned hashes in `release.yml`, and a runbook that says what to do
   when a gate is red (D-235).
@@ -150,7 +152,7 @@ and commit ff91df2 the code.
   and the results page; the tables of the hidden cells and of the platforms wait
   for the leaderboard and for CI. It cites 37 references, each checked against
   its record on 2026-12-17. Build with pandoc (docs/paper/README.md).
-- Tests/test_paper.py, which needs no pandoc. It checks that every citation
+- `tests/test_paper.py`, which needs no pandoc. It checks that every citation
   resolves to an entry with a `verified` record, that every number in the
   prose carries a source span found verbatim in docs/spec.md or
   docs/decisions.md, that the generated-table blocks name their producer, the

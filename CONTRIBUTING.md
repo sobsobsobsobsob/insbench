@@ -84,8 +84,9 @@ seconds on a laptop in v0.2, with a peak memory of about 1.2 GB. Since D-179
 1,000,000 policies in the worlds 1000-1019 and in the fresh worlds 5000-5019;
 its one run passed in all 40 worlds (2026-12-17, 38 s and 1.36 GB peak for
 both tests on a laptop). To skip the module, add
-`--ignore=tests/test_acceptance.py`. The whole `pytest --runslow` is not yet
-measured for v0.3 and v0.4.
+`--ignore=tests/test_acceptance.py`. The whole `pytest --runslow --runv03`
+took 16 min and 4.6 GB on a 10-core laptop in v0.4; `pytest --runslow` alone is
+not measured.
 
 The v0.3 acceptance protocol (§12.12) runs on the fresh worlds `dgp_seed`
 2000-2019 (D-090). Every test of it is marked `v03_acceptance` and skipped
@@ -270,6 +271,8 @@ numpy version in CI. These kinds of snapshot are stored in
   `exposure_l2.json` (`exposure_error_rate` 0.3: the positions, forms and
   recorded days of the artefacts), each with the matching statistics of
   `calibration["achieved"]["observed"]`;
+- the keyed sample streams of the hidden suite tasks (`keyed_streams.json`,
+  D-159, D-198);
 - level-4 snapshots (`world_l4`, `severity_l4` and `corruption_l4`, written
   after the tuning of the level-4 preset, D-139): `world_l4_d{0,1,2}`,
   `severity_l4_d{0,1,2}` and `corruption_l4_d{0,1,2}` (NaN stored as null).
@@ -291,7 +294,7 @@ When a change is meant to alter data (and only then):
    `pytest 'tests/golden/test_golden_timeline.py::test_timeline_default[3]' --update-golden`.
    The option rewrites every file it covers, including the `meta` line with
    the insbench and numpy versions, and the existing files carry the
-   version that wrote them (0.1.0.dev0, 0.2.0.dev0 or 0.3.0.dev0). On the
+   version that wrote them (0.1.0.dev0, 0.2.0.dev0, 0.3.0.dev0 or 1.0.0.dev0). On the
    whole suite, or on a whole module, files that must stay byte-identical
    (D-077) would change. Then check that `git diff --stat tests/golden/data`
    lists only the files you meant to change, and review their diff (one line

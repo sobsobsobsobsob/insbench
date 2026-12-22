@@ -121,7 +121,7 @@ both passes are in spec §14.2. The code is in the history at commit `ff91df2`.
 | X10 | Practice round in public: an outside person submits using only the documentation | `1.0.0` | pending (owner) |
 | X11 | Gate G5: the open half reproduced on three systems; the hidden half verified | `1.0.0` | pending (needs Actions) |
 | X12 | The D-071 criterion run on 1000–1019 and 5000–5019 at 1,000,000 policies and reported | `1.0.0` | done locally: pass (above) |
-| X13 | Tag, PyPI, suite release, reference entries scored, leaderboard switched on | `1.0.0` | pending (owner) |
+| X13 | Tag, PyPI, suite release, reference entries scored, leaderboard switched on | the end of the stage | pending (owner) |
 | X14 | Preprint read by the owner | none | pending (owner) |
 
-`1.0.0rc1` needs X1–X8; `1.0.0` needs X9–X13.
+`1.0.0rc1` needs X1–X8; the tag `v1.0.0` needs X9–X12; the stage is complete with X13.

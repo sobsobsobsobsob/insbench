@@ -578,7 +578,7 @@ run.
 | Level 2: 1 − additive ceiling ≥ 0.08 | docs/spec.md §9 | `tests/test_acceptance.py` (slow) |
 | Frequency: ΣN / Σe within ±2 % of `target_freq` on 1,000,000 policies (`dgp_seed` 1000, `seed` 1000, levels 0-2) | docs/spec.md §9 | `tests/test_acceptance.py` (slow) |
 | Severity: Σ amount / ΣN within ±5 % of `target_sev` on 1,000,000 policies (`dgp_seed` 1000, `seed` 1000, levels 0-2, three severity settings) | docs/spec.md §10.10, D-071 | `tests/test_acceptance.py` (slow) |
-| Level 0: severity coefficient-recovery Wald p ≥ 0.001 (`GammaGLM`) | docs/spec.md §10.10, D-071 | `tests/test_acceptance.py` (slow; fails in `dgp_seed` 1015, D-071) |
+| Level 0: severity coefficient-recovery Wald p ≥ 0.001 (`GammaGLM`) | docs/spec.md §10.10, D-071 | `tests/test_acceptance.py` (slow; on 1,000,000 policies since D-179) |
 | The six severity knobs leave the policies, λ, the counts and the split unchanged; v0.1 world snapshots byte-identical | docs/spec.md §10.10 | `tests/test_acceptance.py` (slow), `tests/golden` |
 | 1,000,000 policies in < 10 s on one core and < 2 GB (levels 0-4) | docs/PROJECT_OVERVIEW.md, docs/spec.md §12.12, §13.12 | `benchmarks/generation.py` |
 | v0.3, L3.1-L3.3 at level 3 (worlds 2000-2019): `PoissonGLMM` beats the flat `PoissonGLM` and `PoissonGLM-nohc` in ≥ 18 of 20 worlds; hc share sum ≥ 0.08 in every world | docs/spec.md §12.12, D-085, D-090 | `tests/test_acceptance.py` (slow, `--runv03`); read in `score_table.py summary` |
@@ -616,7 +616,8 @@ checks (`dgp_seed` 5). The drift criterion
 (`tests/test_acceptance_drift.py`), measured on tuning worlds 0 and 1, takes
 about 14, 14, 24 and 28 s per world at levels 0-3 on an idle laptop (27 min to
 about 1 h for 20 worlds and 4 levels) and peaks at 4.9 GB at level 2
-(`PoissonGAM`). Neither run is measured yet on the worlds 2000-2019.
+(`PoissonGAM`). On the worlds 2000-2019 the module took 4.5 min and the drift
+criterion 26 to 30 min ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 `score_table.py` computes the same ceilings and adds the Scores of all
 baselines for reports; its criteria lines are for reading, the tests are the
 check.

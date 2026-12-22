@@ -50,14 +50,14 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--runslow",
         action="store_true",
         default=False,
-        help="run statistical tests marked slow (nightly CI and before releases)",
+        help="run statistical tests marked slow (weekly CI and before releases)",
     )
     parser.addoption(
         "--rundrift",
         action="store_true",
         default=False,
         help="run the drift acceptance criterion (marked drift, about 0.5-1 h and 5 GB; "
-        "nightly CI job drift); it is also marked slow, so it needs --runslow too",
+        "weekly CI job v03); it is also marked slow, so it needs --runslow too",
     )
     parser.addoption(
         "--runv03",

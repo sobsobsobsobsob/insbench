@@ -31,6 +31,9 @@ The reasons for `withdraw` (`WITHDRAWALS` in `ledger.py`), to be copied as they 
 - `Withdrawn for behaviour that the rules put out of bounds.`
 - `Withdrawn for a text that breaks the code of conduct.`
 
+The last reason is not to be used yet: the [rules](../../docs/leaderboard/rules.md) do not name this
+ground, and it waits for the approval of the owner (D-223).
+
 The ledger is append-only: a withdrawn result, its texts included, stays readable on the branch
 `leaderboard-data`. The file here names the submission id too. To keep a text off the site
 without a withdrawal, use `redact`.

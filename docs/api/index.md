@@ -25,6 +25,6 @@ others. They can be imported, but they may change in any release; reach every pu
 through `insbench`, `insbench.baselines` or `insbench.suite`.
 
 The reference pages render the docstrings of the package. Every example in a docstring is
-run by the test suite (`--doctest-modules`), and so is every example on the pages of this
-site (`tests/test_docs.py`). The scope and the known limitations of what these objects compute
+run by the test suite (`--doctest-modules`), and so is every Python session (`>>>`) on the pages
+of this site (`tests/test_docs.py`). The shell examples were run by hand. The scope and the known limitations of what these objects compute
 are on the page [Limitations](../limitations.md).

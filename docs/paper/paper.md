@@ -657,7 +657,7 @@ Table: The rule R-FR2 (run W4 of the specification) on the 8 open tasks of each 
 <!-- end table: family_risk -->
 
 **The prior without data.** R-FR1 fails at levels 0, 1 and 4 and holds at levels 2 and 3, as it did
-on the tuning worlds (D-228). At level 1 a prediction that uses no data of the task but the true
+on the tuning worlds (D-228). At level 1 a prediction that uses no claim of the task and only the true
 total scores [0.9508]{.measured src="table:family_risk"} on average, against
 [0.9786]{.measured src="table:family_risk"} for the best fitted baseline. The smallest distance
 between FR1 and a limit is [0.0090]{.measured src="table:family_risk"}, at level 0, which is 8
@@ -870,6 +870,8 @@ same major version still regenerates the open half, and the hidden half is check
 of the manifest.
 
 # Limitations {#limitations}
+
+The page `docs/limitations.md` of the repository has the full list; these are the main points.
 
 1. **The family.** Every world of a level shares one skeleton, and participants can read it in the
    code. All six cells of the suite carry the mark `family-informative`. A wider family was tried

@@ -6,5 +6,5 @@ contact_links:
     url: https://github.com/sobsobsobsobsob/insbench/security/policy
     about: "Report it privately (Security tab, Report a vulnerability); do not open a public issue."
   - name: Documentation
-    url: https://github.com/sobsobsobsobsob/insbench#readme
+    url: https://github.com/sobsobsobsobsob/insbench#further-reading
     about: "How to install insbench, generate tasks, evaluate models and submit to the leaderboard."

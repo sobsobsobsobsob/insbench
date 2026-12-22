@@ -431,11 +431,18 @@ def check_s9(root: Path, version: str | None) -> list[str]:
 
 STALE: Final = re.compile(
     r"pre-alpha|is in development|not on PyPI|repository is private|development version"
-    r"|nothing is released|not exist yet",
+    r"|nothing is released|not released yet|not exist yet|no published files",
     re.IGNORECASE,
 )
 """Phrases of the time before the first release (S10)."""
-STALE_PAGES: Final = ("README.md", "docs/index.md", "docs/suite.md")
+STALE_PAGES: Final = (
+    "README.md",
+    "docs/index.md",
+    "docs/suite.md",
+    "docs/api/cli.md",
+    "docs/leaderboard/submit.md",
+    "docs/results/index.md",
+)
 RELATIVE_LINK: Final = re.compile(r"\]\((?!https?://|#)([^)\s]+)")
 
 

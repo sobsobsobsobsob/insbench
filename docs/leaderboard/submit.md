@@ -165,8 +165,8 @@ not scored.
 
 ## After the pull request is open
 
-1. The workflow "Submission check" repeats step 5 and shows the result on its page. If this is your
-   first contribution, GitHub may wait for a maintainer to approve the run. You need do nothing.
+1. The workflow "Submission check" repeats step 5 and shows the result on its page. GitHub
+   may wait for a maintainer to approve the run, also after a new push. You need do nothing.
 2. A scoring run starts after each such check and also once a day. It scores your entry, unless a
    [quota](rules.md#accounts-and-quotas) makes your entry wait. Your place in the queue is the time of
    the first "Submission check" run of your current head commit, so every new commit takes a new place.
@@ -213,6 +213,7 @@ insbench suite fetch --suite suite-practice --manifest ../practice-manifest.json
 | E308, E309 | Hidden tasks are missing. Open tasks alone are not a submission. |
 | E401 | The commit has files outside your directory. |
 | E404 | The id is taken. Choose another one and rename the directory. |
+| E405 | Your files are identical to those of an entry that is already scored, your own entries included. If another account copied your files, open a dispute ([Rules](rules.md#accounts-and-quotas)). |
 | `PoissonGLM` warns about columns without claims (`L3`, `L4`, `L4T`) | Not an error: rare postcodes and vehicle models have no claims in the training part. |
 
 ## The directory

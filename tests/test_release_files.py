@@ -265,7 +265,7 @@ def test_docs_job():
     assert docs["name"] == "Documentation site"
     assert 'uv pip install -e ".[docs]"' in runs(docs)
     site = step_named(docs, "Leaderboard page from an empty results directory")
-    assert site["if"] == "${{ hashFiles('leaderboard/build_site.py') != '' }}"
+    assert "if" not in site  # a missing file has to fail, not to publish the placeholder page
     assert re.search(
         r"python -m leaderboard\.build_site --results \S+ --amendments leaderboard/amendments "
         r"--rules leaderboard/rules --suite suite-2027\.1 --out docs/leaderboard",
@@ -1163,6 +1163,7 @@ COMMUNITY = [
     ".github/ISSUE_TEMPLATE/bug.yml",
     ".github/ISSUE_TEMPLATE/reproducibility.yml",
     ".github/ISSUE_TEMPLATE/leaderboard.yml",
+    ".github/ISSUE_TEMPLATE/contact.yml",
     "docs/release.md",
     "docs/release-records/README.md",
 ]
@@ -1232,13 +1233,13 @@ def test_issue_forms():
     config = yaml.safe_load(read(".github/ISSUE_TEMPLATE/config.yml"))
     assert config["blank_issues_enabled"] is False
     labels = set()
-    for name in ("bug", "reproducibility", "leaderboard"):
+    for name in ("bug", "reproducibility", "leaderboard", "contact"):
         form = yaml.safe_load(read(f".github/ISSUE_TEMPLATE/{name}.yml"))
         assert form["name"]
         assert form["description"]
         ids = [item["id"] for item in form["body"] if "id" in item]
         assert len(ids) == len(set(ids))
-        labels |= set(form["labels"])
+        labels |= set(form.get("labels", ()))
     assert labels == {"bug", "reproducibility", "leaderboard-dispute"}
     # The labels that GitHub does not create by default are created in runbook step 13.
     step_13 = runbook_steps()[13]

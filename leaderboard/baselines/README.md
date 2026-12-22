@@ -120,6 +120,9 @@ The two columns marked *(prov.)* are the 12 tasks times 4 and times 10, not meas
 - `score`: 18 s for 6 open tasks, so 2.4 min for 48 *(prov.)*; `finalize`: 1 s for 6 rows.
 
 So `fit` takes about 30 min for the 48 open tasks and about 61 min for all 120 in one process *(prov.)*.
+Measured on 2026-12-22 (D-234), 48 open tasks: `baseline-gam` 3.6 min with one process, 4.1 GB; the other
+six rows 11.2 min with 3 processes, 2.4 GB peak per process; `score` 1.0 min with 3 processes. The CPU time of
+both fits was 35 min.
 
 **Memory.** One fit of `PoissonGAM` needs 1.9 GB, and 3.8 GB at level 2. A process that fits many tasks
 keeps what the allocator does not return, and levelled off at 6.1 GB in a test of 12 fits. Allow about

@@ -2,7 +2,7 @@
 
 The code blocks of this page form one Python session; run them in order. They are executed by
 the test suite (`tests/test_docs.py`), so what they print is what insbench prints. The sizes
-are small so that the whole page runs in a few seconds; the README and the stage reports use
+are small so that the whole page runs in a few seconds; the README uses
 100,000 to 200,000 policies, where Scores are much less noisy.
 
 ## Levels

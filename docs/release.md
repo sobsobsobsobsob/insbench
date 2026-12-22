@@ -274,7 +274,7 @@ two files: the definition and the open-only manifest of the suite.
 ### Step 18. Merge "Release 1.0.0"
 
 Merge the pull request "Release 1.0.0". **Do not tag.** This merge is commit X. Read its README,
-`docs/index.md` and `docs/suite.md` first: they have to be true for the published 1.0.0
+`docs/index.md`, `docs/suite.md` and `docs/api/cli.md` first: they have to be true for the published 1.0.0
 (`pip install insbench`, the files in the release `suite-2027.1`, the leaderboard opens later),
 because PyPI shows the README and never lets the text of a version change. To let
 gates G4 and G7 run while the hidden build waits, start the weekly workflow on X right

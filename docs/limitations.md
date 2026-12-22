@@ -20,8 +20,9 @@ The statuses mean:
   allows in a minor release (baseline numbers are results, not data).
 - **Post-1.0 track.** Outside insbench 1.x: a separate later track.
 
-insbench generates **synthetic** data. Nothing on this page, or anywhere in the documentation,
-describes a real insurer, portfolio or tariff.
+insbench generates **synthetic** data. No generated number describes a real insurer, portfolio or
+tariff. The only sourced figures about a real portfolio in the documentation are the aggregates of
+freMTPL2, a public French data set, which [Calibration](calibration.md) lists with their source.
 
 ## Errata
 
@@ -39,8 +40,8 @@ this on the hidden tasks. No technical measure prevents it: the rules ask for de
 ([Rules](leaderboard/rules.md)).
 
 **How much it is worth.** The statistic FR1 (spec §14.3) is the mean Score of a prediction that
-uses the generator code and no data of the task, except that its total is set to the true one; a
-Score below 0 counts as 0. A level passes the rule R-FR1 if FR1 is at
+uses the generator code and the features of the task but none of its claims; only its total is set
+to the true one. A Score below 0 counts as 0. A level passes the rule R-FR1 if FR1 is at
 least 0.08 below the best fitted baseline. The registered test on 1,000 worlds per level (W3,
 D-228; baselines on the tuning worlds 0–19, 200,000 policies) gives:
 
@@ -121,9 +122,7 @@ a new major version or a knob that is off by default.
   Every standardised summand of `nonlin` is saturated by 3·tanh(v/3); this is part of the
   generator and is frozen.
 - **The driver-age U of level 1** (D-053). It is exaggerated on purpose: about 4.9 at age 20 and
-  4.8 at age 90 against the minimum (medians over `dgp_seed` 0–99; range 2.9–9.2 at age 90), where
-  real portfolios show roughly 3 to 5 at age 20 and 1.5 to 2 for the oldest drivers (rough figures
-  without a source). It is a property of
+  4.8 at age 90 against the minimum (medians over `dgp_seed` 0–99; range 2.9–9.2 at age 90). It is a property of
   the benchmark, so that non-linear shapes carry a measurable share of the attainable Score; it
   is not a calibration claim.
 - **`bonus_malus` and `vehicle_brand`** (D-055). They are not paired across
@@ -330,8 +329,8 @@ Besides the items above (spec §14 and §14.12.8):
 - a review of the generator by practising actuaries (none took place);
 - more calibration on published aggregates: the freeze declined it (O6, D-177), so it can come
   only with a new major version and a new suite;
-- learning curves on the cells of a suite (a cell has one size, 200 000 policies; curves over the
-  number of policies for levels 0–4 are in the stage reports of v0.1 to v0.4);
+- learning curves on the cells of a suite (a cell has one size, 200 000 policies; `benchmarks/learning_curves.py`
+  computes curves over the number of policies for levels 0–4);
 - baseline results on the hidden cells of a suite before the leaderboard opens;
 - enforcement of the blind track: tracks are declared, not verified (D-170);
 - a wider family of worlds: it was tried and not adopted

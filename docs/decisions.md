@@ -5679,6 +5679,7 @@ across pandas major versions, are outside the stability contract of major
 - **Open:** the time and memory of `insbench generate --level 4` at
   1 000 000 policies were not measured; it holds one more full policies
   frame (the clean one) and four `Int64` columns while it writes.
+  *Measured on 2026-12-22 (D-236): 17 s and 1.75 GB as CSV.*
 - **Alternatives:** converting every integer-valued float64 column, or
   Parquet too; a second warning line; "N records of n policies"; leaving
   the bound to `make_task` (exit status 1 when DIR holds files).
@@ -6827,7 +6828,8 @@ with the family that they tested.
 
 ## D-184 · 2026-12-17 · Acceptance of v1.0
 
-Amended by D-217 (2026-12-22): W2 and W5 lapsed; W1, W3 and W4 stay.
+Amended by D-217 (2026-12-22): W2 and W5 lapsed; W1, W3 and W4 stay. Amended by
+D-236 (2026-12-22): the tag `v1.0.0` needs X9–X12, and X13 closes the stage.
 
 - **Decision** (spec §14.14): W1–W5 of the wide family (D-174), the D-071
   criterion (D-179) and the checklist X1–X14. `1.0.0rc1` needs X1–X8, all
@@ -7261,6 +7263,9 @@ Amended by D-217 (2026-12-22): the weekly job `wide` is gone.
     behind a scheduled one).
 
 ## D-202 · 2026-12-17 · The practice round and the switch `LEADERBOARD_ENABLED`
+
+Amended by D-236 (2026-12-22): the switch is set in runbook step 13 and the round
+is step 14; both come after rc1.
 
 - **Decision:** O7 asked that the leaderboard stay switched off until the
   owner confirms. The leaderboard of `suite-2027.1` stays off until runbook
@@ -8630,9 +8635,9 @@ public or changes data.
   specification forbade it. A repair between X and X+1 stays refused (M1).
 - **New checks** of `tools/release_check.py`. S9: a final version has the key
   commitment in the definition and in the manifest of every suite; without it the
-  hidden build refuses every key, after the release merge. S10: `README.md`,
-  `docs/index.md` and `docs/suite.md` of a final version hold no text of the time
-  before the release, and the README has no relative link; PyPI shows this text
+  hidden build refuses every key, after the release merge. S10: `README.md`
+  and five pages of the site hold no text of the time before the release at a
+  final version, and the README has no relative link; PyPI shows this text
   and never lets it change. T5: the tag is refused while the manifest of a suite
   is open-only (X in place of X+1). T3 asks for two different runs for G5.
 - **`release.yml`.** twine and the smoke test install code that no hash pins.
@@ -8651,3 +8656,35 @@ public or changes data.
 - **Open, for the owner:** the approval setting for pull requests from forks
   (runbook step 8). The strict one needs a click for every push of every
   participant; the weaker one fits the unattended scoring of O7.
+
+## D-236 · 2026-12-22 · Corrections after the audit of the specification and the documents
+
+Two reviewers read the specification and every public page against the code, two
+others tried to refute the findings, and the lead applied what held. No data, no
+threshold and no rule changed.
+
+- **What a reader would have met.** The README described version 0.4 and a private
+  repository. The notebook stopped at code cell 12, because a card of level 2 has
+  empty parts since v0.3; a test now runs its cells. Run again, every Score,
+  ceiling and coefficient in it equals the stored output of insbench 0.1.
+- **Checklist.** `1.0.0` "needs X9–X13" was circular, because X13 contains the tag.
+  The tag needs X9–X12, and X13 closes the stage. Amends D-184.
+- **Disclaimer.** "Nothing in the documentation describes a real portfolio" was too
+  broad: `docs/calibration.md` has aggregates of freMTPL2. The pages now say that
+  no generated number does. The comparison of the driver-age effect with real
+  portfolios is deleted from the limitations page and from spec §14.12, because
+  it had no source.
+- **FR1** is not a prediction "without any data of the task": it reads the features
+  and no claim, and its total is set to the true one. Corrected on every page.
+- **Resolution** (spec §14.4): the provisional ranges of D-158 are replaced by
+  those of D-234.
+- **§10.10** now has the table of the 40 Wald p-values of D-179, copied from the
+  notes of the one run; no reserved world was built again.
+- **Issue form** "Contact the maintainers": blank issues are off, so the fallback of
+  `SECURITY.md` and a request for withdrawal had no form.
+- **Rules page.** It said that the owner had approved the rules as they are. The
+  owner approved the draft (D-167); the changes of D-223 (order of the queue,
+  comparison of files, withdrawal) wait for approval, and the page says so.
+- **Open, for the owner:** that approval, and the fifth ground for withdrawal, "a
+  text that breaks the code of conduct" (D-223). In the overview, the testing table
+  still says "nightly CI" for the statistical tests, which run weekly (D-181).

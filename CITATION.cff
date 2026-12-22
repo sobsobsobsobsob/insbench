@@ -9,8 +9,8 @@ abstract: >-
   insbench generates synthetic motor-insurance portfolios (policies, claim counts, claim
   amounts) from worlds whose true claim frequency, severity and pure premium are known
   exactly, at five levels of difficulty, and scores pricing models against that truth
-  (oracle-relative Scores). It ships baseline models, a frozen task suite with hidden
-  worlds and a leaderboard.
+  (oracle-relative Scores). It ships baseline models and the definition of a frozen task
+  suite with open and hidden tasks, made for a public leaderboard.
 authors:
   - name: "The insbench contributors"
 version: 1.0.0.dev0

@@ -43,7 +43,8 @@ Maintainers are bound by the same rules.
   maintainers can read it. This is the project's only private channel.
 - Abusive content can also be reported to GitHub with **Report content** in
   the menu of any comment.
-- Anything that need not be private can go into an ordinary GitHub issue.
+- Anything that need not be private can go into a GitHub issue (form "Contact the
+  maintainers").
 
 Reports are read by the maintainers, handled confidentially, and answered.
 Someone who reports in good faith is never penalised for it.

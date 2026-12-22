@@ -40,9 +40,8 @@ by `PoissonGAM`'s dense statsmodels fit at levels 0-2 on 160,000 training
 policies, and the settings they read must be fixed and
 recorded before any acceptance run (spec §12.12). The check of the settings'
 structure, `test_drift_settings_follow_the_spec`, generates no world and runs
-in the fast suite. The nightly CI runs the criterion in its own job
-(``python -m pytest --runslow --rundrift -m drift``, plus ``--runv03`` once the
-settings are recorded);
+in the fast suite. The weekly CI runs the criterion in the job ``v03``
+(``pytest --runslow --runv03 --rundrift -m v03_acceptance``);
 ``benchmarks/drift_table.py run ... --first 2000 --last 2019 --workers 3`` runs
 the same protocol in parallel for the stage report.
 

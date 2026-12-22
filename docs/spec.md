@@ -2037,7 +2037,30 @@ has p = 0.331 (W = 42.29 on 39 df, 44 487 training claims). In the fresh
 worlds 5000–5019, p ≥ 0.001 in 20 of 20; the smallest p is 0.0645 (world
 5003). One p of the 40 is below 0.05, as expected under the null (about 2
 of 40). Each world has 800 000 training policies and 43 987 to 45 049
-claims; 0.9–1.0 s per world.
+claims; 0.9–1.0 s per world. W is on 39 degrees of freedom:
+
+| World | Claims | W | p | World | Claims | W | p |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1000 | 44806 | 50.65 | 0.1002 | 5000 | 44650 | 38.57 | 0.4893 |
+| 1001 | 44738 | 55.10 | 0.0453 | 5001 | 45049 | 34.56 | 0.6726 |
+| 1002 | 44480 | 35.96 | 0.6095 | 5002 | 44419 | 49.82 | 0.1148 |
+| 1003 | 44363 | 38.77 | 0.4804 | 5003 | 44468 | 53.19 | 0.0644 |
+| 1004 | 44054 | 47.66 | 0.1609 | 5004 | 44480 | 30.13 | 0.8450 |
+| 1005 | 44094 | 47.00 | 0.1775 | 5005 | 44460 | 36.68 | 0.5760 |
+| 1006 | 44646 | 44.08 | 0.2653 | 5006 | 44770 | 30.45 | 0.8346 |
+| 1007 | 44506 | 32.75 | 0.7496 | 5007 | 44197 | 37.60 | 0.5337 |
+| 1008 | 44379 | 32.61 | 0.7549 | 5008 | 44540 | 40.59 | 0.4001 |
+| 1009 | 44644 | 37.99 | 0.5158 | 5009 | 44891 | 44.83 | 0.2406 |
+| 1010 | 44761 | 39.65 | 0.4411 | 5010 | 44767 | 27.43 | 0.9177 |
+| 1011 | 44515 | 35.18 | 0.6449 | 5011 | 44950 | 37.82 | 0.5237 |
+| 1012 | 44791 | 53.34 | 0.0627 | 5012 | 44551 | 28.27 | 0.8981 |
+| 1013 | 44764 | 53.24 | 0.0639 | 5013 | 44594 | 30.58 | 0.8304 |
+| 1014 | 44698 | 31.15 | 0.8106 | 5014 | 44549 | 21.95 | 0.9874 |
+| 1015 | 44487 | 42.29 | 0.3309 | 5015 | 44713 | 31.88 | 0.7837 |
+| 1016 | 44694 | 36.68 | 0.5761 | 5016 | 44698 | 45.25 | 0.2274 |
+| 1017 | 44647 | 46.91 | 0.1800 | 5017 | 44324 | 37.93 | 0.5185 |
+| 1018 | 44544 | 29.49 | 0.8648 | 5018 | 43987 | 40.21 | 0.4165 |
+| 1019 | 44182 | 33.33 | 0.7256 | 5019 | 44368 | 40.56 | 0.4016 |
 
 ## 11. Open items
 
@@ -7831,9 +7854,9 @@ FR1:
 | 3 | 0–99 | 100 | 0.6202 | 0.6206 | 0.140 | 0.7555 (`LightGBMPoisson`) | 0.6755 | holds on the tuning worlds |
 | 4 | 0–99 | 100 | 0.6380 | 0.6370 | 0.880 | 0.6597 (`LightGBMPoisson`) | 0.5797 | fails on the tuning worlds |
 
-A prediction that uses the generator code and no data of the task, except that
-its total is set to the true one ($c_i$, §14.3.2), is thus
-above the cap at levels 0, 1 and 4: it scores 0.9144 at level 0, 0.9541 at
+A prediction that uses the generator code and the features of the task but
+none of its claims, with only its total set to the true one ($c_i$, §14.3.2),
+is thus above the cap at levels 0, 1 and 4: it scores 0.9144 at level 0, 0.9541 at
 level 1 and 0.6380 at level 4, against 0.9886, 0.9786 and 0.6597 for the best
 fitted baseline.
 
@@ -8191,7 +8214,7 @@ public practice key `000102…1f` (§14.5) and carry `"practice": true`.
 - The `"complete"` status of a committed practice manifest does not stop a
   rebuild of a practice suite (§14.6).
 
-**Resolution** (D-158; all *(prov.)* until the baseline run). For two
+**Resolution** (D-158; measured by the baseline run, D-234). For two
 entries A and B and the $W$ hidden worlds of a cell, $d_w = S_A(w) -
 S_B(w)$; the 95 % half-width of the paired mean difference is
 
@@ -8201,15 +8224,16 @@ $$
 
 | Comparison | $h$ over the 12 hidden worlds of a cell |
 | --- | --- |
-| related models (same class), levels 2–4, paired | 0.006–0.009 *(prov.)* |
-| models of different classes (for example GLM against GAM at level 1; hc against flat models), paired | 0.02–0.035 *(prov.)* |
-| two printed cell means, unpaired | 0.003–0.04 *(prov.)* |
+| `baseline-glm` against `baseline-gam`, levels 2–4, paired | 0.003–0.010 |
+| `baseline-lightgbm` against `baseline-glmm`, levels 2–4, paired | 0.012–0.031 |
+| a flat model (`baseline-glm`, `baseline-gam`) against `baseline-lightgbm` or `baseline-glmm`, levels 3–4, paired | 0.032–0.055 |
+| two printed cell means, unpaired | 0.015–0.070 at levels 2–4, 0.002–0.022 at levels 0–1 |
 
-The statement "a per-cell mean resolves 0.009" holds for the first row
-only. The baseline run (D-182) measures $\operatorname{sd}(d)$ per
-pair of reference entries on the 8 open worlds of each cell and writes it to
-`docs/results/suite-2027.1-open.md`; the package CLOSE replaces the three
-ranges by the measured values here. The choice 12 + 8 rests on cost and the
+The statement "a per-cell mean resolves about 0.01" holds for the first row
+only. $\operatorname{sd}(d)$ comes from the 8 open worlds of each cell
+(`docs/results/suite-2027.1-open.md` has it for every pair of reference
+entries); the last row takes the printed means, whose Scores are floored at 0.
+The choice 12 + 8 rests on cost and the
 size of the open table, not on resolution (the alternative 16 + 4 gives
 $h$ = 0.0072 at $\operatorname{sd}(d)$ = 0.0135 and 1.75 GB of hidden
 files).
@@ -11382,7 +11406,7 @@ of D-223 and not repeated since.
 | `tests/leaderboard/test_stdlib.py` (LB) | the standard-library-only modules import under a hook that refuses `numpy`, `pandas`, `scipy`, `insbench` |
 | `tests/leaderboard/test_rehearsal.py` (LB) | §14.9.12 (`suite-tiny` fast, `suite-practice` slow) |
 | `tests/test_baseline_runner.py` (BASE) | the rows and their targets; the declarations; the files of `finalize` pass `read_submission`; refused and unconverged fits; stale files of another suite, code or data are refused; no world outside 0-99 is built; the page is a function of `open_scores.jsonl`; all rows on `suite-practice` (slow) |
-| `tests/test_workflows.py` (WF) | parses every workflow with PyYAML (never skipped, D-183) and holds it against 22 rules, each shown to work by a broken copy of a workflow: the table of §14.9.1 (triggers, top and job permissions, environments, guards, whose conditions are also evaluated for the cases that matter by a small reader of the expressions, which was not compared with GitHub's own); `INSBENCH_SUITE_KEY` in exactly one step of one job per workflow, and in no other file; `jobs.score.environment` is exactly `${{ vars.LEADERBOARD_ENV }}`; no `pull_request_target`, no checkout of a pull-request ref, no cache, no `actions/setup-python` in a key workflow; the composite action is the only installer in jobs with a key environment; those jobs run on `ubuntu-24.04`; sparse checkouts without `insbench/` in `validate` and `score`; the credentials of the ledger checkouts; no `${{ github.event` or `head_ref` in a `run:`; every `uses:` has a 40-hex ref; fixed runner labels and timeouts; what each artifact is called and holds, and that every download has an upload; the contexts that GitHub allows at a place; `pages.yml` has the `workflow_run` trigger, the commented `schedule`, no key environment, and `continue-on-error` on the ledger checkout. It also runs the shell steps with stand-ins for `uv`, `gh` and insbench, and checks the lock files: header, a hash for every package, the dependencies of `pyproject.toml`, the build back end |
+| `tests/test_workflows.py` (WF) | parses every workflow with PyYAML (never skipped, D-183) and holds it against 22 rules, each shown to work by a broken copy of a workflow: the table of §14.9.1 (triggers, top and job permissions, environments, guards, whose conditions are also evaluated for the cases that matter by a small reader of the expressions, which was not compared with GitHub's own); `INSBENCH_SUITE_KEY` in exactly one step of one job per workflow, and in no other file; `jobs.score.environment` is exactly `${{ vars.LEADERBOARD_ENV }}`; no `pull_request_target`, no checkout of a pull-request ref, no cache, no `actions/setup-python` in a key workflow; the composite action is the only installer in jobs with a key environment; those jobs run on `ubuntu-24.04`; sparse checkouts without `insbench/` in `validate` and `score`; the credentials of the ledger checkouts; no `${{ github.event` or `head_ref` in a `run:`; every `uses:` has a 40-hex ref; fixed runner labels and timeouts; what each artifact is called and holds, and that every download has an upload; the contexts that GitHub allows at a place; `pages.yml` has the `workflow_run` trigger, the commented `schedule`, no key environment, and no `continue-on-error` on the question for the ledger branch or on its checkout. It also runs the shell steps with stand-ins for `uv`, `gh` and insbench, and checks the lock files: header, a hash for every package, the dependencies of `pyproject.toml`, the build back end |
 
 ### 14.10 Public interface at 1.0 and the card schema
 
@@ -12159,10 +12183,10 @@ Row *n* is the *n*-th top-level bullet of §11, in the order of §11.
 Counts: answered 11 (rows 4, 5, 7, 8, 13, 30, 33, 34, 63, 67, 70); frozen
 by default 29; deferred to 1.x, additive 25; post-1.0 track 1 (row 51);
 stale 4 (rows 29, 39, 44, 69); open 0. No row is open: D-071, the one item
-that had no default before 2026-12-17, is answered by D-179, and the items
-whose evidence comes from a run that has not happened yet (the D-179 run,
-gate G2 for row 63) are answered in rule; their results are reported in
-§10.10 and §14.14.
+that had no default before 2026-12-17, is answered by D-179, whose run passed
+on that day (§10.10). The one item whose evidence comes from a run that has
+not happened yet (gate G2 for row 63) is answered in rule; its result goes
+into the release record (§14.13.8).
 
 #### 14.12.3 Items recorded outside §11
 
@@ -12183,10 +12207,10 @@ disposition names the run or the change), "owner action" and "a fact".
 | `PoissonGLMM` on a separated or near-singular fixed part returns a "converged" fit (a Score of −6.03e109) | D-117 | deferred to 1.x, additive | A refusal is a baseline behaviour that a minor release may add (D-176); the baselines page states the case. |
 | Help texts of the marker `drift` and of `--rundrift` | D-124 | stale (no longer applies) | Both say about 0.5–1 h and about 5 GB, as measured. |
 | An hc column missing on every training row with claims | D-147 | deferred to 1.x, additive | It gets an all-ones indicator, collinear with the intercept, and the flat engine reports a singular design; §13.9 does not cover it, and it is unlikely at any rate on offer. A rule may come in a minor release. |
-| Time and memory of `insbench generate --level 4` at 1 000 000 policies | D-152 | done in this stage | Measured in the closing run (package CLOSE): `benchmarks/generation.py` at level 4 against the budget of 10 s and 2 GB, and one `insbench generate --level 4` at 1 000 000 policies (wall time and peak resident memory); both reported with the stage. |
-| Docstring of `_recomputed_excess` (log1p form) | D-154 | done in this stage | A text fix in `tests/test_acceptance_v04.py`; no test changes. No implementation package owns that file: to be fixed by the package CLOSE, recorded as D-187+. |
+| Time and memory of `insbench generate --level 4` at 1 000 000 policies | D-152 | done in this stage | Measured on 2026-12-22 (macOS arm64, `dgp_seed` 0, `seed` 0). `benchmarks/generation.py --levels 4`: `make_task` 3.2 s and 1,176 MB peak, within the budget of 10 s and 2 GB. The command as CSV, six files of 626 MB: 17 s and 1.75 GB peak; the budget is for `make_task`, not for the command. |
+| Docstring of `_recomputed_excess` (log1p form) | D-154 | done in this stage | A text fix in `tests/test_acceptance_v04.py` (2026-12-22); no tolerance changed. |
 | Fast-suite cost of the v0.4 tests (+90–100 s) and the 6.1 GB of the job `v04` | D-155 | answered (D-181) | Both stay; the job `v04` is one of the weekly jobs. |
-| Runtime of `pytest --runslow` for v0.3 and v0.4 (`AGENTS.md`) | — | done in this stage | Measured in the closing run and written to `AGENTS.md`. |
+| Runtime of `pytest --runslow` for v0.3 and v0.4 (`AGENTS.md`) | — | done in this stage | `AGENTS.md` and `CONTRIBUTING.md` give the measured parts; the first weekly run on GitHub gives the whole. |
 | `bonus_malus` and `vehicle_brand` not paired across `dependence_strength` | D-055 | frozen by default (O6, D-177) | Pairing them changes data under an override that 1.0 accepts, so it cannot come in 1.x. |
 | Golden level-2 files of 1.26 MB each | D-049 | deferred to 1.x, additive | They may be shrunk in a later release; no generated data depend on it. |
 | Copyright holder "The insbench contributors" | D-002 | owner action | The owner may replace it before the repository becomes public at rc1 (D-185). |
@@ -12200,7 +12224,7 @@ disposition names the run or the change), "owner action" and "a fact".
 | The test part of a hidden task publishes `start_date` besides the features and the recorded exposure, against the overview's "only the features and the exposure of the test part are published" | D-160, D-161 | owner-approved (O5): the overview's sentence gains "and the start date" (§14.6) |
 | The postcode, drawn by a Gaussian construction on the latent normal of `density`, is a fixed conditional distribution in the DAG, so the overview's "without copulas" stands | D-095 | confirmed by the owner's freeze decision of 2026-12-17 (O6, D-177) |
 | The noise sd of the tuning rules is measured on `dgp_seed` 0 with `seed` 1–20, as a reading of D-090: worlds that share `seed` 0 share their portfolio (D-058) and cannot measure sample noise | D-107; used by D-140 | confirmed by the owner's freeze decision of 2026-12-17 (O6, D-177) |
-| The driver-age U of level 1 is exaggerated on purpose: about 4.9 at age 20 and 4.8 at age 90 against the minimum (medians over `dgp_seed` 0–99, range 2.9–9.2), where real portfolios show roughly 1.5 to 2 (both rough figures without a source) | D-053 | frozen by default (O6, D-177): a property of the benchmark, so that non-linear shapes carry a measurable share of the attainable Score; not a calibration claim |
+| The driver-age U of level 1 is exaggerated on purpose: about 4.9 at age 20 and 4.8 at age 90 against the minimum (medians over `dgp_seed` 0–99, range 2.9–9.2) | D-053 | frozen by default (O6, D-177): a property of the benchmark, so that non-linear shapes carry a measurable share of the attainable Score; not a calibration claim |
 | κ = −0.12 comes from a continuation of the pre-registered candidate list after it was exhausted | D-107, D-125 | frozen by default (O6, D-177): a stress setting (row 32) |
 | The level-4 rates `missing_rate` 0.10 (at the cap of the candidate list) and `error_rate` 0.045, confirmed through `GammaGLM` at 4.02 sd against 4 | D-139, D-140 | frozen by default (O6, D-177): level 4 is a stress test of robustness, not a portrait of real data quality; 40.5 % of its records have a missing value (`dgp_seed` 0, `seed` 0, 200 000 policies; D-139) and 4.5 % of the eligible cells are selected for an input error in expectation (§13.4) |
 | The saturation $\operatorname{sat}(v) = 3\tanh(v/3)$ of every standardised summand | D-027 | owner-approved with the revision of 2026-12-12 (the overview's `nonlin`: "Every summand is standardised and saturated (D-027)"); frozen (D-177) |
@@ -12302,7 +12326,7 @@ $\kappa$ 11.5 at level 0, 13.7 at level 1 and 22.7 at levels 2–4, and no
 | A live leaderboard | built and rehearsed with `LocalForge` and the practice key; the leaderboard of `suite-2027.1` stays off (`LEADERBOARD_ENABLED` unset) until the owner switches it on at runbook step 25; only the owner's practice round on `suite-practice` runs before (D-167, D-186, D-202) | X13 |
 | Baseline results on the hidden cells | scored by the leaderboard workflow like any entry, after the hidden build and the publication of the suite; the stage commits the table of the 48 open tasks (D-182) | the reference entries when the leaderboard opens |
 | An outside participant on `suite-2027.1` | the real suite exists only after the release; the clause "an external participant submits a result without help" is shown on the practice leaderboard by an outside person whom the owner finds | X10; on `suite-2027.1` by the first submission after the release |
-| Learning curves on suite cells | a cell has one size (200 000 policies, D-158); curves over $n$ for levels 0–4 exist from §9, §10.10, §12.12 and §13.12 (D-182) | — |
+| Learning curves on suite cells | a cell has one size (200 000 policies, D-158); curves over $n$ for levels 0–4 can be computed as described in §9, §10.10, §12.12 and §13.12 (D-182) | — |
 | Review by practising actuaries (the overview's mitigation of "this is toy data") | none took place; the freeze takes the constants as design choices (O6); the preprint states that no such review took place | the owner; a change it suggests needs a new major version or a knob off by default |
 | Co-maintainers (the overview's mitigation of the one-person risk) | none recorded | the owner |
 | More calibration on aggregates | declined by the freeze decision (O6) | a new major version |
@@ -12573,7 +12597,7 @@ python tools/release_check.py notes vX.Y.Z
 | S7 | `source` | the pairs of `VERIFIED_NUMPY` (read from `insbench/_numpy.py`) equal the line `Verified numpy releases: ...` of `docs/stability.md`; with a final version the line has no "CI pending" label |
 | S8 | `source` | for every suite whose `insbench/suite/data/<suite>/manifest.json` has status `complete` and whose `definition.json` does not say `"practice": true`, M1-M4 hold (practice suites are built at every version, §14.4) |
 | S9 | `source` | with a final version: the `definition.json` of every suite that is not a practice suite has a `key_commitment`, and its `manifest.json` has the same one (runbook step 17 comes before the release merge; without it the hidden build refuses every key) |
-| S10 | `source` | with a final version `README.md`, `docs/index.md` and `docs/suite.md` hold none of the phrases of the time before the release (`STALE` in the tool: "pre-alpha", "not on PyPI", "not exist yet" and others), and every link of `README.md` is absolute or starts with `#`, because PyPI does not resolve relative links |
+| S10 | `source` | with a final version `README.md`, `docs/index.md`, `docs/suite.md`, `docs/api/cli.md`, `docs/leaderboard/submit.md` and `docs/results/index.md` hold none of the phrases of the time before the release (`STALE` in the tool: "pre-alpha", "not on PyPI", "not exist yet" and others), and every link of `README.md` is absolute or starts with `#`, because PyPI does not resolve relative links |
 | T1 | `source --tag` | the tag is `v` + `__version__`, and the version is final |
 | T2 | `source --tag` | the checked-out commit is an ancestor of `origin/main` (`git merge-base --is-ancestor HEAD origin/main`) |
 | T3 | `source --tag` | the release record `docs/release-records/<version>.md`, read from `origin/main` (`git show origin/main:<path>`), exists, names the checked-out commit as "Tagged commit", and has the seven gate rows of §14.13.8, each with at least one run URL matching `https://github\.com/[^/]+/[^/]+/actions/runs/\d+` (G5: two different ones) and the result `green` (G1-G3, G5, G6), `green` or `green except the D-071 criterion (G7)` (G4), or a text that begins `run and reported` (G7) |
@@ -12614,7 +12638,7 @@ action is named.
 | Step | Who | What | Runbook |
 | --- | --- | --- | --- |
 | before | owner | creates the key in a terminal outside any agent session, stores it in the environments `suite-2027-1` and `suite-2027-1-build` and offline, and merges "suite-2027.1 key commitment", which makes the definition of `suite-2027.1` final (commitment, `sample_streams`, 72 values of `descriptor_sha256`; §14.4) and sets the same commitment in the open-only manifest (M4) | 17 |
-| 7a | lead, owner | the lead prepares "Release 1.0.0": version `1.0.0`, classifier 5, `## [1.0.0] - <date>` in `CHANGELOG.md`, `CITATION.cff`, `tests/api/public_api_1.0.0.json` and `PUBLIC_API_1_0_0_SHA256`, the final `VERIFIED_NUMPY` after G2, README, `docs/index.md`, `docs/suite.md` and `docs/api/cli.md` written as they are true for the published 1.0.0, every link of the README absolute (to the site or to a file on `main`; S10), the manifest of `suite-2027.1` with status `open-only` and every digest of the open tasks (no `bytes` and `sha256`); the owner merges it untagged: commit X | 18 |
+| 7a | lead, owner | the lead prepares "Release 1.0.0": version `1.0.0`, classifier 5, `## [1.0.0] - <date>` in `CHANGELOG.md`, `CITATION.cff`, `tests/api/public_api_1.0.0.json` and `PUBLIC_API_1_0_0_SHA256`, the final `VERIFIED_NUMPY` after G2, README, `docs/index.md`, `docs/suite.md`, `docs/api/cli.md`, `docs/leaderboard/submit.md` and `docs/results/index.md` written as they are true for the published 1.0.0, every link of the README absolute (to the site or to a file on `main`; S10), the manifest of `suite-2027.1` with status `open-only` and every digest of the open tasks (no `bytes` and `sha256`); the owner merges it untagged: commit X | 18 |
 | 7b | owner | the hidden build at X: `suite-hidden.yml` in mode `build`, approved in the environment `suite-2027-1-build`; the workflow has no `sample_streams` input (the definition fixes it); result: a draft release `suite-2027.1` (tag `suite-2027.1` at X) with 15 files; the release is a draft, but the approval is the point of no return: the repository is public, so every signed-in user can read the hidden files through the artifact of the run (§14.9.10) | 19 |
 | 7c | lead, owner | the lead opens "suite-2027.1 manifest" from the run's artifact; `release_check manifest-commit --suite suite-2027.1` holds (M1-M4); the owner merges: commit X+1 | 20 |
 | 7d | owner, lead | on X+1: G5 ("Suite (open)", "Suite (hidden)" in mode `verify`) and `ci.yml` (G1-G3, G6); the weekly workflow by dispatch on X or X+1 (G4, G7); the lead writes `docs/release-records/1.0.0.md` with "Tagged commit" X+1; the owner merges the pull request, which changes only that file (commit X+2, not tagged) | 21 |
@@ -12777,7 +12801,7 @@ the wide family on 10000–10999) lapsed with that family (D-217, §14.2).
 | # | Criterion | Worlds | Consequence of failure, fixed in advance |
 | --- | --- | --- | --- |
 | W1 | The data equal those of v0.4: `tests/test_frozen.py` green against `tests/golden/frozen_major_1.json`, and every file of `tests/golden/data` unchanged in git | the golden cells | the stage does not close |
-| W3 | R-FR1: $\text{FR1}_L \le S_\text{ref}(L) - 0.08$, by leave-one-out over $N_\text{w} = 1000$ worlds (standard error about 0.0025 *(prov.)*), at each level 0–4 (§14.3.4) | 10000–10999 | the cells of the level carry `family-informative` |
+| W3 | R-FR1: $\text{FR1}_L \le S_\text{ref}(L) - 0.08$, by leave-one-out over $N_\text{w} = 1000$ worlds (standard error 0.0011 to 0.0017, D-228), at each level 0–4 (§14.3.4) | 10000–10999 | the cells of the level carry `family-informative` |
 | W4 | R-FR2: $\text{FR2} \le -0.02$ per cell, on the 8 open tasks of the cell, from the reference row `family-dictionary` and the fitted baseline rows of §14.3.4 (three at levels 0–2, four at levels 3–4; D-173) | open tasks of `suite-2027.1` | the cell carries `family-informative` |
 
 W1 admits one exception (D-177): if gate G2 finds a platform difference
@@ -12810,7 +12834,9 @@ generator is tuned to FR1 or FR2 (D-173, D-177).
   from the scored rows and R-FR1 from the file of `confirm` (§14.3.8).
 - **Runtime.** W3: 1598 s with 4 worker processes, 1.1 GB peak in the main
   process (D-228). The D-071 criterion: 40 worlds of 1 000 000 policies at level
-  0, about 2 min *(prov.)*; §10.10 has the measured run.
+  0, 38 s and 1.36 GB peak on a laptop (§10.10).
+- **Results.** W3 is in D-228, W4 with the marks in D-234; the tables are in
+  §14.3.7 and in `docs/acceptance.md`.
 
 #### 14.14.3 Checklist
 
@@ -12818,21 +12844,23 @@ generator is tuned to FR1 or FR2 (D-173, D-177).
 | --- | --- | --- | --- |
 | X1 | Fast suite green: `ruff check .`, `ruff format --check .`, `mypy`, `pytest --cov` with coverage ≥ 90 %, including the API, deprecation, documentation, paper, release-file, workflow, hygiene and frozen-manifest tests | lead, local | `1.0.0rc1` |
 | X2 | Default path frozen: W1 | lead, local | `1.0.0rc1` |
-| X3 | Wide family: the no-go outcome recorded (done on 2026-12-22, D-217, §14.2). Family risk: W3 run once after its registration entry and reported | lead, local | `1.0.0rc1` |
+| X3 | Wide family: the no-go outcome recorded (D-217, §14.2). Family risk: W3 run once after its registration entry and reported | lead, local | `1.0.0rc1` |
 | X4 | Suite: the derivation vectors (`tests/suite/vectors.json`, §14.5); `suite-tiny` and `suite-practice` build, verify and round-trip, their hidden tasks with `sample_streams` `"hmac-sha256-v1"`; for every open task of `suite-tiny`, `load_part` equals the corresponding part of `open_task(t).split(kind, test_size)` under `Dataset.__eq__`; the open half of `suite-2027.1` builds and equals the committed open manifest; a task rebuilt with another `dgp_seed` raises `SuiteMismatch("exact")` | lead, local | `1.0.0rc1` |
 | X5 | `python -m leaderboard.rehearsal` with `LocalForge` and the practice key: build, verify, fit, pack, check, validate, reserve, score, record, site; and the hostile cases (25 stale pull requests, an unreadable head, a deleted fork) | lead, local | `1.0.0rc1` |
 | X6 | Baseline results on the 48 open tasks: the seven reference rows of D-170, the class ceilings, the standard deviation of paired differences per pair of baselines (D-182); W4 from these rows; the marks written (§14.14.2) | lead, local | `1.0.0rc1` |
 | X7 | Release rehearsal: `uv build`, `twine check --strict`, `tools/release_check.py`, wheel smoke test (check L4); `mkdocs build --strict` (check L5); the API snapshot `tests/api/public_api.json` | lead, local | `1.0.0rc1` |
 | X8 | Local reproducibility L1–L3 (§14.13): lower bounds; numpy 2.2, 2.3 and 2.4; x86-64 under Rosetta 2 | lead, local | `1.0.0rc1` |
-| X9 | Actions runs (the owner repairs billing, D-185); gates G1–G4 and G6 green on runners on the release commit | owner (step 1); CI | `1.0.0` |
+| X9 | Actions runs (the owner repairs billing, D-185); gates G1–G4 and G6 green on runners on the release commit | owner (step 1; starts the runs in steps 18 and 21); CI | `1.0.0` |
 | X10 | Practice round in public, after the repository becomes public at rc1: an outside person submits to the practice leaderboard using only the documentation; no maintainer answers a question; what the person had to ask is recorded | owner (steps 8, 14); lead records | `1.0.0` |
 | X11 | Gate G5 on the release commit X+1: the open half on three systems at both numpy ends, compared by column digest; the hidden half in verify mode | CI; owner starts (step 21) | `1.0.0` |
 | X12 | The D-071 criterion as decided on 2026-12-17 has been run on 1000–1019 and 5000–5019 at 1 000 000 policies and its result reported, pass or fail (gate G7) | lead, local | `1.0.0` |
-| X13 | Tag `v1.0.0`, PyPI, suite release `suite-2027.1` published, reference entries scored, leaderboard switched on | owner (steps 17–25) | `1.0.0` |
+| X13 | Tag `v1.0.0`, PyPI, suite release `suite-2027.1` published, reference entries scored, leaderboard switched on | owner (steps 17–25) | the end of the stage |
 | X14 | Preprint read by the owner; not a condition of the tag | owner (step 26) | none |
 
-`1.0.0rc1` needs X1–X8. `1.0.0` needs X9–X13. X12 is local and is run
-before rc1 (D-179), so the rc1 report already gives its result.
+`1.0.0rc1` needs X1–X8. The tag `v1.0.0` needs X9–X12. The stage is complete
+with X13, which contains the tag itself and what follows it. X12 is local and
+is run before rc1 (D-179), so the rc1 report already gives its result. The
+state of each item is in `docs/acceptance.md`.
 
 #### 14.14.4 Reporting
 
@@ -12850,8 +12878,8 @@ before rc1 (D-179), so the rc1 report already gives its result.
   (date, commit, per-world tables with the median and the smallest margin
   with its world, run time, peak memory): W3 per
   level, W4 per cell, and the resulting marks,
-  in this section and in `docs/acceptance.md`; the FR1 and FR2 tables also
-  in §14.3. The D-071 result (the Wald p of every world of 1000–1019 and
+  in `docs/acceptance.md`; the FR1 and FR2 tables also
+  in §14.3.7. The D-071 result (the Wald p of every world of 1000–1019 and
   5000–5019, world 1015 named) is written in §10.10, pass or fail, and its
   status in §14.12.
 - The run links of every gate are written into

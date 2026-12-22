@@ -1,7 +1,7 @@
 """Acceptance protocols of v0.1, v0.2 and v0.3 (docs/spec.md §9, §10.10, §12.12), run as written.
 
 Every test here is marked slow: the statistical layer of the test strategy runs
-in the nightly CI and before a release (``pytest --runslow``), not on every
+in the weekly CI and before a release (``pytest --runslow``), not on every
 push. Each acceptance world is generated once per level and test session
 (`_world_row` and `_level_table` are cached), in this process and with fixed
 seeds, so the run is deterministic. A failure message prints the table of the

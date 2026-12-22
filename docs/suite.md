@@ -411,7 +411,7 @@ To build all files of a practice suite, from the root of a clone of the reposito
 insbench suite build --suite suite-practice --all --key-file leaderboard/practice.key --out ../practice
 ```
 
-`suite-practice` needs 312 MB on disk, 1.2 GB of memory and about a minute. `suite-tiny` needs 5 MB
+`suite-practice` needs 312 MB on disk, 1.1 GB of memory and about a minute. `suite-tiny` needs 5 MB
 and about ten seconds. It is for trying out the commands and the format, not for judging a model: with
 1,600 training policies a `PoissonGLM` scores -0.78 on its task `L0-O01`, where it scores 0.98 on that
 of `suite-practice`. It refuses to fit the `L3` tasks, which have too few claims for their vehicle

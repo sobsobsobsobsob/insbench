@@ -71,5 +71,5 @@ same data in every 1.x release in a verified environment ([Stability](stability.
 ## Licences and disclaimer
 
 The code is under the MIT licence; generated data are under CC0 1.0. The data are synthetic:
-no number of insbench describes a real insurer, portfolio or tariff, and a rank on the
+no generated number describes a real insurer, portfolio or tariff, and a rank on the
 leaderboard says nothing about real pricing.

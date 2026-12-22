@@ -26,7 +26,7 @@ jobs:
     # The fast suite, the statistical tests and the acceptance protocols of v0.1 and v0.2 on
     # the worlds 1000-1019 (spec sections 9 and 10.10), including the D-071 criterion on
     # 1,000,000 policies in the worlds 1000-1019 and 5000-5019 (D-179, two tests of
-    # tests/test_acceptance.py; about 2 min, peak about 1 GB). The v0.3 and v0.4
+    # tests/test_acceptance.py; 38 s and 1.36 GB peak on a laptop). The v0.3 and v0.4
     # acceptance tests need --runv03 and --runv04 and run in the jobs below.
     name: Slow suite (acceptance of v0.1 and v0.2, D-071)
     runs-on: ubuntu-24.04

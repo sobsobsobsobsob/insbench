@@ -33,6 +33,7 @@ import functools
 import importlib.util
 import inspect
 import itertools
+import json
 import os
 import re
 import subprocess
@@ -42,6 +43,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import pandas as pd
 import pytest
 import yaml
 
@@ -62,6 +64,12 @@ NOT_PAGES = ("PROJECT_OVERVIEW.md", "paper")
 """Entries of ``docs/`` that are not pages of the site (``exclude_docs`` of ``mkdocs.yml``)."""
 
 
+NOT_IN_SDIST = pytest.mark.skipif(
+    (ROOT / "PKG-INFO").is_file(),
+    reason="an unpacked sdist carries neither mkdocs.yml nor .github/ (spec §14.13.6)",
+)
+
+
 def _missing_modules(names: tuple[str, ...]) -> list[str]:
     """Return the names of the modules that cannot be imported."""
     missing = []
@@ -78,6 +86,7 @@ def _missing_modules(names: tuple[str, ...]) -> list[str]:
 # --- the site --------------------------------------------------------------------------------
 
 
+@NOT_IN_SDIST
 def test_site_builds_in_strict_mode(tmp_path: Path) -> None:
     missing = _missing_modules(SITE_MODULES)
     if missing:
@@ -177,6 +186,7 @@ PAGES_PATHS = [
 """The push paths of ``pages.yml`` (D-169, spec section 14.9.1)."""
 
 
+@NOT_IN_SDIST
 def test_pages_workflow_matches_the_specification() -> None:
     text = PAGES_WORKFLOW.read_text(encoding="utf-8")
     workflow = yaml.safe_load(text)
@@ -381,6 +391,37 @@ def test_examples_on_the_page_run(page: Path) -> None:
         runner.run(test, out=report.append, clear_globs=False)
         session.update(test.globs)  # DocTest copies its globals: carry the session forward
     assert runner.failures == 0, "".join(report)
+
+
+# --- the notebook ----------------------------------------------------------------------------
+
+
+NOTEBOOK = ROOT / "notebooks" / "glm_gam_gbm_levels_0_2.ipynb"
+
+
+def test_notebook_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    """Every code cell runs, on portfolios of 10,000 policies instead of 100,000.
+
+    The outputs stored in the file are those of the full size: run it again with Jupyter when
+    a printed value changes.
+    """
+    missing = _missing_modules(("statsmodels", "patsy", "lightgbm"))
+    if missing:
+        pytest.skip(f"not installed: {', '.join(missing)}")
+    cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    code = ["".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"]
+    assert sum("n_policies=100_000" in source for source in code) == 1
+    namespace: dict[str, object] = {"__name__": "__main__"}
+    options = [
+        item
+        for name in ("display.width", "display.precision")
+        for item in (name, pd.get_option(name))
+    ]
+    with pd.option_context(*options):  # the notebook sets both
+        for number, source in enumerate(code, start=1):
+            small = source.replace("n_policies=100_000", "n_policies=10_000")
+            exec(compile(small, f"{NOTEBOOK.name}, code cell {number}", "exec"), namespace)
+    assert f"insbench {insbench.__version__}" in capsys.readouterr().out
 
 
 # --- links of the README -------------------------------------------------------------------

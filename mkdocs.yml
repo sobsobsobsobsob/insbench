@@ -13,8 +13,8 @@ site_description: >-
 docs_dir: docs
 site_dir: site
 copyright: >-
-  Code: MIT licence. Generated data: CC0 1.0. Synthetic data; nothing here describes a real
-  insurer, portfolio or tariff.
+  Code: MIT licence. Generated data: CC0 1.0. Synthetic data; no generated number describes
+  a real insurer, portfolio or tariff.
 
 theme:
   name: material

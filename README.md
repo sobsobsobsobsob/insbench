@@ -1,13 +1,17 @@
 # insbench
 
-**Status: pre-alpha.** Version 0.4 ("Real life") is in development: claim
-frequency, claim severity and pure premium on difficulty levels 0-4, with
-hundreds of vehicle models, postcodes with spatially correlated risk, start
-and claim dates, drift and claims inflation, and data defects (missing values,
-input errors, duplicate records and exposure artefacts) in the data that
-models see, while the truth and the evaluation stay clean. The frozen
-benchmark with hidden worlds arrives in version 1.0; see
-[the roadmap](docs/PROJECT_OVERVIEW.md).
+**Status: not released yet; version 1.0 ("Frozen benchmark") is in
+preparation.** insbench covers claim frequency, claim severity and pure premium on
+difficulty levels 0-4, with hundreds of vehicle models, postcodes with spatially
+correlated risk, start and claim dates, drift and claims inflation, and data
+defects (missing values, input errors, duplicate records and exposure artefacts)
+in the data that models see, while the truth and the evaluation stay clean. The
+data of these levels are frozen for major version 1
+([docs/stability.md](docs/stability.md)). The 48 open tasks of the suite
+`suite-2027.1` can be used from the package ([docs/suite.md](docs/suite.md)); its
+72 hidden tasks do not exist yet, and the leaderboard is switched off
+([how to submit](docs/leaderboard/submit.md)). Read the
+[scope and known limitations](docs/limitations.md) first.
 
 insbench generates synthetic motor-insurance portfolios in which the true
 expected claim frequency and the true expected claim severity of every policy
@@ -26,8 +30,8 @@ kind of structure each model can and cannot capture.
 
 ## Install
 
-insbench is not on PyPI yet, and the repository is private for now. Install it
-from a clone (Python 3.11 or newer):
+insbench is not on PyPI yet. Install it from a clone of the repository (Python
+3.11 or newer):
 
 ```bash
 git clone https://github.com/sobsobsobsobsob/insbench.git
@@ -159,7 +163,7 @@ print(card)
 
 ```text
 insbench world card: level 1, 100,000 policies, dgp_seed 7, seed 42
-generated with insbench 0.4.0.dev0 and numpy 2.5.3 (card schema version 4)
+generated with insbench ... and numpy ... (card schema version 4)
 knobs:
   target_freq = 0.1
   signal_strength = 0.6
@@ -273,9 +277,7 @@ can be far below 0 (see the learning curves in
 
 The notebook [notebooks/glm_gam_gbm_levels_0_2.ipynb](notebooks/glm_gam_gbm_levels_0_2.ipynb)
 runs the frequency comparison of GLM, GAM and GBM on levels 0-2, next to the
-class ceilings, and shows why the order of the models changes (it was run with
-insbench 0.1 and has no severity, levels 3 and 4, dates or data defects
-yet).
+class ceilings, and shows why the order of the models changes.
 
 ### Vehicle models and postcodes (level 3)
 
@@ -744,8 +746,8 @@ Preset knobs of the available levels:
 | `postcode_weight` | nominal weight of the postcode effect, in [0, 4]; above 0 it needs `n_postcodes` > 0 | 0 | 0 | 0 | 0.15 | 0.15 |
 
 The level-3 values of the five knobs of vehicle models and postcodes are
-provisional constants without a source, kept by the tuning rule of spec
-§12.7 on the tuning worlds (its runtime step was met by a faster engine
+constants without a source, frozen for insbench 1.x (D-177) and kept by the
+tuning rule of spec §12.7 on the tuning worlds (its runtime step was met by a faster engine
 instead of fewer postcodes, D-098). The two hc weights are on the scale of
 `weights` but outside its sum, so the five nominal weights of level 3 sum to
 1.3. A count above 0 with its weight at 0 adds the column to `X` without an
@@ -788,7 +790,7 @@ policies, the true frequency, the claim counts or the split.
 
 | Knob | Meaning | Default | Level 4 |
 | --- | --- | --- | --- |
-| `target_sev` | mean true severity of a claim on the reference sample (claim-weighted); provisional, no source yet | 2000 | 2000 |
+| `target_sev` | mean true severity of a claim on the reference sample (claim-weighted); no source, frozen for 1.x | 2000 | 2000 |
 | `sev_signal_strength` | standard deviation of log(mu) | 0.3 | 0.3 |
 | `severity_family` | body of the claim-size distribution, `"gamma"` or `"lognormal"`, both with coefficient of variation 1 | `"gamma"` | `"gamma"` |
 | `tail_prob` | probability of a Pareto tail spliced above the body; 0 switches it off | 0 | 0.05 |
@@ -799,8 +801,8 @@ Three knobs of time are 0 at levels 0-3; they switch on drift and inflation
 (see [Dates, drift and the out-of-time split](#dates-drift-and-the-out-of-time-split)).
 Level 4 sets moderate values: half the covariate drift of the stress setting
 of the drift criterion, and a level trend of -0.03 per year at
-`concept_drift` 0.25. Their rates and the level trend are provisional
-constants without a source; the level trend is tuned for the drift criterion
+`concept_drift` 0.25. Their rates and the level trend are
+constants without a source, frozen for insbench 1.x; the level trend is tuned for the drift criterion
 on the tuning worlds (D-107 and D-125 in [docs/decisions.md](docs/decisions.md)).
 
 | Knob | Meaning | Default | Level 4 |
@@ -813,7 +815,8 @@ Five knobs of the observed data are off at levels 0-3; they switch on the data
 defects (see [Data defects and the clean
 truth](#data-defects-and-the-clean-truth)). They change only the observed
 records: the world, the clean portfolio, the truth, the claims and the split
-policies do not depend on them. At level 4 every value is provisional (D-139):
+policies do not depend on them. At level 4 the values are
+frozen for insbench 1.x (D-139, D-177):
 `duplicate_rate` is below 0.0137, the freMTPL2 bound for zero-claim copies
 (D-132), `exposure_error_rate` makes the expected share of recorded exposures
 above 1 equal freMTPL2's 0.181 % (D-138), and `missing_rate` and `error_rate`
@@ -1074,7 +1077,8 @@ The card records the versions (insbench, numpy and its own schema version),
 knobs and seeds, so
 `make_task(card.level, n_policies=card.n_policies, dgp_seed=card.dgp_seed, seed=card.seed, overrides=card.knobs)`
 rebuilds the task, its observed records included, with the same insbench
-version. Before 1.0, a release that changes the generated data for the same
+version. From 1.0.0 on, generated data do not change within a major version
+([docs/stability.md](docs/stability.md)). Before 1.0, a release that changes the generated data for the same
 inputs lists the change under "Data changes" in [CHANGELOG.md](CHANGELOG.md).
 
 ## Licences and disclaimer
@@ -1088,6 +1092,15 @@ real insurance risk. **Do not use it to set real premiums.**
 
 ## Further reading
 
+- [docs/quickstart.md](docs/quickstart.md): the whole path from a task to a Score.
+- [docs/suite.md](docs/suite.md): the frozen task suite, its files and its cells.
+- [docs/results/index.md](docs/results/index.md): the baselines on its open tasks.
+- [docs/leaderboard/submit.md](docs/leaderboard/submit.md) and
+  [docs/leaderboard/rules.md](docs/leaderboard/rules.md): how to submit, and the
+  rules.
+- [docs/limitations.md](docs/limitations.md): what insbench does not show.
+- [SECURITY.md](SECURITY.md): how to report a weakness of the benchmark in
+  private.
 - [docs/spec.md](docs/spec.md): the data generating process and the metrics.
 - [docs/decisions.md](docs/decisions.md): design decisions with alternatives
   and reasons.

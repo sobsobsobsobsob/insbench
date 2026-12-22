@@ -222,9 +222,6 @@ jobs:
           activate-environment: true
       - run: uv pip install -e ".[docs]"
       - name: Leaderboard page from an empty results directory
-        # leaderboard/build_site.py arrives with package LB; until then the committed
-        # placeholder page is built as it is.
-        if: ${{ hashFiles('leaderboard/build_site.py') != '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/results"
           python -m leaderboard.build_site --results "$RUNNER_TEMP/results" --amendments leaderboard/amendments --rules leaderboard/rules --suite suite-2027.1 --out docs/leaderboard
