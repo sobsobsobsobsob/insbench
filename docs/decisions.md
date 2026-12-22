@@ -7336,3 +7336,78 @@ Implements D-178 and spec §14.10.6 (package CARD5).
 - **No-go path** (D-174): if the knob is removed before rc1, schema 5, its
   fixtures and tests go with it, and the refusal message needs a case for
   `MIN_READABLE_SCHEMA == SCHEMA_VERSION`.
+
+## D-210 · 2026-12-21 · Local checks L1-L3 repeated after card schema 5
+
+The rerun that spec §14.13.5 requires after CARD5, on `git archive 9352933`
+in throwaway environments (run on 2026-12-17).
+
+- **Decision:** the module list of L1-L3 gains
+  `tests/test_reproducibility.py`, `tests/test_card.py`,
+  `tests/suite/test_keyed.py` and `tests/test_wide_world.py`; X8 uses the
+  same list on the rc1 candidate. Nothing is pinned, and `VERIFIED_NUMPY`
+  stays (2.1 to 2.5).
+- **Result:** every check passes; no golden, frozen-manifest or
+  keyed-stream value differs.
+  - L1 (Python 3.11.17, lowest-direct, numpy 2.1.0 with Accelerate): golden,
+    rng, frozen and reproducibility tests 329 of 329; the whole fast suite
+    5372 passed, 160 skipped. The 117 tests that failed in wave 0 pass, which
+    confirms D-196 on the full suite.
+  - L2 (numpy 2.2.6, 2.3.5, 2.4.6 on arm64, on Python 3.12 with
+    `[dev,baselines]` and on Python 3.13 with `[dev]`): 477 of 477 each.
+  - L3 (x86-64 under Rosetta 2, Python 3.12, numpy 2.5.5): 477 of 477.
+- **Not covered:** Linux, Windows, and the AVX2 and AVX-512 code paths. A
+  local check never marks a gate as passed (D-184); G2 still needs CI.
+
+## D-211 · 2026-12-22 · Tools and reading of the tuning criteria for the wide family
+
+Implements D-173, D-174 and D-191 (package WIDE-T, part 1). Written and
+committed before pass 1 of spec §14.2.11 starts; the readings below do not
+change afterwards (invariant 9).
+
+- **Reading of step 1c.** `wide_tuning.py summary` judges a level criterion
+  as its own tuning rule measures it:
+  - levels 0-2: §9 on worlds 0-99 (ceilings) and 0-19 (Score and Wald p of
+    `PoissonGLM`);
+  - level 3: the hc-share rule of D-098, the L3.2 gap of at least 0.01, and
+    L3.1 in at least 18 of 20 worlds;
+  - drift: the sign criterion, both proxies at least 0.02 on worlds 0-99, and
+    every margin at least 4 noise sd (noise: `dgp_seed` 0, seeds 1-20);
+  - level 4, which covers the cell L4T: the verdicts of `level4_tuning.py`
+    for **candidate 7**, the level-4 preset (D-140), on both split kinds, and
+    Oracle Score 1. Candidate 0 is where the tuning of D-140 started; the
+    first version of the tools judged it by mistake, and the review found it
+    before any pass.
+  - the checks that §9, §10.10, §12.12 and §13.12 define on 1,000,000
+    policies run at that size on worlds 0-19 with seed 0 (`wide_tuning.py
+    criteria`): claim frequency within 2 %, mean severity within 5 % at
+    levels 0-2 in the three settings of §10.10, severity Wald p at least
+    0.001 at level 0 (D-179).
+  - The Null Score of §9 and §10.10 is a check, not a criterion: it is read
+    by hand from the `score_table.py` files.
+- **Verdicts.** `holds` only when every world asked for is measured, `FAILS`
+  as soon as the measured worlds decide it, otherwise `open`. An open
+  criterion leaves the level open. The narrow family itself passes the 4-sd
+  rules only narrowly (4.02 and 4.2 sd: spec §13.10, D-107), so a wide level
+  can fail one by noise; that is accepted and not a reason to change a rule.
+- **Step B.** Its second condition is measured with `wide_tuning.py forms`,
+  only if the first condition holds.
+- **S_ref(L, s).** Only `score_table.py` lines with sample seed 0 and no
+  override besides `world_structure` count. For L4T it is the same maximum
+  over the out-of-time Scores of the L4.1 fits. A failed fit counts as Score
+  0; a missing world or baseline is a gap, and then R-FR1 and R-FR2 are not
+  judged.
+- **FR2 model.** A Newton step that increases the objective is halved, at
+  most 30 times; at level 4 the missing indicators join the additive columns
+  of the fit, but not the design on which the dictionary is residualised.
+- **Entry that opens the family worlds.** `confirm` and `mark` need an entry
+  with a number of at least 210, the word "registration" or "registered" in
+  its heading, and a mention of D-174. This entry does not open them.
+- **Runs.** Each pass has its own directory and runs from a `git archive` of
+  one commit, so that work on the repository cannot change the code of a
+  pass. One process per command.
+- **Seen before pass 1.** Rehearsals at small size, and at full size on worlds
+  0 and 1, showed some FR1 and FR2 values and a step-B difference near its
+  limit. No constant of §14.2.10 was changed before or after; the digest of
+  the constants is `119f71526ad2`. For "after the first measurement" in
+  D-173, these constants are those of the first measurement.

@@ -7775,7 +7775,12 @@ A(\text{step A}) - A(\text{step A + B}) \ge 0.010\ \textit{(prov.)}
 $$
 
 and step A + B breaks no level criterion of §14.2.11, step 1c that step A
-alone meets. Measured by `wide_tuning.py stepb` (§14.2.11, step 1f).
+alone meets. The first condition is measured by `wide_tuning.py stepb`
+(§14.2.11, step 1f), the second by the level tools run through
+`wide_tuning.py forms` (§14.3.8); it is measured only if the first holds. A
+criterion that is not measured for both leaves the rule open. Rejecting step
+B also deletes its constants (`FORM_PROBABILITIES` and the ranges of the
+forms).
 
 **Not widened** (D-172): `interaction_order` 3 (the cross-constraint of
 §14.2.1), the weight range, the number of terms (`n_interactions`, ≤ 8).
@@ -7917,8 +7922,12 @@ before step 5 (D-174; invariant 9). Every run below uses `seed` 0,
    c. every level criterion as its tuning rule measures it on tuning
       worlds: §9 (levels 0–2; D-023, D-058), L3.1–L3.3 with the L3.3 rule of
       D-098, the drift criterion (§12.12, `drift_table.py`), the level-4
-      chain L4.1–L4.3 (§13.12, `level4_tuning.py`, D-140) and `L4T`, the
-      severity criteria (§10.10);
+      chain L4.1–L4.3 (§13.12, `level4_tuning.py --candidates 7`, the
+      level-4 preset, D-140) and `L4T`, the severity criteria (§10.10); the
+      checks that are defined on 1,000,000 policies with
+      `wide_tuning.py criteria`. Drift and level 4 are judged by their tuning
+      rules (margins of at least 4 noise sd), not by the sign alone; the
+      reading of every criterion is fixed in D-211;
    d. `corr_log_lambda_log_mu`, the largest condition number, the count of
       `WorldError`, the build time (`wide_tuning.py measure`, §14.2.12);
    e. the margin of the candidate rule on 0–199 (`wide_tuning.py margin`);
@@ -7959,7 +7968,8 @@ before step 5 (D-174; invariant 9). Every run below uses `seed` 0,
    §14.2.2–§14.2.9 and card schema 5 are removed before rc1, and the suite
    uses narrow cells with the tracks of D-170 ("tracks only", D-174).
 5. **Registration.** The lead writes one entry in `docs/decisions.md`
-   (D-187 or later) before any world of 4000–4019 or 10000–10999 exists. It
+   (the next free number; its heading contains the word "registration" and
+   its text names D-174) before any world of 4000–4019 or 10000–10999 exists. It
    holds the commit of the final constants, every value of §14.2.10, the
    outcome of the step-B rule, the candidate levels (the new `WIDE_LEVELS`),
    $S_\text{ref}(L, s)$ for both structures, the criteria of W2 and the
@@ -8127,7 +8137,10 @@ $\ell$ the Poisson log-likelihood; ridge 1.0 *(prov.)* on $\beta$, none on
 $\gamma$. Newton from zero with the Hessian plus $\operatorname{diag}(\text{penalty}
 + 10^{-9})$, at most 60 iterations, stop when $\max \lvert \text{step}
 \rvert < 10^{-8}$; otherwise `RuntimeError("family dictionary: Newton did not
-converge in 60 iterations")`. **Pair selection**: $P = \emptyset$; repeated
+converge in 60 iterations")`. A step that increases the penalised objective
+is halved, at most 30 times. At level 4 the missing indicators that the
+defect rules of the baselines keep join $\tilde A$ in the fit, but not the
+design $B$ on which the dictionary is residualised (D-211). **Pair selection**: $P = \emptyset$; repeated
 `knobs.n_interactions` times (0 at levels 0–1, where the model is the ridge
 additive GLM): fit; for every $p \in P_s \setminus P$, $u_p = D_p^\top (y -
 \hat\mu)$ and $T_p = u_p^\top (D_p^\top \operatorname{diag}(\hat\mu) D_p)^{+}
@@ -8249,7 +8262,7 @@ run of W3 (§14.14); "—" until then.
 ```bash
 python benchmarks/family_risk.py fr1 fr1.jsonl --levels 0 1 2 3 4 --structure wide --first 0 --last 99 --workers 4
 python benchmarks/family_risk.py fr2 fr2.jsonl --levels 0 1 2 3 4 --structure wide --first 0 --last 19 --workers 2 [--pca]
-python benchmarks/family_risk.py summary fr1.jsonl fr2.jsonl --scores scores_wide.jsonl
+python benchmarks/family_risk.py summary fr1.jsonl fr2.jsonl --scores scores_wide.jsonl scores_narrow.jsonl
 python benchmarks/family_risk.py confirm confirm.jsonl --registered D-NNN --workers 4
 python benchmarks/family_risk.py mark --confirm confirm.jsonl --scores scores_0_19.jsonl --rows rows.jsonl \
     --registered D-NNN --rules leaderboard/rules/suite-2027.1.json [--write]
@@ -8259,17 +8272,20 @@ python benchmarks/family_risk.py mark --confirm confirm.jsonl --scores scores_0_
 | --- | --- |
 | `fr1` | per world `{"kind": "world", "level", "structure", "dgp_seed", "score", "balance"}`; per level `{"kind": "fr1", "level", "structure", "first", "last", "n", "fr1", "median"}` |
 | `fr2` | per task `{"kind": "task", "level", "structure", "dgp_seed", "score_dict", "pairs", "k", "dictionary_worlds", "seconds"}`; with `--pca` per level `{"kind": "pca", "level", "structure", "k", "mean_ceiling", "fr2_pca"}` |
-| `summary` | prints the tables of §14.3.7 from `fr1`, `fr2` and a `score_table.py` file of the same tasks; writes nothing |
+| `summary` | prints the tables of §14.3.7 from `fr1`, `fr2` and one or more `score_table.py` files of the same tasks, and the table of $S_\text{ref}(L, s)$ with `L4T`; writes nothing |
 | `confirm` | W3 and W5 on worlds 10000–10999, the one command allowed on them: for every level 0–4 and the structure of its cells (§14.4), the `fr1` lines with $N_\text{w} = 1000$; for every level of `WIDE_LEVELS`, `{"kind": "world_error", "level", "structure", "count", "dgp_seeds"}` |
 | `mark` | $S_\text{ref}(L, s)$ from `--scores` (the `score_table.py` file of the tuning tasks 0–19, both structures), R-FR1 from `--confirm`, R-FR2 from `--rows` (the scored reference rows of the open tasks, D-170); prints `{"<label>": bool}`; with `--write` sets `cells.<label>.family_informative` in the rules file |
 
 Refusals (`ValueError`, exit status 2): `fr1` and `fr2` with a world outside
 0–99 (reserved worlds with the message of the guard of `score_table.py`) or
 with a task world among the dictionary worlds; `confirm` and `mark` unless
-`docs/decisions.md` has a line starting with `## D-NNN` for the given number
-(`f"{command} needs the registration entry {number} in docs/decisions.md
+`docs/decisions.md` has an entry `## D-NNN` for the given number, with
+$NNN \ge 210$, a heading that contains the word "registration" or
+"registered" and a section that mentions D-174 (`f"{command} needs the registration entry {number} in docs/decisions.md
 (spec §14.2.11, step 5)"`); `mark --write` when a cell already has a value
 other than `null` (`f"family_informative is set once; cell {label!r} already has it"`).
+Exit status 1 means that some jobs failed; the finished lines are kept, and
+the same command computes only what is missing.
 
 **`benchmarks/wide_tuning.py`** (new):
 
@@ -8277,7 +8293,10 @@ other than `null` (`f"family_informative is set once; cell {label!r} already has
 python benchmarks/wide_tuning.py measure measure.jsonl --levels 0 1 2 3 4 --first 0 --last 99 --workers 4
 python benchmarks/wide_tuning.py margin margin.jsonl --first 0 --last 199 --workers 4
 python benchmarks/wide_tuning.py stepb stepb.jsonl --first 0 --last 9 --workers 2
-python benchmarks/wide_tuning.py summary measure.jsonl margin.jsonl stepb.jsonl
+python benchmarks/wide_tuning.py criteria criteria.jsonl --levels 0 1 2 3 4 --first 0 --last 19
+python benchmarks/wide_tuning.py forms score_table run forms_models.jsonl --levels 2 --override world_structure=wide
+python benchmarks/wide_tuning.py summary measure.jsonl margin.jsonl stepb.jsonl --scores ... --drift ... \
+    --level4 ... --criteria ... [--forms-scores ... --forms-drift ... --forms-level4 ... --forms-criteria ...]
 ```
 
 | Command | Output |
@@ -8285,18 +8304,25 @@ python benchmarks/wide_tuning.py summary measure.jsonl margin.jsonl stepb.jsonl
 | `measure` | per (level, structure, world): `{"level", "structure", "dgp_seed", "seconds", "world_error", "condition": {"frequency", "severity", "drift"}, "candidate", "nonlinear_share", "corr_log_lambda_log_mu", "lambda_max", "relativity": {feature: rho}, "core_range": {"driver_age", "bonus_malus"}}`; `world_error` is the message or null; `corr_log_lambda_log_mu` the Pearson correlation of $\log \lambda_\text{true}$ and $\log \mu_\text{true}$ over $R$ |
 | `margin` | per world at level 1, wide: `{"dgp_seed", "shares", "candidate", "margin"}`, `shares` the $\nu(c)$ of every candidate tried, `margin` $= \min_c \lvert \nu(c) - \texttt{NU\_MIN} \rvert$ |
 | `stepb` | per (world, variant `"A"` or `"A+B"`): `{"dgp_seed", "variant", "score_dict", "score_lightgbm"}`; the variant `"A+B"` sets `_WIDE_FORMS` in its own process |
-| `summary` | prints the tables of §14.2.12, the verdicts of R1–R3 per level, the step-B rule and the candidate levels; writes nothing |
+| `criteria` | per (level, structure, world): the criteria that are defined on 1,000,000 policies (D-211) |
+| `forms` | runs one of the level tools, `family_risk.py` or a mode of this tool with `_WIDE_FORMS` set in every process; the name of the output file must start with `forms_` |
+| `summary` | prints the tables of §14.2.12, the verdicts of R1–R3 per level, every criterion of step 1c, the step-B rule, the candidate levels and the no-go rule; writes nothing. A verdict needs every line of its protocol; `--partial` is for rehearsals |
 
-`measure` and `stepb` refuse worlds outside 0–99, `margin` outside 0–199
-(`ValueError`, exit status 2; reserved worlds with the message of the guard
-of `score_table.py`).
+`measure`, `criteria` and `stepb` refuse worlds outside 0–99, `margin`
+outside 0–199 (`ValueError`, exit status 2; reserved worlds with the message
+of the guard of `score_table.py`). Every line of `family_risk.py` and
+`wide_tuning.py` also holds `version`, `forms` (step B on or off) and
+`constants`, a 12-digit digest of the constants of §14.2.10; extending a file
+that was computed with other values is refused. The lines of the level tools
+hold no digest, so every pass writes into its own directory.
 
 **`--override KEY=VALUE`** (repeatable) on `score_table.py`, `drift_table.py`,
 `level4_tuning.py`, `learning_curves.py` and `realism.py`: `KEY` in
 `KNOB_NAMES`, `VALUE` parsed as JSON, else taken as a string; passed to
 `make_task(..., overrides=...)`; every output row gains `"overrides"`. The
 worlds of `score_table.RESERVED_WORLDS` stay refused as worlds and as seeds,
-with or without `--override` (exit status 2). Without `--override` the tools
+with or without `--override` (exit status 2); with `--override` the
+acceptance worlds 1000–1019, 2000–2019 and 3000–3019 are refused as well. Without `--override` the tools
 are unchanged.
 
 #### 14.3.9 Tests
@@ -12410,12 +12436,18 @@ no Linux and no Windows run is possible locally (no container runtime).
 
 | Check | Commands | Stands in for, until CI runs |
 | --- | --- | --- |
-| L1 | `uv venv --python 3.11`; `uv pip install --resolution lowest-direct -e ".[dev,baselines]"`; `pytest tests/golden tests/test_rng.py tests/test_frozen.py`, then the fast suite | the lower-end macOS cell of `golden`; `minimum-versions` on one system |
-| L2 | per numpy 2.2, 2.3, 2.4: `uv venv --python 3.13`; `uv pip install -e ".[dev]" "numpy==2.<m>.*"`; `pytest tests/golden tests/test_rng.py tests/test_frozen.py` | `golden-numpy`, on macOS arm64 |
-| L3 | `uv python install cpython-3.12-macos-x86_64`; a venv on that interpreter (x86-64 wheels, under Rosetta 2); `uv pip install -e ".[dev]"`; `pytest tests/golden tests/test_rng.py tests/test_frozen.py` | the x86-64 code paths of numpy and scipy (not AVX-512, not glibc, not the Windows runtime) |
+| L1 | `uv venv --python 3.11`; `uv pip install --resolution lowest-direct -e ".[dev,baselines]"`; `pytest` on the modules below, then the fast suite | the lower-end macOS cell of `golden`; `minimum-versions` on one system |
+| L2 | per numpy 2.2, 2.3, 2.4: `uv venv --python 3.13`; `uv pip install -e ".[dev]" "numpy==2.<m>.*"`; `pytest` on the modules below | `golden-numpy`, on macOS arm64 |
+| L3 | `uv python install cpython-3.12-macos-x86_64`; a venv on that interpreter (x86-64 wheels, under Rosetta 2); `uv pip install -e ".[dev]"` (LightGBM does not load there: no x86-64 `libomp`); `pytest` on the modules below | the x86-64 code paths of numpy and scipy (not AVX-512, not glibc, not the Windows runtime) |
 | L4 | `uv build`; twine check; `release_check dist dist`; `release_check source --dry-run`; the wheel smoke test | `package`; the `build` job of `release.yml` |
 | L5 | the site command of §14.9 on an empty results directory; `mkdocs build --strict`; `mkdocs serve`, read by the lead | `docs` |
 
+- The modules of L1-L3 are `tests/golden`, `tests/test_rng.py` and
+  `tests/test_frozen.py`; from the run after CARD5 on also
+  `tests/test_reproducibility.py`, `tests/test_card.py`,
+  `tests/suite/test_keyed.py` and `tests/test_wide_world.py`, which hold the
+  schema-4 card fixtures, the keyed-stream goldens and the wide worlds
+  (D-210).
 - L1-L3 run in wave 0 on the untouched v0.4 data, so that a platform or
   numpy difference is found before anything new is pinned; again after
   CARD5 and before rc1 (X8 of §14.14). L4 and L5 run before rc1 (X7).

@@ -126,6 +126,8 @@ Usage::
         --seeds 1-20 --workers 3                 # the noise estimate, same file
     python benchmarks/drift_table.py run drift-v03.jsonl --levels 0 1 2 3 --first 2000 \
         --last 2019 --workers 3                  # the acceptance worlds, for the stage report
+    python benchmarks/drift_table.py run drift-wide.jsonl --levels 0 1 2 3 --first 0 --last 19 \
+        --seed 0 --override world_structure=wide --workers 3   # the wide family (D-174, 1c)
     python benchmarks/drift_table.py run drift4.jsonl --levels 4 --first 0 --last 19 --seed 0 \
         --workers 3                              # level 4: drift on observed data (reported)
     python benchmarks/drift_table.py summary confirm.jsonl
@@ -165,7 +167,7 @@ import insbench.baselines  # noqa: E402
 import insbench.timeline  # noqa: E402
 import insbench.world  # noqa: E402
 from insbench import make_task  # noqa: E402
-from insbench.config import DEFECT_KNOBS, resolve_knobs  # noqa: E402
+from insbench.config import DEFECT_KNOBS, KNOB_NAMES, resolve_knobs  # noqa: E402
 
 # --- protocol (docs/spec.md §12.12) ----------------------------------------------------
 
@@ -511,6 +513,49 @@ def peak_rss_mb() -> float | None:
 def overrides_key(overrides: Mapping[str, Any] | None) -> str:
     """Return a canonical JSON text of `overrides`, used to group and resume rows."""
     return json.dumps(dict(overrides or {}), sort_keys=True)
+
+
+def parse_override(text: str) -> tuple[str, Any]:
+    """Parse one ``--override KEY=VALUE`` as ``score_table.parse_override`` (spec §14.3.8).
+
+    ``KEY`` must be in `insbench.config.KNOB_NAMES`; ``VALUE`` is parsed as
+    JSON, otherwise taken as a string.
+
+    Raises
+    ------
+    argparse.ArgumentTypeError
+        If there is no ``=`` or ``KEY`` is not a knob.
+    """
+    key, separator, value = text.partition("=")
+    if not separator or key not in KNOB_NAMES:
+        raise argparse.ArgumentTypeError(
+            f"expected KEY=VALUE with KEY one of the knobs (insbench.config.KNOB_NAMES), "
+            f"got {text!r}"
+        )
+    try:
+        return key, json.loads(value)
+    except json.JSONDecodeError:
+        return key, value
+
+
+def merge_overrides(
+    overrides: Mapping[str, Any] | None, pairs: Sequence[tuple[str, Any]] | None
+) -> dict[str, Any] | None:
+    """Return `overrides` extended by the ``--override`` `pairs` (``score_table.merge_overrides``).
+
+    Raises
+    ------
+    ValueError
+        If a knob gets two different values.
+    """
+    if not pairs:
+        return None if overrides is None else dict(overrides)
+    merged = dict(overrides or {})
+    for key, value in pairs:
+        if key in merged and merged[key] != value:
+            raise ValueError(f"the knob {key!r} is overridden twice: {merged[key]!r} and {value!r}")
+        merged[key] = value
+    return merged
 
 
 def sampling_key(seed: int | None, seed_range: bool = False) -> str:
@@ -1543,6 +1588,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "(one --setting only)",
     )
     run_parser.add_argument(
+        "--override",
+        type=parse_override,
+        action="append",
+        default=None,
+        metavar="KEY=VALUE",
+        help="one knob override on top of every setting's, repeatable; VALUE as JSON, else a "
+        "string (e.g. world_structure=wide); one --setting only for a drift knob",
+    )
+    run_parser.add_argument(
         "--level-trend",
         type=float,
         default=None,
@@ -1576,6 +1630,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 parser.error("--overrides must be a JSON object")
             if len(args.setting) != 1:
                 parser.error("--overrides changes one setting: give exactly one --setting")
+        if args.override:
+            if len(args.setting) != 1 and any(key in DRIFT_KNOBS for key, _ in args.override):
+                parser.error(
+                    "--override of a drift knob changes one setting: give exactly one --setting"
+                )
+            try:
+                args.overrides = merge_overrides(args.overrides, args.override)
+            except ValueError as error:
+                parser.error(str(error))
         if args.level_trend is not None:
             if not (math.isfinite(args.level_trend) and abs(args.level_trend) <= 1.0):
                 parser.error("--level-trend must be finite with |kappa| <= 1")

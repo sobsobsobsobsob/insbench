@@ -1121,6 +1121,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="knob overrides as JSON, e.g. '{\"signal_strength\": 0.45}'",
     )
     run_parser.add_argument(
+        "--override",
+        type=score_table.parse_override,
+        action="append",
+        default=None,
+        metavar="KEY=VALUE",
+        help="one knob override, repeatable; VALUE as JSON, else a string "
+        "(e.g. world_structure=wide); merged with --overrides",
+    )
+    run_parser.add_argument(
         "--target",
         choices=TARGETS,
         default=None,
@@ -1142,6 +1151,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error("--seed must not be negative")
         if args.overrides is not None and not isinstance(args.overrides, dict):
             parser.error("--overrides must be a JSON object")
+        if args.override:
+            try:
+                args.overrides = score_table.merge_overrides(args.overrides, args.override)
+            except ValueError as error:
+                parser.error(str(error))
     return args
 
 
@@ -1163,6 +1177,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "run":
         start = time.perf_counter()
         try:
+            if args.override:
+                score_table.check_override_worlds(range(args.first, args.last + 1))
             count = run(
                 args.path,
                 args.levels,

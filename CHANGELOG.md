@@ -164,6 +164,20 @@ Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
   `world["knobs"]` gain `world_structure = "narrow"`, nothing else changes);
   `insbench.card.MIN_READABLE_SCHEMA` is 4. Fixtures
   `tests/golden/cards_schema4/`, written by the code of 0.4.0.dev0.
+- `benchmarks/family_risk.py`: the family-risk statistics FR1 and FR2 with
+  the global-PCA second line, `S_ref(L, s)` with the out-of-time cell L4T, the
+  confirmation run and the mark `family-informative`. The last two refuse to
+  run without the registration entry of D-174 (D-173, D-211; not in the
+  wheel).
+- `benchmarks/wide_tuning.py`: the tuning procedure of the wide family:
+  `measure`, `margin`, `stepb`, `criteria` (the checks on 1,000,000
+  policies), `forms` (a level tool with the terms of step B) and `summary`
+  (realism checks R1-R3, every level criterion, the step-B rule, the candidate
+  levels and the no-go rule) (D-174, D-211).
+- `--override KEY=VALUE` (repeatable) in `score_table.py`, `drift_table.py`,
+  `level4_tuning.py`, `learning_curves.py` and `realism.py`. With it the
+  acceptance worlds 1000-1019, 2000-2019 and 3000-3019 are refused; without it
+  the tools are unchanged.
 
 ### Changed
 

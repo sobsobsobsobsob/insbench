@@ -117,6 +117,8 @@ Usage::
         --workers 2                     # its step 2: the L3.2 gap on tuning worlds 0-19
     python benchmarks/score_table.py run models4.jsonl --levels 4 --first 0 --last 4 --seed 0 \
         --workers 2                     # level 4: three Scores per model, L4.1-L4.3
+    python benchmarks/score_table.py run scores_wide.jsonl --levels 0 1 2 3 4 --first 0 \
+        --last 19 --seed 0 --override world_structure=wide   # S_ref of the wide family
     python benchmarks/score_table.py run v04.jsonl --levels 4 --first 3000 --last 3019 \
         --workers 2                     # the v0.4 acceptance worlds, for the stage report
     python benchmarks/score_table.py summary scores.jsonl
@@ -154,7 +156,7 @@ import numpy as np  # noqa: E402
 import insbench.baselines  # noqa: E402
 import insbench.timeline  # noqa: E402
 from insbench import make_task  # noqa: E402
-from insbench.config import DEFECT_KNOBS, resolve_knobs  # noqa: E402
+from insbench.config import DEFECT_KNOBS, KNOB_NAMES, resolve_knobs  # noqa: E402
 from insbench.corruption import error_columns  # noqa: E402
 from insbench.task import Dataset  # noqa: E402
 
@@ -332,6 +334,84 @@ def overrides_key(overrides: dict[str, Any] | None) -> str:
         Sorted-key JSON; ``"{}"`` for no overrides.
     """
     return json.dumps(overrides or {}, sort_keys=True)
+
+
+def parse_override(text: str) -> tuple[str, Any]:
+    """Parse one ``--override KEY=VALUE`` (spec §14.3.8).
+
+    Parameters
+    ----------
+    text : str
+        ``KEY=VALUE`` with ``KEY`` in `insbench.config.KNOB_NAMES`.
+
+    Returns
+    -------
+    tuple
+        ``(KEY, value)``: ``VALUE`` parsed as JSON, otherwise the text itself
+        (``world_structure=wide`` gives ``"wide"``, ``signal_strength=0.5``
+        gives ``0.5``).
+
+    Raises
+    ------
+    argparse.ArgumentTypeError
+        If there is no ``=`` or ``KEY`` is not a knob.
+    """
+    key, separator, value = text.partition("=")
+    if not separator or key not in KNOB_NAMES:
+        raise argparse.ArgumentTypeError(
+            f"expected KEY=VALUE with KEY one of the knobs (insbench.config.KNOB_NAMES), "
+            f"got {text!r}"
+        )
+    try:
+        return key, json.loads(value)
+    except json.JSONDecodeError:
+        return key, value
+
+
+def merge_overrides(
+    overrides: Mapping[str, Any] | None, pairs: Sequence[tuple[str, Any]] | None
+) -> dict[str, Any] | None:
+    """Return `overrides` (``--overrides``) extended by the ``--override`` `pairs`.
+
+    Returns
+    -------
+    dict or None
+        `overrides` unchanged (``None`` stays ``None``) without `pairs`.
+
+    Raises
+    ------
+    ValueError
+        If a knob gets two different values.
+    """
+    if not pairs:
+        return None if overrides is None else dict(overrides)
+    merged = dict(overrides or {})
+    for key, value in pairs:
+        if key in merged and merged[key] != value:
+            raise ValueError(f"the knob {key!r} is overridden twice: {merged[key]!r} and {value!r}")
+        merged[key] = value
+    return merged
+
+
+def check_override_worlds(dgp_seeds: Iterable[int]) -> None:
+    """Refuse ``--override`` on the acceptance worlds of v0.1-v0.4 (D-174, spec §14.14.1).
+
+    The wide family is measured on tuning worlds only. ``--overrides`` keeps its
+    rule of v0.4: a warning on 1000-1019 and 2000-2019, a refusal on 3000-3019.
+
+    Raises
+    ------
+    ValueError
+        If a world is in `ACCEPTANCE_WORLDS`, `ACCEPTANCE_WORLDS_V03` or
+        `ACCEPTANCE_WORLDS_V04`.
+    """
+    acceptance = {*ACCEPTANCE_WORLDS, *ACCEPTANCE_WORLDS_V03, *ACCEPTANCE_WORLDS_V04}
+    worlds = sorted(acceptance.intersection(dgp_seeds))
+    if worlds:
+        raise ValueError(
+            f"--override does not run on the pre-registered acceptance worlds {worlds[:5]} "
+            "(1000-1019, 2000-2019, 3000-3019; D-023, D-090, D-129); tune on dgp_seed 0-99"
+        )
 
 
 def sampling_key(seed: int | None) -> str:
@@ -2358,6 +2438,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="knob overrides as JSON, e.g. '{\"signal_strength\": 0.45}'",
     )
     run_parser.add_argument(
+        "--override",
+        type=parse_override,
+        action="append",
+        default=None,
+        metavar="KEY=VALUE",
+        help="one knob override, repeatable; VALUE as JSON, else a string "
+        "(e.g. world_structure=wide); merged with --overrides",
+    )
+    run_parser.add_argument(
         "--ceilings-only", action="store_true", help="compute the ceilings, fit no model"
     )
     run_parser.add_argument(
@@ -2381,6 +2470,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error("--seed must not be negative")
         if args.overrides is not None and not isinstance(args.overrides, dict):
             parser.error("--overrides must be a JSON object")
+        if args.override:
+            try:
+                args.overrides = merge_overrides(args.overrides, args.override)
+            except ValueError as error:
+                parser.error(str(error))
         if args.ceilings_only and args.targets not in (None, ["frequency"]):
             parser.error("--ceilings-only fits no model; it cannot be combined with --targets")
         if args.targets is not None:  # otherwise the level's default (level_targets)
@@ -2405,6 +2499,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     if args.command == "run":
         try:
+            if args.override:
+                check_override_worlds(range(args.first, args.last + 1))
             count = run(
                 args.path,
                 args.levels,

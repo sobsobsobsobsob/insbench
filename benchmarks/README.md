@@ -2,11 +2,26 @@
 
 Scripts that measure insbench as a whole: generation cost, the class ceilings
 of the levels, the Scores of the baselines and the realism of the generated
-portfolios, and the tools of the tuning rules (drift, level 4). They are not part of the test
+portfolios, and the tools of the tuning rules (drift, level 4, the wide family) and of the family
+risk. They are not part of the test
 suite (pytest collects only `tests/` and `insbench/`) and are not shipped in
 the wheel. They need the package installed (`pip install -e ".[dev,baselines]"`)
 and use only the standard library besides insbench and its core dependencies
-(`realism.py` imports scipy).
+(`realism.py` and `family_risk.py` import scipy).
+
+**`--override KEY=VALUE`** (repeatable; spec §14.3.8, D-174) on the `run`
+commands of `score_table.py`, `drift_table.py`, `learning_curves.py` and
+`realism.py` and on `screen` and `confirm` of `level4_tuning.py` sets one knob
+on top of the preset: `KEY` is a knob of `insbench.config.KNOB_NAMES`, `VALUE`
+is read as JSON, otherwise as a string (`--override world_structure=wide`).
+The knobs are in the field `overrides` of every output line, and lines with
+different overrides are summarized apart. A knob set twice to different values
+is refused; so is a drift knob in `drift_table.py` with more than one
+`--setting`, and a defect knob in `level4_tuning.py` (the rule and the twin
+set those). With it every reserved and acceptance world is refused, also
+1000-1019 and 2000-2019, where `--overrides` of `score_table.py` and
+`learning_curves.py` only warns. Without `--override` the tools do what they
+did before.
 
 ## `generation.py`: time and memory of 1,000,000 policies
 
@@ -623,6 +638,119 @@ the worlds 3000-3019, `score_table.py`, `learning_curves.py` and
 `drift_table.py` run only the level-4 protocol (`seed = dgp_seed`, no
 overrides or tuning options; level 4 only) and refuse anything else, and
 `level4_tuning.py` refuses every seed outside 0-99.
+
+The worlds 4000-4019, 5000-5019 and 10000-10999 are reserved for v1.0 (D-157)
+and refused, as worlds and as sample seeds, by every script here that takes a
+range of worlds; the one exception is `family_risk.py confirm` after the
+registration entry. `generation.py` has no such guard: leave its `--dgp-seed`
+outside these ranges. `wide_tuning.py` and
+`family_risk.py` run on 0-99 (`wide_tuning.py margin` on 0-199).
+
+## `wide_tuning.py`: the tuning procedure of the wide family
+
+The measurements of D-174 (docs/spec.md §14.2.11) for `world_structure="wide"`
+on tuning worlds, and the tables that decide which levels are candidates for
+the wide family. Sample seed 0 everywhere. `measure`, `stepb` and `criteria`
+run on `dgp_seed` 0-99 and `margin` on 0-199; any other world is refused
+(exit status 2).
+
+| Command | Step | What it measures |
+| --- | --- | --- |
+| `measure` | 1d, 2 | per level, structure and world: build time, `WorldError`, condition numbers of the centring fits, accepted candidate, correlation of log λ and log μ, and the inputs of the realism checks R1-R3 on the reference sample |
+| `margin` | 1e | the non-linear share of every candidate the candidate rule tries, and its distance to `NU_MIN` |
+| `stepb` | 1f | the dictionary model of `family_risk.py` against `LightGBMPoisson` at level 2, with step A and with step A + B |
+| `criteria` | 1c | on 1,000,000 policies: `sum(N)/sum(e)` within 2 % of the target (levels 0-3) or of the period truth (level 4), mean severity within 5 % of `target_sev` at levels 0-2 in the three settings of §10.10, and the severity Wald p-value at level 0 (D-179) |
+| `forms TOOL ...` | 1c, 1f | runs a command of another tool with the terms of step B switched on in every process |
+| `summary` | 2-4 | the tables of §14.2.12, R1-R3, every criterion of step 1c, `S_ref(L, s)`, the step-B rule, the candidate levels and the no-go rule; writes nothing |
+
+The other criteria of step 1c come from the level tools with `--override
+world_structure=wide`: `score_table.py` (ceilings on worlds 0-99, models on
+0-19), `drift_table.py` (screen on 0-99, confirmation on 0-19, noise runs with
+`--seeds 1-20`) and `level4_tuning.py --candidates 7`. Candidate 7 has the rates
+of the level-4 preset (D-140); candidate 0 is where that tuning started and
+is another task, so its lines do not count here. `summary` takes their
+files with `--scores`, `--drift`, `--level4` and `--criteria` (several files
+each) and judges each criterion as its tuning rule measures it, for example
+the drift margins at 4 sd (§12.12), not only their sign. A criterion **holds**
+only if every world it asks for was measured, and **FAILS** as soon as the
+measured worlds decide it; otherwise it is **open**, and so is the level.
+`--partial` judges whatever is in the files, for a rehearsal; its output says
+that it is not a record.
+
+**Step B.** The rule of §14.2.6 has two conditions. `stepb` measures the
+first (the advantage of the dictionary falls by at least 0.010). If it holds,
+the second needs the level tools once more with step A + B: put
+`wide_tuning.py forms` before the usual command and call the output file
+`forms_...`, then pass those files to `summary` with `--forms-scores`,
+`--forms-drift`, `--forms-level4` and `--forms-criteria`. The lines of the
+level tools do not say which terms were on, so the file name is enforced. If
+step B is adopted, run every wide command (`measure`, `fr1` and `fr2` included)
+through `forms` and give those files to the plain options of `summary`: this
+prints the tables of the family with step A + B. Files of the narrow structure
+stay as they are.
+
+**Files.** Each command appends one JSON line per job and skips what is in
+the file, so the same command resumes an interrupted run; a line cut by the
+interruption is computed again. A job that raises is named on stderr, the
+others go on, and the exit status is 1. If a worker process dies (for example
+for lack of memory) the command stops with a message instead of waiting. Two
+processes must not write to one file. Every line of `wide_tuning.py` and
+`family_risk.py` holds a digest of the constants of spec §14.2.10
+(`constants`), and a file computed with other constants is refused: use a new
+directory for each tuning pass, also for the level tools, whose lines have no
+such digest. The level tools also do not repair a line cut by an
+interruption: they stop with a JSON error (exit status 2) before computing
+anything; delete the last line of the file and run the command again.
+
+```bash
+python benchmarks/wide_tuning.py measure measure.jsonl --first 0 --last 99 --workers 3
+python benchmarks/wide_tuning.py margin margin.jsonl --first 0 --last 199 --workers 3
+python benchmarks/wide_tuning.py stepb stepb.jsonl --first 0 --last 9 --workers 2
+python benchmarks/wide_tuning.py criteria criteria.jsonl --first 0 --last 19 --workers 3
+python benchmarks/wide_tuning.py forms score_table run forms_ceilings.jsonl --levels 2 --first 0 \
+    --last 99 --seed 0 --ceilings-only --override world_structure=wide      # only for step B
+python benchmarks/wide_tuning.py summary measure.jsonl margin.jsonl stepb.jsonl \
+    --scores ceilings.jsonl models.jsonl --drift drift.jsonl --level4 screen4.jsonl confirm4.jsonl \
+    --criteria criteria.jsonl
+```
+
+## `family_risk.py`: what knowing the generator is worth
+
+The statistics FR1 and FR2 of docs/spec.md §14.3 (D-173) and the marks
+`family_informative` of the leaderboard cells.
+
+* `fr1`: the leave-one-out prior. The prediction for a world is the geometric
+  mean of the true rates of all the other worlds of the family on the same rows,
+  scaled to the world's own expected total, so it uses no training data; FR1 is
+  the mean of `max(Score, 0)`.
+* `fr2`: the dictionary. An additive model plus, for the best pairs, the ten
+  leading directions of the interactions of the worlds 20-99, fitted on the
+  training part of each task `dgp_seed` 0-19; FR2 is its mean Score minus
+  `S_ref`. `--pca` adds the second line: directions of whole log truths, charged
+  0.00025 per parameter.
+* `summary`: `S_ref(L, s)`, the largest mean of `max(Score, 0)` over the
+  baselines on worlds 0-19 (`PoissonGLMM` at levels 3-4 only), per level and
+  structure and for the out-of-time cell L4T, from one or more `score_table.py`
+  files, and the tables of §14.3.7. The rules (FR1 at most `S_ref` - 0.08, FR2
+  at most -0.02) are judged only with a complete `S_ref` and, for FR2, on all
+  20 tasks; the column "Missing" names the gaps.
+* `confirm` computes FR1 on the reserved worlds 10000-10999 and counts their
+  `WorldError`s; `mark` derives the marks from it and prints them, and with
+  `--write` sets them in the rules file. Both need `--registered D-NNN`: an entry of docs/decisions.md
+  numbered 210 or higher whose heading says "registration" or "registered" and
+  whose section cites D-174 (§14.2.11, step 5). `mark` refuses a missing Score
+  and a mark that is already set.
+
+`fr1` and `fr2` run on `dgp_seed` 0-99 only. The reference rows
+`family-prior` and `family-dictionary` of the leaderboard are the functions
+`family_prior` and `family_dictionary` of this file. Resuming, failures and the
+digest of the constants work as in `wide_tuning.py`.
+
+```bash
+python benchmarks/family_risk.py fr1 fr1.jsonl --structure wide --first 0 --last 99 --workers 3
+python benchmarks/family_risk.py fr2 fr2.jsonl --structure wide --first 0 --last 19 --pca --workers 2
+python benchmarks/family_risk.py summary fr1.jsonl fr2.jsonl --scores models_wide.jsonl models_narrow.jsonl
+```
 
 ## `drift_table.py`: Scores out of time against random under drift
 
