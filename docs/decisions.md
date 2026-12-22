@@ -8362,3 +8362,33 @@ Nothing in it changes after the run (invariant 9).
   --workers N`; the number of workers does not change the result. An
   interrupted run is continued with the same command, which computes only the
   levels that are missing. The result is reported as measured, whatever it is.
+
+## D-228 · 2026-12-22 · Result of the family-risk confirmation W3
+
+The one run that D-227 registers, on an export of commit 3e37b7c, with 4
+worker processes: 1598 s, peak 1.1 GB in the main process (macOS arm64,
+Python 3.12.15, numpy 2.5.3). 1000 worlds per level were built and none
+raised `WorldError`. The lead recomputed every FR1 from the 5000 lines of the
+worlds without the tool and got the same floats.
+
+| Level | FR1 | Standard error | Median | Worlds above the cap | Cap | FR1 - cap | R-FR1 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0.9177 | 0.0011 | 0.9243 | 0.681 | 0.9086 | 0.0090 | fails |
+| 1 | 0.9508 | 0.0012 | 0.9620 | 0.919 | 0.8986 | 0.0522 | fails |
+| 2 | 0.7338 | 0.0017 | 0.7366 | 0.048 | 0.8107 | -0.0769 | holds |
+| 3 | 0.6225 | 0.0016 | 0.6233 | 0.178 | 0.6755 | -0.0531 | holds |
+| 4 | 0.6393 | 0.0016 | 0.6403 | 0.882 | 0.5797 | 0.0597 | fails |
+
+- **Consequence**, fixed by D-227: the cells `L0`, `L1`, `L4` and `L4T` carry
+  the mark `family-informative`. For `L2` and `L3` R-FR2 (W4) decides.
+- **No verdict differs from the tuning worlds**, and none is close: the
+  smallest distance to a cap is 8 standard errors, at level 0. The tuning value
+  there (0.9144 on 100 worlds) was the lower one.
+- **What it means.** A prediction from the public generator code, with no
+  claim of the task and only its total set right, scores 0.92 at level 0, 0.95
+  at level 1 and 0.64 at level 4, where the best fitted baseline reaches 0.99,
+  0.98 and 0.66 on the tuning worlds. The Score of a leaderboard entry
+  at these levels therefore says little about what the entry learned from the
+  data; the tracks and the reference row `family-prior` show it.
+- The raw file `confirm.jsonl` stays in the working notes; its SHA-256 is
+  b2ce67325d1ed337e1e6cdf66dab1c04478c8148644451263f8162bed4c859a1.
