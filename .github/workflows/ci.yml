@@ -245,7 +245,7 @@ jobs:
         with:
           python-version: "3.14"
           activate-environment: true
-      - run: uv build
+      - run: uv build --build-constraints leaderboard/env/build.txt --require-hashes
       - run: uvx --from twine==7.0.0 twine check --strict dist/*
       - run: python tools/release_check.py dist dist
       - run: python tools/release_check.py source --dry-run

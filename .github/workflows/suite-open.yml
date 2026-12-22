@@ -1,0 +1,74 @@
+name: Suite (open)
+
+# The checked-out code reproduces the suites (spec §14.9.10; D-163). Together with
+# suite-hidden.yml this is gate G5. Every cell rebuilds all tasks of suite-practice, hidden
+# ones included (their key is public), and the open tasks of suite-2027.1, and compares the
+# digests of their columns with the committed manifests: on three systems, at the lower
+# bounds (Python 3.11, numpy 2.1) and at the newest versions (Python 3.14). It does not use the
+# scoring environment, because it tests the code of the checkout, and it holds no secret.
+# Actions are pinned to commit SHAs and runners to fixed labels. The timeout is provisional
+# until the first measured run.
+
+on:
+  pull_request:
+    paths: ["insbench/**", "pyproject.toml", ".github/workflows/suite-open.yml"]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 2 * * 1"  # Mondays 02:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run before it; every other run is on its own.
+concurrency:
+  group: suite-open-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash  # also on Windows
+
+jobs:
+  reproduce:
+    name: Reproduce (${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.resolution }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        python: ["3.11", "3.14"]
+        include:
+          - python: "3.11"
+            resolution: lowest-direct
+          - python: "3.14"
+            resolution: highest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          python-version: ${{ matrix.python }}
+          activate-environment: true
+          enable-cache: false
+      - name: Install
+        env:
+          RESOLUTION: ${{ matrix.resolution }}
+        run: uv pip install --resolution "$RESOLUTION" -e .
+      - name: Versions
+        run: python -c "import platform, sys, numpy, scipy, pandas; print(sys.version, platform.machine()); print('numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__)"
+      - name: suite-practice, every task
+        run: >-
+          python -m insbench suite verify --suite suite-practice --regenerate --all
+          --key-file leaderboard/practice.key
+      - name: suite-2027.1, open tasks
+        # One task per cell on a pull request, all 48 otherwise.
+        run: |
+          tasks=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            tasks=(--tasks L0-O01 L1-O01 L2-O01 L3-O01 L4-O01 L4T-O01)
+          fi
+          python -m insbench suite verify --suite suite-2027.1 --regenerate --open "${tasks[@]}"

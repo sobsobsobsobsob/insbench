@@ -180,7 +180,14 @@ def test_pages_workflow_matches_the_specification() -> None:
         step for step in build["steps"] if step.get("uses", "").startswith("actions/checkout@")
     ]
     assert [step.get("with", {}).get("ref") for step in checkouts] == [None, "leaderboard-data"]
-    assert checkouts[1]["continue-on-error"] is True
+    # Only the answer "no such branch" leaves the ledger out; a failure stops the job.
+    assert "continue-on-error" not in checkouts[1]
+    assert checkouts[1]["if"] == "${{ steps.ledger.outputs.exists != 'false' }}"
+    (branch,) = [step for step in build["steps"] if step.get("id") == "ledger"]
+    assert build["steps"].index(branch) < build["steps"].index(checkouts[1])
+    assert "continue-on-error" not in branch
+    assert "git/matching-refs/heads/leaderboard-data" in branch["run"]
+    assert "||" not in branch["run"]
     assert checkouts[1]["with"]["path"] == "ledger"
     assert all(step["with"]["persist-credentials"] is False for step in checkouts)
     runs = "\n".join(step.get("run", "") for step in build["steps"])

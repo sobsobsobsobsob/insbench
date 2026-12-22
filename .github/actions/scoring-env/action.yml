@@ -1,0 +1,66 @@
+name: Scoring environment
+description: Python, dependencies and insbench pinned by hash (spec §14.9.7, D-163); no cache
+
+# The only installer in a job that names a key environment: job generate of suite-hidden.yml
+# and the jobs validate and score of leaderboard-score.yml, all on ubuntu-24.04. The caller
+# checks out leaderboard/ and .github/actions/ at the root of the workspace, and no insbench/.
+#
+# Everything that runs beside the key is fixed by this commit: uv by `version`, Python by the
+# header of the lock file, the dependencies by version and hash, and insbench by the SHA-256
+# that the job wheel of the same run passes on, or by the lock file once that pins a released
+# insbench. The option --only-binary in the lock file keeps every build back end out.
+
+inputs:
+  suite:
+    description: "suite name; selects leaderboard/env/<suite>.txt"
+    required: true
+  wheel-sha256:
+    description: "SHA-256 of the wheel built by the job wheel of the same run"
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Lock file
+      id: lock
+      shell: bash
+      env:
+        LOCK: leaderboard/env/${{ inputs.suite }}.txt
+      run: |
+        python="$(sed -n 's/^# python: //p' "$LOCK")"
+        test -n "$python"
+        if grep -q '^insbench==' "$LOCK"; then pins=true; else pins=false; fi
+        echo "python=$python" >> "$GITHUB_OUTPUT"
+        echo "pins=$pins" >> "$GITHUB_OUTPUT"
+    - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+      with:
+        version: "0.12.23"
+        python-version: ${{ steps.lock.outputs.python }}
+        activate-environment: true
+        enable-cache: false
+    - name: Dependencies
+      shell: bash
+      env:
+        LOCK: leaderboard/env/${{ inputs.suite }}.txt
+      run: uv pip install --require-hashes -r "$LOCK"
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 (tag v8)
+      if: ${{ steps.lock.outputs.pins == 'false' }}
+      with:
+        name: insbench-wheel-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/wheel
+    - name: insbench from the job wheel
+      if: ${{ steps.lock.outputs.pins == 'false' }}
+      shell: bash
+      env:
+        WHEEL_SHA256: ${{ inputs.wheel-sha256 }}
+      # One command per line: bash -e does not stop at the first part of `a && b`.
+      run: |
+        set -- "$RUNNER_TEMP"/wheel/*.whl
+        test "$#" -eq 1
+        test -n "$WHEEL_SHA256"
+        echo "$WHEEL_SHA256  $1" | sha256sum --check --strict
+        uv pip install --no-deps "$1"
+    - name: insbench is not imported from the checkout
+      shell: bash
+      run: python -c "import os, sys, insbench; sys.exit(insbench.__file__.startswith(os.environ['GITHUB_WORKSPACE'] + os.sep + 'insbench'))"

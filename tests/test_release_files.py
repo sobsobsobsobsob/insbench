@@ -279,13 +279,17 @@ def smoke_test(job: dict[str, Any]) -> str:
     return str(step_named(job, "Smoke test of the wheel in a clean environment")["run"])
 
 
+BUILD = "uv build --build-constraints leaderboard/env/build.txt --require-hashes"
+"""The wheel of a release runs beside the key of a suite later, so its back end is pinned."""
+
+
 def test_package_job():
     package = CI["jobs"]["package"]
     assert package["name"] == "Package"
     assert uses(package, "actions/checkout")[0]["with"]["fetch-depth"] == 0
     commands = runs(package)
     assert commands[:4] == [
-        "uv build",
+        BUILD,
         "uvx --from twine==7.0.0 twine check --strict dist/*",
         "python tools/release_check.py dist dist",
         "python tools/release_check.py source --dry-run",
@@ -440,7 +444,7 @@ def test_release_build_steps():
     assert steps(build)[0]["name"] == "Publishing only from a pushed tag"
     assert uses(build, "actions/checkout")[0]["with"]["fetch-depth"] == 0
     assert runs(build)[2:5] == [
-        "uv build",
+        BUILD,
         "uvx --from twine==7.0.0 twine check --strict dist/*",
         "python tools/release_check.py dist dist",
     ]
