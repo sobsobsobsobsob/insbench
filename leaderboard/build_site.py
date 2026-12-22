@@ -684,7 +684,8 @@ _READING: Final = """\
   mean is about sd/√n for n hidden worlds (12 per cell in `suite-2027.1`). All entries share the
   same worlds, so a difference between two entries is more precise than their spreads suggest.
 - Hidden means are published to 0.01, and never per world. **Differences of 0.01 to 0.02 are not
-  evidence**: choosing the best of many submissions gains as much ([Rules](rules.md)).
+  evidence**: twelve worlds leave differences of that size open, and many submissions can add as
+  much ([Rules](rules.md)).
 - The sort key is the mean of the hidden cell means of a row, not a Score. A row that lacks a
   cell has no sort key and no rank and follows the others. Equal sort keys share a rank.
 - "Open" is the mean of the open cell means. "Open − hidden" is the mean difference over the cells

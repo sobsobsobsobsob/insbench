@@ -10129,65 +10129,136 @@ $n_\text{test} + 2$ submissions give one world's $e_i\lambda_i$ exactly,
 and one `calibration.by_decile` gives one policy's $\lambda$; without a
 floor, a 1 % block of predictions multiplied by $e^{20}$ gives a Score of
 about $-2 \cdot 10^7$ and, through a Score printed to 0.01, that block's
-$\sum e\lambda$ to 0.5-0.7 % (probe A: a synthetic model, measured at
-$n_\text{test}$ = 40 000). Rounding alone bounds nothing:
-precision is bought with magnitude.
+$\sum e\lambda$ to 0.5-0.7 % (means over the open worlds of a cell; 0.4-0.8 %
+in single worlds). Rounding alone bounds nothing: precision is bought with
+magnitude. The numbers of this section rest on fitted baselines on the 48 open
+tasks, eight worlds per cell (`benchmarks/probing.py`, D-237).
 
 | Defence | What it stops | Numbers |
 | --- | --- | --- |
 | Score only (§14.8.1) | every `Report` field that returns the truth, its scale or test claims exactly | §14.8.1 |
-| Floor at 0 per world | amplification: a probed world must stay above 0 to say anything, so a block of share $\varphi$ can be scaled only by $e^a$ with $\varphi(e^a - 1 - a) \le 0.17$; one world can no longer decide a mean | relative error of the block's $\sum e\lambda$ from one submission $\approx 0.0033/(\varphi a)$: ±11 % at $\varphi$ = 1 %, ±2.3 % at 10 %, ±0.9 % at 50 %, ±0.61 % for the whole world (probe A) |
+| Floor at 0 per world | amplification: a probed world must stay above 0 to say anything, so a block of share $\varphi$ can be scaled only by $e^a$ with $\varphi(e^a - 1 - a) \le$ 0.13 to 0.27 (`baseline-lightgbm`, by cell); one world can no longer decide a mean | relative error of the block's $\sum e\lambda$ from one submission $\approx$ 0.0034 to 0.0048 $/(\varphi \lvert a \rvert)$. Scaled up: ±11 to 14 % at $\varphi$ = 1 %, ±2.4 to 2.9 % at 10 %, ±0.9 to 1.2 % at 50 %, ±0.6 to 0.8 % for the whole world. Scaled down, where the loss grows only linearly in $\lvert a \rvert$: ±2.1 to 2.8 %, ±1.2 to 1.6 %, ±0.7 to 0.9 %, ±0.5 to 0.7 % (`baseline-lightgbm`, range of the cell means) |
 | Whole cells (E307) | shrinking the average to one world | one world enters $m_c$ with weight $1/12$: resolution $0.01 \times 12 = 0.12$ through the mean; at best $0.01\sqrt{12} = 0.035$ through $s_c$, by flooring the other eleven worlds on purpose |
-| Grid 0.01 for $m_c$ and $s_c$ | fine reading of a cell | at most $\log_2(101 \cdot 53 \cdot 13) = 16.09$ bits per hidden cell (mean, sd at most $\sqrt{12/44} = 0.52$, $n_\text{floored}$), 289.6 bits per submission over 18 hidden cells; the grid is the smallest power of ten not below the noise of a difference of two 12-world means, $0.01\sqrt2/\sqrt{12} = 0.0041$ |
-| One-policy probes | — | doubling one prediction moves a world's Score by about $2 \cdot 10^{-5}$ (median; at most $7.1 \cdot 10^{-4}$), 50 to 1 700 times below 0.035 (probe A; probe B with fitted models: $2.1$-$2.4 \cdot 10^{-5}$, at most $3.5 \cdot 10^{-4}$) |
-| Quotas E501, E502 | the number of queries. Dithering (placing a cell mean on a rounding boundary) and the floor used as a comparator ($n_\text{floored}$ of a cell in which one world is probed is the sign of that world's Score) each return a bit per scored submission whatever the grid; only the count of scored submissions bounds them | constructively 1 to $\log_2 13 = 3.70$ exact bits per hidden cell and scored submission, all 18 cells in parallel |
+| Grid 0.01 for $m_c$ and $s_c$ | fine reading of a cell | at most $\log_2(101 \cdot 53 \cdot 13) = 16.09$ bits per hidden cell (mean, sd at most $\sqrt{12/44} = 0.52$, $n_\text{floored}$), 289.6 bits per submission over 18 hidden cells; the grid is the smallest power of ten not below the noise of a difference of two 12-world means, $\sqrt2\,\sigma_I/\sqrt{12}$ = 0.0011 to 0.0059 by cell for close models of different kinds (0.0006 to 0.0019 for variants of one `LightGBMPoisson`; $\sigma_I$ below) |
+| One-policy probes | — | doubling one prediction moves a world's Score by $1.6$ to $3.7 \cdot 10^{-5}$ (median by cell) and by at most $4.2 \cdot 10^{-3}$, 8 times below 0.035. Setting one prediction to the lower limit of the format, $10^{-9}$, gives a signal of $1.1$ to $1.7 \cdot 10^{-3}$ (median) and at most 0.13: above 0.035 for 10 to 84 of the 320 000 test policies of a cell. The $e_i\lambda_i$ of these few policies can be read one at a time, at best to about ±14 % per scored submission |
+| Quotas E501, E502 | the number of queries. Dithering (placing a cell mean on a rounding boundary) and the floor used as a comparator ($n_\text{floored}$ of a cell in which one world is probed is the sign of that world's Score) each return a bit per scored submission whatever the grid; only the count of scored submissions bounds them | constructively 1 to $\log_2 13 = 3.70$ exact bits per hidden cell and scored submission through $n_\text{floored}$, all 18 cells in parallel |
 | Validation without the key; E900 constant | side channels through messages and timing (§14.9.11) | the scoring time is the regeneration of the queued cells and does not depend on the submission (1.2 ms per file) |
 
-What exact knowledge is worth (probe B: level 2, tuning world `dgp_seed` 41,
-`seed` 42, 200 000 policies, fitted models; gain on one world's Score):
-the world total +0.0002 to +0.0005; the deciles of the model's own
-prediction +0.026 (`PoissonGLM`, Score 0.691) and +0.0039
-(`LightGBMPoisson`, Score 0.900); the 90 one-way totals of the ten
-non-`aux` test columns to ±2 %, by raking, +0.048 (285 bits) and +0.0095
-(197 bits); to ±1 % +0.054 (375 bits) and +0.0128 (287 bits).
+What exact knowledge is worth to the strongest fitted model at levels 2 to 4,
+`baseline-lightgbm` (gain on one world's Score, frequency, mean over the eight
+open worlds, smallest to largest cell). The prediction is first corrected by its
+own deciles with the other seven open worlds of the cell, because an error
+common to all worlds costs no hidden number:
 
-Selection: choosing the best of $k$ candidate models by their hidden
-cell means gains about $\sigma_c\,\mathbb E[\max_k Z]$ on a cell mean,
-with $Z$ standard normal and $\sigma_c$ the part of a candidate's hidden
-cell mean that its open-cell mean does not predict, $\sigma_c$ = 0.0038
-to 0.0058 *(prov.: $0.0131/\sqrt{12}$ from D-098 and $0.02/\sqrt{12}$ from
-the overview; not measured for pairs of real models)*;
-$\mathbb E[\max_k Z]$ = 0.846, 1.629, 2.470, 3.267 for $k$ = 3, 12, 90,
-1 095 (independent candidates: an upper bound).
+| Known about one hidden world | Gain | Bits per world |
+| --- | --- | --- |
+| the world total, exact | 0.0001 to 0.0004 | — |
+| the deciles of the model's own prediction, exact | 0.0008 to 0.0015 | — |
+| the 90 (level 4: 99) one-way totals of the ten non-`aux` columns of level 0, by raking, to ±2 % | 0.007 to 0.016 | 183 to 232 |
+| the same to ±1 % | 0.011 to 0.020 | 273 to 331 |
+| one-way totals and deciles to ±1 % | 0.014 to 0.027 | 300 to 361 |
+| one-way totals with `vehicle_model` and `postcode` as well (about 2 500 numbers, levels 3 and 4) to ±2 % | 0.14 to 0.16 | about 9 000 |
 
-At the quotas of `2027.1-r1` (E502 = 3 a day, *(prov.)*):
+The same totals look more valuable for a regression model, up to 0.10 for
+`baseline-glmm`, but much of that is no leak: the other open worlds show the
+same error in every block. Corrected with them, block by block, the GLMM rises
+from 0.850 to 0.930 at `L1` and from 0.560 to 0.607 at `L4T` without a hidden
+number.
 
-| Actor | Scored submissions | Selection gain on a cell mean | Exact bits per hidden cell through the floor | Probing gain on a cell mean |
-| --- | --- | --- | --- | --- |
-| one account, 90 days | 3 | 0.003-0.005 | ≤ 11 | ≤ 0.0003 (`LightGBMPoisson`, $0.0039/12$) to 0.002 (`PoissonGLM`, $0.026/12$): less than one world's deciles |
-| one account, one year | 12 | 0.006-0.009 | ≤ 44 | ≤ 0.002: about one world's deciles |
-| every scored slot of a month (about 30 colluding accounts) | 90 | 0.009-0.014 | ≤ 333 | about 0.001 (`LightGBMPoisson`: 1.7 worlds to ±2 %) to 0.005 (`PoissonGLM`: 1.2 worlds) |
-| every scored slot of a year (about 91 colluding accounts) | 1 095 | 0.012-0.019 | ≤ 4 052 | 0.010-0.013 (`LightGBMPoisson`: all 12 worlds to ±2 % or ±1 %); about 0.048 (`PoissonGLM`: all 12 worlds to ±2 %) |
+**Selection.** Choosing one of $k$ candidate models for a whole cell by the
+hidden cell means gains at most about $\sigma_c\,\mathbb E[\max_k Z]$ on a cell
+mean, with $Z$ standard normal and $\sigma_c$ the part of a candidate's hidden
+cell mean that its open-cell mean does not predict; $\mathbb E[\max_k Z]$ =
+0.846, 1.629, 2.470, 3.267 for $k$ = 3, 12, 90, 1 095 (independent candidates of
+equal merit: an upper bound for a given $\sigma_c$). With $\sigma_I$ the
+interaction sd of candidate and world, $\sigma_c$ lies between
+$\sigma_I/\sqrt{12}$ (the open mean shows the merit without error) and
+$\sigma_I\sqrt{1/12 + 1/8}$ (the eight open worlds are all that is known). Range
+of the cells; the 95 % interval of one $\sigma_I$ reaches from 0.7 to 2.0 times
+its value, because a cell has eight open worlds:
 
-Bits are counted against a ±3 sd prior of the model's own block ratios; a world's 90 totals to ±2 % cost 197 bits (`LightGBMPoisson`) or
-285 bits (`PoissonGLM`).
+| Candidates | $\sigma_I$ | $\sigma_I/\sqrt{12}$ | $\sigma_I\sqrt{1/12+1/8}$ |
+| --- | --- | --- | --- |
+| nine variants of `LightGBMPoisson` | 0.0014 to 0.0047 | 0.0004 to 0.0014 | 0.0006 to 0.0021 |
+| five variants of `LightGBMTweedie`, pure premium | 0.0036 to 0.0147 | 0.0010 to 0.0042 | 0.0016 to 0.0067 |
+| reference rows of different kinds within 0.05 of the best (two to four per cell) | 0.0028 to 0.0144 | 0.0008 to 0.0041 | 0.0013 to 0.0066 |
 
-**Stated residual** (on the rules page, D-167): choosing among many
-submissions gains about 0.01 to 0.02 on a hidden cell mean, so
-differences of that size on the table are not evidence. Probing reaches
-that scale for a strong model, and about 0.05 for a weak one, only when
-every scored slot of a year is spent on deliberately degraded submissions
-(each probe floors a world of the probed cell, visible as
-$n_\text{floored} \ge 1$ in a public record next to public prediction
-files); it is out of bounds in every track (§14.8.8) and a reason for
-withdrawal; the rules page states this line too. The constants of this
-section come from one synthetic model (probe A) and one fitted world
-(probe B) and are *(prov.)*; they are
-re-measured with the fitted baselines on the open worlds of the suite
-before the rules page is final. No package of the stage owns that
-re-measurement yet: to be fixed by the package BASE or DOCS, recorded as
-D-187+; until it is done the rules page prints these numbers as
-provisional.
+An actor can do better than choose for a whole cell. A submission may hold the
+file of another candidate for every world, and submissions that mix the
+candidates at random, with the cell mean dithered, show which candidate is best
+in which world. That gain grows with $\sigma_I$ and not with
+$\sigma_I/\sqrt{12}$, needs no floored world and leaves no mark in
+$n_\text{floored}$. The table has both, at the quotas of `2027.1-r1` (E502 = 3 a
+day, *(prov.)*), as the mean of the six frequency cells (smallest to largest
+cell). As every cell can hold another model, the mean over the cells is also the
+gain on the sort key.
+
+| Actor | Scored submissions | Variants of `LightGBMPoisson`, one for the cell | The same, mixed by world | Models of different kinds, one for the cell | The same, mixed by world |
+| --- | --- | --- | --- | --- | --- |
+| one account, 90 days | 3 | 0.0007 (0.0003-0.0012) | — | 0.0026 (0.0007-0.0035) | — |
+| one account, one year | 12 | 0.0014 (0.0006-0.0022) | 0.0006 (0.0001-0.0011) | 0.0049 (0.0013-0.0068) | 0.0041 (0.0005-0.0063) |
+| every scored slot of a month (about 30 colluding accounts) | 90 | 0.0021 (0.0010-0.0034) | 0.0012 (0.0002-0.0027) | 0.0075 (0.0020-0.0102) | 0.0095 (0.0010-0.0142) |
+| every scored slot of a year (about 91 colluding accounts) | 1 095 | 0.0028 (0.0013-0.0044) | 0.0032 (0.0009-0.0064) | 0.0099 (0.0026-0.0135) | 0.0186 (0.0028-0.0279) |
+
+The columns "one for the cell" use $\sigma_I/\sqrt{12}$; with
+$\sigma_I\sqrt{1/12+1/8}$ they are 1.6 times as large, at most 0.007 for the
+variants and 0.021 for different kinds. All columns assume normal, independent
+candidates of equal merit; the mixes of the last row use 5 to 50 of them. Real
+candidates differ in merit, so luck decides less: when the worlds are drawn
+again, the best of the nine `LightGBMPoisson` variants gains 0.0000 to 0.0009,
+where the formula gives 0.0006 to 0.0020, and the best possible mix by world of
+the real candidates gains 0.0000 to 0.0033 (variants) and 0.0000 to 0.0065
+(different kinds). The mix by world is one simple design and no bound: it is not adaptive
+and does not use the published spread.
+
+**Probing.** Two actors read the totals of the blocks of the last two rows of
+the table of knowledge. The prediction is corrected first with the other open
+worlds, block by block. The *simple prober* reads one block of one world of a
+cell with each submission: it scales the block down, floors the other eleven
+worlds and reads $s_c$. No bits are counted. The *best reading* spends the bits that
+$n_\text{floored}$ can return, 3.70 per submission and cell, on the numbers that
+are worth most, at the best precision for each (reverse water-filling): an ideal
+for this kind of knowledge. Gain on a cell mean, frequency:
+
+| Scored submissions | Exact bits per hidden cell through $n_\text{floored}$ | Simple prober, `baseline-lightgbm` | Best reading, `baseline-lightgbm` | Simple prober, `baseline-glmm` | Best reading, `baseline-glmm` |
+| --- | --- | --- | --- | --- | --- |
+| 3 | ≤ 11 | 0.0001 (0.0000-0.0001) | 0.0002 (0.0001-0.0004) | 0.0001 (0.0001-0.0002) | 0.0003 (0.0002-0.0004) |
+| 12 | ≤ 44 | 0.0005 (0.0002-0.0007) | 0.0009 (0.0004-0.0014) | 0.0006 (0.0005-0.0009) | 0.0012 (0.0005-0.0016) |
+| 90 | ≤ 333 | 0.0033 (0.0013-0.0053) | 0.0067 (0.0027-0.0108) | 0.0043 (0.0018-0.0057) | 0.0077 (0.0030-0.0112) |
+| 1 095 | ≤ 4 052 | 0.025 (0.010-0.039) | 0.035 (0.014-0.054) | 0.023 (0.009-0.033) | 0.031 (0.010-0.040) |
+
+The other models are close: with 1 095 submissions the best reading gains 0.032
+(0.010-0.044) for `baseline-glm`, and for the pure premium 0.032 for both
+`baseline-lightgbm` (0.016-0.042) and `baseline-glm` (0.011-0.052). With 12 the
+largest gain in a cell is 0.004 (`baseline-glm`, `L4T`). The 3.70 bits are the
+capacity of $n_\text{floored}$ and not a limit for a submission: one reading of the
+simple prober returns 2.3 to 3.5 bits on average, and up to 5.0. If all 16.09
+published bits of a cell were used, for which we know no construction,
+`baseline-lightgbm` would gain 0.004 (0.002-0.006) with 12 submissions, 0.021
+(0.009-0.032) with 90 and 0.061 (0.015-0.111) with 1 095.
+
+What the numbers are not: both actors know the Score without the probe and
+$\text{Excess}(c^*)$, which helps them. They read one-way totals and deciles
+only; two-way totals, other models and adaptive schemes were not tried. So the
+gains are measurements for this list of attacks and no proven bound.
+
+**Stated residual** (on the rules page, D-167). Differences of 0.01 to 0.02 on
+the table are not evidence. The half-width of the 95 % interval of a difference
+over the twelve hidden worlds is 0.006 to 0.031 between `baseline-lightgbm` and
+`baseline-glmm` and 0.002 to 0.055 over all pairs of different fitted baselines
+(`docs/results/suite-2027.1-open.md`), and each printed mean is rounded to 0.01.
+Choosing among many submissions adds, for variants of one frequency model, about
+0.001 with the 12 scored submissions of an account in a year and up to 0.007
+with every scored slot of a year; for models of different kinds about 0.005 and
+about 0.02 (up to 0.03 in one cell). Probing gains about 0.001 for one account
+in a year (up to 0.004 in one cell), 0.003 to 0.007 with every scored slot of a
+month and 0.025 to 0.035 (up to 0.054 in one cell) with every scored slot of a
+year, for a strong model as for a weak one. A probe that floors a world is
+visible as $n_\text{floored} \ge 1$ in a public record next to public prediction
+files; dithering and mixing by world leave no such mark. Submissions made to learn
+about the hidden truth are out of bounds in every track (§14.8.8) and a reason for
+withdrawal; the rules page states this line too. E502 is the limit that matters
+(§14.8.5).
 
 #### 14.8.8 Licence, publicity, conduct
 

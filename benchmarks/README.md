@@ -7,7 +7,7 @@ risk. They are not part of the test
 suite (pytest collects only `tests/` and `insbench/`) and are not shipped in
 the wheel. They need the package installed (`pip install -e ".[dev,baselines]"`)
 and use only the standard library besides insbench and its core dependencies
-(`realism.py` and `family_risk.py` import scipy).
+(`realism.py`, `family_risk.py` and `probing.py` import scipy).
 
 **`--override KEY=VALUE`** (repeatable; spec §14.3.8) on the `run`
 commands of `score_table.py`, `drift_table.py`, `learning_curves.py` and
@@ -701,6 +701,24 @@ python benchmarks/family_risk.py fr1 fr1.jsonl --first 0 --last 99 --workers 3
 python benchmarks/family_risk.py fr2 fr2.jsonl --first 0 --last 19 --pca --workers 2
 python benchmarks/family_risk.py summary fr1.jsonl fr2.jsonl --scores scores_0_19.jsonl
 ```
+
+## `probing.py`: what the published hidden numbers can leak
+
+Measures on the 48 open tasks of `suite-2027.1` what a competitor can gain by
+choosing among many submissions and by probing (docs/spec.md §14.8.7, D-237). The
+definitions stand at the top of the script. It builds no hidden, tuning or
+reserved world, and needs the output directory of `leaderboard/baselines/run.py`,
+which holds the predictions of the reference rows.
+
+```bash
+python benchmarks/probing.py run probing.jsonl --base OUT \
+    --parts measure recalibrated columns boosted --workers 3
+python benchmarks/probing.py run probing.jsonl --base OUT --parts reading regression --workers 1
+python benchmarks/probing.py summary probing.jsonl
+```
+
+About 20 minutes in all. The part `regression` needs 4.8 GB at level 2 and the
+part `reading` 2.2 GB, so both run with one worker.
 
 ## `drift_table.py`: Scores out of time against random under drift
 

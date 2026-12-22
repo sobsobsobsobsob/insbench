@@ -500,14 +500,15 @@ Scores would reveal the hidden truth: the number of test policies plus two submi
 the products $e_i\lambda_i$ of one world exactly (specification §14.8.7). The defences are the Score
 as the only returned number, the floor at zero, whole cells, the published precision, and quotas on
 scored submissions per account and per day; together they limit what a participant learns from the
-table, and the rules page states the residual. By the provisional analysis of the specification,
-choosing among many submissions gains about [0.01 to 0.02]{.measured src="spec:14.8.7"} on a hidden
-cell mean, so differences of that size on the table are not evidence. Deliberate probing could gain
-about [0.05]{.measured src="spec:14.8.7"} for a weak model, if every scored slot of a year were
-spent on it. The first figure rests on standard deviations that were not measured for pairs of real
-models, the second on one synthetic model and one fitted world. Neither has been re-measured with
-the fitted baselines on the open worlds, which the specification asks for before the rules page is
-final.
+table, and the rules page states the residual. We measured it with fitted baselines on the
+[48]{.fixed src="spec:14.8.7"} open tasks. If every scored slot of a year were spent on it, choosing
+among variants of one frequency model would gain up to [0.007]{.measured src="spec:14.8.7"} on a
+hidden cell mean, and choosing among models of different kinds about
+[0.02]{.measured src="spec:14.8.7"}. Deliberate probing would gain
+[0.025 to 0.035]{.measured src="spec:14.8.7"}, and up to [0.054]{.measured src="spec:14.8.7"} in one
+cell, for a strong model as for a weak one. One account in a year gains about
+[0.001]{.measured src="spec:14.8.7"} by probing. These are gains of the attacks that we tried, not
+proven bounds.
 
 **Tracks.** An entry declares its track (specification §14.8.4, D-170). The *blind* track declares
 that neither the generator code, nor data of other worlds, nor the truth of open tasks informed
@@ -840,12 +841,13 @@ pair. The boosted model and the mixed model differ in `L3` by
 by [-0.0034]{.measured src="table:base_open"}, with a half-width of
 [0.0129]{.measured src="table:base_open"}; twelve worlds will not settle a difference of that size.
 Three weaknesses remain. The half-widths assume that the hidden worlds vary like the open ones, and
-their standard deviations come from eight worlds and one fit per world. No paired differences have
-been measured for close variants of one model. And a paired comparison needs the Score of every
-world, which the leaderboard does not publish for hidden cells: its reader sees a mean and a
-standard deviation to [0.01]{.fixed src="spec:14.8.2"} (specification §14.8.2). Choosing the best of
-many submissions adds about [0.01 to 0.02]{.measured src="spec:14.8.7"} by the provisional analysis
-of [Section 8](#leaderboard), so a difference of that size between two entries is not evidence. The
+their standard deviations come from eight worlds and one fit per world. Close variants of one model
+vary less between worlds than models of different kinds, so the half-widths above do not carry over
+to them. And a paired comparison needs the Score of every world, which the leaderboard does not
+publish for hidden cells: its reader sees a mean and a standard deviation to
+[0.01]{.fixed src="spec:14.8.2"} (specification §14.8.2). Differences of
+[0.01 to 0.02]{.measured src="spec:14.8.7"} between two entries are not evidence: twelve worlds
+leave them open, and many submissions can add as much ([Section 8](#leaderboard)). The
 generator can make any number of further open worlds, and a finer comparison is possible there,
 outside the leaderboard.
 

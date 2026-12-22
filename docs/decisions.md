@@ -8688,3 +8688,57 @@ threshold and no rule changed.
 - **Open, for the owner:** that approval, and the fifth ground for withdrawal, "a
   text that breaks the code of conduct" (D-223). In the overview, the testing table
   still says "nightly CI" for the statistical tests, which run weekly (D-181).
+
+## D-237 · 2026-12-22 · Probing and selection numbers measured on the open tasks
+
+Carries out the re-measurement that spec §14.8.7 asked for (D-167, D-168). No
+quota, grid, rule or generated number changes.
+
+- **Run.** `benchmarks/probing.py` on the 48 open tasks with the predictions of the
+  seven reference rows (D-234) and 760 fits of variants: about 20 min, at most 3
+  processes, 4.8 GB peak for `PoissonGAM` at level 2; raw output SHA-256
+  7ba8b46f463ae12e121700ad871a78c6b8441ffa2ab26ef60c82b52eb1a89a63. All 576
+  reference Scores came out equal to `open_scores.jsonl`.
+- **Definitions** stand at the top of the script. Numbers 1 to 4 were fixed before the
+  first run, except the row `baseline-glmm` and the correction of a model with the other
+  open worlds of its cell (`recalibrated`). Number 5, the stronger actors, was added by
+  the review when the results of 1 to 4 were known. Its first form (raking coarse totals)
+  lost Score and was replaced. The review recomputed the main numbers with its own code.
+- **Selection.** The interaction sd of candidate and world is 0.0014 to 0.0047 for
+  nine variants of `LightGBMPoisson` and 0.0028 to 0.0144 for close reference rows of
+  different kinds, so `sigma_c` is 0.0004 to 0.0014 and 0.0008 to 0.0041 in place of
+  0.0038 to 0.0058. The old value took the sd of a paired difference (D-098) for the
+  interaction sd, a factor of sqrt(2), and was not measured on variants of one model.
+  The old formula holds only for one candidate per cell. An actor who mixes candidates
+  world by world gains more with many submissions: with every scored slot of a year
+  0.019 (up to 0.028 in one cell) for models of different kinds in place of 0.010, and
+  0.003 (up to 0.006) for the variants.
+- **Probing.** Gain on a cell mean, `baseline-lightgbm`, with every scored slot of a year:
+  0.025 (0.010 to 0.039 by cell) for an actor who reads one total per submission, 0.035
+  (0.014 to 0.054) for the best use of the bits of `n_floored`. The old text said 0.010
+  to 0.013. One account in a year: 0.0005 to 0.001, at most 0.004 in a cell for any
+  baseline. A regression baseline gains no more than the strong model (0.031 for
+  `baseline-glmm`): the 0.05 of the old text was mostly an error that every world shares and
+  that the open tasks show for free.
+- **Gaps in the old analysis.** A block can be scaled down as well as up; then a 1 % block
+  is read to 2.1 to 2.8 % in place of 11 to 14 %. Doubling one prediction moves a Score by
+  at most 4.2e-3, not 7.1e-4; with a prediction at the lower limit of the format, 10 to
+  84 of the 320,000 test policies of a cell can be read one at a time, at best to about
+  14 %. Not every probe floors a world: dithering and mixing by world leave no mark.
+- **What stands.** Differences of 0.01 to 0.02 on the table are no evidence, because of
+  the resolution of D-234 (0.006 to 0.031 between `baseline-lightgbm` and
+  `baseline-glmm`, 0.002 to 0.055 over all pairs of different fitted baselines), the grid,
+  and what many submissions can add. E502 stays the limit that matters.
+- **Limits.** Eight worlds per cell: the 95 % interval of an interaction sd reaches
+  from 0.7 to 2.0 times its value. The selection numbers assume normal, independent
+  candidates of equal merit. The probers know the Score without the probe and the Excess
+  of the best constant, and read one-way totals and deciles only. The gains are no
+  proven bound.
+- **Alternatives:** citing the models as fitted (rejected: `LightGBMTweedie` would
+  "gain" 0.06 from 12 submissions by a factor that the open tasks give for free);
+  citing the best mix of a fixed menu of totals at the bits of the floor (rejected: 0.019
+  for `baseline-lightgbm`, less than the simple prober gets); citing the ceiling of
+  16.09 bits as the main number (rejected: we know no construction that reaches it;
+  0.061, up to 0.111 in one cell, is stated beside it).
+- **Open, for the owner:** whether a later rules version should raise the lower limit
+  1e-9 of a frequency prediction (E305), which would narrow the downward probes.

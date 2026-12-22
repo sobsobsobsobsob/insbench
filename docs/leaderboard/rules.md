@@ -3,15 +3,12 @@
 The rules of the leaderboard of `suite-2027.1`, version `2027.1-r1` (spec §14.8, D-168, D-170). The
 owner approved them on 2026-12-17 (D-167); the later changes of D-223 (the order of the queue, the
 comparison of files, withdrawal) wait for approval. Values marked *(prov.)* are provisional: a limit of the rules
-changes only with a new rules version ([Rules versions](#rules-versions)), and the numbers of
-the probing analysis are re-measured before this page is final. The data are synthetic: a rank
-says nothing about real tariffs or portfolios.
+changes only with a new rules version ([Rules versions](#rules-versions)). The data are
+synthetic: a rank says nothing about real tariffs or portfolios.
 
 !!! note "Not final yet"
     The leaderboard is not switched on. The machine-readable rules file
-    `leaderboard/rules/suite-2027.1.json` holds the limits of this page; the probing numbers
-    below are re-measured with the fitted baselines on the open worlds of the suite before this
-    page is final, and are printed as provisional until then.
+    `leaderboard/rules/suite-2027.1.json` holds the limits of this page.
 
 ## The number per task
 
@@ -163,18 +160,40 @@ change of the rules.
 
 ## Probing and selection
 
-A hidden cell mean printed to 0.01, the floor at 0 per world, whole cells and the quotas bound
+A hidden cell mean printed to 0.01, the floor at 0 per world, whole cells and the quotas limit
 what submissions can learn about the hidden truth (spec §14.8.7). What remains:
 
-**Choosing among many submissions gains about 0.01 to 0.02 *(prov.)* on a hidden cell mean, so
-differences of that size on the table are not evidence.** Probing reaches that scale for a
-strong model, and about 0.05 *(prov.)* for a weak one, only when every scored slot of a year is
-spent on deliberately degraded submissions (each probe floors a world of the probed cell,
-visible as `n_floored` ≥ 1 in a public record next to public prediction files); it is out of
-bounds in every track and a reason for withdrawal.
+**Differences of 0.01 to 0.02 on the table are not evidence.** The twelve worlds of a hidden cell
+can leave a difference of that size open: the half-width of a 95 % interval is 0.006 to 0.031
+between `baseline-lightgbm` and `baseline-glmm`, depending on the cell. Every printed mean is
+rounded to 0.01. And many submissions add a little:
 
-These numbers come from one synthetic model and one fitted tuning world and are provisional
-until they are re-measured with the fitted baselines on the open worlds of the suite.
+| Scored submissions | Choosing among variants of one model | Choosing among models of different kinds | Probing |
+| --- | --- | --- | --- |
+| 12: one account, one year | 0.001 (0.004) | 0.005 (0.011) | 0.0005 to 0.001 (0.001) |
+| 90: every slot of a month | 0.002 (0.005) | 0.010 (0.016) | 0.003 to 0.007 (0.011) |
+| 1,095: every slot of a year | 0.003 (0.007) | 0.019 (0.028) | 0.025 to 0.035 (0.054) |
+
+The numbers are gains on a hidden cell mean of the frequency, averaged over the six cells; in
+brackets, the largest value for a single cell.
+
+- **Choosing** means taking the luckiest of many good candidates, for a whole cell or world by
+  world. The numbers assume that all candidates are equally good. Real ones are not, so they
+  gain less.
+- **Probing** means submissions made to learn about the hidden truth. The lower number is a
+  simple prober that reads one total per submission. The higher one is the best use of the
+  information that the count of floored worlds returns. Both use `baseline-lightgbm`; the
+  regression baselines gain about as much (up to 0.004 in one cell with 12 submissions).
+
+Submissions made to learn about the hidden truth are out of bounds in every track and a reason
+for withdrawal. A probe that floors a world is visible as `n_floored` ≥ 1 in a public record next to
+public prediction files. Other methods leave no such mark. The daily limit E502 bounds what all
+accounts together can learn.
+
+The numbers were measured with fitted baselines on the 48 open tasks, eight worlds per cell
+(`benchmarks/probing.py`). They hold for the methods that we tried and are not a proven limit. If
+every printed digit could be used, probing would gain about 0.02 in a month and 0.06 in a year
+(up to 0.11 in one cell). We know no way to do that.
 
 ## Licence, publicity, conduct
 

@@ -143,6 +143,9 @@ and commit ff91df2 the code.
 - Corrections of the README, the notebook and the public pages after an audit
   (D-236); a test runs the code of the notebook; an issue form "Contact the
   maintainers".
+- `benchmarks/probing.py` measures what choosing among many submissions and
+  probing can gain from the published hidden numbers. The residual stated on the
+  rules page rests on it (D-237).
 - Release checks S9, S10 and T5 of `tools/release_check.py`, a separate job for
   code without pinned hashes in `release.yml`, and a runbook that says what to do
   when a gate is red (D-235).
