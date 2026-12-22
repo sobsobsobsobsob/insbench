@@ -35,6 +35,7 @@ KEY = bytes(range(32))
 @pytest.fixture(scope="module")
 def played(tmp_path_factory: pytest.TempPathFactory) -> Stage:
     """Return a finished rehearsal of ``suite-tiny``, which nobody may change."""
+    pytest.importorskip("statsmodels")  # the participant fits a GLM
     return rehearse(tmp_path_factory.mktemp("rehearsal"), "suite-tiny")
 
 

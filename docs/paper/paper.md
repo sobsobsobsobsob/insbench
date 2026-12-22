@@ -916,9 +916,8 @@ The page `docs/limitations.md` of the repository has the full list; these are th
 # Availability {#availability}
 
 The source code is under the MIT licence and generated data are dedicated to the public domain under
-`CC0-1.0` (the files `LICENSE` and `DATA_LICENSE` of the repository). At the time of writing the
-repository is private; by the owner's decision it becomes public at the release candidate `1.0.0rc1`
-(D-185). No release, no tag and no upload to a package index exists, and the leaderboard is switched
+`CC0-1.0` (the files `LICENSE` and `DATA_LICENSE` of the repository). The repository is
+public. No release, no tag and no upload to a package index exists, and the leaderboard is switched
 off. The definition of `suite-2027.1` and the digests of its 48 open tasks are part of the package;
 the hidden half has not been built. Where the code, the suite and this text are archived, and under
 which identifiers, is decided by the owner at publication. An open task of the suite is reproduced

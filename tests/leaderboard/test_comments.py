@@ -132,7 +132,7 @@ def test_values_of_a_message_are_checked():
 # --- the fence -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("value", HOSTILE)
+@pytest.mark.parametrize("value", HOSTILE, ids=range(len(HOSTILE)))  # Windows: short names only
 def test_hostile_values_stay_inside_the_fence(value):
     shown = [
         comments.problem("E102", name=value, suite=SUITE),

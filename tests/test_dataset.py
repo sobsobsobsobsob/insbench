@@ -16,6 +16,7 @@ import pytest
 import insbench.baselines
 import insbench.baselines.recovery
 from insbench import Dataset, make_task
+from insbench.suite._files import EXACT_FLOATS
 
 
 def _data(**changes: object) -> Dataset:
@@ -778,7 +779,7 @@ def test_from_frame_round_trips_every_part_of_a_task(round_trip_task, tmp_path: 
         assert Dataset.from_frame(frame, claims=part.claims, feature_dag=dag) == part, name
         csv = tmp_path / f"{name}.csv"
         frame.to_csv(csv, index=False)
-        read = pd.read_csv(csv, float_precision="round_trip", dtype=missing or None)
+        read = pd.read_csv(csv, dtype=missing or None, **EXACT_FLOATS)
         assert Dataset.from_frame(read, claims=part.claims, feature_dag=dag) == part, name
         if parquet:
             path = tmp_path / f"{name}.parquet"

@@ -717,6 +717,27 @@ def test_glm_with_a_rank_deficient_design_predicts_but_reports_no_covariance(
     np.testing.assert_allclose(model.predict(data), fitted(PoissonGLM).predict(small), rtol=1e-6)
 
 
+@needs_glm
+def test_a_singular_information_matrix_is_fatal_only_with_an_identified_design(
+    small: Dataset, fitted: Fitted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With OpenBLAS on Linux the inversion for a rank-deficient design raises (D-238).
+    sandwich = pytest.importorskip("statsmodels.stats.sandwich_covariance")
+
+    def singular(*args: object, **kwargs: object) -> None:
+        raise np.linalg.LinAlgError("Singular matrix")
+
+    expected = fitted(PoissonGLM).predict(small)
+    monkeypatch.setattr(sandwich, "cov_white_simple", singular)
+    X = small.X.assign(aux_constant=1.0)  # noqa: N806
+    data = Dataset(small.policy_id, X, small.exposure, small.claim_count)
+    model = PoissonGLM().fit(data)
+    assert model.covariance.isna().all(axis=None)
+    np.testing.assert_allclose(model.predict(data), expected, rtol=1e-6)
+    with pytest.raises(RuntimeError, match=r"could not be fitted.*Singular matrix"):
+        PoissonGLM().fit(small)
+
+
 @pytest.mark.parametrize(
     ("factory", "kept", "left_out", "k"),
     [

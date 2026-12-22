@@ -222,7 +222,7 @@ class Bench:
         self.checkouts += 1
         path = self.root / f"ledger-{self.checkouts}"
         shutil.copytree(self.empty, path)
-        if (self.base / "refs" / "heads" / lb.BRANCH).exists():
+        if git(self.base, "for-each-ref", f"refs/heads/{lb.BRANCH}"):  # loose or packed
             git(path, "fetch", "--quiet", "origin", lb.BRANCH)
             git(path, "checkout", "--quiet", "--detach", "FETCH_HEAD")
         return path
@@ -1485,6 +1485,7 @@ def test_rejections_of_the_running_plan_count(bench):
         *(f"{number} rejected E402" for number in range(1, 11)),
         *(f"{number} deferred E503" for number in range(11, 15)),
     ]
+    assert {name: step.status for name, step in steps.items() if step.status} == {}
     assert sum(outcome == "rejected" for _, outcome, _ in bench.outcomes()) == 10
     bench.now += 7 * DAY
     again = bench.sweep()["plan"].lines

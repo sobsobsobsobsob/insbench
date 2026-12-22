@@ -322,6 +322,12 @@ and commit ff91df2 the code.
 
 ### Fixed
 
+- `insbench suite` no longer passes the option `float_precision`, deprecated in pandas
+  3.1, to `pandas.read_csv` when pandas is 3.1 or newer (D-238).
+- `PoissonGLM` and `PoissonGAM` fit a rank-deficient design on every platform, with a
+  covariance of NaN. With some linear-algebra libraries `fit` raised `RuntimeError`
+  (D-238).
+- `insbench suite fetch` closes the connection when it refuses a redirect (D-238).
 - On macOS with numpy 2.1 or 2.2 (Accelerate), the gamma GLM and the sparse
   Poisson fits no longer trigger the spurious 'divide by zero / overflow /
   invalid value encountered in matmul' warnings, and the test suite ignores

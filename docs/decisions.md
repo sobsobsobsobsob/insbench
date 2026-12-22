@@ -8742,3 +8742,44 @@ quota, grid, rule or generated number changes.
   0.061, up to 0.111 in one cell, is stated beside it).
 - **Open, for the owner:** whether a later rules version should raise the lower limit
   1e-9 of a frequency prediction (E305), which would narrow the downward probes.
+
+## D-238 · 2026-12-22 · First runs on Linux and Windows: ten causes repaired
+
+The repository has been public since 2026-12-22, between 08:19 and 09:19 UTC (a run
+at the first time was refused, one at the second ran). The lead did not change the
+visibility. Since then GitHub Actions runs, for the first time since v0.2, and the
+lead noticed it only at 16:42 UTC. The runs of the day were red. Runbook steps 1 and
+8 are therefore done, except for the approval setting of step 8.
+
+- **The data are the same everywhere.** Every golden snapshot and the frozen manifest
+  passed on Linux and Windows at both ends of the numpy range, on Linux at numpy 2.2,
+  2.3 and 2.4, and on macOS; the 48 open tasks of `suite-2027.1` and all of
+  `suite-practice` were reproduced on Linux and Windows. No generated value changes
+  here.
+- **The library.** (1) The two readers of the suite files passed `float_precision` to
+  `pandas.read_csv`, which pandas 3.1 deprecates; they pass it only before 3.1. The
+  default parser of pandas 3.1.2 read 1.2 million doubles back bit for bit. (2)
+  `PoissonGLM` and `PoissonGAM` failed on a rank-deficient design where the linear
+  algebra library raises for a singular information matrix; now the covariance is
+  NaN there, as it was elsewhere. (3) Two HTTP answers were left open: that of a
+  refused redirect in `insbench suite fetch`, and that of a failed health check of the
+  leaderboard. (4) `insbench suite pack` words the refusal of an oversized policy id
+  the same way with every pandas.
+- **The tests.** (5) git 2.56 packs branch files on its own, and a helper looked for
+  the loose file. (6) Names of parametrized tests were longer than an environment
+  variable of Windows may be. (7) Path separators, and (8) line ends: `.gitattributes`
+  now gives LF on every system. (9) `python -m json.tool` colours its output file
+  under `FORCE_COLOR` from Python 3.14 on. (10) Four test modules did not
+  say that they need the baseline extra.
+- **Manifests.** The README in the data files gave the deprecated option as the first
+  advice. It is corrected, so the manifests of `suite-tiny` and `suite-practice` were
+  built again: the README, the recorded version and the archives and card files that
+  contain them differ, no data file and no column digest does. The manifest of
+  `suite-2027.1` records no README before the hidden build.
+- **Why it was not seen locally.** The development environment holds pandas 3.0.6 and
+  git 2.50.1. The whole suite now also runs before a push in throwaway environments
+  with the newest versions, with the core dependencies only and at the lower bounds.
+- **Not repaired.** Jobs for macOS are cancelled at times because GitHub has no free
+  runner ("The job was not acquired by Runner"); they are started again.
+- `1.0.0rc1` is the last commit of the stage (D-181): nothing was tagged or uploaded,
+  so these repairs do not make an rc2.

@@ -7,8 +7,8 @@ overview's two acceptance clauses are X10 (an external participant submits witho
 X11 (generation of the whole suite is reproduced in CI). No threshold, criterion or world list
 of this page is changed after its run.
 
-Until GitHub Actions runs for the repository, every result on this page is verified locally
-and CI is pending (D-185).
+GitHub Actions runs for the repository since 2026-12-22 (D-238). A result on this page was
+measured locally unless it names a run.
 
 !!! note "To be completed when they are run"
     The result of W1 and the state of X1–X14 are written here as measured. The results of the

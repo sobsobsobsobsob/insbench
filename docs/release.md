@@ -41,12 +41,11 @@ The tag of 1.0.0 goes on the manifest commit X+1 (step 20), never on the head of
 
 ### Step 1. Make Actions run
 
-Actions has refused every job since 2026-12-16 for billing (D-185). Profile picture →
-Settings → Billing and licensing → Payment information: fix the payment method; then
-Budgets and alerts: set a budget for Actions above zero. The repository stays private
-until `1.0.0rc1` (step 8).
+(done: the repository is public since 2026-12-22, and Actions runs; D-238)
 
-Check: `gh workflow run ci.yml --ref stage/v1.0`, then `gh run watch`.
+Standard runners cost nothing in a public repository. Should it become private again:
+profile picture → Settings → Billing and licensing → Payment information and Budgets
+and alerts.
 
 ### Step 2. Require pinned actions
 
@@ -65,8 +64,8 @@ repository: step 8.
 
 ### Step 4. First cross-platform run
 
-`gh workflow run ci.yml --ref stage/v1.0` and `gh workflow run nightly.yml --ref
-stage/v1.0`. Send the lead the links of red jobs; the lead repairs them inside the
+`ci.yml` runs on every push to the pull request (D-238). The long jobs are yours to
+start: `gh workflow run nightly.yml --ref stage/v1.0`. Send the lead the links of red jobs; the lead repairs them inside the
 stage. `release.yml` cannot be started by hand before it is on `main` (GitHub starts
 `workflow_dispatch` only for workflows of the default branch); until then its build
 steps run in the job `package` of `ci.yml`.
@@ -93,10 +92,10 @@ commits of the stage. `main` then carries version `1.0.0rc1`.
 
 ### Step 8. Make the repository public
 
-`gh repo edit OWNER/REPO --visibility public --accept-visibility-change-consequences`.
+(done on 2026-12-22, before the release candidate; D-238. The choice below is open.)
 
-Before you do: the draft preprint in `docs/paper/` and the whole history become
-visible; no secret has ever been configured. Do step 15 on the same day. A pending
+The draft preprint in `docs/paper/` and the whole history are visible; no secret has
+ever been configured. Do steps 9, 10 and 15 now. A pending
 publisher does not reserve the name `insbench` on PyPI: until the first upload
 (step 23) anyone can register it, and the pending publisher then lapses. From here
 `ci.yml` runs every job on every pull request without any edit.

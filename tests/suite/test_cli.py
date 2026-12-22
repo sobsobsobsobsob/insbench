@@ -159,7 +159,7 @@ def failed_line(err: str, command: str, *fragments: str) -> None:
 
 def files_below(root: Path) -> dict[str, bytes]:
     return {
-        str(path.relative_to(root)): path.read_bytes()
+        path.relative_to(root).as_posix(): path.read_bytes()
         for path in sorted(root.rglob("*"))
         if path.is_file()
     }
@@ -1276,7 +1276,12 @@ def test_pack_aligns_the_rows(run: Run, tiny: TinyBuild, tmp_path: Path) -> None
         ("L0-H01.frequency.csv", "policy_id,prediction\n1,2,0.1\n", "exactly policy_id"),
         ("L0-H01.frequency.csv", "policy_id,prediction\n1.5,0.1\n", "whole numbers"),
         ("L0-H01.frequency.csv", "policy_id,prediction\n1,0.1\n", "L0-H01"),
-        ("L0-H01.frequency.csv", f"policy_id,prediction\n{'9' * 400},0.1\n", "too large"),
+        pytest.param(
+            "L0-H01.frequency.csv",
+            f"policy_id,prediction\n{'9' * 400},0.1\n",
+            "whole numbers",
+            id="beyond the floats",
+        ),
         ("L0-H01.frequency.csv", "", "L0-H01.frequency.csv"),
         ("L0-H01.frequency.csv.gz", "plain", "not a gzip file"),
         (None, "", "holds no <task>.<target>.csv file"),

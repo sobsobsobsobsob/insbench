@@ -211,8 +211,8 @@ insbench suite fetch: error: suite-2027.1 has no published files yet (status ope
 For an open task the result equals the part that `open_task` gives.
 
 With another tool, read the floats with a correctly rounding parser, for example
-`pandas.read_csv(..., float_precision="round_trip")`, or pandas 3.1 or newer. An empty field is
-a missing value. The column types, the categories and their order are in `task.json`.
+`pandas.read_csv` from pandas 3.1 on, or `pandas.read_csv(..., float_precision="round_trip")`
+before. An empty field is a missing value. The column types, the categories and their order are in `task.json`.
 
 ## From the data to a submission file
 

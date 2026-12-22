@@ -1,0 +1,5 @@
+# Text files have LF line ends on every system: tests compare bytes and hashes (D-238).
+* text=auto eol=lf
+# Prediction files are data; git never changes them.
+*.npy binary
+leaderboard/submissions/** -text

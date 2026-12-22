@@ -38,7 +38,7 @@ from insbench.suite._build import (
     task_payloads,
     truth_table,
 )
-from insbench.suite._files import csv_gz_bytes, read_csv_gz, readme_text
+from insbench.suite._files import EXACT_FLOATS, csv_gz_bytes, read_csv_gz, readme_text
 from insbench.suite._keys import (
     PRACTICE_KEY,
     generate_key,
@@ -1013,7 +1013,7 @@ def test_verify_compares_the_postcode_table(copied: Path, tmp_path: Path) -> Non
         "suite-tiny/postcodes-2000.csv.gz: float x"
     ]
     path = copied / "postcodes-2000.csv.gz"
-    table = pd.read_csv(path, float_precision="round_trip")
+    table = pd.read_csv(path, **EXACT_FLOATS)
     table.loc[5, "col"] += 1
     path.write_bytes(csv_gz_bytes(table))
     assert verify(copied, mode="full", **arguments) == [

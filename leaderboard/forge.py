@@ -674,6 +674,9 @@ class GitHubForge:
         """Return whether GitHub serves the repository itself, so that one answer alone failed."""
         try:
             self._once("GET", self._base, None)
+        except urllib.error.HTTPError as error:
+            error.close()
+            return False
         except (OSError, http.client.HTTPException, ValueError, ForgeError):
             return False
         return True

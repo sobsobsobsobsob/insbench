@@ -310,10 +310,20 @@ def fit_poisson(
             warnings.simplefilter("always")
             warnings.simplefilter("ignore", exceptions.ConvergenceWarning)
             warnings.simplefilter("ignore", exceptions.SingularMatrixWarning)
-            result = glm.fit(maxiter=MAX_ITERATIONS, cov_type=COV_TYPE)
-        rank = int(glm.df_model) + 1
+            rank = int(glm.df_model) + 1
+            try:
+                result = glm.fit(maxiter=MAX_ITERATIONS, cov_type=COV_TYPE)
+                robust = np.asarray(result.cov_params(), dtype=np.float64)
+            except np.linalg.LinAlgError:
+                # The robust covariance inverts the information matrix. When the design is
+                # rank deficient that matrix is singular, and whether the inversion raises or
+                # returns huge numbers depends on the linear-algebra library. The covariance
+                # is NaN in both cases; the coefficients do not need it.
+                if rank == k:
+                    raise
+                result = glm.fit(maxiter=MAX_ITERATIONS)
+                robust = np.full((k, k), np.nan)
         estimate = np.asarray(result.params, dtype=np.float64)
-        robust = np.asarray(result.cov_params(), dtype=np.float64)
         fitted_rate = np.asarray(result.mu, dtype=np.float64) / exposure
         converged = bool(result.converged)
         n_iter = int(result.fit_history["iteration"])

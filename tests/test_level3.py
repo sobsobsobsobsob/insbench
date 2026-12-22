@@ -272,6 +272,7 @@ def model_task() -> Task:
 
 
 def test_flat_poisson_glm_runs_on_level_3(model_task):
+    pytest.importorskip("statsmodels")
     # Spec §12.10: with the hc columns, PoissonGLM is the flat GLM on the sparse engine. On
     # 16,000 training policies most postcodes have no claim, so the D-045 warnings (levels
     # without claims; a maximum-likelihood estimate that may not exist) are expected.

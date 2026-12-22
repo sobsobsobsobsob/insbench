@@ -57,6 +57,15 @@ CSV_DATE_FORMAT: Final = "%Y-%m-%d"
 DTYPES: Final = ("int64", "float64", "category", "datetime64[s]", "str")
 """The dtypes a ``task.json`` records per column."""
 PARTS: Final = ("train", "test")
+EXACT_FLOATS: Final[dict[str, Any]] = (
+    {"float_precision": "round_trip"}
+    if tuple(int(part) for part in pd.__version__.split(".")[:2]) < (3, 1)
+    else {}
+)
+"""The options with which ``pandas.read_csv`` reads every float exactly.
+
+pandas 3.1 made the correctly rounding parser the default and deprecated the option.
+"""
 
 README_TEXT: Final = """\
 {suite}
@@ -88,11 +97,11 @@ Reading the files
 -----------------
 Every table is a gzip CSV file, UTF-8, with a header line. An empty field is a missing
 value. Floats are written as the shortest text that reads back exactly; read them with a
-correctly rounding parser such as pandas.read_csv(..., float_precision="round_trip") (the
-default parser of pandas before 3.1 is off by up to about 1e-12 relative). Dates are
-YYYY-MM-DD. The dtypes and the categories of every column, in their order, are in
-task.json; insbench.suite.load_part(root, task, part) applies them and returns an
-insbench.Dataset.
+correctly rounding parser: pandas.read_csv from pandas 3.1 on, or before 3.1
+pandas.read_csv(..., float_precision="round_trip") (its default parser is off by up to
+about 1e-12 relative). Dates are YYYY-MM-DD. The dtypes and the categories of every
+column, in their order, are in task.json; insbench.suite.load_part(root, task, part)
+applies them and returns an insbench.Dataset.
 
 Hidden test parts have no labels: their claim counts, claims and truth are not published.
 
@@ -284,8 +293,8 @@ def read_csv_gz(
             dtype=read_as,
             keep_default_na=False,
             na_values=[""],
-            float_precision="round_trip",
             encoding="utf-8",
+            **EXACT_FLOATS,
         )
     except (
         OSError,
@@ -523,6 +532,7 @@ class _HttpsRedirects(urllib.request.HTTPRedirectHandler):
         self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str
     ) -> urllib.request.Request | None:
         if urllib.parse.urlsplit(newurl).scheme != "https":
+            fp.close()  # urllib closes the answer only after this method has returned
             raise ValueError("the download was redirected to a URL that is not https")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 

@@ -594,7 +594,8 @@ def test_the_command_of_the_amendments_readme_writes_the_canonical_form(tmp_path
     document = {**AMENDMENT, "action": "annotate", "note": "é"}
     draft.write_text(json.dumps(document, indent=2), encoding="utf-8")
     command = [sys.executable, "-m", "json.tool", "--sort-keys", "--compact"]
-    subprocess.run([*command, str(draft), str(final)], check=True)
+    plain = {**os.environ, "PYTHON_COLORS": "0"}  # FORCE_COLOR colours the file from Python 3.14 on
+    subprocess.run([*command, str(draft), str(final)], check=True, env=plain)
     found = lb.read_amendments(tmp_path / "x", SUITE, ())
     assert found == []
     draft.unlink()
@@ -716,7 +717,7 @@ def test_append_from_a_shallow_checkout(remote, event_document, tmp_path):
     for number in (0, 1):
         lb.append(first, files[number], "earlier", at=NOW)
     shallow = tmp_path / "shallow"
-    options = ["--quiet", "--depth", "1", "--branch", lb.BRANCH]
+    options = ["--quiet", "--depth", "1", "--branch", lb.BRANCH, "-c", "core.autocrlf=false"]
     subprocess.run(["git", "clone", *options, remote.as_uri(), str(shallow)], check=True)
     assert git(shallow, "rev-list", "--count", "HEAD").strip() == "1"
     lb.append(first, files[2], "meanwhile", at=NOW)

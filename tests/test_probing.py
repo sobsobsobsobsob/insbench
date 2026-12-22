@@ -434,6 +434,8 @@ def test_the_summary_of_the_stronger_actors(pb):
 
 
 def test_run_and_summary_on_the_tiny_suite(pb, tmp_path, monkeypatch, capsys):
+    for name in ("statsmodels", "lightgbm"):  # the run records their versions
+        pytest.importorskip(name)
     monkeypatch.setattr(pb, "SUITE", "suite-tiny")
     label = "L4-O01"
     spec = get_suite("suite-tiny").task(label)

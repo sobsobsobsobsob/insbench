@@ -8725,7 +8725,8 @@ equality across systems is defined by column digests and
 the file `sha256` is checked for downloads and inside the pinned
 environment only (D-161). The reader is `pandas.read_csv(...,
 dtype=<from task.json>, keep_default_na=False, na_values=[""],
-float_precision="round_trip")`, then categories and dates are restored
+float_precision="round_trip")`, without the last option from pandas 3.1 on
+(deprecated there, D-238), then categories and dates are restored
 from `task.json`; it reads every float exactly. The pandas default parser
 (before pandas 3.1) is off by up to about $10^{-12}$ relative, harmless for
 modelling and stated in `README.txt`. Functions of `_files.py`:
@@ -8963,9 +8964,9 @@ class Manifest:
 - `README.txt` (`_files.README_TEXT`, with the suite name filled in), UTF-8,
   LF: the suite name; `card.DISCLAIMER`; the data licence `CC0-1.0`; the
   layout of this section; the reading rules (gzip CSV, an empty field is a
-  missing value, read floats with a correctly rounding parser such as
-  `pandas.read_csv(..., float_precision="round_trip")`, dtypes and
-  categories in `task.json`); that hidden test parts have no labels; the
+  missing value, read floats with a correctly rounding parser:
+  `pandas.read_csv` from pandas 3.1 on, or before with
+  `float_precision="round_trip"`, dtypes and categories in `task.json`); that hidden test parts have no labels; the
   command `insbench suite verify DIR --suite <suite>`, which uses
   `DIR/manifest.json` if it is present, and `--manifest PATH` to compare with
   a trusted copy.
@@ -8986,8 +8987,7 @@ def load_part(root: str | os.PathLike[str], task: str, part: str) -> Dataset
   (`<root>/<task>/task.json`, ...) or one suite archive (`.zip`) with the
   same layout. `task`: a task label such as `"L2-O03"`. `part`: `"train"`
   or `"test"`; anything else raises `ValueError`.
-- Reads `task.json` and the gzip CSV files with
-  `float_precision="round_trip"`, rebuilds the dtypes and the categoricals
+- Reads `task.json` and the gzip CSV files with the reader above, rebuilds the dtypes and the categoricals
   (categories and their order from `task.json`), and returns a `Dataset`
   whose rows are in file order and whose `policy_id` are the published ids.
 - `"train"`: `claim_count` from `train_policies`, `claims` from
@@ -11628,9 +11628,10 @@ def from_frame(cls, frame: pd.DataFrame, *, claims: pd.DataFrame | None = None,
    `task.split()`, `Dataset.from_frame(d.to_frame(), claims=d.claims,
    feature_dag=task.card().feature_dag) == d`, directly, through Parquet
    (skipped without pyarrow), and through CSV text read with
-   `pd.read_csv(..., float_precision="round_trip", dtype=<the card's
-   corruption["missing"]["dtypes"], or None without missing values>)`
-   (§13.11: no CSV round-trip promise without that schema).
+   `pd.read_csv(..., dtype=<the card's corruption["missing"]["dtypes"], or None
+   without missing values>)`, before pandas 3.1 also with
+   `float_precision="round_trip"` (§13.11: no CSV round-trip promise without
+   that schema).
 
 #### 14.10.3 Members and their verdicts
 
@@ -12393,7 +12394,7 @@ $\kappa$ 11.5 at level 0, 13.7 at level 1 and 22.7 at levels 2–4, and no
 | Item | Why not in this stage | Where it is done |
 | --- | --- | --- |
 | The hidden half of `suite-2027.1`, its manifest, and the clause "generation of the whole suite is reproduced in CI" (gate G5) | it needs the owner's master key, which the lead never creates (D-186), and runners (D-185) | the owner's release steps: hidden build at the merge of "Release 1.0.0", the manifest commit, G5, then the tag (D-164); checklist X11 (§14.14) |
-| Gates G1–G4 and G6 on runners, including the cross-platform run of the golden snapshots of v0.3 and v0.4 (G2) | Actions refuses jobs until the owner repairs billing (D-185); rc1 is verified locally (L1–L3, macOS arm64 only) and reported "accepted locally" | X9 (§14.14) |
+| Gates G1–G4 and G6 on runners, including the cross-platform run of the golden snapshots of v0.3 and v0.4 (G2) | they count on the release commit only; on `stage/v1.0` they run since 2026-12-22 (D-238), and rc1 is reported "accepted locally" with the links of those runs | X9 (§14.14) |
 | A live leaderboard | built and rehearsed with `LocalForge` and the practice key; the leaderboard of `suite-2027.1` stays off (`LEADERBOARD_ENABLED` unset) until the owner switches it on at runbook step 25; only the owner's practice round on `suite-practice` runs before (D-167, D-186, D-202) | X13 |
 | Baseline results on the hidden cells | scored by the leaderboard workflow like any entry, after the hidden build and the publication of the suite; the stage commits the table of the 48 open tasks (D-182) | the reference entries when the leaderboard opens |
 | An outside participant on `suite-2027.1` | the real suite exists only after the release; the clause "an external participant submits a result without help" is shown on the practice leaderboard by an outside person whom the owner finds | X10; on `suite-2027.1` by the first submission after the release |
@@ -12772,7 +12773,9 @@ version list shown is an example.
 
 #### 14.13.9 CI during the stage
 
-Decision: D-185 (owner-approved, 2026-12-17).
+Decision: D-185 (owner-approved, 2026-12-17). State since 2026-12-22 (D-238): the
+repository is public and Actions runs every job on every push to the pull request;
+what follows about billing and the private matrix is the plan of 2026-12-17.
 
 - The owner repairs billing or sets an Actions budget above zero (runbook
   step 1). The repository stays private until `1.0.0rc1` and becomes

@@ -54,7 +54,7 @@ from insbench.suite._build import (
     truth_table,
 )
 from insbench.suite._definition import _SUITE_NAME, SuiteDefinition, get_suite, list_suites
-from insbench.suite._files import _SCHEMES, download, extract_archive
+from insbench.suite._files import _SCHEMES, EXACT_FLOATS, download, extract_archive
 from insbench.suite._keys import (
     _KEY_ITSELF_ERROR,
     check_key,
@@ -879,12 +879,15 @@ def _read_predictions(path: Path) -> pd.DataFrame:
     An id may be written as a number such as ``1e+05``, as R does.
     """
     try:
-        frame = pd.read_csv(path, float_precision="round_trip")
+        frame = pd.read_csv(path, **EXACT_FLOATS)
         if list(frame.columns) != ["policy_id", "prediction"] or not isinstance(
             frame.index, pd.RangeIndex
         ):
             raise ValueError("the columns must be exactly policy_id,prediction (no row names)")
-        ids = frame["policy_id"].to_numpy(dtype=np.float64)
+        try:
+            ids = frame["policy_id"].to_numpy(dtype=np.float64)
+        except OverflowError:  # an older pandas reads such a number as infinite
+            ids = np.array([np.inf])
         if not np.all(np.isfinite(ids)) or np.any(ids != np.floor(ids)) or np.any(ids >= 2**53):
             raise ValueError("policy_id must hold whole numbers")
         predictions = frame["prediction"].to_numpy(dtype=np.float64)
