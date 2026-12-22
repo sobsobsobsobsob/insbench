@@ -245,6 +245,9 @@ design or `z_nonlin`, so it is orthogonal only to those functions.
 
 ## D-020 · 2026-10-08 · Feature distributions are the same in every world (v0.1)
 
+Amended by D-217 (2026-12-22): the family with a varying `X` structure was not
+adopted; what this entry says about the family of insbench holds.
+
 Confirmed by D-161, D-162 and D-172 (2026-12-17): the test part of a
 hidden v1.0 task publishes its features, recorded exposure and start date,
 and none of them depends on `dgp_seed` (the test ids, `X` and exposure are
@@ -292,6 +295,10 @@ no steps.
   1"; aligned knots would rig the GAM win.
 
 ## D-023 · 2026-10-08 · Pre-registered acceptance worlds
+
+Amended by D-217 (2026-12-22): 4000–4019 were never built and stay reserved;
+10000–10999 are worlds of the one family of insbench (W3), with their own
+registration entry.
 
 Extended by D-058: each acceptance world draws its portfolio with `seed` =
 `dgp_seed`. Extended by D-090: the criteria of v0.3 are checked on fresh
@@ -1617,6 +1624,9 @@ acceptance world on any other world.
   so they count towards the additive ceiling, not the interactions.
 
 ## D-060 · 2026-12-12 · Card schema version — owner-approved
+
+Amended by D-217 (2026-12-22): card schema 5 never left the development branch;
+the schema of 1.0 is version 4 (D-226).
 
 Amended by D-063: the `inter` section lost `on_nonlin` and `nonlin_share`
 before version 1 was released, so the version stays 1. Amended by D-078:
@@ -4899,6 +4909,9 @@ the status "frozen, no source" in `docs/calibration.md` and a line in
 
 ## D-133 · 2026-12-16 · v0.4 knobs, units, ranges, order and card schema 4
 
+Amended by D-217 (2026-12-22): the 30th knob `world_structure` was removed
+before `1.0.0rc1`; there are 29 knobs and card schema 4 (D-226).
+
 Amends D-092 (`FUTURE_KNOBS`) and D-060 (schema 4).
 
 Amended by D-171 (2026-12-17): a 30th knob, `world_structure`, is appended
@@ -5152,6 +5165,9 @@ reported with v0.4, are kept as measured.
   turns warnings into errors and every level-4 task has defects.
 
 ## D-142 · 2026-12-16 · Card, command line and `truth` under defects
+
+Amended by D-217 (2026-12-22): card schema 5 was removed before `1.0.0rc1`; the
+card has schema 4 (D-226).
 
 Amends D-060 (schema 4).
 
@@ -5944,6 +5960,9 @@ across pandas major versions, are outside the stability contract of major
 
 ## D-157 · 2026-12-17 · Scope of v1.0, version line and reserved seeds
 
+Amended by D-217 (2026-12-22): the range 4000–4019 has no test left and stays
+reserved; 10000–10999 are used by W3 on the family of insbench.
+
 - **Decision** (spec §14, §14.1):
   - The stage delivers spec §14 on `stage/v1.0` (cut from `main` at
     9b877de). Levels 0–4 are those of v0.4; §14 adds no criterion to them
@@ -5971,6 +5990,9 @@ across pandas major versions, are outside the stability contract of major
   release order needs `1.0.0` on an untagged commit first (D-164).
 
 ## D-158 · 2026-12-17 · Composition of `suite-2027.1`
+
+Amended by D-217 (2026-12-22): no level uses the wide structure. All six cells
+have the overrides `{}`; `WIDE_LEVELS` is gone.
 
 - **Decision** (spec §14.4):
   - Six cells: `L0`–`L3` (levels 0–3, random split), `L4` (level 4,
@@ -6351,6 +6373,10 @@ Amends D-008 (hard invariant 2), for hidden suite tasks only.
 
 ## D-170 · 2026-12-17 · Tracks, reference rows and the mark `family-informative`
 
+Amended by D-217 (2026-12-22): the mark is decided on the family of insbench.
+The provisional expectation of the marks is replaced by the tuning result in
+D-226.
+
 - **Decision** (spec §14.8, §14.3):
   - Tracks by declaration: `blind` (the declarations
     `uses_generator_code`, `uses_other_worlds` and `uses_open_truth` all
@@ -6378,6 +6404,10 @@ Amends D-008 (hard invariant 2), for hidden suite tasks only.
   a visible mark, the route the owner approved (D-171).
 
 ## D-171 · 2026-12-17 · Knob `world_structure` — owner-approved as to the route
+
+Amended by D-217 (2026-12-22): the wide family failed its realism checks, and
+the knob was removed. The entry describes the experiment, whose code is at
+commit ff91df2.
 
 Amends D-133 (`KNOB_NAMES` 29 → 30) and D-060 (card schema 5, D-178).
 
@@ -6408,6 +6438,9 @@ Amends D-133 (`KNOB_NAMES` 29 → 30) and D-060 (card schema 5, D-178).
   the suite uses the harder family where it qualifies.
 
 ## D-172 · 2026-12-17 · The wide family — owner-approved as to the route
+
+Amended by D-217 (2026-12-22): not adopted. The text is the record of the
+design; its code is at commit ff91df2.
 
 - **Decision** (spec §14.2), only under `"wide"`; every constant *(prov.)*
   until the registration entry of D-174:
@@ -6443,6 +6476,10 @@ Amends D-133 (`KNOB_NAMES` 29 → 30) and D-060 (card schema 5, D-178).
 
 ## D-173 · 2026-12-17 · Family-risk statistics FR1 and FR2 — owner-approved as to the route
 
+Amended by D-217 (2026-12-22): FR1 and FR2 are computed on the family of
+insbench. The statement that no constant of the family can meet R-FR2 is
+corrected in D-226.
+
 - **Decision** (spec §14.3):
   - FR1, the zero-data family prior. For worlds w_1..w_N of a level on one
     common sample: m_{−i}(x) = mean_{k≠i} log λ_{w_k}(x), pred_i = c_i
@@ -6476,6 +6513,9 @@ Amends D-133 (`KNOB_NAMES` 29 → 30) and D-060 (card schema 5, D-178).
 
 ## D-174 · 2026-12-17 · Tuning, realism, registration and acceptance of the wide family — owner-approved as to the route
 
+Amended by D-217 (2026-12-22): the tuning ended with the no-go of this rule. W2
+and W5 lapsed; W1, W3 and W4 stay, W3 with its own registration entry.
+
 - **Decision** (spec §14.2, §14.14.2), in this order:
   1. Measure on tuning worlds with the real builders (FR1 and class
      ceilings on 0–99; the baselines of `score_table.py` on worlds 0–19
@@ -6508,6 +6548,9 @@ Amends D-133 (`KNOB_NAMES` 29 → 30) and D-060 (card schema 5, D-178).
 - **Rationale:** invariant 9 and the precedent of D-090 and D-129.
 
 ## D-175 · 2026-12-17 · Public interface at 1.0 — owner-approved
+
+Amended by D-217 (2026-12-22): the knob `world_structure` is not part of the
+public interface of 1.0.
 
 Amends D-039 (the top-level namespace) and the overview's "Public API"
 block (revised in its note of 2026-12-17).
@@ -6570,6 +6613,9 @@ block (revised in its note of 2026-12-17).
 
 ## D-177 · 2026-12-17 · Data freeze — owner-approved
 
+Amended by D-217 (2026-12-22): there is one structure, the frozen default path
+of levels 0–4.
+
 - **Decision** (spec §14.1, §14.12):
   - No change on the default path of levels 0–4 in this stage or within
     major 1 (invariant 8); no new acceptance run of levels 0–4 (gate G4
@@ -6602,6 +6648,9 @@ block (revised in its note of 2026-12-17).
   these data, and a constant without a source is stated, not hidden.
 
 ## D-178 · 2026-12-17 · Card schema 5
+
+Amended by D-217 (2026-12-22): card schema 5 was removed before `1.0.0rc1`. The
+strict set of knobs and the exact integer seeds stay (D-226).
 
 Amends D-060 and D-142.
 
@@ -6698,6 +6747,9 @@ Answers D-071; amends spec §10.10 (criterion "Severity coefficients") and
 
 ## D-181 · 2026-12-17 · CI, release workflow and gates
 
+Amended by D-217 (2026-12-22): the weekly job `wide` is gone; gate G4 is the
+jobs `slow`, `v03` and `v04`.
+
 - **Decision** (spec §14.13):
   - `ci.yml`: `lint`, `test` (Python 3.11–3.14, coverage ≥ 90 %),
     `core-only`, `minimum-versions`, `golden` (three systems × both numpy
@@ -6744,6 +6796,9 @@ Answers D-071; amends spec §10.10 (criterion "Severity coefficients") and
 
 ## D-183 · 2026-12-17 · Layout and hygiene
 
+Amended by D-217 (2026-12-22): the modules `tests/test_wide_*.py` were removed
+with the family that they tested.
+
 - **Decision:**
   - `insbench/suite/` (in the wheel, `data/<suite>/{definition,manifest}.json`
     as package data), `leaderboard/` (top level, not in the wheel),
@@ -6767,6 +6822,8 @@ Answers D-071; amends spec §10.10 (criterion "Severity coefficients") and
   unnoticed by a later package.
 
 ## D-184 · 2026-12-17 · Acceptance of v1.0
+
+Amended by D-217 (2026-12-22): W2 and W5 lapsed; W1, W3 and W4 stay.
 
 - **Decision** (spec §14.14): W1–W5 of the wide family (D-174), the D-071
   criterion (D-179) and the checklist X1–X14. `1.0.0rc1` needs X1–X8, all
@@ -6961,6 +7018,10 @@ Implements D-185.
 
 ## D-191 · 2026-12-17 · Reserved worlds in the tools and the property tests
 
+Amended by D-217 (2026-12-22): the protocol mode for the worlds 4000–4019 is
+gone; every tool refuses the three ranges, and only `family_risk.py confirm`
+builds 10000–10999.
+
 Implements D-157.
 
 - **Decision:** `benchmarks/score_table.py`, `learning_curves.py`,
@@ -6984,6 +7045,9 @@ Implements D-157.
 - **Rationale:** DF §2.4.3; no core dependency is added.
 
 ## D-193 · 2026-12-17 · The frozen card under schema 5
+
+Amended by D-217 (2026-12-22): card schema 5 is gone, and
+`tests/test_frozen.py` compares the cards of 0.4 as they are written (D-226).
 
 - **Decision:** when the knob `world_structure` and card schema 5 arrive
   (packages WIDE-A and CARD5, in one commit), `tests/test_frozen.py`
@@ -7025,6 +7089,9 @@ Implements D-157.
   D-196.
 
 ## D-195 · 2026-12-17 · The wide family as implemented
+
+Amended by D-217 (2026-12-22): the code of this entry was removed; it is at
+commit ff91df2.
 
 Implements D-171 and D-172 (package WIDE-A).
 
@@ -7165,6 +7232,8 @@ Implements D-160 and spec §14.5.5 (package KEYED).
 
 ## D-201 · 2026-12-17 · Release tooling details
 
+Amended by D-217 (2026-12-22): the weekly job `wide` is gone.
+
 - **Decision:**
   - `PRE_1_0_HISTORY_SHA256` and `PUBLIC_API_1_0_0_SHA256` in
     `tools/release_check.py` are SHA-256 of the text with CRLF turned into
@@ -7267,6 +7336,9 @@ Implements D-177 and O6.
 
 ## D-207 · 2026-12-17 · The draft preprint and its checks
 
+Amended by D-217 (2026-12-22): the tables of the wide family are not in the
+paper, and the table `family_risk` is filled by package CLOSE.
+
 Implements D-180 (package PAPER).
 
 - **Decision:**
@@ -7306,6 +7378,9 @@ Implements D-180 (package PAPER).
 
 ## D-209 · 2026-12-17 · Card schema 5 as implemented
 
+Amended by D-217 (2026-12-22): the upgrade from schema 4 to 5 and its fixtures
+were removed; the strict readers stay (D-226).
+
 Implements D-178 and spec §14.10.6 (package CARD5).
 
 - **Decision:**
@@ -7339,6 +7414,11 @@ Implements D-178 and spec §14.10.6 (package CARD5).
 
 ## D-210 · 2026-12-21 · Local checks L1-L3 repeated after card schema 5
 
+Amended by D-217 (2026-12-22): `tests/test_wide_world.py` was deleted. The list
+of modules for X8 is `tests/golden`, `tests/test_rng.py`,
+`tests/test_frozen.py`, `tests/test_reproducibility.py`, `tests/test_card.py`
+and `tests/suite/test_keyed.py`.
+
 The rerun that spec §14.13.5 requires after CARD5, on `git archive 9352933`
 in throwaway environments (run on 2026-12-17).
 
@@ -7360,6 +7440,9 @@ in throwaway environments (run on 2026-12-17).
   local check never marks a gate as passed (D-184); G2 still needs CI.
 
 ## D-211 · 2026-12-22 · Tools and reading of the tuning criteria for the wide family
+
+Amended by D-217 (2026-12-22): `wide_tuning.py` was removed, and
+`family_risk.py` knows one family (D-226).
 
 Implements D-173, D-174 and D-191 (package WIDE-T, part 1). Written and
 committed before pass 1 of spec §14.2.11 starts; the readings below do not
@@ -7510,6 +7593,10 @@ Implements D-166 to D-168 (package SUBMIT; spec §14.7, §14.8.1-§14.8.3).
 
 ## D-215 · 2026-12-22 · Pass 1 of the wide family fails the realism checks; how the repair is chosen
 
+Amended by D-217 (2026-12-22): record only. The constants and the tuning tool
+were removed; the numbers are in spec §14.2 and §14.3.7, the code is at commit
+ff91df2.
+
 Follows D-173, D-174 and D-211. Written after the realism part of pass 1 and
 before the constants of pass 2 are chosen. Pass 2 is the last pass.
 
@@ -7547,6 +7634,10 @@ before the constants of pass 2 are chosen. Pass 2 is the last pass.
   a second chance, which is stated here before the result is known.
 
 ## D-216 · 2026-12-22 · Constants of pass 2 of the wide family
+
+Amended by D-217 (2026-12-22): record only. The constants and the tuning tool
+were removed; the numbers are in spec §14.2 and §14.3.7, the code is at commit
+ff91df2.
 
 Applies the rule of D-215, with one addition stated below. Committed before
 pass 2 starts and before FR1 and FR2 of pass 1 are read.
@@ -8163,3 +8254,65 @@ Implements D-170 and D-182 (package BASE; `leaderboard/baselines/run.py`; spec
   worlds (measured once). `baseline-gam` needs up to about 6 GB per process.
   The slow test took 328 s and 4.6 GB (measured) before the last edits of the
   review and was not repeated.
+
+## D-226 · 2026-12-22 · The no-go of D-217 as implemented, with two corrections
+
+Carries out D-217. The entries that it amends carry a note.
+
+- **Generator.** `insbench/{config,world,severity}.py` and
+  `insbench/components/{lin,nonlin,inter}.py` are byte-equal to commit
+  e70412e, the state before the experiment; `components/shapes.py` is gone.
+  The two commits that had touched them (8a2545a, ff91df2) held no correction
+  that is not about the wide family.
+- **Card.** `SCHEMA_VERSION` = `MIN_READABLE_SCHEMA` = 4 and 29 knobs. The
+  upgrade from 4 to 5 and its fixtures are gone; the empty table `_UPGRADERS`
+  and its chain stay for a later schema. The strict set of knobs and the exact
+  integer seeds of D-178 and D-209 stay.
+- **Proof against 0.4.** At levels 0-4, worlds 0-23 and 1500 policies, every
+  array of the data, the truth and the clean data, both splits, the reports of
+  the three targets and the text of the card equal those of insbench 0.4 except
+  for the version string (19,776 values). The review repeated this with a
+  script of its own on 60 other tasks, 40 of them with overrides (336,274
+  values, no difference). Each version reads the cards of the other. `tests/test_frozen.py` compares the
+  cards as 0.4 wrote them, without the mapping of D-193.
+- **Practice suites.** Both manifests were rebuilt with the public practice
+  key. Only the size and the digests of `card.json` in the open tasks and those
+  of the open archives changed. `insbench suite verify --regenerate --all`: 12
+  of 12 tasks in both.
+- **`family_risk.py`** knows one family: no `--structure`, no lines of W5, no
+  digest of the family's constants, because it has none that are tuned.
+  `confirm` runs W3 only. The registration it asks for has a number of at
+  least 218, the word "registration" in its heading and D-174 in its text, so
+  no entry up to D-217 can open the worlds 10000-10999. FR1 of levels 0, 2 and
+  4 on worlds 0-99 equals the lines of pass 1 exactly.
+  S_ref counts only lines of `score_table.py` with empty overrides.
+- **What `mark` reports and refuses.** It prints the marks as JSON on stdout
+  and, on stderr, N_w, FR1, S_ref, the cap, FR2 and both verdicts of every
+  cell, then S_ref in full precision, which the lead compares with the
+  registration before `--write`. It refuses a confirmation without a finite
+  FR1 (a NaN used to set the mark) and one whose N_w and `world_errors` do not
+  add up to 1000. A world left out for a `WorldError` is counted, so N_w may be
+  below 1000 (spec §14.3.2).
+- **Tests.** The marker `wide`, the option `--runwide` and the weekly job
+  `wide` are gone with the tests of the family. The worlds 4000-4019 stay in
+  every list of reserved worlds. The tests of the option `--override` moved to
+  `tests/test_benchmark_overrides.py`, because the option is general.
+- **Documents.** Spec §14.2 is a record without numbered subsections; a number
+  §14.2.1 to §14.2.13 in this log means the text at commit ff91df2. Later
+  sections keep their numbers. The seed range 100-199 was used only for the
+  margin test of the candidate rule (the slow test of D-195 and both passes)
+  and has no further use.
+- **Correction to D-173.** It asks the documents to state that no constant of
+  the family can meet R-FR2. The passes do not support this. FR2 of the wide
+  family was -0.063, -0.036, 0.005, -0.007 and -0.044 at levels 0-4 in pass 1
+  and -0.059, -0.035, 0.002, -0.010 and -0.049 in pass 2, so R-FR2 (at most
+  -0.02) held at levels 0, 1 and 4 in both. Levels 0 and 1 have no
+  interactions: there the dictionary is empty and FR2 is a ridge regression
+  that learns nothing from other worlds. The sentence is gone from the spec and
+  the paper, and the measurement stands in its place. Rules and margins do not
+  change.
+- **Correction to D-170.** The provisional expectation "levels 1-4 marked,
+  level 0 not" is replaced by the tuning result: R-FR1 fails at levels 0, 1
+  and 4 and holds at levels 2 and 3. These values decide no mark; W3 and W4 do.
+- **Not measured:** FR2 of the family of insbench. W4 gives it per cell from
+  the reference rows.
