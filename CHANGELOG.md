@@ -132,6 +132,9 @@ and commit ff91df2 the code.
   `insbench suite list`, `get_suite()`, `open_task("L0-O01")` and `insbench suite
   verify --suite suite-2027.1 --regenerate --open` work with it. The hidden half
   and the published files follow with the release of 1.0.0 (D-231).
+- Results of the seven reference entries on the 48 open tasks of `suite-2027.1`
+  (`docs/results/suite-2027.1-open.md`), and the marks `family-informative` in
+  `leaderboard/rules/suite-2027.1.json`: all six cells carry the mark (D-234).
 - Documentation of the task suite: the cells, the files and what hidden tasks
   show and hide, every command of `insbench suite` with real output, the
   reference of `insbench.suite`, and a complete walk to a submission (D-233).

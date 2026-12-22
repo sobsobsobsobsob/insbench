@@ -2,10 +2,31 @@
 
 Published results of the baseline models on the task suite (D-182, spec §14.14).
 
-!!! note "To be completed by the package BASE"
-    No suite result exists yet. The package BASE runs the reference entries on the 48 open
-    tasks of `suite-2027.1` and writes the generated page `suite-2027.1-open.md` next to this
-    one; this page then links to it. No number is given here before that run.
+**[Baseline results on the open tasks of `suite-2027.1`](suite-2027.1-open.md)**: seven reference
+entries on 48 tasks, run on 2026-12-22 (D-234). No result on a hidden task exists before the
+leaderboard opens.
+
+The mean frequency Scores, over 8 open worlds per cell (1 is the oracle, 0 the best constant; the page
+above has the spreads and every world):
+
+| Entry | L0 | L1 | L2 | L3 | L4 | L4T |
+| --- | --- | --- | --- | --- | --- | --- |
+| `baseline-glm` | 0.99 | 0.84 | 0.70 | 0.15 | 0.05 | 0.00 |
+| `baseline-gam` | 0.98 | 0.98 | 0.73 | 0.16 | 0.08 | 0.02 |
+| `baseline-lightgbm` | 0.93 | 0.95 | 0.90 | 0.77 | 0.67 | 0.64 |
+| `baseline-glmm` | 0.99 | 0.84 | 0.70 | 0.67 | 0.57 | 0.54 |
+| `family-prior` | 0.93 | 0.96 | 0.73 | 0.63 | 0.53 | 0.47 |
+| `family-dictionary` | 0.94 | 0.95 | 0.92 | 0.77 | 0.65 | 0.61 |
+
+How to read it:
+
+- The two `family` entries use the public code of the generator. `family-prior` sees no claim of the
+  task except their total. They are not models for real data.
+- `baseline-glm` and `baseline-gam` fall at levels 3 and 4, because they fit one coefficient per vehicle
+  model and per postcode without shrinkage. A GLM that groups or leaves out these columns is another
+  model; it is not in the table.
+- The Scores hold for this generator. They do not rank model classes on real portfolios
+  ([Limitations](../limitations.md)).
 
 ## What is published, and how
 
@@ -25,8 +46,7 @@ participant and declare in `submission.json` what they use:
 | `family-prior` | the zero-data family prior FR1 (spec §14.3); uses the generator code, which is its point |
 | `family-dictionary` | the pair-conditional dictionary model FR2 (spec §14.3); uses the generator code |
 
-The models of the severity and the pure premium of each entry are listed by BASE with the
-results.
+The page of the results lists the models of the severity and the pure premium.
 
 - **Before the release**, on the 48 open tasks: per cell the mean, the standard deviation and
   the per-world Scores of each entry, the class ceilings, and the standard deviation of paired

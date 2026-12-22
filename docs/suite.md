@@ -364,8 +364,8 @@ predict a part of the truth of a hidden task without its claims. This was measur
 - A model that learned its pair effects from 80 other worlds has a higher mean Score than every
   baseline of the package at level 2: 0.91 against 0.89 (20 tuning worlds, D-229).
 
-No technical measure prevents this. The leaderboard asks entries to declare it, and marks the cells
-where it matters as `family-informative`. [Limitations](limitations.md#the-family-of-worlds-is-public)
+No technical measure prevents this. The leaderboard asks entries to declare it, and marks a cell
+where it matters as `family-informative`. All six cells of `suite-2027.1` carry this mark (D-234). [Limitations](limitations.md#the-family-of-worlds-is-public)
 has the numbers and their limits.
 
 ### What the published files reveal

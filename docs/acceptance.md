@@ -11,9 +11,8 @@ Until GitHub Actions runs for the repository, every result on this page is verif
 and CI is pending (D-185).
 
 !!! note "To be completed when they are run"
-    The results of W1 and W4 and the state of X1–X14 are written here as measured: the date, the
-    commit, the tables, the run time and the peak memory. The results of the D-071 criterion and
-    of W3 exist so far.
+    The result of W1 and the state of X1–X14 are written here as measured. The results of the
+    D-071 criterion, of W3 and of W4 exist so far.
 
 ## Pre-registered worlds
 
@@ -71,8 +70,21 @@ level and none raised `WorldError`. The rule fails at levels 0, 1 and 4, so the 
 | 3 | 0.6225 | 0.0016 | 0.6233 | 17.8 % | 0.6755 | −0.0531 | holds |
 | 4 | 0.6393 | 0.0016 | 0.6403 | 88.2 % | 0.5797 | 0.0597 | fails |
 
-**Result of W4:** not run yet. On the tuning tasks 0–19, which decide no mark, its rule fails at
-levels 2 and 3 and holds at levels 0, 1 and 4 (D-229).
+**Result of W4** (as measured, D-234): the seven reference entries, fitted once on 2026-12-22 on the
+48 open tasks at commit `ed4d710` (`leaderboard/baselines/run.py`, the same machine and versions;
+16 min, 4.1 GB peak for the additive model). The rule fails for `L2` and `L3`. With the result of
+W3 **all six cells carry the mark `family-informative`**.
+
+| Cell | Dictionary model | Best fitted baseline | FR2 | Tasks in which the dictionary model wins | Rule |
+| --- | --- | --- | --- | --- | --- |
+| `L0` | 0.9358 | 0.9904 (`baseline-glm`) | −0.0546 | 0 of 8 | holds |
+| `L1` | 0.9463 | 0.9817 (`baseline-gam`) | −0.0354 | 0 of 8 | holds |
+| `L2` | 0.9166 | 0.8998 (`baseline-lightgbm`) | 0.0169 | 7 of 8 | fails |
+| `L3` | 0.7727 | 0.7692 (`baseline-lightgbm`) | 0.0034 | 5 of 8 | fails |
+| `L4` | 0.6476 | 0.6734 (`baseline-lightgbm`) | −0.0258 | 0 of 8 | holds |
+| `L4T` | 0.6099 | 0.6439 (`baseline-lightgbm`) | −0.0339 | 0 of 8 | holds |
+
+[Baseline results](results/suite-2027.1-open.md) has every Score.
 
 **The wide family: not adopted** (2026-12-22, D-217). The plan of the stage had a second, wider
 family of worlds behind a knob `world_structure`, with two more criteria: W2, the level criteria
@@ -100,7 +112,7 @@ both passes are in spec §14.2. The code is in the history at commit `ff91df2`.
 | X3 | Wide family: the no-go outcome recorded; family risk: W3 run once and reported | `1.0.0rc1` | done: no-go recorded (D-217), W3 reported (D-228) |
 | X4 | Suite: derivation vectors; `suite-tiny` and `suite-practice` build, verify and round-trip; the open half of `suite-2027.1` equals its committed manifest | `1.0.0rc1` | to be reported |
 | X5 | Leaderboard rehearsal with a local forge and the practice key, including the hostile cases | `1.0.0rc1` | to be reported |
-| X6 | Baseline results on the 48 open tasks (D-182); W4; the marks written | `1.0.0rc1` | to be reported |
+| X6 | Baseline results on the 48 open tasks (D-182); W4; the marks written | `1.0.0rc1` | done: 48 open tasks, W4 and the marks (D-234) |
 | X7 | Release rehearsal, including `mkdocs build --strict` and the API snapshot | `1.0.0rc1` | to be reported |
 | X8 | Local reproducibility L1–L3: lower bounds; numpy 2.2, 2.3 and 2.4; x86-64 | `1.0.0rc1` | to be reported |
 | X9 | Gates G1–G4 and G6 green on runners on the release commit | `1.0.0` | pending (needs Actions) |

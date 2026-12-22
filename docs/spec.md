@@ -7781,8 +7781,9 @@ acceptance tests; tune on dgp_seed 0-99"`).
 - **What to expect.** D-170 expected marks at levels 1–4 and none at level 0,
   before anything was measured. On the tuning worlds R-FR1 fails at levels 0, 1
   and 4 and holds at levels 2 and 3, and W3 gave the same verdicts (D-228,
-  §14.3.7). So `L0`, `L1`, `L4` and `L4T` carry the mark whatever W4 says, and
-  W4 decides `L2` and `L3`. On the tuning tasks R-FR2 fails at both (D-229).
+  §14.3.7), so `L0`, `L1`, `L4` and `L4T` carry the mark. R-FR2 fails on the
+  open tasks of `L2` and `L3` (W4, D-234). All six cells of `suite-2027.1` are
+  marked.
 
 #### 14.3.7 Results
 
@@ -7835,7 +7836,7 @@ At level 2 the dictionary model is better than every baseline of the package.
 At levels 2, 3 and 4 the global-PCA line, which is a ceiling less an assumed
 cost and no Score of a model, lies above the best baseline.
 
-**W3** (the registered run, D-227 and D-228) **and W4** ("—" until it is run):
+**W3** (the registered run, D-227 and D-228) **and W4** (D-234):
 
 | Level | Worlds | $N_\text{w}$ | FR1 | Median | Above cap | $S_\text{ref}$ | Cap | R-FR1 (W3) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -7845,14 +7846,14 @@ cost and no Score of a model, lies above the best baseline.
 | 3 | 10000–10999 | 1000 | 0.6225 | 0.6233 | 0.178 | 0.7555 (`LightGBMPoisson`) | 0.6755 | holds |
 | 4 | 10000–10999 | 1000 | 0.6393 | 0.6403 | 0.882 | 0.6597 (`LightGBMPoisson`) | 0.5797 | fails |
 
-| Cell | Level | R-FR1 (W3) | FR2 | R-FR2 (W4) | `family_informative` |
-| --- | --- | --- | --- | --- | --- |
-| `L0` | 0 | fails | — | — | true |
-| `L1` | 1 | fails | — | — | true |
-| `L2` | 2 | holds | — | — | — |
-| `L3` | 3 | holds | — | — | — |
-| `L4` | 4 | fails | — | — | true |
-| `L4T` | 4 | fails | — | — | true |
+| Cell | Level | R-FR1 (W3) | Mean $\max(S_\text{dict}, 0)$ | $S_\text{ref}(T_\text{cell})$ | FR2 | Tasks with $S_\text{dict}$ above the baseline | R-FR2 (W4) | `family_informative` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `L0` | 0 | fails | 0.9358 | 0.9904 (`baseline-glm`) | −0.0546 | 0 of 8 | holds | true |
+| `L1` | 1 | fails | 0.9463 | 0.9817 (`baseline-gam`) | −0.0354 | 0 of 8 | holds | true |
+| `L2` | 2 | holds | 0.9166 | 0.8998 (`baseline-lightgbm`) | 0.0169 | 7 of 8 | fails | true |
+| `L3` | 3 | holds | 0.7727 | 0.7692 (`baseline-lightgbm`) | 0.0034 | 5 of 8 | fails | true |
+| `L4` | 4 | fails | 0.6476 | 0.6734 (`baseline-lightgbm`) | −0.0258 | 0 of 8 | holds | true |
+| `L4T` | 4 | fails | 0.6099 | 0.6439 (`baseline-lightgbm`) | −0.0339 | 0 of 8 | holds | true |
 
 **Record of the wide family** (§14.2, not adopted). Baselines and FR2 on
 worlds 0–19, FR1 and the global-PCA line on worlds 0–99, with the constants of

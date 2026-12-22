@@ -5993,7 +5993,8 @@ reserved; 10000–10999 are used by W3 on the family of insbench.
 
 Amended by D-217 (2026-12-22): no level uses the wide structure. All six cells
 have the overrides `{}`; `WIDE_LEVELS` is gone. D-231: the open archives are
-measured as 1.62 GB; the size of the hidden ones stays *(prov.)*.
+measured as 1.62 GB; the size of the hidden ones stays *(prov.)*. D-234 has the
+measured resolution.
 
 - **Decision** (spec §14.4):
   - Six cells: `L0`–`L3` (levels 0–3, random split), `L4` (level 4,
@@ -8564,3 +8565,44 @@ Extends D-180.
   `score_submission` need the command line or an internal function. The
   namespace is provisional; an additive `read_manifest` can come in a minor
   release.
+
+## D-234 · 2026-12-22 · Baseline results on the open tasks, W4 and the marks of `suite-2027.1`
+
+Carries out D-182, W4 of D-174 and the marks of D-170.
+
+- **Run.** `leaderboard/baselines/run.py fit` and `score` on an export of commit
+  ed4d710, once, seven reference rows on the 48 open tasks (macOS arm64, Python
+  3.12.15, numpy 2.5.3, LightGBM 4.7.0): 16 min, 4.1 GB peak for
+  `baseline-gam`, 2.4 GB for the other rows with 3 processes. No model refused
+  a task. `docs/results/suite-2027.1-open.md` is generated from
+  `open_scores.jsonl` (SHA-256
+  7abd73b2505116aa55ee42f5373901136e27265062c7be4f5f07b6027b77bebe; it stays in
+  the working notes and can be made again with the three commands on the page).
+- **W4**, computed by `family_risk.py mark` and recomputed by the lead from the
+  raw Scores:
+
+  | Cell | `family-dictionary` | Best fitted baseline | FR2 | Dictionary wins | R-FR2 | R-FR1 (D-228) | Mark |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `L0` | 0.9358 | 0.9904 (`baseline-glm`) | -0.0546 | 0 of 8 | holds | fails | yes |
+  | `L1` | 0.9463 | 0.9817 (`baseline-gam`) | -0.0354 | 0 of 8 | holds | fails | yes |
+  | `L2` | 0.9166 | 0.8998 (`baseline-lightgbm`) | 0.0169 | 7 of 8 | fails | holds | yes |
+  | `L3` | 0.7727 | 0.7692 (`baseline-lightgbm`) | 0.0034 | 5 of 8 | fails | holds | yes |
+  | `L4` | 0.6476 | 0.6734 (`baseline-lightgbm`) | -0.0258 | 0 of 8 | holds | fails | yes |
+  | `L4T` | 0.6099 | 0.6439 (`baseline-lightgbm`) | -0.0339 | 0 of 8 | holds | fails | yes |
+
+- **The marks** are written into `leaderboard/rules/suite-2027.1.json` with
+  `mark --write`, once: `family_informative` is true for all six cells. They
+  change no Score, ranking or quota, and the rules version stays 2027.1-r1.
+- **What it means.** The mark no longer separates cells: it holds for the whole
+  suite. A model that uses the public generator comes within 0.06 of the best
+  baseline in every cell and beats it in two. A reader has to look at the
+  tracks and at the two `family` rows instead.
+- **Resolution** of a cell (half-width of the 95 % interval of a mean paired
+  difference over 12 hidden worlds, frequency), in place of the provisional
+  values of D-158: 0.003 to 0.010 between `baseline-glm` and `baseline-gam` at
+  levels 2 to 4; 0.012 to 0.031 between `baseline-lightgbm` and
+  `baseline-glmm`; up to 0.055 for pairs with one of the two flat models at
+  levels 3 and 4. The sentence of the rules that differences of 0.01 to 0.02 are
+  no evidence stands.
+- **Alternatives:** none open. The rules, the margins and the tasks were fixed
+  before the run.

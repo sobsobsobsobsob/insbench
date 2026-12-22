@@ -72,10 +72,11 @@ level 3 and 0.77 at level 4 *(prov.: it rests on an assumed cost of 0.00025 per 
 model has reached it)*.
 
 A cell of the suite carries the mark `family-informative` when one of the two rules fails: R-FR1
-in the registered test, or R-FR2 on the open tasks of the suite (W4, not run yet;
-[Acceptance](acceptance.md)). `L0`, `L1`, `L4` and `L4T` carry it already. A high Score in such a
-cell can come from knowledge of the generator instead of the data. The mark changes no Score and
-no ranking.
+in the registered test, or R-FR2 on the open tasks of the suite. **All six cells of
+`suite-2027.1` carry it**: `L0`, `L1`, `L4` and `L4T` fail R-FR1, `L2` and `L3` fail R-FR2 (D-234;
+[Acceptance](acceptance.md)). A high Score can come from knowledge of the generator instead of the
+data, in every cell. The mark changes no Score and no ranking. The reference rows `family-prior`
+and `family-dictionary` of the leaderboard show what such knowledge is worth.
 
 **A wider family was tried and not adopted.** Stage v1.0 tried worlds that also draw which
 features act, the shapes of the effects and the interacting pairs. After the second and last tuning
