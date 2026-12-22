@@ -1064,8 +1064,9 @@ claim counts, claim dates, claim amounts, the random split and the data
 defects. The data defects do not depend on `dgp_seed`. The out-of-time split
 uses no random numbers: it follows from the start dates. The same insbench
 version with the same level, overrides, `n_policies`, `dgp_seed` and `seed`
-produces the same data on every supported operating system and numpy version;
-golden tests in CI check this. The first `n` policies, and their observed
+produces the same data (floats to a relative tolerance of 1e-10) on every
+platform and numpy release that [docs/stability.md](docs/stability.md) lists as
+verified; golden tests check this. The first `n` policies, and their observed
 records, do not change when `n_policies` grows (the splits do). The geometry
 of the postcodes depends on `n_postcodes` alone, the same in every world.
 

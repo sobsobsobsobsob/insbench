@@ -449,11 +449,30 @@ class Regression(ABC):
         RuntimeError
             If the model is not fitted.
         TypeError
-            If `data` is not a `Dataset`.
+            If `data` is not a `Dataset`, or a column ``vehicle_model`` or
+            ``postcode`` that the model uses is not a pandas ``Categorical``.
         ValueError
             If a feature the model uses is absent, a label is not in its
-            category list, or an extra numeric column has an infinite value.
-            Missing and out-of-range values are imputed (spec §13.9).
+            category list, an extra numeric column has an infinite value, or
+            a column ``vehicle_model`` or ``postcode`` that the model uses
+            does not have exactly the categories seen at fit. Missing and
+            out-of-range values are imputed (spec §13.9).
+
+        Examples
+        --------
+        The prediction is a rate per year. Multiply it by the exposure to get
+        the expected number of claims of a policy:
+
+        >>> from insbench import make_task
+        >>> from insbench.baselines import PoissonGLM
+        >>> task = make_task(0, n_policies=20_000)
+        >>> train, test = task.split()
+        >>> frequency = PoissonGLM().fit(train).predict(test)
+        >>> frequency.shape, bool((frequency > 0).all())
+        ((4000,), True)
+        >>> expected_claims = frequency * test.exposure
+        >>> round(float(expected_claims.sum())), int(test.claim_count.sum())
+        (235, 227)
         """
         name = type(self).__name__
         design, result = self._fitted()
@@ -557,15 +576,16 @@ class PoissonRegression(Regression):
         """Fit the model by maximum likelihood.
 
         Without a column ``vehicle_model`` or ``postcode`` in ``data.X`` the
-        fit is statsmodels' IRLS (`fit_poisson`), as in v0.2. With one, the
-        design gains one one-hot block per such column and the fit is the
-        sparse Newton engine (spec §12.10; `insbench.baselines._highcard`).
+        fit is the iteratively reweighted least squares (IRLS) of
+        statsmodels. With one, the design gains one block of indicators per
+        such column, and a sparse Newton engine written with numpy and scipy
+        fits the model (spec §12.10).
 
         Missing and invalid values and recorded exposures above 1 are handled
-        by the defect rules of spec §13.9 (`insbench.baselines._defects`):
-        imputation, missing indicators, the parent's effect for a missing
-        ``vehicle_model`` or ``postcode``, and the exposure capped at 1. They
-        never warn, and on data without defects they change nothing.
+        by the defect rules of spec §13.9: imputation, missing indicators,
+        the parent's effect for a missing ``vehicle_model`` or ``postcode``,
+        and the exposure capped at 1. They never warn, and on data without
+        defects they change nothing.
 
         Parameters
         ----------
@@ -581,16 +601,18 @@ class PoissonRegression(Regression):
         Raises
         ------
         TypeError
-            If `data` is not a `Dataset`, or a column ``vehicle_model`` or
-            ``postcode`` is not a pandas ``Categorical``.
+            If `data` is not a `Dataset`, a column name of ``X`` is not a
+            string, or a column ``vehicle_model`` or ``postcode`` is not a
+            pandas ``Categorical``.
         ValueError
-            If the dataset is empty or has no claims, if it has no more
-            policies than estimable coefficients (the maximum-likelihood
-            estimate does not exist then), if a feature the model uses is
-            absent or has no valid training value, if a label is not in its
-            category list, if an extra numeric column has an infinite value,
-            or if the categories of a column ``vehicle_model`` or
-            ``postcode`` are not the labels of its table.
+            If the dataset has no claim counts (an unlabelled part), is empty
+            or has no claims, if it has no more policies than estimable
+            coefficients (the maximum-likelihood estimate does not exist
+            then), if a feature the model uses is absent or has no valid
+            training value, if a label is not in its category list, if an
+            extra numeric column has an infinite value, or if the categories
+            of a column ``vehicle_model`` or ``postcode`` are not the labels
+            of its table.
         RuntimeError
             If the fit fails numerically.
 
@@ -603,6 +625,25 @@ class PoissonRegression(Regression):
             estimate may not exist for another reason (a reference level or
             a spline range without claims), or if the fit did not converge
             (see `converged`).
+
+        Examples
+        --------
+        On data without defects, and when no column is set to 0, the fit is
+        balanced: the expected claims of the training policies equal the
+        observed ones, in total and for every level of ``vehicle_brand``,
+        ``fuel`` and ``region``. Each line shows both numbers:
+
+        >>> from insbench import make_task
+        >>> from insbench.baselines import PoissonGLM
+        >>> task = make_task(0, n_policies=20_000)
+        >>> train, test = task.split()
+        >>> expected = PoissonGLM().fit(train).predict(train) * train.exposure
+        >>> for fuel in ("petrol", "diesel", "hybrid"):
+        ...     rows = (train.X["fuel"] == fuel).to_numpy()
+        ...     print(fuel, round(float(expected[rows].sum())), train.claim_count[rows].sum())
+        petrol 432 432
+        diesel 486 486
+        hybrid 61 61
         """
         name = type(self).__name__
         dataset = check_training_data(data, f"{name}.fit")

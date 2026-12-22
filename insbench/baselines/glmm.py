@@ -487,8 +487,8 @@ class PoissonGLMM:
       claims it has (credibility);
     * ``postcode``, ``spatial=True``: the precision ``lambda_s L_G + lambda_n
       I``, with ``L_G`` the Laplacian of the grid of
-      `insbench.geography.postcode_table` (two postcodes are neighbours when
-      they share an edge): a proper conditional autoregressive prior of
+      `insbench.postcode_table` (two postcodes are neighbours when they share
+      an edge): a proper conditional autoregressive prior of
       Leroux type, which shrinks a postcode towards its neighbours and the
       fixed effect of its region. With ``spatial=False``: ``b_p ~ N(0, 1 /
       lambda_n)``, independent, like the vehicle models.
@@ -513,20 +513,19 @@ class PoissonGLMM:
     Without a column ``vehicle_model`` or ``postcode`` it fits the fixed part
     alone, by maximum likelihood, and agrees with `PoissonGLM` to rounding.
 
-    *Data defects* (spec §13.9, D-127). Missing and invalid values and
-    recorded exposures above 1 are handled as in `PoissonGLM`, by rules that
-    act only on a cell or row with a defect, so on data without defects the
-    fit is that of v0.3. In the fixed part, a numeric feature outside its
-    logical range (`insbench.portfolio.FEATURE_RANGE`) is treated as
-    missing; a missing numeric value is imputed with the lower median of the
-    valid training values, a missing ``vehicle_brand``, ``fuel`` or
-    ``region`` with its training mode weighted by ``min(exposure, 1)``; and
-    the fixed part gains, at its end, an indicator column
-    ``missing[<column>]`` for each column with missing training values
-    (columns missing on the same policies share one, named after the first;
-    one whose policies have no claim is left out). A missing
-    ``vehicle_model`` or ``postcode`` is not imputed: the policy gets no
-    random effect in that block (``b = 0``), so its brand's or region's
+    *Data defects* (spec §13.9, D-127). Missing and invalid values and recorded
+    exposures above 1 are handled as in `PoissonGLM`, by rules that act only on
+    a cell or row with a defect, so on data without defects they change
+    nothing. In the fixed part, a numeric feature outside its logical range
+    (the ranges are listed at `PoissonGLM`) is treated as missing; a missing
+    numeric value is imputed with the lower median of the valid training
+    values, a missing ``vehicle_brand``, ``fuel`` or ``region`` with its
+    training mode weighted by ``min(exposure, 1)``; and the fixed part gains,
+    at its end, an indicator column ``missing[<column>]`` for each column with
+    missing training values (columns missing on the same policies share one,
+    named after the first; one whose policies have no claim is left out). A
+    missing ``vehicle_model`` or ``postcode`` is not imputed: the policy gets
+    no random effect in that block (``b = 0``), so its brand's or region's
     fixed effect remains, at fit and at predict. The rules never warn, and a
     label outside its category list still raises ``ValueError``.
 
@@ -556,13 +555,13 @@ class PoissonGLMM:
     Notes
     -----
     The columns ``vehicle_model`` and ``postcode`` must be pandas
-    ``Categorical`` columns whose categories are exactly, in order, the labels
-    of `insbench.portfolio.vehicle_model_catalogue` or
-    `insbench.geography.postcode_table` for their number (task data always
-    qualify); the brand of a model, the region and the neighbours of a
-    postcode come from these tables. A missing value takes its parent's
-    effect (see above), and at predict a column must have exactly the
-    categories seen at fit.
+    ``Categorical`` columns with the category list of a task that has as many
+    levels (task data always qualify): the vehicle models ``B01-001``,
+    ``B01-002``, ... brand by brand, or the ``postcode`` column of
+    `insbench.postcode_table`. The brand of a model, the region and the
+    neighbours of a postcode follow from these labels. A missing value takes
+    its parent's effect (see above), and at predict a column must have exactly
+    the categories seen at fit.
 
     Each penalty update solves for the inverse of the penalised Hessian, about
     ``p**3`` operations for ``p`` coefficients, and the spatial prior needs
@@ -591,54 +590,42 @@ class PoissonGLMM:
 
     Examples
     --------
-    Vehicle models with independent effects of standard deviation 0.3 and a
-    smooth postcode effect, a wave from west to east:
+    A portfolio with 48 vehicle models and 200 postcodes, both of which
+    affect the claim frequency:
 
-    >>> import numpy as np
+    >>> from insbench import make_task
     >>> from insbench.baselines import PoissonGLMM
-    >>> from insbench.geography import draw_postcodes, postcode_categorical, postcode_table
-    >>> from insbench.portfolio import category_codes, sample_features, sample_vehicle_models
-    >>> from insbench.rng import sample_stream
-    >>> from insbench.task import Dataset
-    >>> n = 20_000
-    >>> stream = lambda name: sample_stream(0, "features", name)
-    >>> X = sample_features(stream, n, dependence_strength=1.0)
-    >>> X["vehicle_model"] = sample_vehicle_models(stream, X["vehicle_brand"], 48)
-    >>> region = category_codes("region", X["region"])
-    >>> latent = sample_stream(0, "features", "latent").standard_normal(n)
-    >>> codes = draw_postcodes(0, region, latent, 200, dependence_strength=1.0)
-    >>> X["postcode"] = postcode_categorical(codes, 200)
-    >>> model_effect = 0.3 * sample_stream(0, "claims", "effects").standard_normal(48)
-    >>> wave = 0.3 * np.sin(2 * np.pi * postcode_table(200)["x"].to_numpy())
-    >>> log_rate = np.log(0.2) + model_effect[X["vehicle_model"].cat.codes] + wave[codes]
-    >>> counts = sample_stream(0, "claims").poisson(np.exp(log_rate))
-    >>> data = Dataset(np.arange(1, n + 1), X, np.ones(n), counts)
-    >>> model = PoissonGLMM().fit(data)
+    >>> knobs = {
+    ...     "n_vehicle_models": 48,
+    ...     "vehicle_model_weight": 0.5,
+    ...     "n_postcodes": 200,
+    ...     "postcode_weight": 0.5,
+    ... }
+    >>> task = make_task(0, n_policies=20_000, overrides=knobs)
+    >>> train, test = task.split()
+    >>> model = PoissonGLMM().fit(train)
     >>> model
     PoissonGLMM(spatial=True)
-    >>> model.converged, len(model.params), list(model.random_effects)
-    (True, 39, ['vehicle_model', 'postcode'])
+    >>> model.converged, model.n_iter > 0
+    (True, True)
+    >>> round(task.evaluate(model.predict(test), on=test).score, 1)
+    0.7
+
+    The fixed part has the 39 coefficients of the GLM. Each random effect has
+    one value per level:
+
+    >>> len(model.columns), len(model.params)
+    (39, 39)
+    >>> {name: len(effect) for name, effect in model.random_effects.items()}
+    {'vehicle_model': 48, 'postcode': 200}
+
+    The variance components say how much the levels differ. The standard
+    deviation of the vehicle-model effect is on the log scale:
+
     >>> list(model.variance_components)
     ['sigma_vehicle_model', 'tau_postcode', 'rho_postcode']
-    >>> bool(0.2 < model.variance_components["sigma_vehicle_model"] < 0.4)  # the truth: 0.3
-    True
-    >>> model.random_effects["postcode"].index[:2].tolist()
-    ['P00001', 'P00002']
-    >>> prediction = model.predict(data)
-    >>> prediction.shape, bool((prediction > 0).all())
-    ((20000,), True)
-
-    A policy whose vehicle model is missing has no vehicle-model effect: its
-    brand's fixed effect remains.
-
-    >>> row = X.iloc[[0]].reset_index(drop=True)
-    >>> unknown = row.copy()
-    >>> unknown.loc[0, "vehicle_model"] = np.nan
-    >>> one = lambda frame: Dataset(np.array([1]), frame, np.ones(1), np.zeros(1, dtype=int))
-    >>> effect = model.random_effects["vehicle_model"][row.loc[0, "vehicle_model"]]
-    >>> shift = np.log(model.predict(one(row)) / model.predict(one(unknown)))[0]
-    >>> bool(abs(shift - effect) < 1e-12)
-    True
+    >>> round(model.variance_components["sigma_vehicle_model"], 1)
+    0.4
     """
 
     def __init__(self, *, spatial: bool = True) -> None:
@@ -676,14 +663,14 @@ class PoissonGLMM:
             string, or a column ``vehicle_model`` or ``postcode`` is not a
             pandas ``Categorical``.
         ValueError
-            If the dataset is empty or has no claims, if it has no more
-            policies than estimable coefficients of the fixed part (the
-            maximum-likelihood estimate does not exist then), if a feature
-            the model uses is absent or has no valid training value, if a
-            label is not in its category list, if an extra numeric column
-            has an infinite value, or if the categories of a column
-            ``vehicle_model`` or ``postcode`` are not the labels of its
-            table. Missing and out-of-range values are handled by the
+            If the dataset has no claim counts (an unlabelled part), is empty
+            or has no claims, if it has no more policies than estimable
+            coefficients of the fixed part (the maximum-likelihood estimate
+            does not exist then), if a feature the model uses is absent or has
+            no valid training value, if a label is not in its category list, if
+            an extra numeric column has an infinite value, or if the categories
+            of a column ``vehicle_model`` or ``postcode`` are not the labels of
+            its table. Missing and out-of-range values are handled by the
             defect rules (see the class docstring).
         RuntimeError
             If the fit fails numerically.
@@ -697,6 +684,24 @@ class PoissonGLMM:
             below ``1e-4`` times the overall rate (the estimate may not
             exist); if the penalties did not converge in 200 updates. See
             `converged`.
+
+        Examples
+        --------
+        >>> from insbench import make_task
+        >>> from insbench.baselines import PoissonGLMM
+        >>> knobs = {"n_vehicle_models": 24, "vehicle_model_weight": 0.5}
+        >>> task = make_task(0, n_policies=10_000, overrides=knobs)
+        >>> train, test = task.split()
+        >>> effects = PoissonGLMM().fit(train).random_effects["vehicle_model"]
+        >>> effects.index[:3].tolist(), len(effects)
+        (['B01-001', 'B01-002', 'B02-001'], 24)
+
+        The effect of a vehicle model is its deviation from its brand, so the
+        effects within a brand sum to 0:
+
+        >>> brand = effects.index.str[:3]
+        >>> bool((effects.groupby(brand).sum().abs() < 1e-6).all())
+        True
         """
         name = type(self).__name__
         dataset = check_training_data(data, f"{name}.fit")
@@ -780,6 +785,28 @@ class PoissonGLMM:
             category list, an extra numeric column has an infinite value, or
             a column ``vehicle_model`` or ``postcode`` does not have exactly
             the categories seen at fit.
+
+        Examples
+        --------
+        A policy whose vehicle model is not known is predicted at the level of
+        its brand. The two predictions differ by the random effect:
+
+        >>> import numpy as np
+        >>> from insbench import Dataset, make_task
+        >>> from insbench.baselines import PoissonGLMM
+        >>> knobs = {"n_vehicle_models": 24, "vehicle_model_weight": 0.5}
+        >>> task = make_task(0, n_policies=10_000, overrides=knobs)
+        >>> train, test = task.split()
+        >>> model = PoissonGLMM().fit(train)
+        >>> X = test.X.copy()
+        >>> X["vehicle_model"] = X["vehicle_model"].where(np.zeros(len(X), dtype=bool))
+        >>> bool(X["vehicle_model"].isna().all())
+        True
+        >>> unknown = Dataset(test.policy_id, X, test.exposure, None)
+        >>> ratio = model.predict(test) / model.predict(unknown)
+        >>> effect = test.X["vehicle_model"].map(model.random_effects["vehicle_model"])
+        >>> bool(np.allclose(ratio, np.exp(effect.astype(float))))
+        True
         """
         name = type(self).__name__
         result = self._fitted()
@@ -811,8 +838,8 @@ class PoissonGLMM:
     def columns(self) -> tuple[str, ...]:
         """Names of the columns of the fixed part, in the order of `params`.
 
-        With missing training values, the kept indicators ``missing[<column>]``
-        of the defect rules come last (spec §13.9).
+        With missing training values, the indicators ``missing[<column>]`` that
+        the defect rules keep come last (spec §13.9).
         """
         return self._fitted().design.columns
 

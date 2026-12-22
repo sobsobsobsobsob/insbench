@@ -203,13 +203,14 @@ def coefficient_recovery(
 
     The chi-squared reference distribution is asymptotic. With few claims per
     coefficient the sandwich covariance is too small and the test rejects too
-    often; the acceptance protocol of insbench uses 160,000 training policies.
-    That is enough for the frequency. For the severity the same portfolio
-    holds only about 9,000 training claims, at which the clustered Wald
-    statistic is stochastically larger than chi-squared (measured size about
-    0.33 % at the 0.001 level on tuning worlds), so its chi-squared reference
-    is approximate. With about 45,000 training claims (a portfolio of
-    1,000,000 policies) the measured size is nominal.
+    often. For the frequency the acceptance protocol of insbench uses
+    portfolios of 200,000 policies (160,000 for training), which is enough.
+    For the severity such a portfolio holds only about 9,000 training claims,
+    at which the clustered Wald statistic is stochastically larger than
+    chi-squared (measured size about 0.33 % at the 0.001 level on tuning
+    worlds), so its chi-squared reference is approximate. The protocol
+    therefore uses 1,000,000 policies for the severity (about 45,000 training
+    claims), where the measured size is nominal.
 
     For the severity, the covariance of `GammaGLM` is clustered by policy, so
     the test keeps its size when the claims of a policy are dependent

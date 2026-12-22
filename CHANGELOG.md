@@ -123,10 +123,13 @@ and commit ff91df2 the code.
   `main`, once the repository is public (D-169). It is not enabled.
 - `tests/test_docs.py`. It covers the strict site build (skipped without the
   extra `docs`), the `pycon` examples of the pages, README links inside the
-  repository, an Examples section for every stable public object (allow-list
-  of 41 still missing, for package DOCSTR), references from public docstrings
-  into internal modules, the dispositions on the limitations page, the
-  calibration statuses, API reference coverage, and the pages workflow.
+  repository, an Examples section for every stable public object, no reference
+  from a public docstring into an internal module, the dispositions on the
+  limitations page, the calibration statuses, API reference coverage, and the
+  pages workflow.
+- An example in the docstring of every stable public object of `insbench` and
+  `insbench.baselines` (41 were missing). The examples use only the public API
+  and run in the fast suite (D-230).
 - Draft preprint in docs/paper (D-180), not published. It has a working title,
   an authors placeholder, an abstract, sections from the introduction to
   availability, and results sections that name the generated tables that will
@@ -304,6 +307,14 @@ and commit ff91df2 the code.
   invalid value encountered in matmul' warnings, and the test suite ignores
   these three messages only there. The minimum-versions check passes again;
   the numpy floor is unchanged (D-194).
+- Statements in public docstrings that were wrong or out of date (D-230): the
+  drift knobs are off at levels 0 to 3, not at every preset; equal data is
+  promised on verified numpy releases, not on every supported one; class
+  ceilings exist for the frequency only; the severity recovery protocol uses
+  1,000,000 policies; the "Raises" sections of `fit`, `predict` and
+  `Task.evaluate_severity` name all their cases.
+- The tables of `Report`, `Model` and `Null` and one list of `make_task` render
+  correctly on the documentation site (D-230).
 
 ### Data changes
 

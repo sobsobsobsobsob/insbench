@@ -500,11 +500,11 @@ class GammaGLM(Regression):
     ``fuel``, ``region``) of the claiming policies; and a missing indicator
     ``missing[<column>]`` is appended to the design for each column with
     missing values among them (columns missing together share one). On data
-    without defects the fit is that of v0.3. A label outside its category
+    without defects these rules change nothing. A label outside its category
     list still raises ``ValueError``, and the rules never warn.
 
     Standard errors are robust: the sandwich with one score per policy
-    (clustered by policy; `insbench.baselines.gamma.clustered_covariance`).
+    (clustered by policy).
     The claims of one policy share its frailty ``Theta``, so with
     ``freq_sev_dependence`` not 0 they are dependent, and a covariance that
     treats them as independent would be too small; the gamma dispersion is
@@ -540,9 +540,8 @@ class GammaGLM(Regression):
     near 1) or a wide spread of the severity (a large
     ``sev_signal_strength``), IRLS, which is Fisher scoring without step
     control, can oscillate or diverge; the estimate is then computed by
-    Newton's method with step halving
-    (`insbench.baselines.gamma.newton_gamma`), which always converges to the
-    maximum, and `converged` and `n_iter` describe that iteration.
+    Newton's method with step halving (at most 100 steps), which converges to
+    the same maximum, and `converged` and `n_iter` describe that iteration.
 
     The product of the predictions of a frequency model and of `GammaGLM` is
     a pure-premium prediction.
@@ -556,13 +555,25 @@ class GammaGLM(Regression):
     >>> model = GammaGLM().fit(train)
     >>> model
     GammaGLM()
-    >>> model.converged, len(model.params)
-    (True, 39)
-    >>> true = task.card().severity_linear_coefficients["bonus_malus"]
+    >>> model.converged, model.n_iter < 100, len(model.params)
+    (True, True, 39)
+    >>> model.columns[:4]
+    ('intercept', 'driver_age', 'licence_years', 'bonus_malus')
+
+    At level 0 the coefficients estimate the true ones. The fit rests on the
+    policies with claims alone, which are few, so the standard errors are
+    wide:
+
     >>> estimate, error = model.params["bonus_malus"], model.std_errors["bonus_malus"]
-    >>> bool(abs(estimate - true) < 4 * error)
+    >>> true = task.card().severity_linear_coefficients["bonus_malus"]
+    >>> round(float(estimate), 2), round(float(error), 2), round(true, 2)
+    (0.34, 0.11, 0.28)
+    >>> bool(abs(error**2 - model.covariance.loc["bonus_malus", "bonus_malus"]) < 1e-12)
     True
-    >>> prediction = model.predict(test)  # mean amount of one claim, every policy
+
+    The prediction is the mean amount of one claim, for every policy:
+
+    >>> prediction = model.predict(test)
     >>> prediction.shape == (len(test),), bool((prediction > 0).all())
     (True, True)
     >>> bool(task.evaluate_severity(prediction, on=test).score > 0.5)
@@ -594,14 +605,15 @@ class GammaGLM(Regression):
         Raises
         ------
         TypeError
-            If `data` is not a `Dataset`.
+            If `data` is not a `Dataset`, or a column name of ``X`` is not a
+            string.
         ValueError
-            If the dataset is empty, carries no claims table
-            (``claims=None``) or has no claims, if it has no more policies
-            with claims than estimable coefficients, if a feature the model
-            uses is absent or has no valid value among the policies with
-            claims, if a label is not in its category list, or if an extra
-            numeric column has an infinite value.
+            If the dataset has no claim counts (an unlabelled part), is empty,
+            carries no claims table (``claims=None``) or has no claims, if it
+            has no more policies with claims than estimable coefficients, if a
+            feature the model uses is absent or has no valid value among the
+            policies with claims, if a label is not in its category list, or if
+            an extra numeric column has an infinite value.
         RuntimeError
             If the fit fails numerically.
 
@@ -611,6 +623,30 @@ class GammaGLM(Regression):
             If design columns are set to 0 because their training policies
             have no claims (the warning names them), or if the fit did not
             converge (see `converged`).
+
+        Examples
+        --------
+        Only the policies with claims enter the fit. Dropping the others
+        changes nothing:
+
+        >>> import numpy as np
+        >>> from insbench import Dataset, make_task
+        >>> from insbench.baselines import GammaGLM
+        >>> task = make_task(0, n_policies=20_000)
+        >>> train, test = task.split()
+        >>> keep = train.claim_count > 0
+        >>> int(keep.sum()), len(train)
+        (913, 16000)
+        >>> claiming = Dataset(
+        ...     policy_id=train.policy_id[keep],
+        ...     X=train.X[keep],
+        ...     exposure=train.exposure[keep],
+        ...     claim_count=train.claim_count[keep],
+        ...     claims=train.claims,
+        ... )
+        >>> all_policies, only_claiming = GammaGLM().fit(train), GammaGLM().fit(claiming)
+        >>> bool(np.allclose(all_policies.params, only_claiming.params))
+        True
         """
         name = type(self).__name__
         dataset = check_training_data(data, f"{name}.fit")
@@ -661,5 +697,20 @@ class GammaGLM(Regression):
             If a feature the model uses is absent, a label is not in its
             category list, or an extra numeric column has an infinite value.
             Missing and out-of-range values are imputed (spec §13.9).
+
+        Examples
+        --------
+        Frequency times severity is a pure premium, the expected claim amount
+        per year:
+
+        >>> from insbench import make_task
+        >>> from insbench.baselines import GammaGLM, PoissonGLM
+        >>> task = make_task(0, n_policies=20_000)
+        >>> train, test = task.split()
+        >>> frequency = PoissonGLM().fit(train).predict(test)
+        >>> severity = GammaGLM().fit(train).predict(test)
+        >>> report = task.evaluate_pure_premium(frequency * severity, on=test)
+        >>> round(report.score, 1)
+        0.9
         """
         return super().predict(data)

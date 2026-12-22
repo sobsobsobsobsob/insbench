@@ -526,18 +526,28 @@ def postcode_table(n_postcodes: int) -> pd.DataFrame:
     TypeError
         If `n_postcodes` is not a number.
     ValueError
-        If `n_postcodes` is not an integer from 200 to 5000 (0 included).
+        If `n_postcodes` is not an integer from 200 to 5000; 0, the knob value
+        for no postcodes, is refused too.
 
     Examples
     --------
-    >>> from insbench.geography import postcode_table
+    >>> from insbench import postcode_table
     >>> table = postcode_table(200)
     >>> table.shape, list(table.columns)
     ((200, 6), ['postcode', 'region', 'x', 'y', 'col', 'row'])
     >>> table.loc[0, "postcode"], table.loc[0, "region"], int(table.loc[0, "col"])
     ('P00001', 'R01', -3)
-    >>> table["region"].value_counts(sort=False).iloc[-1]  # R20
-    np.int64(4)
+    >>> int((table["region"] == "R20").sum())  # postcodes of the last region
+    4
+
+    The labels of the ``postcode`` column of a task are those of the table for
+    the same number of postcodes, so a merge adds the coordinates:
+
+    >>> from insbench import make_task
+    >>> data = make_task(0, n_policies=1_000, overrides={"n_postcodes": 200}).data
+    >>> located = data.X.merge(table[["postcode", "x", "y"]], on="postcode", how="left")
+    >>> located.shape, bool(located[["x", "y"]].notna().all(axis=None))
+    ((1000, 13), True)
     """
     geo = geometry(n_postcodes)
     labels = list(geo.labels)

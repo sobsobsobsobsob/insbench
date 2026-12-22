@@ -38,9 +38,10 @@ class ReproducibilityWarning(UserWarning):
 
     Emitted once per process by `insbench.make_task` when the (major, minor)
     pair of ``numpy.__version__`` is not one of the verified releases (spec
-    §14.11.4). The data is generated as usual; it equals the reference data
-    of the same call within the promise of invariant 1 only on a verified
-    numpy. ``docs/stability.md`` lists the verified releases.
+    §14.11.4). The data is generated as usual. Only on a verified release is
+    it promised to equal the reference data of the same call: integers,
+    categories and dates exactly, floats to a relative tolerance of 1e-10.
+    ``docs/stability.md`` lists the verified releases.
 
     Examples
     --------

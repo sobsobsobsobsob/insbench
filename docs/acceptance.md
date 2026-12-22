@@ -11,15 +11,16 @@ Until GitHub Actions runs for the repository, every result on this page is verif
 and CI is pending (D-185).
 
 !!! note "To be completed when they are run"
-    The results of W1, W3 and W4 and the state of X1–X14 are written here as measured: the date, the commit, the per-world tables with the median and the smallest margin
-    with its world, the run time and the peak memory. Only the D-071 result exists so far.
+    The results of W1 and W4 and the state of X1–X14 are written here as measured: the date, the
+    commit, the tables, the run time and the peak memory. The results of the D-071 criterion and
+    of W3 exist so far.
 
 ## Pre-registered worlds
 
 | `dgp_seed` | Criteria | Registered before any world of the range exists |
 | --- | --- | --- |
 | 4000–4019 | none (W2 lapsed, D-217); never built, and stays reserved | — |
-| 10000–10999 | W3 | a registration entry that names D-174, not written yet |
+| 10000–10999 | W3 | D-227, committed before the run |
 | 5000–5019 | the D-071 criterion | D-179 |
 | 1000–1019, 2000–2019, 3000–3019 | the criteria of v0.1–v0.4, unchanged, with the D-071 criterion at 1,000,000 policies on 1000–1019 | D-023, D-090, D-129 |
 
@@ -56,9 +57,22 @@ training policies and 43,987 to 45,049 claims. The per-world table is in spec §
 | W3 | The zero-data family prior FR1 stays at least 0.08 below the reference Score, at each level | 10000–10999 | the cells of the level carry the mark `family-informative` |
 | W4 | The pair-conditional dictionary model FR2 is at most −0.02 per cell, on the 8 open tasks of the cell | open tasks of `suite-2027.1` | the cell carries `family-informative` |
 
-**Results of W3 and W4:** not run yet. W3 needs its registration entry first. On the tuning
-worlds 0–99, which decide no mark, the rule of W3 fails at levels 0, 1 and 4 and holds at levels
-2 and 3 (spec §14.3.7).
+**Result of W3** (as measured, D-228): the one run of 2026-12-22 at commit `3e37b7c`
+(`family_risk.py confirm --registered D-227 --workers 4`, macOS arm64, Python 3.12.15, numpy
+2.5.3; 1598 s, 1.1 GB peak resident memory in the main process). 1,000 worlds were built at each
+level and none raised `WorldError`. The rule fails at levels 0, 1 and 4, so the cells `L0`, `L1`,
+`L4` and `L4T` carry the mark. The smallest distance to a cap is 8 standard errors (level 0).
+
+| Level | FR1 | Standard error | Median | Worlds above the cap | Cap | FR1 − cap | Rule |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0.9177 | 0.0011 | 0.9243 | 68.1 % | 0.9086 | 0.0090 | fails |
+| 1 | 0.9508 | 0.0012 | 0.9620 | 91.9 % | 0.8986 | 0.0522 | fails |
+| 2 | 0.7338 | 0.0017 | 0.7366 | 4.8 % | 0.8107 | −0.0769 | holds |
+| 3 | 0.6225 | 0.0016 | 0.6233 | 17.8 % | 0.6755 | −0.0531 | holds |
+| 4 | 0.6393 | 0.0016 | 0.6403 | 88.2 % | 0.5797 | 0.0597 | fails |
+
+**Result of W4:** not run yet. On the tuning tasks 0–19, which decide no mark, its rule fails at
+levels 2 and 3 and holds at levels 0, 1 and 4 (D-229).
 
 **The wide family: not adopted** (2026-12-22, D-217). The plan of the stage had a second, wider
 family of worlds behind a knob `world_structure`, with two more criteria: W2, the level criteria
@@ -83,7 +97,7 @@ both passes are in spec §14.2. The code is in the history at commit `ff91df2`.
 | --- | --- | --- | --- |
 | X1 | Fast suite green, with coverage ≥ 90 % | `1.0.0rc1` | to be reported |
 | X2 | Default path frozen: W1 | `1.0.0rc1` | to be reported |
-| X3 | Wide family: the no-go outcome recorded; family risk: W3 run once and reported | `1.0.0rc1` | no-go recorded (D-217); W3 to be reported |
+| X3 | Wide family: the no-go outcome recorded; family risk: W3 run once and reported | `1.0.0rc1` | done: no-go recorded (D-217), W3 reported (D-228) |
 | X4 | Suite: derivation vectors; `suite-tiny` and `suite-practice` build, verify and round-trip; the open half of `suite-2027.1` equals its committed manifest | `1.0.0rc1` | to be reported |
 | X5 | Leaderboard rehearsal with a local forge and the practice key, including the hostile cases | `1.0.0rc1` | to be reported |
 | X6 | Baseline results on the 48 open tasks (D-182); W4; the marks written | `1.0.0rc1` | to be reported |

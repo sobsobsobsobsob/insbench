@@ -243,19 +243,20 @@ class Card:
     Parameters
     ----------
     schema_version : int, default 4
-        Version of the layout of the card (`SCHEMA_VERSION`), keyword only.
-        The first key of `to_dict` and of the JSON form; a card with another
-        version is refused, so a reader never misreads a key whose meaning
-        changed. Cards of insbench 0.4 have version 4 and are read. Cards of
-        version 1 (insbench 0.1, frequency only), 2 (insbench 0.2) and 3
-        (insbench 0.3) are refused: regenerate them with this version. A card
+        Version of the layout of the card, 4 in this version of insbench.
+        Keyword only. The first key of `to_dict` and of the JSON form; a card
+        with another version is refused, so a reader never misreads a key whose
+        meaning changed. Cards of insbench 0.4 have version 4 and are read.
+        Cards of version 1 (insbench 0.1, frequency only), 2 (insbench 0.2) and
+        3 (insbench 0.3) are refused: regenerate them with this version. A card
         of a newer version is refused too: it was written by a newer insbench.
     insbench_version : str
         Version of insbench that generated the task.
     numpy_version : str
-        Version of numpy that generated the task. The random streams are
-        tested to give the same data for every supported numpy version; the
-        version is recorded in case a later numpy changes a sampler.
+        Version of numpy that generated the task. The same call gives the same
+        data on every verified numpy release (``docs/stability.md`` lists
+        them); another release may change a sampler, so the version is
+        recorded.
     level : int
         Level the knobs started from.
     n_policies : int
@@ -271,34 +272,32 @@ class Card:
     knobs : mapping
         All 29 resolved knobs (the level preset with the overrides applied),
         by name, exactly the knobs of schema 4 and no other name. Passing them
-        as ``overrides`` to `insbench.make_task`
-        reproduces the knobs for any level.
+        as ``overrides`` to `insbench.make_task` reproduces the knobs for any
+        level.
     feature_dag : mapping
         How the features, the high-cardinality columns ``vehicle_model`` and
         ``postcode`` (when the task has them), the start dates, the noise
-        features and the exposure are drawn
-        (``insbench.portfolio.feature_dag(knobs)``): the clean features, with
-        their clean dtypes and categories, whatever the data defects. The
-        coordinates of the postcodes are not in the card:
-        ``insbench.postcode_table`` rebuilds them from their number.
+        features and the exposure are drawn: the clean features, with their
+        clean dtypes and categories, whatever the data defects.
+        `insbench.Dataset.from_frame` reads it to restore the dtypes of a
+        table. The coordinates of the postcodes are not in the card:
+        `insbench.postcode_table` rebuilds them from their number.
     world : mapping
-        The world (`insbench.world.World.to_dict`): the five components
+        The world, that is the true frequency and severity: the five components
         ``lin``, ``nonlin``, ``inter``, ``vehicle_model`` and ``postcode``
         (``None`` at zero weight) with their weights, coefficients and level
         effects, knots and spline coefficients, step functions, interaction
         terms, vehicle-model draws and postcode fields, the intercept
-        ``beta_0``, every normalisation constant, the true coefficients on
-        the linear design (``world["linear_coefficients"]``, see
+        ``beta_0``, every normalisation constant, the true coefficients on the
+        linear design (``world["linear_coefficients"]``, see
         `linear_coefficients`), the statistics of the reference sample the
         world was calibrated on (``world["reference"]``, with the five
         ``shares`` of spec §12.6), the calendar (``world["timeline"]``:
-        ``origin``, ``start_days``, ``year_days``, ``horizon_years``, the
-        drift world of ``concept_drift``, ``None`` at 0, and the
-        ``inflation`` with its ``rate`` and ``log_rate``, spec §12.8) and the
-        severity part
-        (``world["severity"]``, `insbench.severity.SeverityWorld.to_dict`:
-        its five components, ``gamma_0``, the constants of the claim-size
-        distribution, its linear coefficients, see
+        ``origin``, ``start_days``, ``year_days``, ``horizon_years``, the drift
+        world of ``concept_drift``, ``None`` at 0, and the ``inflation`` with
+        its ``rate`` and ``log_rate``, spec §12.8) and the severity part
+        (``world["severity"]``: its five components, ``gamma_0``, the constants
+        of the claim-size distribution, its linear coefficients, see
         `severity_linear_coefficients`, and reference statistics).
         ``world["knobs"]`` equals ``knobs``.
     calibration : mapping
@@ -401,7 +400,7 @@ class Card:
         ``int`` included) or a nested value is not a plain JSON value.
     ValueError
         If a number is not finite, a seed or count is out of range, the
-        schema version is not `SCHEMA_VERSION`, the world description
+        schema version is not 4, the world description
         contradicts ``knobs`` or ``dgp_seed``, ``knobs`` are not the 29
         knobs of schema 4, or ``corruption`` is ``None`` while a defect knob
         of ``knobs`` is positive, or the other way round.
@@ -413,14 +412,14 @@ class Card:
     returns an independent copy. Two cards are equal when their `to_dict`
     outputs are equal; a card is not hashable.
 
-    Rebuilding from a card:
-
-    * the world, with any later version that still reads the format:
-      ``World.from_dict(card.world)`` (`insbench.world.World`) evaluates
-      exactly the same true frequency, severity and pure premium;
-    * the whole task, its observed records included, with the same version
-      of insbench: ``make_task(card.level, n_policies=card.n_policies,
-      dgp_seed=card.dgp_seed, seed=card.seed, overrides=card.knobs)``.
+    A card is enough to rebuild the whole task, its observed records
+    included, with the version of insbench that wrote it or a later one of the
+    same major version: ``make_task(card.level, n_policies=card.n_policies,
+    dgp_seed=card.dgp_seed, seed=card.seed, overrides=card.knobs)``.
+    ``docs/stability.md`` says on which Python and numpy releases this holds.
+    `world` also holds every constant that the true frequency, severity and
+    pure premium need, so they can be evaluated again from the card with the
+    formulas of ``docs/spec.md``.
 
     Seeds may be as large as ``2**128 - 1``. Python reads and writes such
     integers exactly; JSON parsers that store numbers as doubles do not. JSON
@@ -540,8 +539,8 @@ class Card:
 
         A copy of ``world["linear_coefficients"]``: the intercept, the slopes
         of the transformed numeric features and the level effects relative to
-        the reference levels, keyed by the names of
-        `insbench.portfolio.DESIGN_COLUMNS`. When the weight of the linear
+        the reference levels, keyed by the names of the 39 design columns of
+        `insbench.baselines.PoissonGLM`. When the weight of the linear
         component is 1 (level 0) this is the whole truth, ``log(lambda) =
         design @ coefficients``, and what a correctly specified Poisson GLM
         estimates. Otherwise the slopes and level effects are those of the
@@ -568,8 +567,7 @@ class Card:
         """True coefficients of the severity on the linear design, by design column (spec §10.3).
 
         A copy of ``world["severity"]["linear_coefficients"]``, keyed like
-        `linear_coefficients` (the names of
-        `insbench.portfolio.DESIGN_COLUMNS`, in their order). The intercept
+        `linear_coefficients`, in the same order. The intercept
         is ``gamma_0 + log(1 + rho * phi)``, so at level 0, where the weight
         of the linear component is 1, ``log(mu_true) = design @
         coefficients`` exactly: what a correctly specified gamma GLM with a
@@ -661,7 +659,7 @@ class Card:
         TypeError
             If `data` is not a mapping or a value has the wrong type.
         ValueError
-            If ``schema_version`` is not `SCHEMA_VERSION` (checked first, so
+            If ``schema_version`` is not 4 (checked first, so
             a card of an older layout is refused with how to regenerate it,
             whatever its other keys), keys are missing or unexpected, or a
             value is invalid.
@@ -713,7 +711,7 @@ class Card:
         ValueError
             If `text` is not strict JSON (``NaN`` and ``Infinity`` are
             rejected), is not a JSON object, or does not describe a card of
-            schema version `SCHEMA_VERSION` (see `from_dict`).
+            schema version 4 (see `from_dict`).
 
         Examples
         --------

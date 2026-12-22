@@ -6727,6 +6727,8 @@ Answers D-071; amends spec §10.10 (criterion "Severity coefficients") and
 
 ## D-180 · 2026-12-17 · Documentation site and preprint
 
+Amended by D-230 (2026-12-22): the docstrings no longer name internal modules, and the tables in them are Markdown.
+
 - **Decision:** a mkdocs-material site with mkdocstrings under `docs/`
   (extra `docs`): `index`, `quickstart`, `stability`, `limitations`,
   `suite`, `acceptance`, `results/`, `leaderboard/{index,submit,rules}`,
@@ -7287,6 +7289,8 @@ Amended by D-217 (2026-12-22): the weekly job `wide` is gone.
   first.
 
 ## D-204 · 2026-12-17 · Documentation site and its tests
+
+Amended by D-230 (2026-12-22): the allow-lists `MISSING_EXAMPLES` and `INTERNAL_REFERENCES` are gone.
 
 Implements D-180 (package DOCS).
 
@@ -8437,3 +8441,34 @@ the open tasks of the suite.
   `family-dictionary` shows on the leaderboard what that is worth.
 - **After 1.0:** a family that varies the interactions more, as a new knob
   value with its own registration, is the measure that this table supports.
+
+## D-230 · 2026-12-22 · Docstring examples complete, without allow-lists
+
+Amends D-180 and D-204.
+
+- **Decision:**
+  - Every stable public object has an example that runs in the fast suite.
+    `MISSING_EXAMPLES` (41 entries) and `INTERNAL_REFERENCES` (16 entries) are
+    deleted from `tests/test_docs.py`: a new public object without an example,
+    or a public docstring that names an internal module, fails. Cached
+    properties count as properties. `NOT_COVERED` keeps the four members outside
+    the contract, and a test checks that they exist.
+  - The examples use only `insbench`, `insbench.baselines`, numpy, pandas and
+    the standard library, and print rounded values, booleans, shapes or names.
+  - Tables in public docstrings are Markdown pipe tables, because the site
+    showed the reStructuredText tables of `Report`, `Model` and `Null` as raw
+    text.
+- **Evidence:** no code changed (three separate AST comparisons with commit
+  3e37b7c, one by the lead). On macOS arm64 the doctests pass in the reference
+  environment, with numpy 2.1.0 (Python 3.11.17), 2.2.6 and 2.4.6 (3.12.15),
+  and, without the examples that need statsmodels, 2.3.5 (3.13.16) and 2.5.5
+  (3.14.6). Linux and Windows wait for CI.
+- **Corrected on the way:** `make_task` said that the drift knobs are off at
+  every preset (level 4 sets them); equal data was promised on every supported
+  numpy instead of the verified releases (D-176); the balance of a Poisson fit
+  holds only when no column is set to 0.
+- **Alternatives:** empty lists as a place for exceptions (they invite new
+  ones); a test that forbids internal imports in the examples too (stricter
+  than spec §14.10.4, and no public example has one).
+- **Rationale:** a user can copy and run every example, and the rule has no
+  hidden exceptions.

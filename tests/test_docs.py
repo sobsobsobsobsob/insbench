@@ -16,10 +16,10 @@
 * Every link of the README points to a file of the repository (and to an existing heading),
   never to the web, until the release pull request (D-180).
 * Every stable public object has an Examples section in its docstring; a property counts when
-  the example of its class reads it (D-180). ``MISSING_EXAMPLES`` lists the objects that still
-  lack one (the package DOCSTR empties it).
-* Public docstrings do not point into internal modules (D-175); ``INTERNAL_REFERENCES`` lists
-  the references that are still there, for removal. Doctest lines may import them.
+  the example of its class reads it (D-180). ``NOT_COVERED`` lists the members outside the
+  stable contract, the only exceptions.
+* Public docstrings do not point into internal modules (D-175), without exception. Doctest
+  lines may import them.
 * ``docs/limitations.md`` carries the disposition of every row of spec section 14.12 whose
   status is frozen, deferred to 1.x or post-1.0, and every Status cell of
   ``docs/calibration.md`` holds one of the three values of spec section 14.12.6. The page also
@@ -27,6 +27,7 @@
 """
 
 import doctest
+import functools
 import importlib.util
 import inspect
 import itertools
@@ -475,54 +476,7 @@ NOT_COVERED = frozenset(
     }
 )
 
-MISSING_EXAMPLES = frozenset(
-    {
-        # Stable public objects without an example when the site was opened. The package
-        # DOCSTR adds the examples and empties this list; an entry that has an example, or that
-        # names no public object, fails test_missing_examples_list_is_exact.
-        "insbench.Task.level",
-        "insbench.Task.n_policies",
-        "insbench.Task.dgp_seed",
-        "insbench.Task.seed",
-        "insbench.Task.knobs",
-        "insbench.Task.data",
-        "insbench.baselines.Model.fit",
-        "insbench.baselines.Model.predict",
-        "insbench.baselines.FrequencyModel.fit",
-        "insbench.baselines.FrequencyModel.predict",
-        "insbench.baselines.Null.target",
-        "insbench.baselines.Null.fit",
-        "insbench.baselines.Null.predict",
-        "insbench.baselines.Oracle.target",
-        "insbench.baselines.Oracle.fit",
-        "insbench.baselines.Oracle.predict",
-        "insbench.baselines.PoissonGLM.covariance",
-        "insbench.baselines.PoissonGLM.n_iter",
-        "insbench.baselines.PoissonGLM.fit",
-        "insbench.baselines.PoissonGLM.predict",
-        "insbench.baselines.PoissonGAM.columns",
-        "insbench.baselines.PoissonGAM.params",
-        "insbench.baselines.PoissonGAM.covariance",
-        "insbench.baselines.PoissonGAM.std_errors",
-        "insbench.baselines.PoissonGAM.n_iter",
-        "insbench.baselines.PoissonGAM.fit",
-        "insbench.baselines.PoissonGAM.predict",
-        "insbench.baselines.PoissonGLMM.columns",
-        "insbench.baselines.PoissonGLMM.n_iter",
-        "insbench.baselines.PoissonGLMM.fit",
-        "insbench.baselines.PoissonGLMM.predict",
-        "insbench.baselines.LightGBMPoisson.fit",
-        "insbench.baselines.LightGBMPoisson.predict",
-        "insbench.baselines.GammaGLM.columns",
-        "insbench.baselines.GammaGLM.covariance",
-        "insbench.baselines.GammaGLM.n_iter",
-        "insbench.baselines.GammaGLM.fit",
-        "insbench.baselines.GammaGLM.predict",
-        "insbench.baselines.LightGBMTweedie.feature_names",
-        "insbench.baselines.LightGBMTweedie.fit",
-        "insbench.baselines.LightGBMTweedie.predict",
-    }
-)
+PROPERTY = property | functools.cached_property
 
 EXAMPLES_SECTION = re.compile(
     r"^Examples\n-{3,}\n(?P<body>.*?)(?=^\S[^\n]*\n-{3,}\n|\Z)", re.DOTALL | re.MULTILINE
@@ -551,7 +505,7 @@ def _members(cls: type) -> Iterator[tuple[str, object]]:
         for name, raw in vars(klass).items():
             if name.startswith("_") or name in seen:
                 continue
-            if isinstance(raw, property | staticmethod | classmethod) or inspect.isfunction(raw):
+            if isinstance(raw, PROPERTY | staticmethod | classmethod) or inspect.isfunction(raw):
                 seen.add(name)
                 yield name, raw
 
@@ -577,7 +531,7 @@ def _with_example() -> dict[str, bool]:
         own = ">>>" in _examples(_own_docstring(raw))
         read_by_class = (
             owner is not None
-            and isinstance(raw, property)
+            and isinstance(raw, PROPERTY)
             and re.search(
                 rf"\.{re.escape(path.rpartition('.')[2])}\b", _examples(_own_docstring(owner))
             )
@@ -597,7 +551,7 @@ def test_every_stable_public_object_has_an_example() -> None:
     missing = sorted(
         path
         for path, has_example in _with_example().items()
-        if not has_example and path not in NOT_COVERED | MISSING_EXAMPLES
+        if not has_example and path not in NOT_COVERED
     )
     assert not missing, (
         "stable public objects without an Examples section (add one; a property also counts "
@@ -605,50 +559,13 @@ def test_every_stable_public_object_has_an_example() -> None:
     )
 
 
-def test_missing_examples_list_is_exact() -> None:
-    with_example = _with_example()
-    documented = sorted(path for path in MISSING_EXAMPLES if with_example.get(path, False))
-    unknown = sorted(path for path in MISSING_EXAMPLES if path not in with_example)
-    assert not documented, "has an example now; remove from MISSING_EXAMPLES:\n" + "\n".join(
-        documented
-    )
-    assert not unknown, "no such public object; remove from MISSING_EXAMPLES:\n" + "\n".join(
-        unknown
-    )
-    assert not MISSING_EXAMPLES & NOT_COVERED
+def test_exceptions_to_the_example_rule_exist() -> None:
+    unknown = sorted(NOT_COVERED - _with_example().keys())
+    assert not unknown, "no such public object; remove from NOT_COVERED:\n" + "\n".join(unknown)
 
 
 # --- references from public docstrings into internal modules ------------------------------
 
-
-PLANNED_PUBLIC = frozenset({"evaluate", "evaluate_severity", "evaluate_pure_premium"})
-"""Lower-case names that spec section 14.10.1 adds to ``insbench.__all__``."""
-
-INTERNAL_REFERENCES: dict[str, frozenset[str]] = {
-    # Public docstrings that still name an internal module (D-175), with the modules named, for
-    # removal by the package DOCSTR. A reference not listed here fails the test; a listed
-    # reference that is gone may stay until its entry is deleted.
-    "insbench.Card": frozenset({"insbench.portfolio", "insbench.severity", "insbench.world"}),
-    "insbench.Card.linear_coefficients": frozenset({"insbench.portfolio"}),
-    "insbench.Card.severity_linear_coefficients": frozenset({"insbench.portfolio"}),
-    "insbench.Ceilings": frozenset({"insbench.ceilings"}),
-    "insbench.Report": frozenset({"insbench.metrics"}),
-    "insbench.Task": frozenset({"insbench.corruption", "insbench.timeline", "insbench.world"}),
-    "insbench.Task.evaluate": frozenset({"insbench.metrics"}),
-    "insbench.Task.evaluate_severity": frozenset({"insbench.metrics"}),
-    "insbench.Task.evaluate_pure_premium": frozenset({"insbench.metrics"}),
-    "insbench.Task.ceilings": frozenset({"insbench.ceilings"}),
-    "insbench.baselines.GammaGLM": frozenset({"insbench.baselines.gamma"}),
-    "insbench.baselines.LightGBMPoisson": frozenset({"insbench.portfolio"}),
-    "insbench.baselines.PoissonGAM.fit": frozenset(
-        {"insbench.baselines._defects", "insbench.baselines._highcard"}
-    ),
-    "insbench.baselines.PoissonGLM": frozenset({"insbench.geography", "insbench.portfolio"}),
-    "insbench.baselines.PoissonGLM.fit": frozenset(
-        {"insbench.baselines._defects", "insbench.baselines._highcard"}
-    ),
-    "insbench.baselines.PoissonGLMM": frozenset({"insbench.geography", "insbench.portfolio"}),
-}
 
 DOTTED = re.compile(r"\binsbench(?:\.[A-Za-z_]\w*)+")
 SOURCE_PATH = re.compile(r"\binsbench/[\w/]+")
@@ -659,7 +576,7 @@ def _internal_modules(docstring: str) -> set[str]:
     prose = "\n".join(
         line for line in docstring.split("\n") if not line.lstrip().startswith((">>>", "..."))
     )
-    public = set(insbench.__all__) | PLANNED_PUBLIC | {"baselines", "suite"}
+    public = set(insbench.__all__) | {"baselines", "suite"}
     public_baselines = set(insbench.baselines.__all__)
     found = set()
     names = [dotted.split(".") for dotted in DOTTED.findall(prose)]
@@ -688,14 +605,14 @@ def test_internal_reference_parser() -> None:
 
 
 def test_public_docstrings_do_not_point_into_internal_modules() -> None:
-    new = []
+    found = []
     for path, raw, _ in _documented():
-        extra = _internal_modules(_own_docstring(raw)) - INTERNAL_REFERENCES.get(path, frozenset())
-        if extra:
-            new.append(f"{path}: {', '.join(sorted(extra))}")
-    assert not new, (
+        modules = _internal_modules(_own_docstring(raw))
+        if modules:
+            found.append(f"{path}: {', '.join(sorted(modules))}")
+    assert not found, (
         "public docstrings that point into internal modules (D-175; name the public object "
-        "instead):\n" + "\n".join(new)
+        "instead):\n" + "\n".join(found)
     )
 
 
@@ -804,17 +721,26 @@ def _table_rows(text: str, header: str) -> list[list[str]]:
 
 
 def test_limitations_page_states_the_family_risk() -> None:
-    # D-217: hidden seeds hide the world and not the family; the FR1 table is that of spec §14.3.7.
+    # D-217: hidden seeds hide the world and not the family. The FR1 table is that of the
+    # registered run W3 (D-228) and the FR2 table that of the tuning tasks (D-229), spec §14.3.7.
     text = LIMITATIONS.read_text(encoding="utf-8")
     assert "Hidden seeds hide the world, not the family." in text
     assert "A wider family was tried and not adopted." in text
     page = _table_rows(text, "| Level | FR1 |")
     spec = (DOCS / "spec.md").read_text(encoding="utf-8")
     results = spec[spec.index("#### 14.3.7 ") : spec.index("#### 14.3.8 ")]
-    source = _table_rows(results, r"| Level | Worlds | $N_\text{w}$ | FR1 |")
+    confirmed = results[results.index("**W3** (the registered run") :]
+    source = _table_rows(confirmed, r"| Level | Worlds | $N_\text{w}$ | FR1 |")
+    assert [row[1:3] for row in source] == [["10000\N{EN DASH}10999", "1000"]] * 5
     assert [row[:4] for row in page] == [[row[0], row[3], row[6], row[7]] for row in source]
     assert [row[4] for row in page] == [row[8].split()[0] for row in source]
     assert [row[4] for row in page] == ["fails", "fails", "holds", "holds", "fails"]
+    page = _table_rows(text, "| Level | Model with the pair effects of other worlds |")
+    source = _table_rows(results, r"| Level | Tasks | Mean $\max(S_\text{dict}, 0)$ |")
+    assert page == [
+        [row[0], row[2], row[3].split()[0], row[4], row[5], row[6].split()[0]] for row in source
+    ]
+    assert [row[5] for row in page] == ["holds", "holds", "fails", "fails", "holds"]
 
 
 # --- calibration statuses --------------------------------------------------------------------

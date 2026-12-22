@@ -62,8 +62,8 @@ class Oracle:
     >>> report.excess, report.score
     (0.0, 1.0)
     >>> severity = Oracle(task, target="severity")
-    >>> severity
-    Oracle(target='severity')
+    >>> severity, severity.target
+    (Oracle(target='severity'), 'severity')
     >>> task.evaluate_severity(severity.predict(test), on=test).score
     1.0
     >>> premium = Oracle(task, target="pure_premium").predict(test)
@@ -111,6 +111,16 @@ class Oracle:
             If `data` has no claim counts (an unlabelled part: there is
             nothing to fit on, spec §14.10.2) or does not belong to the
             oracle's task.
+
+        Examples
+        --------
+        >>> from insbench import make_task
+        >>> from insbench.baselines import Oracle
+        >>> task = make_task(0, n_policies=2_000)
+        >>> train, test = task.split()
+        >>> fitted, unfitted = Oracle(task).fit(train), Oracle(task)
+        >>> bool((fitted.predict(test) == unfitted.predict(test)).all())  # nothing was learned
+        True
         """
         self._task.truth(check_training_data(data, "Oracle.fit"))
         return self
@@ -138,6 +148,21 @@ class Oracle:
             If `data` is not a `Dataset`.
         ValueError
             If `data` does not belong to the oracle's task.
+
+        Examples
+        --------
+        The claims scatter around the expected number, so even the true
+        frequency does not reproduce the claims that were observed:
+
+        >>> from insbench import make_task
+        >>> from insbench.baselines import Oracle
+        >>> task = make_task(0, n_policies=2_000)
+        >>> train, test = task.split()
+        >>> frequency = Oracle(task).predict(test)
+        >>> bool((frequency == task.truth(test)["lambda_true"]).all())
+        True
+        >>> round(float((frequency * test.exposure).sum())), int(test.claim_count.sum())
+        (24, 30)
         """
         truth = self._task.truth(check_dataset(data, "Oracle.predict"))
         return np.asarray(truth[_TRUTH[self._target]].to_numpy(), dtype=np.float64)

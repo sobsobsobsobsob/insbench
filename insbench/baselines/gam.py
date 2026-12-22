@@ -256,8 +256,8 @@ class PoissonGAM(PoissonRegression):
     drops its first basis function, so the columns are linearly independent.
 
     The knots follow a fixed rule applied to the training values of each
-    variable (`spline_knots`): boundary knots at the 1 % and 99 % quantiles,
-    at most `n_knots` interior knots at quantiles of the values in between.
+    variable: boundary knots at the 1 % and 99 % quantiles, at most
+    `n_knots` interior knots at quantiles of the values in between.
     They do not use the claims and do not try to match the knots of the truth,
     which are random in every world (D-022). Beyond the boundary knots the
     fitted function is constant: values are clamped, at fit and at predict
@@ -276,7 +276,7 @@ class PoissonGAM(PoissonRegression):
     ``log(min(exposure, 1))``. The knots of a spline are placed on the valid
     observed training values only (missing and out-of-range values left
     out); imputed values are then clamped like any other. On data without
-    defects the fit is that of v0.3.
+    defects these rules change nothing.
 
     Needs the ``baselines`` extra (statsmodels and patsy).
 
@@ -318,37 +318,43 @@ class PoissonGAM(PoissonRegression):
     the blocks of indicators of the flat `PoissonGLM`, after its own columns
     and with the same references (one level per brand or region), and the
     model is fitted by the same sparse Newton engine (spec §12.10, D-099);
-    the columns must satisfy the same rules. Without them the fit is the
-    v0.2 one, with statsmodels.
+    the columns must satisfy the same rules. Without them statsmodels fits
+    the model.
 
     Examples
     --------
-    >>> import numpy as np
-    >>> from insbench.baselines import PoissonGAM
-    >>> from insbench.portfolio import sample_exposure, sample_features
-    >>> from insbench.rng import sample_stream
-    >>> from insbench.task import Dataset
-    >>> n = 5000
-    >>> X = sample_features(
-    ...     lambda name: sample_stream(0, "features", name), n, dependence_strength=1.0
-    ... )
-    >>> exposure = sample_exposure(
-    ...     lambda name: sample_stream(0, "exposure", name), n, full_year_share=0.25
-    ... )
-    >>> age = X["driver_age"].to_numpy()
-    >>> rate = 0.05 + 0.4 * np.exp(-(age - 18.0) / 7.0)  # young drivers are riskier
-    >>> counts = sample_stream(0, "claims").poisson(exposure * rate)
-    >>> data = Dataset(np.arange(1, n + 1), X, exposure, counts)
-    >>> model = PoissonGAM().fit(data)
-    >>> model
-    PoissonGAM(n_knots=6)
-    >>> model.converged
+    At level 1 the truth has smooth effects that are not linear. The splines
+    can follow them, the GLM cannot:
+
+    >>> from insbench import make_task
+    >>> from insbench.baselines import PoissonGAM, PoissonGLM
+    >>> task = make_task(1, n_policies=20_000)
+    >>> train, test = task.split()
+    >>> gam, glm = PoissonGAM().fit(train), PoissonGLM().fit(train)
+    >>> for model in (glm, gam):
+    ...     print(model, round(task.evaluate(model.predict(test), on=test).score, 2))
+    PoissonGLM() 0.78
+    PoissonGAM(n_knots=6) 0.85
+    >>> gam.converged, gam.n_iter < 20
+    (True, True)
+
+    The spline of the driver age has 6 interior knots between its two
+    boundary knots, and 6 + 3 = 9 coefficients:
+
+    >>> [round(knot) for knot in gam.knots["driver_age"]]
+    [20, 30, 36, 42, 47, 54, 61, 79]
+    >>> [name for name in gam.columns if name.startswith("driver_age")][-1]
+    'driver_age[s9]'
+
+    A categorical level reads as in the GLM: a coefficient on the log scale
+    against the reference level, with its standard error, the root of the
+    diagonal of the covariance.
+
+    >>> estimate, error = gam.params["fuel[diesel]"], gam.std_errors["fuel[diesel]"]
+    >>> round(float(estimate), 3), round(float(error), 3)
+    (-0.065, 0.07)
+    >>> bool(abs(error**2 - gam.covariance.loc["fuel[diesel]", "fuel[diesel]"]) < 1e-12)
     True
-    >>> [round(float(knot), 1) for knot in model.knots["driver_age"]]
-    [20.0, 30.0, 36.0, 42.0, 48.0, 54.0, 62.0, 80.0]
-    >>> prediction = model.predict(data)
-    >>> prediction.shape, bool((prediction > 0).all())
-    ((5000,), True)
     """
 
     def __init__(self, *, n_knots: int = DEFAULT_N_KNOTS) -> None:

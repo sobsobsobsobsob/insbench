@@ -398,14 +398,14 @@ class LightGBMPoisson(_LightGBMModel):
 
     **Data defects** (spec §13.9, D-127). LightGBM handles missing values
     natively, so nothing is imputed and no indicator is added. A value of a
-    numeric feature outside its logical range
-    (`insbench.portfolio.FEATURE_RANGE`, such as a sentinel age of 99) is
-    treated as missing; a missing ``vehicle_brand``, ``fuel``, ``region`` or
-    ``area`` is passed as LightGBM's missing value, while a label outside its
-    category list still raises ``ValueError``. A recorded exposure above 1 is
-    read as 1 (the cap ``e = min(exposure, 1)`` above). These rules act only
-    on cells and rows with a defect and never warn, so on data without
-    defects the fit is that of v0.3.
+    numeric feature outside its logical range (such as a sentinel age of 99;
+    the ranges are listed at `PoissonGLM`) is treated as missing; a missing
+    ``vehicle_brand``, ``fuel``, ``region`` or ``area`` is passed as
+    LightGBM's missing value, while a label outside its category list still
+    raises ``ValueError``. A recorded exposure above 1 is read as 1 (the cap
+    ``e = min(exposure, 1)`` above). These rules act only on cells and rows
+    with a defect and never warn, so on data without defects they change
+    nothing.
 
     The hyperparameters are fixed (D-044): the defaults, which
     ``LightGBMPoisson().hyperparameters`` lists, are set in one place and are
@@ -443,35 +443,28 @@ class LightGBMPoisson(_LightGBMModel):
 
     Examples
     --------
-    >>> import numpy as np
-    >>> from insbench import Dataset
-    >>> from insbench.baselines import LightGBMPoisson
-    >>> from insbench.portfolio import sample_exposure, sample_features
-    >>> from insbench.rng import sample_stream
-    >>> n = 5000
-    >>> X = sample_features(
-    ...     lambda name: sample_stream(0, "features", name), n, dependence_strength=1.0
-    ... )
-    >>> exposure = sample_exposure(
-    ...     lambda name: sample_stream(0, "exposure", name), n, full_year_share=0.25
-    ... )
-    >>> young = X["driver_age"].to_numpy() < 40
-    >>> strong = X["vehicle_power"].to_numpy() >= 7
-    >>> rate = np.where(young & strong, 0.6, 0.08)  # an interaction
-    >>> counts = sample_stream(0, "claims").poisson(exposure * rate)
-    >>> data = Dataset(np.arange(1, n + 1), X, exposure, counts)
-    >>> model = LightGBMPoisson(num_boost_round=50).fit(data)
+    At level 1 the truth has smooth effects that are not linear. The trees
+    find them without being told, the linear GLM cannot follow:
+
+    >>> from insbench import make_task
+    >>> from insbench.baselines import LightGBMPoisson, PoissonGLM
+    >>> task = make_task(1, n_policies=20_000)
+    >>> train, test = task.split()
+    >>> model = LightGBMPoisson(num_boost_round=100).fit(train)
     >>> model
-    LightGBMPoisson(num_boost_round=50)
+    LightGBMPoisson(num_boost_round=100)
+    >>> trees = task.evaluate(model.predict(test), on=test).score
+    >>> glm = task.evaluate(PoissonGLM().fit(train).predict(test), on=test).score
+    >>> bool(trees > glm)
+    True
+
+    Only the number of trees was changed; the other hyperparameters keep
+    their defaults:
+
     >>> model.hyperparameters["num_boost_round"], model.hyperparameters["learning_rate"]
-    (50, 0.05)
+    (100, 0.05)
     >>> model.feature_names[:3]
     ('driver_age', 'licence_years', 'bonus_malus')
-    >>> prediction = model.predict(data)
-    >>> prediction.shape, bool((prediction > 0).all())
-    ((5000,), True)
-    >>> bool(prediction[young & strong].mean() > 2 * prediction[~(young & strong)].mean())
-    True
     """
 
     _fixed = _FIXED_PARAMS
@@ -498,7 +491,22 @@ class LightGBMPoisson(_LightGBMModel):
             example).
         ValueError
             If the dataset has no claim counts (an unlabelled part), is empty
-            or has no claims.
+            or has no claims, or if a schema feature has a value outside its
+            category list.
+
+        Examples
+        --------
+        The fit draws random subsets of the policies and features, from a
+        fixed seed, so it can be repeated exactly:
+
+        >>> from insbench import make_task
+        >>> from insbench.baselines import LightGBMPoisson
+        >>> task = make_task(0, n_policies=5_000)
+        >>> train, test = task.split()
+        >>> first = LightGBMPoisson(num_boost_round=50).fit(train).predict(test)
+        >>> second = LightGBMPoisson(num_boost_round=50).fit(train).predict(test)
+        >>> bool((first == second).all())
+        True
         """
         optional_import("lightgbm", "LightGBMPoisson")
         dataset = check_training_data(data, "LightGBMPoisson.fit")
@@ -541,6 +549,22 @@ class LightGBMPoisson(_LightGBMModel):
         ValueError
             If ``data.X`` lacks a column the model was fitted with, or a schema
             feature has a value outside its category list.
+
+        Examples
+        --------
+        The prediction is a rate per year. Multiply it by the exposure to get
+        the expected number of claims of a policy:
+
+        >>> from insbench import make_task
+        >>> from insbench.baselines import LightGBMPoisson
+        >>> task = make_task(0, n_policies=5_000)
+        >>> train, test = task.split()
+        >>> frequency = LightGBMPoisson(num_boost_round=50).fit(train).predict(test)
+        >>> frequency.shape, bool((frequency > 0).all())
+        ((1000,), True)
+        >>> expected_claims = frequency * test.exposure
+        >>> bool((expected_claims <= frequency).all())  # no policy runs longer than a year
+        True
         """
         return self._predict(data)
 
@@ -558,23 +582,21 @@ class LightGBMTweedie(_LightGBMModel):
     """Gradient-boosted trees with the Tweedie objective for the pure premium (LightGBM).
 
     The model fits the claim amount per year of exposure, ``S / exposure``
-    (``S`` the total amount of the claims of a policy, 0 without claims),
-    with exposure weights and the Tweedie objective of variance power 1.5
-    (`TWEEDIE_VARIANCE_POWER`; log link, spec §10.8): a compound
-    Poisson-gamma likelihood, which has a point mass at 0 and a continuous
-    part for the policies with claims. The booster starts from the overall
-    pure premium of the training data, ``sum(S) / sum(exposure)``, and the
-    trees learn the deviation of the log pure premium from it. `predict`
-    returns the pure premium per year (expected total claim amount per year
-    of exposure) and does not use the exposure.
+    (``S`` the total amount of the claims of a policy, 0 without claims), with
+    exposure weights and the Tweedie objective of variance power 1.5 (log link,
+    spec §10.8): a compound Poisson-gamma likelihood, which has a point mass at
+    0 and a continuous part for the policies with claims. The booster starts
+    from the overall pure premium of the training data,
+    ``sum(S) / sum(exposure)``, and the trees learn the deviation of the log
+    pure premium from it. `predict` returns the pure premium per year (expected
+    total claim amount per year of exposure) and does not use the exposure.
 
     The amounts are measured in the unit ``c = severity / frequency =
     sum(S) sum(exposure) / sum(N)**2`` of the training data: the label is
     ``S / (exposure c)``, the initial score ``2 log(sum(N) / sum(exposure))``
     (the overall pure premium in this unit is the squared frequency), and
-    predictions are converted back. Spec §10.8 first prescribed the label
-    ``S / exposure`` and the initial score ``log(sum(S) / sum(exposure))``;
-    the unit ``c`` replaces them for two reasons (D-080):
+    predictions are converted back. There are two reasons for this unit
+    (spec §10.8, D-080):
 
     * The model does not depend on the currency, as a benchmark model with
       fixed hyperparameters must not. The Tweedie gradients and hessians of
@@ -600,17 +622,18 @@ class LightGBMTweedie(_LightGBMModel):
 
     The features, their encoding and the hyperparameters are those of
     `LightGBMPoisson` (``LightGBMPoisson().hyperparameters``, fixed and not
-    tuned to a task, D-044); the objective, the variance power, ``deterministic=True`` and
-    ``force_row_wise=True`` cannot be changed. With the default single
-    thread and seed, two fits on the same data give identical predictions.
+    tuned to a task, D-044); the objective, the variance power,
+    ``deterministic=True`` and ``force_row_wise=True`` cannot be changed. With
+    the default single thread and seed, two fits on the same data give
+    identical predictions.
 
     **Data defects** (spec §13.9, D-127): as in `LightGBMPoisson`, missing
     values and values of a numeric feature outside its logical range are
     passed to LightGBM as missing, and a label outside its category list
     raises. Wherever the exposure is read above (the label, the weight, the
     unit ``c`` and the initial score), it is ``min(exposure, 1)``: a
-    recorded exposure above 1 is read as 1. On data without defects the fit
-    is that of v0.3.
+    recorded exposure above 1 is read as 1. On data without defects these
+    rules change nothing.
 
     Needs the ``baselines`` extra (lightgbm).
 
@@ -666,6 +689,8 @@ class LightGBMTweedie(_LightGBMModel):
     >>> model = LightGBMTweedie(num_boost_round=100).fit(train)
     >>> model
     LightGBMTweedie(num_boost_round=100)
+    >>> model.feature_names == tuple(train.X.columns)  # every column is used
+    True
     >>> prediction = model.predict(test)  # expected claim amount per year
     >>> prediction.shape == (len(test),), bool((prediction > 0).all())
     (True, True)
@@ -702,7 +727,30 @@ class LightGBMTweedie(_LightGBMModel):
         ValueError
             If the dataset has no claim counts (an unlabelled part), is
             empty, carries no claims table (``claims=None``) or has no
-            claims.
+            claims, or if a schema feature has a value outside its category
+            list.
+
+        Examples
+        --------
+        The fit does not depend on the currency. With the amounts in a unit
+        worth a quarter of the old one, every prediction is 4 times larger:
+
+        >>> import numpy as np
+        >>> from insbench import Dataset, make_task
+        >>> from insbench.baselines import LightGBMTweedie
+        >>> task = make_task(0, n_policies=5_000)
+        >>> train, test = task.split()
+        >>> converted = Dataset(
+        ...     policy_id=train.policy_id,
+        ...     X=train.X,
+        ...     exposure=train.exposure,
+        ...     claim_count=train.claim_count,
+        ...     claims=train.claims.assign(amount=4.0 * train.claims["amount"]),
+        ... )
+        >>> old = LightGBMTweedie(num_boost_round=50).fit(train).predict(test)
+        >>> new = LightGBMTweedie(num_boost_round=50).fit(converted).predict(test)
+        >>> bool(np.allclose(new, 4.0 * old))
+        True
         """
         name = type(self).__name__
         optional_import("lightgbm", name)
@@ -760,6 +808,22 @@ class LightGBMTweedie(_LightGBMModel):
         ValueError
             If ``data.X`` lacks a column the model was fitted with, or a schema
             feature has a value outside its category list.
+
+        Examples
+        --------
+        The prediction is an amount per year. The risk premium of a policy is
+        the prediction times its exposure:
+
+        >>> from insbench import make_task
+        >>> from insbench.baselines import LightGBMTweedie
+        >>> task = make_task(0, n_policies=5_000)
+        >>> train, test = task.split()
+        >>> pure_premium = LightGBMTweedie(num_boost_round=50).fit(train).predict(test)
+        >>> pure_premium.shape, bool((pure_premium > 0).all())
+        ((1000,), True)
+        >>> risk_premium = pure_premium * test.exposure
+        >>> bool((risk_premium <= pure_premium).all())  # no policy runs longer than a year
+        True
         """
         return self._predict(data)
 

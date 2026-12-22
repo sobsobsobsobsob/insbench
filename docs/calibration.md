@@ -558,7 +558,8 @@ interaction.
 
 Spec §12.8 (D-103, D-104, D-105) and the drift settings of spec §12.12
 (D-107). The knobs `covariate_drift` ξ, `concept_drift` ζ and `inflation` r
-are 0 in every level preset. The drift settings use ξ = 1 and, for the
+are 0 in the presets of levels 0 to 3; level 4 sets 0.5, 0.25 and 0.03
+(spec §13.10). The drift settings use ξ = 1 and, for the
 frequency, ζ = 1: stress settings, not realistic trends (spec §11). The
 values at ξ = 1 below are the exact population values of spec §12.8 at the
 start times τ = 0 and τ = 5 years.

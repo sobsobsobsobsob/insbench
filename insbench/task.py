@@ -362,7 +362,7 @@ class Dataset:
 
     A dataset without claim counts (``claim_count=None``, and then
     ``claims=None``) is *unlabelled*, as the published test part of a hidden
-    suite task (spec §14.10.2): `len`, `X`, `exposure`, `start_date`,
+    suite task (spec §14.10.2): ``len``, `X`, `exposure`, `start_date`,
     `policy_id` and the ``predict`` of every baseline work on it, while every
     ``fit``, `insbench.Task.evaluate` and its two siblings,
     `insbench.Task.ceilings` and ``coefficient_recovery`` raise
@@ -466,7 +466,7 @@ class Dataset:
     --------
     >>> import numpy as np
     >>> import pandas as pd
-    >>> from insbench.task import Dataset
+    >>> from insbench import Dataset
     >>> data = Dataset(
     ...     policy_id=np.array([1, 2, 3]),
     ...     X=pd.DataFrame({"driver_age": [23, 41, 67]}),
@@ -477,8 +477,8 @@ class Dataset:
     Dataset(n_policies=3, n_features=1, total_exposure=1.75, n_claims=1)
     >>> len(data)
     3
-    >>> float(data.claim_count.sum() / data.exposure.sum())  # observed annual frequency
-    0.5714285714285714
+    >>> round(float(data.claim_count.sum() / data.exposure.sum()), 4)  # claims per year
+    0.5714
 
     With the claims of the policies (policy 2 has one claim):
 
@@ -1032,12 +1032,12 @@ class Task:
 
     The task keeps the truth of every policy apart from the data: the true
     annual claim frequency ``lambda_true``, the true mean claim amount
-    ``mu_true`` and the true pure premium ``pp_true = lambda_true *
-    mu_true`` (spec §10.3). Models get datasets (`split`, `data`) that do not
-    contain it; `evaluate`, `evaluate_severity` and `evaluate_pure_premium`
-    compare predictions with it; `truth` hands it out on request; `ceilings`
-    gives the best Score a linear and an additive model of the frequency can
-    reach; `card` describes the world it comes from.
+    ``mu_true`` and the true pure premium ``pp_true = lambda_true * mu_true``
+    (spec §10.3). Models get datasets (`split`, `data`) that do not contain it;
+    `evaluate`, `evaluate_severity` and `evaluate_pure_premium` compare
+    predictions with it; `truth` hands it out on request; `ceilings` gives the
+    best Score a linear and an additive model of the frequency can reach;
+    `card` describes the world it comes from.
 
     A *defect task* (a task with a positive ``missing_rate``, ``error_rate``,
     ``duplicate_rate`` or ``exposure_error_rate``, spec §13) hands out
@@ -1053,8 +1053,9 @@ class Task:
         The level the knobs started from.
     seed : int
         The sample seed.
-    world : insbench.world.World
-        The world; it carries the resolved knobs and ``dgp_seed``.
+    world : object
+        The world, an internal object; it carries the resolved knobs and
+        ``dgp_seed``.
     data : Dataset
         All policies, with ``policy_id`` equal to 1, 2, ..., n, without
         claims (``data.claims is None``): they are passed as `claim_policy`
@@ -1071,20 +1072,20 @@ class Task:
         ``m`` (from 0) has ``claim_id`` ``m + 1``.
     start_day : numpy.ndarray
         The start day of every policy of `data`: integers from 0 to 1825,
-        days since 2021-01-01 (`insbench.timeline.ORIGIN`). If
-        ``data.start_date`` is not ``None`` it must be these dates.
+        days since 2021-01-01. If ``data.start_date`` is not ``None`` it must
+        be these dates.
     claim_offset : numpy.ndarray
         The day of every claim within its policy's period, in the order of
         `claim_policy`: integers from 0 to ``D - 1``, with ``D`` the days at
         risk of the policy (``exposure * 365``). The claim date is the start
         date plus the offset (spec §12.8).
-    observed : insbench.corruption.Observed or None, default None
-        The observed records of a defect task (`insbench.corruption.observe`),
-        ``None`` for every other task. Its ``X`` has the rows of `data` and
-        the columns of ``data.X`` in their order, its ``days`` are int64
-        between the clean days at risk and 448, its ``exposure`` is ``days /
-        365`` and its ``duplicated`` flags are bool, one per policy. The task
-        keeps read-only copies of the three arrays.
+    observed : object or None, default None
+        The observed records of a defect task, an internal object; ``None`` for
+        every other task. Its ``X`` has the rows of `data` and the columns of
+        ``data.X`` in their order, its ``days`` are int64 between the clean
+        days at risk and 448, its ``exposure`` is ``days / 365`` and its
+        ``duplicated`` flags are bool, one per policy. The task keeps read-only
+        copies of the three arrays.
 
     Attributes
     ----------
@@ -1116,6 +1117,12 @@ class Task:
     --------
     >>> from insbench import make_task
     >>> task = make_task(0, n_policies=2_000, dgp_seed=7, seed=42)
+    >>> task.level, task.n_policies, task.dgp_seed, task.seed
+    (0, 2000, 7, 42)
+    >>> task.knobs["target_freq"], task.knobs["signal_strength"]
+    (0.1, 0.6)
+    >>> task.data.X.shape  # all policies, unsplit
+    (2000, 10)
     >>> train, test = task.split()
     >>> len(train), len(test)
     (1600, 400)
@@ -1289,6 +1296,28 @@ class Task:
         of copies, and the copy of ``X`` is a full one (about 0.05 s for
         1,000,000 policies at level 4). `clean_data` gives the clean
         policies.
+
+        Examples
+        --------
+        >>> from insbench import make_task
+        >>> task = make_task(0, n_policies=2_000)
+        >>> data = task.data  # one copy, kept
+        >>> data.X.shape, list(data.X.columns[:3])
+        ((2000, 10), ['driver_age', 'licence_years', 'bonus_malus'])
+
+        The exposure, the claim counts and the start dates are not columns of
+        ``X``. The observed claim frequency is claims per year of exposure:
+
+        >>> round(float(data.claim_count.sum() / data.exposure.sum()), 3)
+        0.122
+        >>> str(data.start_date.min()) >= "2021-01-01"
+        True
+
+        A change to the copy does not reach the task:
+
+        >>> data.X["driver_age"] = 0
+        >>> bool((task.data.X["driver_age"] >= 18).all())
+        True
         """
         if self._record_id is not None:
             return self._records(np.arange(self._record_id.size, dtype=np.intp))
@@ -1657,10 +1686,10 @@ class Task:
         Returns
         -------
         Report
-            The report of `insbench.metrics.evaluate`, unchanged: Score,
-            Excess, Gini, calibration and the rest. ``print(report)`` shows a
-            compact table. The truth, the exposure and the claim counts are
-            the task's clean values of each row's policy: on a defect task a
+            The report of `insbench.evaluate`, unchanged: Score, Excess,
+            Gini, calibration and the rest. ``print(report)`` shows a compact
+            table. The truth, the exposure and the claim counts are the
+            task's clean values of each row's policy: on a defect task a
             copy row counts with its policy's clean exposure and claims, and
             ``total_exposure`` and the observed deviances are those of the
             clean exposure, not of ``on.exposure``.
@@ -1730,7 +1759,7 @@ class Task:
         Returns
         -------
         Report
-            The report of `insbench.metrics.evaluate_severity`, with
+            The report of `insbench.evaluate_severity`, with
             ``target="severity"`` and ``power=2.0``: Score, Excess, Gini,
             calibration and the rest. The observed deviances are per observed
             claim and ``NaN`` when the policies of `on` have no claims.
@@ -1742,9 +1771,9 @@ class Task:
         ValueError
             If `on` has no claim counts (an unlabelled part, spec §14.10.2),
             does not belong to this task (unknown ``policy_id``, or an
-            exposure or claim count that differs from the task's) or has no
-            policies, or if `pred_severity` has the wrong length or shape, or
-            values that are missing, not finite or not positive.
+            exposure, claim count or start date that differs from the task's)
+            or has no policies, or if `pred_severity` has the wrong length or
+            shape, or values that are missing, not finite or not positive.
 
         See Also
         --------
@@ -1808,7 +1837,7 @@ class Task:
         Returns
         -------
         Report
-            The report of `insbench.metrics.evaluate_pure_premium`, with
+            The report of `insbench.evaluate_pure_premium`, with
             ``target="pure_premium"`` and the power.
 
         Raises
@@ -1896,7 +1925,7 @@ class Task:
             in calendar time and ``lambda_true`` is its average over the
             policy's period; under ``inflation`` ``mu_true`` is the mean claim
             amount over the period, weighted by the claim times. Without them
-            (the presets) they depend on the features alone. The table is a
+            (levels 0 to 3) they depend on the features alone. The table is a
             copy.
 
         Raises
@@ -1978,7 +2007,7 @@ class Task:
         Examples
         --------
         >>> from insbench import make_task
-        >>> task = make_task(2, n_policies=1_000, dgp_seed=7, seed=42,
+        >>> task = make_task(0, n_policies=1_000, dgp_seed=7, seed=42,
         ...                  overrides={"missing_rate": 0.1, "duplicate_rate": 0.05})
         >>> data = task.data  # observed records: each copy follows its original
         >>> task.n_policies, len(data), int(data.X["bonus_malus"].isna().sum())
@@ -1986,7 +2015,7 @@ class Task:
         >>> clean = task.clean_data(data)
         >>> len(clean), int(clean.X.isna().sum().sum()), str(clean.X["bonus_malus"].dtype)
         (1000, 0, 'int64')
-        >>> twin = make_task(2, n_policies=1_000, dgp_seed=7, seed=42)  # no defects
+        >>> twin = make_task(0, n_policies=1_000, dgp_seed=7, seed=42)  # no defects
         >>> clean == twin.data
         True
         >>> train, test = task.split()
@@ -2002,19 +2031,18 @@ class Task:
     def ceilings(self, *, on: Dataset) -> Ceilings:
         """Return the largest Score a linear and an additive model can reach on a dataset.
 
-        The ceilings are those of the claim frequency (`evaluate`) only: in
-        insbench 0.2 there are no ceilings for the severity
-        (`evaluate_severity`) or the pure premium (`evaluate_pure_premium`).
+        The ceilings are those of the claim frequency (`evaluate`) only.
+        insbench has none for the severity (`evaluate_severity`) or the pure
+        premium (`evaluate_pure_premium`).
 
         The ceiling of a model class is the Score of its best predictor,
-        ``1 - min Excess / Excess(c*)``: the Kullback-Leibler projection of
-        the true frequency on the class (see `insbench.ceilings`). It is the
-        in-sample optimum of the class on `on`: a fitted model of the class
-        stays below it by its estimation error plus any approximation error
-        against the class, and the optimum overstates what unlimited training
-        data would give by about 0.003 on a 40,000-policy test part, more on
-        small datasets. The levels are defined through these ceilings (spec
-        §9).
+        ``1 - min Excess / Excess(c*)``: the Kullback-Leibler projection of the
+        true frequency on the class (spec §9). It is the in-sample optimum of
+        the class on `on`: a fitted model of the class stays below it by its
+        estimation error plus any approximation error against the class, and
+        the optimum overstates what unlimited training data would give by about
+        0.003 on a 40,000-policy test part, more on small datasets. The levels
+        are defined through these ceilings (spec §9).
 
         Parameters
         ----------
@@ -2033,9 +2061,9 @@ class Task:
             Both are ``NaN`` when all true frequencies of `on` are equal.
             ``area``, the noise features and the high-cardinality columns
             ``vehicle_model`` and ``postcode`` are part of neither class (spec
-            §12.6, D-097): at level 3, one minus the additive ceiling holds
-            the vehicle-model and postcode effects together with the
-            interactions.
+            §12.6, D-097): at levels 3 and 4, one minus the additive ceiling
+            holds the vehicle-model and postcode effects together with the
+            interactions, at level 4 the concept drift as well.
 
         Raises
         ------
@@ -2203,9 +2231,10 @@ class Task:
             calibration targets and the statistics achieved on this portfolio,
             claims and high-cardinality columns included, with those of the
             observed records last, the data licence and the disclaimer (card
-            schema version 4, spec §14.10.6). A task with a keyed sample seed
-            (a hidden suite task) has no card: ``TypeError``. A new, independent card on every
-            call; equal tasks give equal cards and byte-identical JSON.
+            schema version 4, spec §14.10.6). A new, independent card on every
+            call; equal tasks give equal cards and byte-identical JSON. A task
+            with a keyed sample seed (a hidden suite task) has no card:
+            ``TypeError``.
 
         Examples
         --------
@@ -2218,7 +2247,8 @@ class Task:
         >>> text = card.to_json()  # strict JSON, ready for a card.json file
         >>> card.corruption is None  # no data defects
         True
-        >>> card = make_task(4, n_policies=1_000, dgp_seed=7, seed=42).card()
+        >>> defects = {"missing_rate": 0.1, "missing_mechanism": "MNAR", "duplicate_rate": 0.05}
+        >>> card = make_task(0, n_policies=1_000, dgp_seed=7, seed=42, overrides=defects).card()
         >>> card.corruption["missing"]["mechanism"], card.corruption["duplicates"]["id_offset"]
         ('MNAR', 1000000000)
         >>> observed = card.calibration["achieved"]["observed"]
@@ -2546,9 +2576,10 @@ def make_task(
     The two seeds never interact. The world depends only on `dgp_seed` and
     the knobs; the features, the exposure and the split depend only on `seed`
     and the knobs of the portfolio; the claim counts and amounts depend on
-    both. The same arguments always give the same task: integer and
-    categorical data are identical on every platform and supported numpy
-    version, floats agree to a relative tolerance of 1e-10.
+    both. The same arguments always give the same task. Across the platforms
+    and numpy releases that ``docs/stability.md`` lists as verified, integer,
+    categorical and date data are identical and floats agree to a relative
+    tolerance of 1e-10.
 
     Every policy starts on a day from 2021-01-01 to 2025-12-31, drawn
     uniformly from the sample stream ``timeline/start``, and runs for its
@@ -2559,16 +2590,17 @@ def make_task(
     are uniform on the period.
 
     Three knobs make the portfolio and the truth move in calendar time (spec
-    §12.8), each 0 (off) at every preset:
+    §12.8), each 0 (off) at levels 0 to 3 and positive at level 4:
 
     * ``covariate_drift`` shifts the mix of the portfolio with the start
       date: drivers and vehicles get older, diesel gives way to hybrids,
       density rises. The truth stays the same function of the features.
     * ``concept_drift`` moves the true frequency from the world's to a
       second, drift world over the six years of the calendar, with a level
-      trend. ``lambda_true`` is then the average of the rate over the
-      policy's period, so the expected number of claims is still ``exposure
-      * lambda_true``, and the claim days follow the rate within the period.
+      trend. ``lambda_true`` is then the average of the rate over the policy's
+      period, so the expected number of claims is still
+      ``exposure * lambda_true``, and the claim days follow the rate within the
+      period.
     * ``inflation`` multiplies every claim amount by the price index
       ``(1 + inflation) ** t`` at its claim time ``t`` (years since
       2021-01-01, price level 1 there); ``mu_true`` is the mean claim amount
@@ -2612,13 +2644,13 @@ def make_task(
     Examples
     --------
     >>> from insbench import make_task
-    >>> task = make_task(level=2, n_policies=1_000, dgp_seed=7, seed=42,
+    >>> task = make_task(level=1, n_policies=1_000, dgp_seed=7, seed=42,
     ...                  overrides={"n_noise_features": 3})
     >>> task.n_policies, task.data.X.shape
     (1000, (1000, 13))
     >>> list(task.data.X.columns[-4:])
     ['area', 'aux_01', 'aux_02', 'aux_03']
-    >>> same = make_task(level=2, n_policies=1_000, dgp_seed=7, seed=42,
+    >>> same = make_task(level=1, n_policies=1_000, dgp_seed=7, seed=42,
     ...                  overrides={"n_noise_features": 3})
     >>> same.data == task.data
     True

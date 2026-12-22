@@ -317,13 +317,11 @@ class Report:
     and `to_dict` gives JSON-ready values. Each target is scored by a Tweedie
     deviance of power `power` with a truth ``t`` and a weight ``w`` per policy:
 
-    ============  =================  ======================  =============
-    `target`      ``t``              ``w``                   `power`
-    ============  =================  ======================  =============
-    frequency     ``lambda_true``    exposure ``e``          1 (Poisson)
-    severity      ``mu_true``        ``e * lambda_true``     2 (gamma)
-    pure_premium  ``pp_true``        exposure ``e``          in (1, 2)
-    ============  =================  ======================  =============
+    | `target`     | ``t``           | ``w``               | `power`     |
+    | ------------ | --------------- | ------------------- | ----------- |
+    | frequency    | ``lambda_true`` | exposure ``e``      | 1 (Poisson) |
+    | severity     | ``mu_true``     | ``e * lambda_true`` | 2 (gamma)   |
+    | pure_premium | ``pp_true``     | exposure ``e``      | in (1, 2)   |
 
     The attributes are described for the frequency; for the other targets
     read ``t`` for the true frequency and ``w`` for the exposure (spec §10.7).
@@ -357,8 +355,11 @@ class Report:
         the sums: the expected difference of the summed deviances is
         ``excess * sum(w)``.
     gini : float
-        Gini coefficient of the ranking induced by the prediction (see
-        `insbench.metrics.gini`); negative for a ranking worse than random.
+        Gini coefficient of the ranking induced by the prediction:
+        ``2 * integral(C(u) - u, 0, 1)``, with ``C(u)`` the share of the
+        expected claims ``w * t`` carried by the policies with the largest
+        predictions that hold a share ``u`` of the exposure. It is 0 for a
+        constant prediction and negative for a ranking worse than random.
     oracle_gini : float
         Gini coefficient of the ranking by the truth, the largest attainable
         value.
@@ -394,14 +395,14 @@ class Report:
     undefined value (``NaN``) equal to itself; this is the same as comparing
     their `to_dict` results. Reports are immutable and not hashable.
 
-    The printed table of the frequency is that of v0.1 (``insbench report:``
-    in the first line). The other targets name themselves there instead
-    (``insbench severity:``, ``insbench pure premium:``), and the pure premium
-    shows its power in an extra first row.
+    The printed table of a frequency report starts with ``insbench report:``.
+    The other targets name themselves there instead (``insbench severity:``,
+    ``insbench pure premium:``), and the pure premium shows its power in an
+    extra first row.
 
     Examples
     --------
-    >>> from insbench.metrics import evaluate
+    >>> from insbench import evaluate
     >>> report = evaluate(
     ...     [0.07, 0.12, 0.12, 0.31],
     ...     lambda_true=[0.05, 0.10, 0.15, 0.30],
@@ -432,7 +433,7 @@ class Report:
     The two middle policies have the same prediction and share decile 4; the
     deciles without policies are shown as ``-``. A pure-premium report:
 
-    >>> from insbench.metrics import evaluate_pure_premium
+    >>> from insbench import evaluate_pure_premium
     >>> report = evaluate_pure_premium(
     ...     [150.0, 260.0, 260.0, 610.0],
     ...     pp_true=[100.0, 200.0, 300.0, 600.0],
@@ -603,7 +604,7 @@ class Report:
         Examples
         --------
         >>> import json
-        >>> from insbench.metrics import evaluate
+        >>> from insbench import evaluate
         >>> report = evaluate([0.2], lambda_true=[0.1], exposure=[0.5], claim_count=[1])
         >>> out = report.to_dict()
         >>> out["score"] is None, out["n_claims"], round(out["excess"], 6)

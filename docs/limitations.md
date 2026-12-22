@@ -41,28 +41,49 @@ this on the hidden tasks. No technical measure prevents it: the rules ask for de
 **How much it is worth.** The statistic FR1 (spec §14.3) is the mean Score of a prediction that
 uses the generator code and no data of the task, except that its total is set to the true one; a
 Score below 0 counts as 0. A level passes the rule R-FR1 if FR1 is at
-least 0.08 below the best fitted baseline. On the tuning worlds (`dgp_seed` 0–99 for FR1, 0–19 for
-the baselines; 200,000 policies) levels 0, 1 and 4 fail it:
+least 0.08 below the best fitted baseline. The registered test on 1,000 worlds per level (W3,
+D-228; baselines on the tuning worlds 0–19, 200,000 policies) gives:
 
-| Level | FR1 | Best fitted baseline | Limit (baseline − 0.08) | R-FR1 on the tuning worlds |
+| Level | FR1 | Best fitted baseline | Limit (baseline − 0.08) | R-FR1 |
 | --- | --- | --- | --- | --- |
-| 0 | 0.9144 | 0.9886 (`PoissonGLM`) | 0.9086 | fails |
-| 1 | 0.9541 | 0.9786 (`PoissonGAM`) | 0.8986 | fails |
-| 2 | 0.7329 | 0.8907 (`LightGBMPoisson`) | 0.8107 | holds |
-| 3 | 0.6202 | 0.7555 (`LightGBMPoisson`) | 0.6755 | holds |
-| 4 | 0.6380 | 0.6597 (`LightGBMPoisson`) | 0.5797 | fails |
+| 0 | 0.9177 | 0.9886 (`PoissonGLM`) | 0.9086 | fails |
+| 1 | 0.9508 | 0.9786 (`PoissonGAM`) | 0.8986 | fails |
+| 2 | 0.7338 | 0.8907 (`LightGBMPoisson`) | 0.8107 | holds |
+| 3 | 0.6225 | 0.7555 (`LightGBMPoisson`) | 0.6755 | holds |
+| 4 | 0.6393 | 0.6597 (`LightGBMPoisson`) | 0.5797 | fails |
 
-These values decide no mark. The marks `family-informative` of the suite come from a confirmation
-on 1,000 other worlds (W3) and from the open tasks of the suite (W4); neither has been run
-([Acceptance](acceptance.md)). A second statistic, FR2, asks what a model gains when it learns its
-pair effects from other worlds. Levels 0 and 1 have no pair effects, so there it cannot show such
-a gain. It has not been measured on this family yet.
+**With the claims of the task it is worth more.** A second statistic, FR2, takes a model that
+learns the shapes of the pair effects from 80 other worlds of the public generator and their
+strengths from the training claims of the task. FR2 is its mean Score minus that of the best
+fitted baseline; the rule R-FR2 asks for at most −0.02. On the tuning worlds 0–19 (D-229):
+
+| Level | Model with the pair effects of other worlds | Best fitted baseline | FR2 | Worlds in which it wins | R-FR2 on the tuning worlds |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 0.9267 | 0.9886 | −0.0620 | 0 of 20 | holds |
+| 1 | 0.9439 | 0.9786 | −0.0347 | 0 of 20 | holds |
+| 2 | 0.9130 | 0.8907 | 0.0223 | 19 of 20 | fails |
+| 3 | 0.7572 | 0.7555 | 0.0017 | 11 of 20 | fails |
+| 4 | 0.6339 | 0.6597 | −0.0258 | 1 of 20 | holds |
+
+At level 2 this model beats every baseline of the package. Levels 0 and 1 have no pair effects,
+so there it cannot show such a gain. A better use of the code may reach more: an estimated
+ceiling for models that use the main directions of 99 other worlds is 0.92 at level 2, 0.77 at
+level 3 and 0.77 at level 4 *(prov.: it rests on an assumed cost of 0.00025 per parameter, and no
+model has reached it)*.
+
+A cell of the suite carries the mark `family-informative` when one of the two rules fails: R-FR1
+in the registered test, or R-FR2 on the open tasks of the suite (W4, not run yet;
+[Acceptance](acceptance.md)). `L0`, `L1`, `L4` and `L4T` carry it already. A high Score in such a
+cell can come from knowledge of the generator instead of the data. The mark changes no Score and
+no ranking.
 
 **A wider family was tried and not adopted.** Stage v1.0 tried worlds that also draw which
 features act, the shapes of the effects and the interacting pairs. After the second and last tuning
 pass such worlds missed their criteria at levels 0, 1 and 4, met them at level 2, and were not
 measured completely at level 3. The no-go rule fixed before the runs then applied, because it
-needs level 0 (D-217; spec §14.2 has the numbers). insbench 1.0 has one family.
+needs level 0 (D-217; spec §14.2 has the numbers). insbench 1.0 has one family. This has a cost:
+in the wider family FR2 was 0.01 to 0.02 lower at levels 2 to 4, although it failed R-FR2 at
+levels 2 and 3 too (D-229).
 
 ## Constants without a source
 
