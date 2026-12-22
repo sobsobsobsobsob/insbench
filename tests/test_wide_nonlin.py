@@ -66,7 +66,12 @@ from insbench.world import N_REF, reference_sample
 
 TOLERANCE = 1e-9
 MONOTONE = ("vehicle_age", "bonus_malus", "density")
-LATE = {11: 4, 24: 3, 27: 2, 37: 1}  # dgp_seed -> accepted candidate on the fixture reference
+HIGH_FLOOR = 0.25
+"""A floor above `NU_MIN` for the tests of the search: at `NU_MIN` it rarely passes candidate 0."""
+LATE = {5: 9, 7: 2, 11: 4, 14: 1, 24: 3, 27: 2, 34: 1, 37: 1}
+"""``dgp_seed`` -> accepted candidate at `HIGH_FLOOR` on the fixture reference (worlds 0-39)."""
+LATE_AT_NU_MIN = {96: 1, 99: 1}
+"""The same at `NU_MIN`, for the worlds 90-99."""
 
 
 @pytest.fixture(scope="module")
@@ -119,6 +124,12 @@ def streams(monkeypatch: pytest.MonkeyPatch) -> _Streams:
     spy = _Streams()
     monkeypatch.setattr(nonlin_module, "world_stream", spy)
     return spy
+
+
+@pytest.fixture
+def high_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Raise the floor to `HIGH_FLOOR`, so that some worlds search several candidates."""
+    monkeypatch.setattr(nonlin_module, "NU_MIN", HIGH_FLOOR)
 
 
 @pytest.fixture
@@ -235,10 +246,10 @@ def test_draw_anchor_picks_each_family_with_its_parameters(index):
 
 
 def test_draw_anchor_activity_and_edges():
-    assert WIDE_ACTIVITY == 0.7
-    below = draw_anchor("increasing", np.array([np.nextafter(0.7, 0.0), 0.0, 0, 0, 0, 0, 0]))
+    assert WIDE_ACTIVITY == 0.9
+    below = draw_anchor("increasing", np.array([np.nextafter(0.9, 0.0), 0.0, 0, 0, 0, 0, 0]))
     assert below.active
-    assert not draw_anchor("increasing", np.array([0.7, 0.0, 0, 0, 0, 0, 0])).active
+    assert not draw_anchor("increasing", np.array([0.9, 0.0, 0, 0, 0, 0, 0])).active
     assert draw_anchor("increasing", np.array([0.0, 1.0 - 2.0**-53, 0, 0, 0, 0, 0])).family == "cap"
     with pytest.raises(ValueError, match=f"expected {N_SHAPE_UNIFORMS} uniforms, got 6"):
         draw_anchor("increasing", np.zeros(6))
@@ -472,34 +483,43 @@ def test_component_is_standardised_and_round_trips(wide, reference):
 # --- candidates and the floor -----------------------------------------------------------------
 
 
-def test_the_accepted_candidate_is_the_first_that_qualifies(reference, shares):
-    assert (N_CANDIDATES, NU_MIN) == (50, 0.25)
+@pytest.mark.parametrize(
+    ("floor", "seeds", "late"),
+    [(NU_MIN, range(90, 100), LATE_AT_NU_MIN), (HIGH_FLOOR, range(40), LATE)],
+)
+def test_the_accepted_candidate_is_the_first_that_qualifies(
+    reference, shares, monkeypatch, floor, seeds, late
+):
+    assert (N_CANDIDATES, NU_MIN) == (50, 0.15)
+    monkeypatch.setattr(nonlin_module, "NU_MIN", floor)
     seen = {}
-    for seed in range(40):
+    for seed in seeds:
         shares.clear()
         component = build_nonlin(seed, reference, 0.0, world_structure="wide")
         assert component.wide is not None
         candidate = component.wide.candidate
         seen[seed] = candidate
         assert len(shares) == candidate + 1
-        assert all(share < NU_MIN for share in shares[:-1])
-        assert shares[-1] >= NU_MIN
+        assert all(share < floor for share in shares[:-1])
+        assert shares[-1] >= floor
         assert component.wide.nonlinear_share == shares[-1]
-    assert {seed: c for seed, c in seen.items() if c > 0} == LATE
+    assert {seed: c for seed, c in seen.items() if c > 0} == late
 
 
 @pytest.mark.parametrize("seed", [0, *LATE])
+@pytest.mark.usefixtures("high_floor")
 def test_nu_of_the_accepted_candidate_is_that_of_g_smooth(reference, seed):
     component = build_nonlin(seed, reference, 0.5, world_structure="wide")
     assert component.wide is not None
     share = component.wide.nonlinear_share
     assert share is not None
-    assert share >= NU_MIN
+    assert share >= HIGH_FLOOR
     recomputed = 1.0 - linear_share(reference, component.smooth_part(reference.view))
     assert recomputed == pytest.approx(share, abs=1e-12)
 
 
-@pytest.mark.parametrize("seed", [11, 24])
+@pytest.mark.parametrize("seed", [5, 11, 24])
+@pytest.mark.usefixtures("high_floor")
 def test_candidate_streams_and_their_order(streams, reference, seed):
     component = build_nonlin(seed, reference, 0.5, world_structure="wide")
     assert component.wide is not None
@@ -523,6 +543,7 @@ def test_candidate_streams_and_their_order(streams, reference, seed):
             assert streams.of(f"nonlin/{name}/wide/c{c:02d}") == [("random", N_SHAPE_UNIFORMS)]
 
 
+@pytest.mark.usefixtures("high_floor")
 def test_candidates_are_independent_draws(reference, monkeypatch):
     # DW F3: candidate c reads only its own stream, so the anchors of candidate c do not
     # depend on how many candidates the world tries, and the v0.4 draws serve all of them.
@@ -554,6 +575,7 @@ def test_candidates_are_independent_draws(reference, monkeypatch):
 
 
 @pytest.mark.parametrize("seed", [0, 11])
+@pytest.mark.usefixtures("high_floor")
 def test_the_floor_reads_g_smooth_only(reference, seed):
     # The accepted candidate and the smooth shapes do not depend on step_share.
     components = [

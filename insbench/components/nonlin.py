@@ -277,7 +277,7 @@ STEP_QUANTILES: Final[tuple[float, float]] = (0.2, 0.8)
 N_CANDIDATES: Final[int] = 50
 """Structure candidates of a wide frequency ``nonlin`` component (spec §14.2.5; prov.)."""
 
-NU_MIN: Final[float] = 0.25
+NU_MIN: Final[float] = 0.15
 r"""The non-linearity floor: smallest :math:`\nu = 1 - R^2` of :math:`g_\text{smooth}` (prov.)."""
 
 _LN2: Final[float] = 0.6931471805599453

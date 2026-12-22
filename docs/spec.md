@@ -7564,7 +7564,7 @@ For a target $T \in$ {`"frequency"`, `"severity"`} and
 
 $$
 x_j \text{ from } \texttt{<root>/<j>},\quad
-|b_j| = \operatorname{lu}(0.15, 1.5; x_j)
+|b_j| = \operatorname{lu}(0.5, 1; x_j)
 \quad (\text{the six numeric } j);
 \qquad
 (y_{f,1}, y_{f,2}) \text{ from } \texttt{<root>/<f>/wide}
@@ -7572,13 +7572,13 @@ x_j \text{ from } \texttt{<root>/<j>},\quad
 $$
 
 $$
-a_f = \begin{cases} 1 & f \in \texttt{CORE\_FEATURES} = (\texttt{driver\_age}, \texttt{bonus\_malus}) \\ \mathbb 1[y_{f,1} < 0.7] & \text{otherwise} \end{cases}
+a_f = \begin{cases} 1 & f \in \texttt{CORE\_FEATURES} = (\texttt{driver\_age}, \texttt{bonus\_malus}) \\ \mathbb 1[y_{f,1} < 0.9] & \text{otherwise} \end{cases}
 \qquad
 b_j = \begin{cases} \operatorname{sign}_T(j)\, |b_j| & a_j = 1 \\ +0.0 & a_j = 0 \end{cases}
 $$
 
 $$
-s_v = \operatorname{lu}(0.5, 2; y_{v,2}),
+s_v = \operatorname{lu}(0.5, 1.25; y_{v,2}),
 \qquad
 \gamma_{v,l} = \begin{cases} \tau_v\, s_v\, \xi_{v,l} & a_v = 1 \\ +0.0 & a_v = 0 \end{cases}
 \quad (\text{categorical } v),
@@ -7591,7 +7591,7 @@ effect is a positive zero, never $-0.0$. $y_{j,2}$ of a numeric feature is
 drawn and unused, so the nine wide streams have one layout. Then
 $r_\text{lin}$, its centre and scale, and $z_\text{lin} =
 \operatorname{std}(r_\text{lin})$ exactly as §5.2; the degeneracy guard of
-`build_lin` uses the scale 0.15 (the lower end of the wide range) instead of
+`build_lin` uses the scale 0.5 (the lower end of the wide range) instead of
 0.3. The two core coefficients are never zero, so $r_\text{lin}$ is never
 constant for lack of an effect.
 
@@ -7616,7 +7616,7 @@ is spare: drawn, never read, so the draw count does not depend on the family.
 `density` increasing; severity: `vehicle_age` and `density` decreasing,
 `bonus_malus` increasing):
 
-- activity $a_f = \mathbb 1[v_0 < 0.7]$; weight $\omega_f = \omega^\circ_f$ if
+- activity $a_f = \mathbb 1[v_0 < 0.9]$; weight $\omega_f = \omega^\circ_f$ if
   $a_f = 1$, else $0.0$;
 - family $F_f$ = `FAMILIES[min(floor(6 * v_1), 5)]`, with
   `FAMILIES = ("anchor", "convex", "concave", "sigmoid", "hinge", "cap")`
@@ -7674,7 +7674,7 @@ $$
 
 (`insbench.components._features.linear_share`, the $R^2$ of the least-squares
 fit on the linear design on $R$). The world uses the smallest $c$ with
-$\nu(c) \ge$ `NU_MIN` $= 0.25$; candidates are built in order and the first
+$\nu(c) \ge$ `NU_MIN` $= 0.15$; candidates are built in order and the first
 that qualifies ends the search. If none of the 50 qualifies:
 
 ```python
@@ -7872,9 +7872,9 @@ and the valley band are the first to move under the realism checks (D-172).
 | `WORLD_STRUCTURES` | `config` | `("narrow", "wide")` | values of the knob |
 | `WIDE_LEVELS` | `config` | `frozenset({0, 1, 2, 3, 4})` *(prov.)* | levels at which `"wide"` is accepted |
 | `CORE_FEATURES` | `components.shapes` | `("driver_age", "bonus_malus")` | always active; the only guaranteed directions |
-| `WIDE_ACTIVITY` | `components.shapes` | 0.7 *(prov.)* | $P(a_f = 1)$ outside the core (`lin` and monotone `nonlin`) |
-| `WIDE_COEFFICIENT_RANGE` | `components.lin` | $(0.15, 1.5)$, log-uniform *(prov.)* | $\lvert b_j \rvert$ |
-| `LEVEL_SCALE_RANGE` | `components.lin` | $(0.5, 2.0)$, log-uniform *(prov.)* | $s_v$ |
+| `WIDE_ACTIVITY` | `components.shapes` | 0.9 *(prov.)* | $P(a_f = 1)$ outside the core (`lin` and monotone `nonlin`) |
+| `WIDE_COEFFICIENT_RANGE` | `components.lin` | $(0.5, 1.0)$, log-uniform *(prov.)* | $\lvert b_j \rvert$ |
+| `LEVEL_SCALE_RANGE` | `components.lin` | $(0.5, 1.25)$, log-uniform *(prov.)* | $s_v$ |
 | `FAMILIES` | `components.shapes` | `anchor`, `convex`, `concave`, `sigmoid`, `hinge`, `cap`, each 1/6 *(prov.)* | monotone shape families |
 | `DATA_RANGE_PERCENT` | `components.shapes` | $(1, 99)$ *(prov.)* | $Q_{01}$, $Q_{99}$ |
 | `POWER_RANGE` | `components.shapes` | $(1.5, 4.0)$, log-uniform *(prov.)* | $p$ of `convex`, `concave` |
@@ -7887,7 +7887,7 @@ and the valley band are the first to move under the realism checks (D-172).
 | `VALLEY_POWER_RANGE` | `components.shapes` | $(1.5, 3.0)$ *(prov.)* | $q$ |
 | `VALLEY_RISE_RANGE` | `components.shapes` | $(0.5, 1.5)$, log-uniform *(prov.)* | $\rho$ |
 | `N_CANDIDATES` | `components.nonlin` | 50 *(prov.)* | candidates of the floor |
-| `NU_MIN` | `components.nonlin` | 0.25 *(prov.)* | the non-linearity floor |
+| `NU_MIN` | `components.nonlin` | 0.15 *(prov.)* | the non-linearity floor |
 | `WIDE_PAIRS` | `components.inter` | 35 pairs | the pair list of `"wide"` |
 | `FORM_PROBABILITIES` | `components.inter` | linear 0.4, threshold 0.3, hump 0.3 *(prov.)* | step B |
 | `THRESHOLD_QUANTILE_RANGE` | `components.inter` | $(0.2, 0.8)$ *(prov.)* | $q$ of threshold and hump |
@@ -7903,8 +7903,11 @@ share 95 % of R1–R3 (D-174); at most two passes (D-174).
 
 | Pass | Constant | From | To | Failed check or criterion it repairs |
 | --- | --- | --- | --- | --- |
-| 1 | — | — | — | — |
-| 2 | — | — | — | — |
+| 1 | none (first measurement) | — | — | — |
+| 2 | `WIDE_ACTIVITY` | 0.7 | 0.9 | R1 at every level, R2 at level 0 (D-216) |
+| 2 | `WIDE_COEFFICIENT_RANGE` | $(0.15, 1.5)$ | $(0.5, 1.0)$ | R1 at every level, R2 and R3 at level 0 |
+| 2 | `LEVEL_SCALE_RANGE` | $(0.5, 2.0)$ | $(0.5, 1.25)$ | R1 for `vehicle_brand`, `fuel` and `region` |
+| 2 | `NU_MIN` | 0.25 | 0.15 | keeps worlds buildable at activity 0.9 (D-216) |
 
 #### 14.2.11 Tuning, realism, registration (D-174)
 

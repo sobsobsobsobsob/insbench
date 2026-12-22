@@ -7545,3 +7545,45 @@ before the constants of pass 2 are chosen. Pass 2 is the last pass.
   (spec §14.2.11, step 3), so pass 2 measures the step-B rule again, and all
   verdicts, this one included, are those of the last pass. This gives step B
   a second chance, which is stated here before the result is known.
+
+## D-216 · 2026-12-22 · Constants of pass 2 of the wide family
+
+Applies the rule of D-215, with one addition stated below. Committed before
+pass 2 starts and before FR1 and FR2 of pass 1 are read.
+
+- **Pass 1, completed.** Besides the realism checks of D-215 one level
+  criterion fails: setting F of the drift criterion needs a margin of 4 noise
+  sd and misses it in worlds 2, 9 and 16 at level 0 (smallest 3.1) and in
+  world 13 at level 1 (3.65). Every other criterion of levels 0-4 holds.
+- **Constants:** `WIDE_ACTIVITY` 0.7 → 0.9, `WIDE_COEFFICIENT_RANGE`
+  (0.15, 1.5) → (0.5, 1.0), `LEVEL_SCALE_RANGE` (0.5, 2.0) → (0.5, 1.25),
+  `NU_MIN` 0.25 → 0.15. Nothing else moves; the valley band did not need to.
+- **Expected shares** (simulation of D-215; smallest over the checks R1-R3):
+  0.985 at level 0 (40,000 draws of the linear component), 0.982 at level 2
+  and 0.981 at level 3 (1,200 worlds each). Level 1 fails R3 for
+  `bonus_malus`: about 0.8 at activity 0.9.
+- **Addition to the rule.** D-215 asks for shares of R1-R3 only and overlooks
+  that the activity also decides whether a world can be built. W5 (spec
+  §14.14) allows no `WorldError` in 1,000 worlds and removes a level that has
+  one; levels 1-4 share their shapes, so they would fail together. At
+  activity 0.9 with the old floor, 7 of 6,000 simulated worlds had no
+  candidate. The chosen set must therefore also build: 0 of 24,000 fail with
+  the floor 0.15 (deepest search: between 30 and 39 of 50 candidates).
+- **Level 1 is not repaired.** By the letter of D-215 a set that covers levels
+  0-3 comes first, and one exists for R1-R3 alone: activity 0.99 and a floor
+  of about 0.2. It is not taken, because no floor suits level 1. Failures are
+  rare enough only near 0.15 (at 0.18 still 2 of 6,000), while the level-1
+  criterion (additive - linear at least 0.08) needs a floor of at least 0.206
+  at the smallest ratio of the two seen in pass 1 (0.39). Level 1 is measured
+  in pass 2 like the others and is expected to leave the candidate levels;
+  its suite cells are then narrow (spec §14.2.11, step 4).
+- **Drift.** No constant targets the failed margin. The signal is that of the
+  narrow family (smallest frozen-time proxy at level 0: 0.157, narrow 0.160);
+  the noise sd, measured on world 0 alone, is larger (0.043 against 0.035).
+  It can fail again by chance. That is accepted (D-211), and for level 0 it
+  would mean the no-go of spec §14.2.11, step 4.
+- **Reuse.** The narrow runs of pass 1 (`models_narrow_*`) stand for pass 2:
+  no constant of §14.2.10 enters a narrow world (invariant 1), and one task
+  is rerun to confirm it.
+- **Scripts** of the simulation are kept with the working notes of the stage,
+  not in the repository.

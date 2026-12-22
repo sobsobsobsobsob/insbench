@@ -403,7 +403,7 @@ def test_wide_main_effects_keep_the_core_directions():
     ages = np.arange(18.0, 91.0)
     malus = np.arange(50.0, 231.0)
     checked = 0
-    for seed in range(6):
+    for seed in (*range(6), 6, 18, 29):  # the last three have inactive features to check
         world = build_world(_wide(2), seed, n_ref=N_REF)
         effect = world.main_effect("bonus_malus", malus)
         assert (np.diff(effect) >= -1e-12).all(), seed

@@ -82,10 +82,10 @@ __all__ = [
 COEFFICIENT_RANGE: Final[tuple[float, float]] = (0.3, 1.0)
 """Range of the magnitude of a numeric coefficient :math:`b_j` (uniform)."""
 
-WIDE_COEFFICIENT_RANGE: Final[tuple[float, float]] = (0.15, 1.5)
+WIDE_COEFFICIENT_RANGE: Final[tuple[float, float]] = (0.5, 1.0)
 """Range of :math:`|b_j|` in the wide family (log-uniform; spec §14.2.4; prov.)."""
 
-LEVEL_SCALE_RANGE: Final[tuple[float, float]] = (0.5, 2.0)
+LEVEL_SCALE_RANGE: Final[tuple[float, float]] = (0.5, 1.25)
 """Range of the scale :math:`s_v` of the level effects in the wide family (log-uniform; prov.)."""
 
 _TRUTH_FEATURES: Final[tuple[str, ...]] = (*NUMERIC_FEATURES, *CATEGORICAL_FEATURES)

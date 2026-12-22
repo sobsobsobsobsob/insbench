@@ -98,7 +98,7 @@ __all__ = [
 CORE_FEATURES: Final[tuple[str, ...]] = ("driver_age", "bonus_malus")
 """Features whose ``lin`` effect is always active: the only guaranteed directions (prov.)."""
 
-WIDE_ACTIVITY: Final[float] = 0.7
+WIDE_ACTIVITY: Final[float] = 0.9
 """Probability that a feature outside the core acts (``lin``; monotone ``nonlin``) (prov.)."""
 
 FAMILIES: Final[tuple[str, ...]] = ("anchor", "convex", "concave", "sigmoid", "hinge", "cap")
