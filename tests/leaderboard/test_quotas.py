@@ -121,12 +121,15 @@ def test_order_of_the_quotas(rules, event):
     reserved = [event(n=n) for n in (1, 2, 3)]
     rejected = [event(n=n, outcome="rejected", codes=["E499"]) for n in range(10, 20)]
     everything = [*reserved, *rejected]
-    assert quotas.plan_deferral(iter(everything), rules, **ALICE, now=NOW).code == "E503"
-    assert quotas.plan_deferral(iter(reserved), rules, **ALICE, now=NOW).code == "E501"
+    # The step `plan` asks for E503 first, before it looks at a pull request (test_sweep.py).
+    assert quotas.rejected_quota(iter(everything), rules, **ALICE, now=NOW).code == "E503"
+    assert quotas.rejected_quota(iter(reserved), rules, **ALICE, now=NOW) is None
+    assert quotas.reserve_deferral(iter(reserved), rules, **ALICE, now=NOW).code == "E501"
     assert quotas.reserve_deferral(iter(everything), rules, **ALICE, now=NOW).code == "E501"
     other = {"login": "bob", "user_id": 2}
-    assert quotas.plan_deferral(iter(everything), rules, **other, now=NOW).code == "E502"
-    assert quotas.plan_deferral([], rules, **ALICE, now=NOW) is None
+    assert quotas.rejected_quota(iter(everything), rules, **other, now=NOW) is None
+    assert quotas.reserve_deferral(iter(everything), rules, **other, now=NOW).code == "E502"
+    assert quotas.reserve_deferral([], rules, **ALICE, now=NOW) is None
 
 
 def test_account_age(rules):

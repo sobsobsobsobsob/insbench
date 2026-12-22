@@ -15,7 +15,7 @@ Standard library only, and no function reads a clock.
 """
 
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import MappingProxyType
@@ -27,6 +27,7 @@ __all__ = [
     "CUT_LINE",
     "MESSAGES",
     "Problem",
+    "agreements",
     "deferred",
     "fenced",
     "problem",
@@ -41,6 +42,9 @@ __all__ = [
 
 CUT_LINE: Final = "(cut; the run summary lists every problem)"
 """The last line of a comment that was longer than ``comment_max_chars``."""
+
+_MAX_AGREEING: Final = 20
+"""The most entries with agreeing files that `agreements` names."""
 
 _REPOSITORY: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
 _URL: Final = re.compile(r"https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9._~/-]*)?")
@@ -320,9 +324,13 @@ def void(run_id: int) -> str:
     Returns
     -------
     str
-        The code and the message E900, a fixed text but for the run.
+        The code and the message E900, and what it means for the queue; a
+        fixed text but for the run.
     """
-    return " ".join(problem("E900", run_id=run_id))
+    return (
+        f"{' '.join(problem('E900', run_id=run_id))}. This commit stays in the queue, behind "
+        "the others; a new commit takes a new place."
+    )
 
 
 def stale(checked: datetime, days: int) -> str:
@@ -355,11 +363,45 @@ def _decimals(value: float, decimals: int) -> str:
     return f"{whole}.{fraction}"
 
 
+def agreements(similar: Sequence[Mapping[str, Any]], n_files: int) -> list[str]:
+    """Return the sentences about the entries whose files agree with those of an entry.
+
+    They state what was found (spec §14.9.6), not where the files come from.
+
+    Parameters
+    ----------
+    similar : sequence of Mapping
+        ``derived_auto`` of the result record.
+    n_files : int
+        ``source.n_files`` of the record.
+
+    Returns
+    -------
+    list of str
+        One sentence without a full stop for each of the first 20 entries, and
+        one with the number of the others.
+
+    Examples
+    --------
+    >>> agreements([{"submission_id": "ridge-glm-v2", "files": 12}], 180)
+    ['12 of 180 files agree with ridge-glm-v2']
+    """
+    said = [
+        f"{_count(item['files'])} of {_count(n_files)} files agree with "
+        f"{_plain(item['submission_id'])}"
+        for item in similar[:_MAX_AGREEING]
+    ]
+    if len(similar) > _MAX_AGREEING:
+        said.append(f"and {len(similar) - _MAX_AGREEING} more entries, listed in the record")
+    return said
+
+
 def scored(record: Mapping[str, Any], *, record_link: str, site_link: str, max_chars: int) -> str:
     """Return the comment on a scored submission.
 
     It shows the published numbers and none of the texts of the submission
-    (method, authors, team, description, URLs).
+    (method, authors, team, description, URLs), and names the entries of other
+    accounts with agreeing files.
 
     Parameters
     ----------
@@ -398,6 +440,7 @@ def scored(record: Mapping[str, Any], *, record_link: str, site_link: str, max_c
         )
         for row in rows
     ]
+    lines += agreements(record["derived_auto"], record["source"]["n_files"])
     return _comment(
         f"Scored under rules {_plain(scorer['rules'])} in run {_count(scorer['run_id'])}. The "
         "pull request is closed, not merged: that is the success state. Record: "

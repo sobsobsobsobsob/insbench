@@ -165,6 +165,19 @@ def _raw_csv(stage: Stage) -> None:
     table.write_text(text.replace("'=1+1", "=1+1"), encoding="utf-8")
 
 
+def _silent_about_the_copy(stage: Stage) -> None:
+    path = stage.root / "comments" / "38.jsonl"
+    text = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(text.replace("files agree", "files")) + "\n", encoding="utf-8")
+
+
+def _silent_page(stage: Stage) -> None:
+    page = stage.site / "index.md"
+    text = page.read_text(encoding="utf-8")
+    assert "files agree with" in text
+    page.write_text(text.replace("files agree with", "files"), encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     ("check", "tamper", "message"),
     [
@@ -181,6 +194,8 @@ def _raw_csv(stage: Stage) -> None:
         ("comments", _loose_text, "the comment on pull request 31 has text outside its fence"),
         ("site", _raw_page, "elements \\['b'\\]"),
         ("site", _raw_csv, "the CSV has another method"),
+        ("comments", _silent_about_the_copy, "the comment does not name the entry copied"),
+        ("site", _silent_page, "the page does not name the entry copied"),
     ],
 )
 def test_a_check_fails_when_its_property_is_broken(

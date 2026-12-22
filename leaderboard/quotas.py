@@ -22,7 +22,6 @@ __all__ = [
     "account_age",
     "counted_reservations",
     "daily_quota",
-    "plan_deferral",
     "rejected_quota",
     "reserve_deferral",
     "scored_quota",
@@ -142,10 +141,12 @@ def rejected_quota(
 ) -> Problem | None:
     """Apply the limit of rejected submissions per account (E503).
 
+    The step ``plan`` asks this first, before it looks at a pull request.
+
     Parameters
     ----------
     events : iterable of Event
-        Events of the ledger.
+        Events of the ledger, with the rejections of the current run.
     rules : RulesFile
         The rules file of the suite.
     login : str
@@ -182,39 +183,10 @@ def rejected_quota(
     )
 
 
-def plan_deferral(
-    events: Iterable[Event], rules: RulesFile, *, login: str, user_id: int, now: datetime
-) -> Problem | None:
-    """Apply the quotas in the order of the step ``plan``: E503, E501, E502.
-
-    Parameters
-    ----------
-    events : iterable of Event
-        Events of the ledger.
-    rules : RulesFile
-        The rules file of the suite.
-    login : str
-        The author of the pull request.
-    user_id : int
-        Its numeric id.
-    now : datetime
-        The time of the decision, aware.
-
-    Returns
-    -------
-    Problem or None
-        The first quota that is reached, or None.
-    """
-    known = list(events)
-    return rejected_quota(known, rules, login=login, user_id=user_id, now=now) or reserve_deferral(
-        known, rules, login=login, user_id=user_id, now=now
-    )
-
-
 def reserve_deferral(
     events: Iterable[Event], rules: RulesFile, *, login: str, user_id: int, now: datetime
 ) -> Problem | None:
-    """Apply the quotas that the job ``reserve`` counts again: E501, E502.
+    """Apply the quotas of scored submissions, in ``plan`` and again in ``reserve``: E501, E502.
 
     Parameters
     ----------

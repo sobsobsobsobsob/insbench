@@ -17,7 +17,7 @@ import subprocess
 import urllib.error
 import urllib.request
 import urllib.response
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -198,20 +198,24 @@ FILES = [
 ]
 
 
-def check(run_id, login, status, conclusion, started, head_repo=...):
+def check(run_id, login, status, conclusion, head_repo=...):
     repository = f"{login}/repo" if head_repo is ... else head_repo
-    return CheckRun(run_id, HEAD[3], repository, login, status, conclusion, started)
+    at = datetime(2027, 1, 10, 8, tzinfo=UTC) + timedelta(seconds=run_id - 100)
+    return CheckRun(run_id, HEAD[3], repository, login, status, conclusion, at)
 
 
 CHECKS = [
-    check(107, "alice", "in_progress", None, False),
-    check(106, "alice", "completed", "action_required", False),
-    check(105, "alice", "completed", "failure", False),
-    check(104, "bob", "completed", "success", True),
-    check(103, "alice", "completed", "success", True),
-    check(101, "mallory", "completed", "success", False, None),
+    check(107, "alice", "in_progress", None),
+    check(106, "alice", "completed", "action_required"),
+    check(105, "alice", "completed", "failure"),
+    check(104, "bob", "completed", "success"),
+    check(103, "alice", "completed", "success"),
+    check(102, "alice", "completed", "success"),
+    check(101, "mallory", "completed", "success", None),
 ]
-"""The runs of pull request 3; run 102 is older than 103 of the same pair and left out."""
+"""The runs of pull request 3, whoever started them."""
+STARTED = {105: False, 104: True, 103: True, 101: False}
+"""Whether a job of a run ever ran."""
 
 
 @pytest.fixture
@@ -224,9 +228,7 @@ def local(tmp_path):
     for pull in PULLS.values():
         made.register(pull, FILES if pull.number == 3 else [])
     for run in CHECKS:
-        # A run that did not count is recorded with its started job all the same.
-        made.register_run(dataclasses.replace(run, job_started=run.run_id not in (101, 105)))
-    made.register_run(check(102, "alice", "completed", "success", True))
+        made.register_run(run, job_started=STARTED.get(run.run_id, True))
     made.register_run(dataclasses.replace(CHECKS[-1], run_id=90, head_sha=HEAD[5]))
     made.register_account("alice", datetime(2019, 3, 4, 5, 6, 7, tzinfo=UTC))
     return made
@@ -238,8 +240,9 @@ def scenario(forge):
         "open": list(forge.open_pull_requests()),
         "one": [forge.pull_request(3), forge.pull_request(8)],
         "files": forge.changed_files(3),
-        "checks": forge.check_runs(HEAD[3]),
-        "no checks": forge.check_runs(HEAD[9]),
+        "checks": forge.check_runs([PULLS[3], PULLS[9]]),
+        "no pull requests": forge.check_runs([]),
+        "started": {n: forge.job_started(check(n, "alice", "completed", None)) for n in STARTED},
         "accounts": [forge.account_created("alice"), forge.account_created("nobody")],
         "branches": [forge.branch_head("main") is None, forge.branch_head("leaderboard-data")],
     }
@@ -257,8 +260,9 @@ def test_github_and_local_say_the_same(github, recorded, local):
         "open": [PULLS[3], PULLS[5], PULLS[9]],
         "one": [PULLS[3], PULLS[8]],
         "files": FILES,
-        "checks": CHECKS,
-        "no checks": [],
+        "checks": {3: CHECKS, 9: []},
+        "no pull requests": {},
+        "started": STARTED,
         "accounts": [datetime(2019, 3, 4, 5, 6, 7, tzinfo=UTC), None],
         "branches": [False, None],
         "closed": dataclasses.replace(PULLS[3], state="closed"),
@@ -285,8 +289,9 @@ def test_requests_of_github(github, recorded):
         assert request.full_url.startswith(f"{API}/")
     asked = [(request.get_method(), request.full_url) for request in forge.heard.requests]
     assert len(asked) == len(set(asked))
+    # One listing for all pull requests, and jobs only when they are asked for.
+    assert [url for _, url in asked if url.startswith(RUNS)] == [f"{RUNS}?per_page=100"]
     jobs = [url for _, url in asked if "/jobs" in url]
-    # No lookup for the open run 107, the unapproved run 106, and 102 behind 103.
     assert [url.split("/")[-2] for url in jobs] == ["105", "104", "103", "101"]
     writes = {r.get_method(): json.loads(r.data) for r in forge.heard.requests if r.data}
     assert writes == {"POST": {"body": "Hello \u00e9"}, "PATCH": {"state": "closed"}}
@@ -337,20 +342,6 @@ def test_the_number_of_changed_files(github, recorded, local):
     del item["body"]["changed_files"]
     assert github([item]).pull_request(3).n_files is None  # as in a list of GitHub
     assert local.pull_request(3).n_files == len(FILES)
-
-
-def test_the_lookups_of_jobs_are_bounded(local):
-    """Runs without a started job, which an account can make in any number."""
-    made = [check(5000 + k, "alice", "in_progress", None, False) for k in range(9)]
-    made += [check(1000 + k, "alice", "completed", "failure", False) for k in range(50)]
-    made += [check(100 + k, "bob", "completed", "failure", False) for k in range(3)]
-    looked = []
-    kept = fg._runs_until_started(made, lambda run: bool(looked.append(run.actor_login)))
-    assert looked == ["alice"] * fg._LOOKUPS + ["bob"] * 3
-    assert kept == made[: 9 + fg._LOOKUPS] + made[-3:]
-    for run in made:
-        local.register_run(dataclasses.replace(run, head_sha=HEAD[9]))
-    assert len(local.check_runs(HEAD[9])) == len(kept)
 
 
 def test_endless_and_foreign_pages(github):
@@ -439,29 +430,158 @@ def test_an_account_that_cannot_be_read_is_unknown_but_an_outage_is_not(github):
     assert github([quoted]).account_created("a/..?b") is None
 
 
-def test_a_missing_workflow_concerns_every_pull_request(github):
-    exchange = {
-        "method": "GET",
-        "url": f"{RUNS}?head_sha={HEAD[3]}&event=pull_request&per_page=100",
-        "status": 404,
-        "body": {},
-    }
-    forge = github([exchange])
-    forge_error(lambda: forge.check_runs(HEAD[3]), "submission-check.yml", unavailable=True)
+# --- the check runs --------------------------------------------------------------------
 
 
-def test_check_runs_on_a_second_page(github, recorded):
-    """Runs of another account for the same commit do not hide those of the author."""
-    listed = next(item for item in recorded if item["url"].startswith(f"{RUNS}?head_sha=333"))
-    [last] = [run for run in listed["body"]["workflow_runs"] if run["id"] == 103]
-    listed["body"]["workflow_runs"].remove(last)
-    listed["link"] = f'<{listed["url"]}&page=2>; rel="next"'
-    second = {**listed, "url": f"{listed['url']}&page=2", "body": {"workflow_runs": [last]}}
-    del second["link"]
-    listed["body"]["workflow_runs"] = [
-        run for run in listed["body"]["workflow_runs"] if run["id"] != 102
+def heads(n):
+    """Return pull requests 1 to n of as many accounts, each with a head commit of its own."""
+    return [
+        dataclasses.replace(
+            PULLS[3], number=k, head_sha=f"{k:040x}", user_login=f"user-{k}", user_id=k
+        )
+        for k in range(1, n + 1)
     ]
-    assert github([*recorded, second]).check_runs(HEAD[3]) == CHECKS
+
+
+def run_of(pull, run_id, *, login=None, **changes):
+    login = login or pull.user_login
+    return {
+        "id": run_id,
+        "event": "pull_request",
+        "head_sha": pull.head_sha,
+        "head_repository": {"full_name": f"{login}/repo"},
+        "actor": {"login": login, "id": 1},
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2027-01-10T08:00:05Z",
+        **changes,
+    }
+
+
+def runs_page(query, runs, total=None, **more):
+    """Return the recorded answer to one listing of check runs."""
+    body = {"total_count": len(runs) if total is None else total, "workflow_runs": runs}
+    exchange = {"method": "GET", "url": f"{RUNS}?{query}per_page=100", "status": 200, "body": body}
+    return {**exchange, **more}
+
+
+def head_page(pull, runs, total=None, actor="", **more):
+    actor = f"&actor={actor}" if actor else ""
+    query = f"head_sha={pull.head_sha}&event=pull_request{actor}&"
+    return runs_page(query, runs, total, **more)
+
+
+def ids_of(found):
+    return {number: [run.run_id for run in runs] for number, runs in found.items()}
+
+
+def test_one_listing_serves_every_pull_request(github):
+    """GitHub is asked for all runs of the workflow if that takes no more requests."""
+    first, second, third = heads(3)
+    runs = [run_of(first, 1000 - k) for k in range(100)]
+    last = [run_of(second, 7), run_of(third, 6, event="push"), run_of(second, 5)]
+    forge = github([runs_page("", runs, 103), runs_page("page=2&", last, 103)])
+    found = ids_of(forge.check_runs([third, second, first]))
+    assert found == {3: [], 2: [7, 5], 1: list(range(1000, 900, -1))}
+    assert len(forge.heard.requests) == 2
+
+
+def test_each_head_is_asked_for_when_the_workflow_has_more_runs(github):
+    """After a year the listing of all runs is longer than the queue."""
+    first, second = heads(2)
+    pages = [runs_page("", [run_of(first, 900)] * 100, 201)]
+    pages += [head_page(first, [run_of(first, 900)]), head_page(second, [run_of(second, 4)])]
+    forge = github(pages)
+    assert ids_of(forge.check_runs([first, second])) == {1: [900], 2: [4]}
+    assert len(forge.heard.requests) == 3
+    forge = github(pages[1:])  # for one pull request its own runs are the shorter listing
+    assert ids_of(forge.check_runs([first])) == {1: [900]}
+
+
+def test_the_listing_of_all_runs_takes_half_of_the_requests_at_most(github, monkeypatch):
+    """It can turn out useless, and the other way must still reach the first of the queue."""
+    monkeypatch.setattr(fg, "_RUN_REQUESTS", 4)
+    pulls = heads(5)
+    two = [runs_page("", [run_of(pulls[0], 9)] * 100, 200), runs_page("page=2&", [], 200)]
+    each = [head_page(pull, [run_of(pull, pull.number)]) for pull in pulls]
+    forge = github([*two, *each])
+    assert ids_of(forge.check_runs(pulls)) == {1: [9, 1], 2: [2]}  # two pages, then two heads
+    forge = github([runs_page("", [run_of(pulls[0], 9)] * 100, 201), *each])
+    assert ids_of(forge.check_runs(pulls)) == {1: [9, 1], 2: [2], 3: [3]}
+
+
+def test_a_listing_that_moved_while_it_was_read_is_not_used(github):
+    """A new run pushes the oldest one behind the last page: it could be the first of a head."""
+    first, second = heads(2)
+    newest = [run_of(first, 1000 - k) for k in range(100)]
+    moved = [newest[-1], *[run_of(second, 899 - k) for k in range(99)]]  # 800 is not there
+    forge = github(
+        [
+            runs_page("", newest, 200),
+            runs_page("page=2&", moved, 201),
+            head_page(first, newest),
+            head_page(second, [run_of(second, 899 - k) for k in range(100)]),
+        ]
+    )
+    assert ids_of(forge.check_runs([first, second]))[2][-1] == 800
+    assert len(forge.heard.requests) == 4
+
+
+def test_runs_of_others_do_not_hide_those_of_the_author(github):
+    """Anyone can push the public commit to a fork and make runs for it, without number."""
+    [pull] = heads(1)
+    flood = [run_of(pull, 1000 - k, login="mallory") for k in range(100)]
+    own = run_of(pull, 3)
+    forge = github([head_page(pull, flood, 990), head_page(pull, [own], actor="user-1")])
+    assert ids_of(forge.check_runs([pull])) == {1: [*range(1000, 900, -1), 3]}
+    assert len(forge.heard.requests) == 2
+
+
+def test_an_answer_about_one_pull_request_leaves_the_others_alone(github, capsys):
+    first, second, third = heads(3)
+    lost = head_page(second, [], status=422)
+    odd = head_page(third, [run_of(third, 5, created_at=None)])
+    forge = github([runs_page("", [], 999), head_page(first, [run_of(first, 9)]), lost, odd])
+    assert ids_of(forge.check_runs([first, second, third])) == {1: [9]}
+    assert capsys.readouterr().out.splitlines() == [
+        "2: the check runs: HTTP status 422",
+        "3: the check runs: GitHub answered in an unexpected form",
+    ]
+    # An odd run in the listing of all runs does not stop the others either.
+    bad = [run_of(first, 9), run_of(second, 8, status=None)]
+    forge = github([runs_page("", bad), head_page(first, bad[:1]), head_page(second, bad[1:])])
+    assert ids_of(forge.check_runs([first, second])) == {1: [9]}
+    refused = github([runs_page("", [], status=403)])
+    forge_error(
+        lambda: refused.check_runs([first, second]), "not available", unavailable=True, status=403
+    )
+
+
+def test_the_requests_for_check_runs_are_bounded(github, monkeypatch):
+    """Those that come first are looked up; the others are not in the answer."""
+    monkeypatch.setattr(fg, "_RUN_REQUESTS", 4)
+    pulls = heads(9)
+    pages = [head_page(pull, [run_of(pull, pull.number)]) for pull in pulls]
+    pages[1] = head_page(pulls[1], [], 101)  # needs a second request
+    pages.append(head_page(pulls[1], [], actor="user-2"))
+    forge = github([runs_page("", [], 401), *pages])
+    assert ids_of(forge.check_runs(pulls)) == {1: [1], 2: []}
+    assert len(forge.heard.requests) == 4
+    pages[2] = head_page(pulls[2], [], 101)
+    forge = github([runs_page("", [], 401), pages[0], pages[3], pages[2]])
+    order = [pulls[0], pulls[3], pulls[2]]  # the last request does not settle the third
+    assert ids_of(forge.check_runs(order)) == {1: [1], 4: [4]}
+
+
+def test_a_missing_workflow_concerns_every_pull_request(github):
+    for exchange in (head_page(PULLS[3], [], status=404), runs_page("", [], status=404)):
+        forge = github([exchange])
+        pulls = [PULLS[3]] if "head_sha" in exchange["url"] else [PULLS[3], PULLS[9]]
+        forge_error(
+            lambda forge=forge, pulls=pulls: forge.check_runs(pulls),
+            "submission-check.yml",
+            unavailable=True,
+        )
 
 
 @pytest.mark.skipif(os.name == "nt", reason="git serves the branch on ubuntu-24.04 only")

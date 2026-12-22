@@ -200,7 +200,8 @@ def test_fixed_comments():
     )
     assert comments.void(5) == (
         "E900 internal scoring error in run 5; nothing was scored and no quota was used. The "
-        "maintainers see this run"
+        "maintainers see this run. This commit stays in the queue, behind the others; a new "
+        "commit takes a new place."
     )
     assert comments.stale(NOW, 30) == (
         "Closed: the last check of this pull request (2027-02-01) rejected it or waited for "
@@ -243,6 +244,28 @@ def test_scored_comment_shows_numbers_and_no_text_of_the_submission(record_docum
     ]
     for word in ("METHOD", "AUTHOR", "TEAM", "DESCRIPTION", "CODE", "PAPER", "alice"):
         assert word not in body
+
+
+def test_the_scored_comment_names_the_entries_with_agreeing_files(record_document):
+    """What was found, inside the fence, and no judgement."""
+    similar = [{"submission_id": f"entry-{k:02d}", "files": k} for k in range(1, 23)]
+    record = record_document(source={"n_files": 180}, derived_auto=similar[:2])
+    link = "https://example.org/"
+    body = comments.scored(record, record_link=link, site_link=link, max_chars=MAX)
+    _, inside, after = split(body)
+    assert inside[-2:] == [
+        "1 of 180 files agree with entry-01",
+        "2 of 180 files agree with entry-02",
+    ]
+    assert after == ""
+    record = record_document(source={"n_files": 180}, derived_auto=similar)
+    body = comments.scored(record, record_link=link, site_link=link, max_chars=MAX)
+    assert split(body)[1][-2:] == [
+        "20 of 180 files agree with entry-20",
+        "and 2 more entries, listed in the record",
+    ]
+    for word in ("copy", "copied", "derived", "detected", "plagiar"):
+        assert word not in body.lower()
 
 
 def test_links_are_built_from_checked_parts(record_document):

@@ -29,8 +29,17 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from leaderboard import build_site
-from leaderboard.build_site import FILES, INVALID_URL, REDACTED, build, csv_text, escape, visible
-from leaderboard.ledger import LedgerError, file_bytes, result_file
+from leaderboard.build_site import (
+    FILES,
+    INVALID_URL,
+    REDACTED,
+    WITHDRAWN,
+    build,
+    csv_text,
+    escape,
+    visible,
+)
+from leaderboard.ledger import WITHDRAWALS, LedgerError, file_bytes, result_file
 from tests.leaderboard.conftest import NOW, ROOT, SUITE, merged
 
 LABELS = ("L0", "L1", "L2", "L3", "L4", "L4T")
@@ -51,6 +60,11 @@ def cells(means: Mapping[str, float], *, sd=0.05, n_worlds=12, floored=0, part="
         if part == "open":
             out[label]["per_world"] = {f"{label}-O{w:02d}": mean for w in range(1, n_worlds + 1)}
     return out
+
+
+def similar(*names: str, files: int = 1) -> list[dict[str, Any]]:
+    """Return ``derived_auto`` of a record."""
+    return [{"submission_id": name, "files": files} for name in names]
 
 
 def flat(mean: float, labels: Sequence[str] = LABELS) -> dict[str, float]:
@@ -95,7 +109,7 @@ class Ledger:
             "action": action,
             "track": None,
             "fields": [],
-            "note": f"note of {action}",
+            "note": WITHDRAWALS[0] if action == "withdraw" else f"note of {action}",
             "issue": "https://github.com/example/insbench/issues/12",
             "by": "alice",
             "date": day,
@@ -347,17 +361,17 @@ def test_severity_and_pure_premium_have_their_own_order_and_no_rank(ledger):
 
 
 def test_a_derived_row_follows_the_rows_it_names_among_equal_keys(ledger):
-    ledger.add("copy", derived_auto=["original", "other"])
+    ledger.add("copy", derived_auto=similar("original", "other"))
     ledger.add("original")
     ledger.add("later")
     ledger.add("other")
-    ledger.add("above", frequency(0.6), derived_auto=["original"])
+    ledger.add("above", frequency(0.6), derived_auto=similar("original"))
     assert ledger.build().ids == ["above", "original", "later", "other", "copy"]
 
 
 def test_rows_that_name_each_other_keep_the_order_of_their_time(ledger):
-    ledger.add("one", derived_auto=["two"])
-    ledger.add("two", derived_auto=["one"])
+    ledger.add("one", derived_auto=similar("two"))
+    ledger.add("two", derived_auto=similar("one"))
     assert ledger.build().ids == ["one", "two"]
 
 
@@ -445,21 +459,54 @@ def test_open_columns_at_the_edges(ledger):
 
 
 def test_badges_and_the_number_of_scored_submissions(ledger):
-    both = {"submission": {"declarations": {"derived_from": ["first"]}}, "derived_auto": ["third"]}
+    both = {"submission": {"declarations": {"derived_from": ["first"]}}}
+    both |= {"derived_auto": similar("third", files=2)}
     ledger.add("first")
     ledger.add("second", **both)
-    ledger.add("third", submitter={"login": "bob", "id": 7})
+    ledger.add("third", submitter={"login": "bob", "id": 7}, derived_auto=similar("first"))
     reference = {"kind": "reference", "submission": {"track": "reference"}}
     ledger.add("baseline-null", **reference)
     site = ledger.build()
     lines = dict(zip(site.ids, site.table("frequency"), strict=True))
     assert lines["first"]["Declared track"] == "blind"
-    assert lines["second"]["Declared track"] == "blind derived"
-    titles = {small.attrs.get("title") for small in site.tree.all("small")}
-    assert "declared: first; detected: third" in titles
+    assert lines["second"]["Declared track"] == "blind derived similar"
+    assert lines["third"]["Declared track"] == "blind similar"
+    titles = {(s.text, s.attrs.get("title")) for s in site.tree.all("small")}
+    assert {
+        ("derived", "declared: first"),
+        ("similar", "2 of 2 files agree with third"),
+        ("similar", "1 of 2 files agree with first"),
+    } <= titles
     assert lines["first"]["Submitted by"] == lines["second"]["Submitted by"] == "alice (2 scored)"
     assert lines["third"]["Submitted by"] == "bob (1 scored)"
     assert lines["baseline-null"]["Submitted by"] == "alice"  # outside every quota
+
+
+def test_agreeing_files_are_stated_and_not_judged(ledger):
+    ledger.add("first")
+    ledger.add("second", derived_auto=similar("first"), source={"n_files": 2})
+    many = [f"entry-{k:02d}" for k in range(25)]
+    ledger.add("third", derived_auto=similar(*many))
+    site = ledger.build()
+    rows = {row["submission_id"]: row for row in site.json["rows"]}
+    assert (rows["first"]["derived"], rows["first"]["similar"]) == (False, False)
+    assert (rows["second"]["derived"], rows["second"]["similar"]) == (False, True)
+    assert rows["second"]["derived_auto"] == similar("first")
+    assert rows["second"]["n_files"] == 2
+    [note] = rows["second"]["notes"]
+    assert note["text"] == "1 of 2 files agree with first."
+    [long] = rows["third"]["notes"]
+    assert long["text"].count("files agree with") == 20
+    assert long["text"].endswith("; and 5 more entries, listed in the record.")
+    # Everybody can read the sentence: it is a note, not only the title of the badge.
+    shown = [item.text for item in site.tree.all("li") if "id" in item.attrs]
+    assert "second: 1 of 2 files agree with first." in shown
+    line = next(row for row in site.csv if row["submission_id"] == "second")
+    assert (line["derived"], line["similar"], line["derived_auto"]) == ("false", "true", "first:1")
+    assert line["n_files"] == "2"
+    assert "not where the predictions come from" in site.page
+    for word in ("copy", "copied", "detected", "plagiar"):
+        assert word not in site.page.lower()
 
 
 def test_links_to_github(ledger):
@@ -538,19 +585,58 @@ def test_the_highest_revision_is_shown_with_the_rules_of_each(ledger):
 
 
 def test_withdraw(ledger):
-    ledger.add("gone", frequency(0.9), submission={"method": "Gone model"})
-    ledger.add("stays", frequency(0.5))
-    ledger.amend("2027-03-01", "gone", "withdraw", note="two accounts")
-    ledger.amend("2027-03-02", "gone", "annotate", note="a later remark")
+    """The site keeps the number of the pull request, the day and a fixed reason; nothing else."""
+    ledger.add("gone-id", frequency(0.9), submission={"method": "Gone model", "team": "Gone team"})
+    ledger.add("stays", frequency(0.5), source={"pull_request": 41})
+    ledger.amend("2027-03-01", "gone-id", "withdraw", note=WITHDRAWALS[2])
+    ledger.amend("2027-03-02", "gone-id", "annotate", note="a later remark")
     site = ledger.build()
     assert site.ids == ["stays"]
     assert site.json["rows"][0]["rank"] == 1
     assert site.json["rows"][0]["scored_submissions"] == 2  # a withdrawn result keeps counting
-    tables, end = site.page.split("\n## Withdrawn\n")
-    assert "gone" not in tables
+    end = site.page.split("\n## Withdrawn\n")[1]
     (item,) = Tree(end).root.all("li")
-    assert item.text == "Gone model gone: two accounts (2027-03-01, issue)"
-    assert "https://github.com/example/insbench/issues/12" in hrefs(item)
+    assert item.text == f"Pull request 17, 2027-03-01: {WITHDRAWALS[2]}"
+    assert hrefs(item) == set()  # neither the pull request nor the issue holds only our words
+    for name, content in site.files.items():
+        for text in (b"gone", b"Gone", b"a later remark", b"issues/12"):
+            assert text not in content, name
+
+
+def test_a_withdrawn_entry_is_not_named_by_others(ledger):
+    """An id can be an abusive text, and other entries repeat it."""
+    ledger.add("bad-words", submitter={"login": "bob", "id": 7})
+    ledger.add("good-id")
+    declared = {"submission": {"declarations": {"derived_from": ["bad-words", "good-id"]}}}
+    ledger.add("second-id", derived_auto=similar("bad-words", "good-id"), **declared)
+    ledger.add("third-id", derived_auto=similar("bad-words"))
+    assert b"bad-words" in ledger.build().files["index.md"]
+    ledger.amend("2027-03-01", "bad-words", "withdraw", note=WITHDRAWALS[4])
+    site = ledger.build()
+    for name, content in site.files.items():
+        assert b"bad-words" not in content, name
+    rows = {row["submission_id"]: row for row in site.json["rows"]}
+    assert rows["second-id"]["declarations"]["derived_from"] == [WITHDRAWN, "good-id"]
+    assert rows["second-id"]["derived_auto"] == similar("good-id")
+    assert [note["text"] for note in rows["second-id"]["notes"]] == [
+        "1 of 2 files agree with good-id."
+    ]
+    # What is withdrawn no longer counts, so nothing is left to say about this one.
+    assert (rows["third-id"]["similar"], rows["third-id"]["notes"]) == (False, [])
+
+
+def test_the_withdrawn_pull_requests_are_listed_by_day(ledger):
+    for number, name in ((30, "aaa-id"), (20, "bbb-id"), (25, "ccc-id")):
+        ledger.add(name, source={"pull_request": number})
+    ledger.amend("2027-03-02", "aaa-id", "withdraw")
+    ledger.amend("2027-03-02", "bbb-id", "withdraw", note=WITHDRAWALS[1])
+    ledger.amend("2027-03-01", "ccc-id", "withdraw", note=WITHDRAWALS[3])
+    end = ledger.build().page.split("\n## Withdrawn\n")[1]
+    assert [item.text for item in Tree(end).root.all("li")] == [
+        f"Pull request 25, 2027-03-01: {WITHDRAWALS[3]}",
+        f"Pull request 20, 2027-03-02: {WITHDRAWALS[1]}",
+        f"Pull request 30, 2027-03-02: {WITHDRAWALS[0]}",
+    ]
 
 
 def test_every_entry_withdrawn(ledger):
@@ -691,7 +777,7 @@ def add_hostile(ledger: Ledger) -> None:
     for index, url in enumerate([*URLS, *GOOD_URLS]):
         ledger.add(f"url-{index:02d}", submission={"code_url": url, "paper_url": url})
     ledger.amend("2027-03-01", "text-00", "annotate", note=f"{SCRIPT} @bob $x$ =1")
-    ledger.amend("2027-03-01", "text-01", "withdraw", note=f"{SCRIPT} [x](javascript:alert(1))")
+    ledger.amend("2027-03-01", "text-01", "withdraw")
 
 
 def assert_harmless(tree: Element, *, tags=TAGS, attributes=ATTRIBUTES) -> None:

@@ -14,7 +14,7 @@ The commands hand their results on as files: ``plan.json`` and
 ``decisions.json`` in the directory ``--queue`` and ``reserved.json`` in
 ``--reserved``, canonical JSON with the suite, the mode and the run
 (`read_plan`, `read_decisions`, `read_reservations`). They take the suite, the
-mode, the pull request and the run from the environment (`Run`).
+mode, the pull request, what to skip and the run from the environment (`Run`).
 
 ``plan`` and ``reserve`` need the standard library only; insbench is imported
 inside the functions of the other commands. From the first byte of the key on,
@@ -35,7 +35,8 @@ import sys
 import tempfile
 import warnings
 from array import array
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -77,6 +78,7 @@ from leaderboard.ledger import (
     latest_revisions,
     parse_document,
     pending_reservations,
+    read_amendments,
     read_events,
     read_rules,
     results_directory,
@@ -85,11 +87,12 @@ from leaderboard.ledger import (
     sketches_agree,
     time_text,
     verify_ledger,
+    withdrawn_ids,
 )
 from leaderboard.quotas import (
     NEW_ACCOUNT_LABEL,
     account_age,
-    plan_deferral,
+    rejected_quota,
     reserve_deferral,
     stale_event,
 )
@@ -132,6 +135,9 @@ ENVIRONMENTS: Final[Mapping[str, str]] = MappingProxyType(
 RULES_DIRECTORY: Final = Path(__file__).resolve().parent / "rules"
 """The rules files of the checkout that runs."""
 
+AMENDMENTS_DIRECTORY: Final = RULES_DIRECTORY.parent / "amendments"
+"""The amendments of the checkout that runs."""
+
 ENV_DIRECTORY: Final = RULES_DIRECTORY.parent / "env"
 """The lock files of the scoring environment, ``<suite>.txt`` (spec §14.9.7)."""
 
@@ -142,6 +148,8 @@ _TRUSTED: Final = ("OWNER", "MEMBER", "COLLABORATOR")
 _SUBMISSIONS: Final = "leaderboard/submissions/"
 _README: Final = f"{_SUBMISSIONS}README.md"
 _MAX_PROBLEMS: Final = 20
+_LOOKUPS: Final = 5
+"""The most check runs of a head commit whose jobs are looked up."""
 _KEPT_REQUESTS: Final = 300
 """Requests of the hour that ``plan`` leaves to ``reserve`` and ``record`` (prov.)."""
 _SUITE_DATA: Final = "suite-data/insbench/suite/data"
@@ -201,6 +209,9 @@ class Run:
         ``reference`` and ``rescore``.
     run_id, run_attempt : int
         ``GITHUB_RUN_ID`` and ``GITHUB_RUN_ATTEMPT``.
+    skip : tuple of str
+        ``LB_SKIP``: the submission ids, separated by spaces, that mode
+        ``rescore`` leaves as they are.
     """
 
     suite: str
@@ -208,6 +219,7 @@ class Run:
     pull_request: int | None
     run_id: int
     run_attempt: int
+    skip: tuple[str, ...] = ()
 
     @classmethod
     def from_environment(cls) -> "Run":
@@ -232,12 +244,18 @@ class Run:
         only = os.environ.get("LB_PR") or None
         if only is not None and mode == "sweep":
             raise SweepError("LB_PR is for the modes reference and rescore")
+        skip = tuple(os.environ.get("LB_SKIP", "").split())
+        if skip and mode != "rescore":
+            raise SweepError("LB_SKIP is for the mode rescore")
+        if not all(map(SUBMISSION_ID.fullmatch, skip)):
+            raise SweepError("the variable LB_SKIP holds something else than submission ids")
         return cls(
             suite=suite,
             mode=mode,
             pull_request=None if only is None else _number("LB_PR", only),
             run_id=_number("GITHUB_RUN_ID", setting("GITHUB_RUN_ID")),
             run_attempt=_number("GITHUB_RUN_ATTEMPT", setting("GITHUB_RUN_ATTEMPT")),
+            skip=skip,
         )
 
     @property
@@ -330,9 +348,14 @@ class Candidate:
         The revision of the result to be made: 1, but in mode ``rescore``.
     files_sha256 : str or None
         The digest that the files must have (mode ``rescore``).
-    derived_auto : list of str or None
-        The list of the revision before this one (mode ``rescore``); None if
-        it has to be found.
+    derived_auto : list of dict or None
+        The list of the revision before this one without withdrawn entries
+        (mode ``rescore``); None if it has to be found.
+    place : str or None
+        Its place in the queue: when GitHub made the first check run of its
+        head commit; in mode ``reference`` when it was opened, None in mode
+        ``rescore``. Of two candidates with the same files or the same id the
+        one with the earlier place goes first.
     newer : list of str
         The entries that were reserved after this one, when a lost reservation
         is completed: this one is no copy of them.
@@ -346,7 +369,8 @@ class Candidate:
     kind: str = "submission"
     revision: int = 1
     files_sha256: str | None = None
-    derived_auto: list[str] | None = None
+    derived_auto: list[dict[str, Any]] | None = None
+    place: str | None = None
     newer: list[str] = field(default_factory=list)
 
 
@@ -453,6 +477,23 @@ def _subject(item: Mapping[str, Any]) -> dict[str, Any]:
     return {key: item[key] for key in _SUBJECT}
 
 
+def _event(
+    run: Run, item: Mapping[str, Any], outcome: str, at: datetime, codes: tuple[str, ...] = ()
+) -> Event:
+    """Return an event of this run about a decision or a reservation."""
+    return Event(
+        suite=run.suite,
+        mode=run.mode,
+        **_subject(item),
+        outcome=outcome,
+        codes=codes,
+        result=None,
+        run_id=run.run_id,
+        run_attempt=run.run_attempt,
+        at=at,
+    )
+
+
 def _refused(item: Mapping[str, Any], problems: Iterable[tuple[str, str]]) -> dict[str, Any]:
     """Return a decision ``rejected``, or ``deferred`` if its problem is one of E501-E504."""
     listed = [list(found) for found in problems][:_MAX_PROBLEMS]
@@ -556,34 +597,99 @@ def _concerns(pull: PullRequest, run: Run) -> bool:
     )
 
 
-def _was_checked(pull: PullRequest, runs: Iterable[CheckRun]) -> bool:
-    """Return whether a check run of this author and head repository ran (E504).
+def _own_runs(pull: PullRequest, runs: Iterable[CheckRun]) -> list[CheckRun]:
+    """Return the check runs that the author of a pull request made for its head commit.
 
-    Its conclusion is not trusted, because the pull request controls its code.
-    That it ran shows that GitHub, or a maintainer, let the account run it.
+    Others can push the same commit to a fork of their own and open a pull
+    request with it, or make runs for it; those runs say nothing about this one.
     """
-    return pull.head_repo is not None and any(
-        run.head_sha == pull.head_sha
-        and run.status == "completed"
-        and run.conclusion in ("success", "failure")
-        and run.job_started
+    return [
+        run
+        for run in runs
+        if run.head_sha == pull.head_sha
+        and pull.head_repo is not None
         and run.head_repo is not None
         and run.head_repo.lower() == pull.head_repo.lower()
         and run.actor_login.lower() == pull.user_login.lower()
-        for run in runs
-    )
+    ]
+
+
+def _finished(run: CheckRun) -> bool:
+    return run.status == "completed" and run.conclusion in ("success", "failure")
+
+
+def _was_checked(forge: Forge, runs: Iterable[CheckRun]) -> bool:
+    """Return whether one of the author's check runs ran (E504).
+
+    Its conclusion is not trusted, because the pull request controls its code.
+    That it ran shows that GitHub, or a maintainer, let the account run it.
+    Closing and reopening a pull request makes any number of runs and each
+    lookup is a request, so only the newest `_LOOKUPS` are asked about.
+    """
+    return any(forge.job_started(run) for run in list(filter(_finished, runs))[:_LOOKUPS])
+
+
+def _in_rounds(
+    pulls: Iterable[PullRequest], place: Callable[[PullRequest], datetime]
+) -> list[PullRequest]:
+    """Order by place, but take the first of every account before the second of any."""
+    seen: Counter[int] = Counter()
+    ranked = []
+    for pull in sorted(pulls, key=lambda pull: (place(pull), pull.number)):
+        ranked.append((seen[pull.user_id], pull))
+        seen[pull.user_id] += 1
+    return [pull for _, pull in sorted(ranked, key=lambda item: item[0])]
+
+
+@dataclass(frozen=True)
+class _Queued:
+    """A pull request with the check runs of its author, the newest first, and its place."""
+
+    pull: PullRequest
+    runs: list[CheckRun]
+    place: datetime
+
+
+def _queue(forge: Forge, pulls: Iterable[PullRequest], events: Iterable[Event]) -> list[_Queued]:
+    """Return the pull requests in the order in which mode ``sweep`` looks at them.
+
+    The place of a pull request is the time at which GitHub made the first
+    check run for its present head commit: neither the date of a commit, which
+    its author writes, nor the opening of the pull request, which may be older
+    than its files. The accounts take turns (`_in_rounds`). A head commit that
+    was reserved before and ended void comes after all that were not, and one
+    without a finished check run, which cannot be scored yet, comes last.
+    """
+    waiting = _in_rounds(pulls, lambda pull: pull.created_at)
+    found = forge.check_runs(waiting)
+    runs, places = {}, {}
+    groups: tuple[list[PullRequest], ...] = ([], [], [])
+    void = {(event.pull_request, event.head_sha) for event in events if event.outcome == "void"}
+    for pull in waiting:
+        if pull.number not in found:
+            print(f"{pull.number} waits: its check runs could not be read")
+            continue
+        own = runs[pull.number] = _own_runs(pull, found[pull.number])
+        places[pull.number] = min((run.created_at for run in own), default=pull.created_at)
+        failed = (pull.number, pull.head_sha) in void
+        groups[(1 if failed else 0) if any(map(_finished, own)) else 2].append(pull)
+    return [
+        _Queued(pull, runs[pull.number], places[pull.number])
+        for group in groups
+        for pull in _in_rounds(group, lambda pull: places[pull.number])
+    ]
 
 
 def _waits(
-    forge: Forge, pull: PullRequest, events: list[Event], rules: RulesFile, now: datetime
+    forge: Forge, queued: _Queued, events: Iterable[Event], rules: RulesFile, now: datetime
 ) -> list[Problem]:
-    """Return what defers a pull request in mode ``sweep``: E504, or the first quota.
+    """Return what defers a submission in mode ``sweep``: E504, or E501 or E502.
 
     E504 is said once per head commit, so both of its reasons are looked at:
     the author would never hear of the second one.
     """
-    reasons = []
-    if not _was_checked(pull, forge.check_runs(pull.head_sha)):
+    pull, reasons = queued.pull, []
+    if not _was_checked(forge, queued.runs):
         reasons.append(problem("E504 check", sha7=pull.head_sha))
     login = pull.user_login
     known = NEW_ACCOUNT_LABEL in pull.labels
@@ -596,7 +702,7 @@ def _waits(
     )
     if young is not None:
         reasons.append(young)
-    late = plan_deferral(events, rules, login=login, user_id=pull.user_id, now=now)
+    late = reserve_deferral(events, rules, login=login, user_id=pull.user_id, now=now)
     return reasons or ([] if late is None else [late])
 
 
@@ -608,15 +714,19 @@ def plan(
     rules: RulesFile,
     max_files: int,
     now: datetime,
+    withdrawn: Collection[str] = (),
 ) -> tuple[list[Candidate], list[dict[str, Any]]]:
     """Choose the candidates of a run (spec §14.9.2, ``plan``).
 
     A pull request whose head commit has a terminal event is dropped before
     any request about it, and so is one whose head commit has a reservation
-    without an outcome: a maintainer completes that with mode ``rescore``. An
-    exception about one pull request rejects it with E499 and leaves the others
-    alone; when GitHub does not answer at all, or the requests of this step are
-    used up, the pull requests that are left wait for the next run.
+    without an outcome: a maintainer completes that with mode ``rescore``. The
+    rest is looked at in the order of `_queue`. An account that has reached the
+    limit of rejections, those of this run included, waits (E503) before its
+    files are listed. An exception about one pull request rejects it with E499
+    and leaves the others alone; when GitHub does not answer at all, or the
+    requests of this step are used up, the pull requests that are left wait for
+    the next run.
 
     Parameters
     ----------
@@ -632,26 +742,28 @@ def plan(
         The most files of a submission.
     now : datetime
         The time of the decisions, aware.
+    withdrawn : collection of str
+        The entries that amendments withdraw: mode ``rescore`` leaves them.
 
     Returns
     -------
     candidates : list of Candidate
-        At most ``max_candidates_per_sweep``, the oldest pull request first;
-        in mode ``rescore`` every result, or what pull request
-        `Run.pull_request` has.
+        At most ``max_candidates_per_sweep``, in queue order; in mode
+        ``rescore`` every result that is neither withdrawn nor in `Run.skip`,
+        or what pull request `Run.pull_request` has of them.
     decisions : list of dict
         ``rejected``, ``deferred`` and ``stale`` (`read_decisions`).
 
     Raises
     ------
     SweepError
-        If mode ``rescore`` finds nothing.
+        If mode ``rescore`` finds nothing, or `Run.skip` names an unknown entry.
     ForgeError
         If the list of pull requests cannot be read.
     """
     events = read_events(ledger, run.suite)
     if run.mode == "rescore":
-        return _rescored(run, ledger, events), []
+        return _rescored(run, ledger, events, withdrawn), []
     taken = set(latest_revisions(results_directory(ledger, run.suite)))
     pending = pending_reservations(events)
     for event in pending:
@@ -663,8 +775,17 @@ def plan(
     reserved = {(event.pull_request, event.head_sha) for event in pending}
     candidates: list[Candidate] = []
     decisions: list[dict[str, Any]] = []
+    rejections: list[Event] = []
 
-    def examine(pull: PullRequest, subject: dict[str, Any]) -> None:
+    def refuse(subject: Mapping[str, Any], problems: Iterable[tuple[str, str]]) -> None:
+        decision = _refused(subject, problems)
+        decisions.append(decision)
+        if decision["decision"] == "rejected":
+            codes = tuple(code for code, _ in decision["problems"])
+            rejections.append(_event(run, subject, "rejected", now, codes))
+
+    def examine(queued: _Queued, subject: dict[str, Any]) -> None:
+        pull = queued.pull
         files = forge.changed_files(pull.number, max_files + 1)
         if not _inside(files):
             if len(files) > max_files:
@@ -688,62 +809,93 @@ def plan(
         if not problems and (pull.head_repo is None or pull.user_id == GHOST[1]):
             raise ForgeError("the head repository or the author is gone")
         if problems:
-            decisions.append(_refused(subject, problems))
+            refuse(subject, problems)
             return
-        late = _waits(forge, pull, events, rules, now) if run.mode == "sweep" else []
+        late = _waits(forge, queued, events, rules, now) if run.mode == "sweep" else []
         if late:
-            decisions.append(_refused(subject, late))
+            refuse(subject, late)
             return
         kind = "reference" if run.mode == "reference" else "submission"
-        candidates.append(Candidate(**subject, kind=kind))
+        candidates.append(Candidate(**subject, kind=kind, place=time_text(queued.place)))
 
-    for pull in list(forge.open_pull_requests()):
-        if not _concerns(pull, run):
-            continue
-        subject: dict[str, Any] = {
+    def subject_of(pull: PullRequest) -> dict[str, Any]:
+        return {
             "pull_request": pull.number,
             "head_sha": pull.head_sha,
             "login": pull.user_login,
             "user_id": pull.user_id,
             "submission_id": None,
         }
+
+    waiting: list[PullRequest] = []
+    for pull in list(forge.open_pull_requests()):
+        if not _concerns(pull, run):
+            continue
         number, head = pull.number, pull.head_sha
         stale = stale_event(events, rules, pull_request=number, head_sha=head, now=now)
         if stale is not None:
-            decisions.append({**subject, "decision": "stale", "checked": time_text(stale.at)})
-            continue
-        if (
-            (number, head) in reserved
-            or has_terminal_event(events, pull_request=number, head_sha=head)
-            or len(candidates) >= rules.max_candidates_per_sweep
+            checked = time_text(stale.at)
+            decisions.append({**subject_of(pull), "decision": "stale", "checked": checked})
+        elif (number, head) not in reserved and not has_terminal_event(
+            events, pull_request=number, head_sha=head
         ):
-            continue
-        try:
-            examine(pull, subject)
-        except ForgeUnavailableError as error:
-            print(f"{error}: the other pull requests wait for the next run")
-            break
-        except Exception:
-            decisions.append(_refused({**subject, "submission_id": None}, [problem("E499")]))
+            waiting.append(pull)
+    try:
+        if run.mode == "sweep":
+            queue = _queue(forge, waiting, events)
+        else:
+            queue = [_Queued(pull, [], pull.created_at) for pull in waiting]
+        for queued in queue:
+            if len(candidates) >= rules.max_candidates_per_sweep:
+                break
+            pull, subject = queued.pull, subject_of(queued.pull)
+            if run.mode == "sweep":
+                known = [*events, *rejections]
+                login, user_id = pull.user_login, pull.user_id
+                late = rejected_quota(known, rules, login=login, user_id=user_id, now=now)
+                if late is not None:
+                    # Its files are not listed. That it is a submission at all is known from a
+                    # check run: the workflow runs for changes of leaderboard/submissions only.
+                    if queued.runs:
+                        refuse(subject, [late])
+                    continue
+            try:
+                examine(queued, subject)
+            except ForgeUnavailableError:
+                raise
+            except Exception:
+                refuse(subject_of(pull), [problem("E499")])
+    except ForgeUnavailableError as error:
+        print(f"{error}: the other pull requests wait for the next run")
     return candidates, decisions
 
 
-def _rescored(run: Run, ledger: Path, events: list[Event]) -> list[Candidate]:
+def _rescored(
+    run: Run, ledger: Path, events: list[Event], withdrawn: Collection[str]
+) -> list[Candidate]:
     """Return the candidates of mode ``rescore``.
 
     With a pull request that has a reservation without an outcome, because the
     push of ``record`` failed, only that reservation is completed.
     """
     directory = results_directory(ledger, run.suite)
+    taken = latest_revisions(directory)
+    lost = [
+        event
+        for event in pending_reservations(events)
+        if event.submission_id is not None and event.submission_id not in taken
+    ]
+    unknown = set(run.skip) - taken.keys() - {event.submission_id for event in lost}
+    if unknown:
+        raise SweepError(f"LB_SKIP names {min(unknown)}, which has no result")
     if run.pull_request is not None:
-        taken = latest_revisions(directory)
         open_ones = {
             event.submission_id: Candidate(
                 pull_request=event.pull_request,
                 head_sha=event.head_sha,
                 login=event.login,
                 user_id=event.user_id,
-                submission_id=event.submission_id,
+                submission_id=str(event.submission_id),
                 kind="reference" if event.mode == "reference" else "submission",
                 newer=sorted(
                     {
@@ -753,31 +905,48 @@ def _rescored(run: Run, ledger: Path, events: list[Event]) -> list[Candidate]:
                     }
                 ),
             )
-            for event in pending_reservations(events)
-            if event.pull_request == run.pull_request
-            and event.submission_id is not None
-            and event.submission_id not in taken
+            for event in lost
+            if event.pull_request == run.pull_request and event.submission_id not in run.skip
         }
         if open_ones:
             return list(open_ones.values())
-    found = [
-        Candidate(
-            pull_request=result.record["source"]["pull_request"],
-            head_sha=result.record["source"]["head_sha"],
-            login=result.record["submitter"]["login"],
-            user_id=result.user_id,
-            submission_id=result.submission_id,
-            kind=result.record["kind"],
-            revision=result.revision + 1,
-            files_sha256=result.files_sha256,
-            derived_auto=list(result.record["derived_auto"]),
+    found = []
+    for result in iter_results(directory, run.suite, latest=True):
+        number = result.record["source"]["pull_request"]
+        if run.pull_request not in (None, number):
+            continue
+        if result.submission_id in withdrawn or result.submission_id in run.skip:
+            why = "withdrawn" if result.submission_id in withdrawn else "named in LB_SKIP"
+            print(f"{number} is left out: its result is {why}")
+            continue
+        found.append(
+            Candidate(
+                pull_request=number,
+                head_sha=result.record["source"]["head_sha"],
+                login=result.record["submitter"]["login"],
+                user_id=result.user_id,
+                submission_id=result.submission_id,
+                kind=result.record["kind"],
+                revision=result.revision + 1,
+                files_sha256=result.files_sha256,
+                derived_auto=[
+                    item
+                    for item in result.record["derived_auto"]
+                    if item["submission_id"] not in withdrawn
+                ],
+            )
         )
-        for result in iter_results(directory, run.suite, latest=True)
-        if run.pull_request in (None, result.record["source"]["pull_request"])
-    ]
     if not found:
         raise SweepError("there is no result and no open reservation to score again")
     return found
+
+
+def _withdrawn(amendments: Path, ledger: Path, suite: str) -> set[str]:
+    """Return the entries of a suite that the amendments of ``main`` withdraw."""
+    if not amendments.is_dir():
+        raise SweepError("the directory of the amendments is missing")
+    known = latest_revisions(results_directory(ledger, suite))
+    return withdrawn_ids(read_amendments(amendments, suite, known))
 
 
 def _max_files(suite_data: Path, suite: str) -> int:
@@ -805,7 +974,13 @@ def _plan_command(args: argparse.Namespace) -> int:
         forge = open_forge(args.forge, Path(workdir), keep=_KEPT_REQUESTS)
         check_checkout(forge, args.ledger)
         candidates, decisions = plan(
-            forge, run, ledger=args.ledger, rules=rules, max_files=max_files, now=current_time()
+            forge,
+            run,
+            ledger=args.ledger,
+            rules=rules,
+            max_files=max_files,
+            now=current_time(),
+            withdrawn=_withdrawn(args.amendments, args.ledger, run.suite),
         )
     _write(args.out / "plan.json", {**run.header, "candidates": list(map(asdict, candidates))})
     _write(args.out / "decisions.json", {**run.header, "decisions": decisions})
@@ -884,7 +1059,7 @@ def _oversized(found: tuple[str, str], missing: Iterable[str]) -> Problem:
 
 
 def _compared(result: Result) -> Result:
-    """Return what copy detection needs of a result, small enough to keep all of them."""
+    """Return what is compared with new files, small enough to keep it of every result."""
     sketches = {
         name: {"mean_log": kept["mean_log"], "values": array("d", kept["values"])}
         for name, kept in result.sketches.items()
@@ -908,6 +1083,7 @@ def validate(
     ledger: Path,
     suite_data: Path,
     rules: RulesFile,
+    withdrawn: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """Fetch and check the candidates (spec §14.9.2, ``validate``).
 
@@ -915,10 +1091,11 @@ def validate(
     runner (no memory, no disk) ends the command and rejects nobody. When
     GitHub does not answer, the candidates that are left wait for the next run.
 
-    Whether a submission is a copy (E404, E405, `derived_auto`) is decided
-    against the results. A candidate with the submission id of an earlier one,
-    or with files that agree with its files, therefore names it in ``after``:
-    `reserve` takes it only if nothing that goes first is reserved in this run.
+    The id and the files of a submission (E404, E405, `derived_auto`) are
+    compared with those of the results. A candidate with the submission id of
+    one that has an earlier place, or with files that agree with its files,
+    therefore names it in ``after``: `reserve` takes it only if nothing that
+    goes first is reserved in this run.
 
     Parameters
     ----------
@@ -937,6 +1114,9 @@ def validate(
         ``<suite>/definition.json`` and ``manifest.json`` as committed.
     rules : RulesFile
         The rules of the suite.
+    withdrawn : collection of str
+        The entries that amendments withdraw: no files are compared with
+        theirs. Their ids stay taken.
 
     Returns
     -------
@@ -955,31 +1135,32 @@ def validate(
     definition, manifest = _load_suite(suite_data, run.suite)
     layout, open_truth = suite_layout(manifest), _open_truth(definition, manifest)
     decisions: list[dict[str, Any]] = []
+    places = {c.pull_request: (c.place or "", c.pull_request) for c in candidates}
 
     @functools.cache
     def results() -> list[Result]:
         """Read the results once: a year of them takes longer than the rest of the job."""
-        directory = results_directory(ledger, run.suite)
-        return [_compared(result) for result in iter_results(directory, run.suite, latest=True)]
+        found = iter_results(results_directory(ledger, run.suite), run.suite, latest=True)
+        return [_compared(result) for result in found if result.submission_id not in withdrawn]
 
-    def rivals(candidate: Candidate, files_sha256: str, sketches: Mapping[str, Any]) -> list[int]:
-        """Return the earlier candidates with the same id, the same files or agreeing files."""
-        return [
-            other["pull_request"]
-            for other in decisions
-            if other["decision"] == "valid"
-            and (
-                other["submission_id"] == candidate.submission_id
-                or other["files_sha256"] == files_sha256
-                or (
-                    other["user_id"] != candidate.user_id
-                    and any(
-                        name in sketches and sketches_agree(sketches[name], kept)
-                        for name, kept in other["sketch"].items()
-                    )
-                )
+    def before(decision: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+        """Return the submissions of an earlier place with the same id or agreeing files."""
+
+        def rival(other: Mapping[str, Any]) -> bool:
+            if any(other[key] == decision[key] for key in ("submission_id", "files_sha256")):
+                return True
+            return other["user_id"] != decision["user_id"] and any(
+                name in decision["sketch"] and sketches_agree(decision["sketch"][name], kept)
+                for name, kept in other["sketch"].items()
             )
+
+        own = places[decision["pull_request"]]
+        found = [
+            other
+            for other in decisions
+            if other["decision"] == "valid" and places[other["pull_request"]] < own and rival(other)
         ]
+        return sorted(found, key=lambda other: places[other["pull_request"]])
 
     def check(candidate: Candidate) -> dict[str, Any]:
         item = asdict(candidate)
@@ -1018,8 +1199,6 @@ def validate(
                 if run.mode != "rescore" and result.files_sha256 == submission.files_sha256:
                     return _refused(item, [problem("E405", id=result.submission_id)])
             derived = derived_auto(sketches, candidate.user_id, older)
-        digest = submission.files_sha256
-        after = [] if run.mode == "rescore" else rivals(candidate, digest, sketches)
         opened = score_submission(
             submission, manifest, open_truth, part="open", rules=RULES[rules.rules]
         )
@@ -1036,7 +1215,7 @@ def validate(
         return {
             **_subject(item),
             "decision": "valid",
-            "after": after,
+            "after": [],
             "kind": candidate.kind,
             "revision": candidate.revision,
             "metadata": dict(submission.metadata),
@@ -1044,7 +1223,7 @@ def validate(
                 {"index": index, "name": name, "sha256": _sha256(content[name])}
                 for index, name in enumerate(arrays)
             ],
-            "files_sha256": digest,
+            "files_sha256": submission.files_sha256,
             "cells": sorted(entered),
             "open": published_scores(opened),
             "sketch": sketches,
@@ -1066,21 +1245,25 @@ def validate(
             decision = _refused({**asdict(candidate), "submission_id": None}, [problem("E499")])
         if run.mode == "rescore" and decision["decision"] != "valid":
             break
-        line = _codes(decision)
-        if decision.get("after"):
-            same = any(
-                other["submission_id"] == decision["submission_id"]
-                for other in decisions
-                if other["pull_request"] in decision["after"]
-            )
-            reason = "it has the id" if same else "its files agree with those"
-            line = f"{candidate.pull_request} waits: {reason} of another candidate"
         decisions.append(decision)
-        print(line, flush=True)
     if run.mode == "rescore" and len(decisions) < len(candidates):
-        # All or nothing: a table with results of two rules versions helps nobody.
+        # All or nothing, unless a maintainer says which entry keeps its old result.
         name = candidates[len(decisions)].submission_id
-        raise SweepError(f"the result {name} cannot be scored again: its files cannot be read")
+        raise SweepError(
+            f"the result {name} cannot be scored again: its files cannot be read. To leave it as "
+            f"it is and score the others, start the run again with {name} in LB_SKIP (the input "
+            "skip of the workflow)"
+        )
+    for decision in decisions:
+        line = _codes(decision)
+        if run.mode != "rescore" and decision["decision"] == "valid":
+            first = before(decision)
+            decision["after"] = [other["pull_request"] for other in first]
+            if first:
+                same = any(o["submission_id"] == decision["submission_id"] for o in first)
+                reason = "it has the id" if same else "its files agree with those"
+                line = f"{decision['pull_request']} waits: {reason} of another candidate"
+        print(line, flush=True)
     return decisions
 
 
@@ -1100,6 +1283,7 @@ def _validate_command(args: argparse.Namespace) -> int:
             ledger=args.ledger,
             suite_data=args.suite_data,
             rules=read_rules(args.rules, run.suite),
+            withdrawn=_withdrawn(args.amendments, args.ledger, run.suite),
         )
     decisions += found
     _write(args.queue / "decisions.json", {**run.header, "decisions": decisions})
@@ -1163,9 +1347,10 @@ def reserve(
     is no longer the validated one it is reopened and nothing is decided, and
     otherwise the head can no longer move while it is scored. The answer to a
     close may be lost, so what counts is the state that is read afterwards. A
-    pull request that its author closed in the meantime is left alone, and one
-    that comes ``after`` a submission reserved in this run is left to the next,
-    as is one that comes after such a one: nobody is overtaken.
+    pull request that its author closed in the meantime is left alone. The
+    submissions that one comes ``after`` are settled before it, wherever they
+    stand in the queue; if one of them is reserved, or waits for such a one,
+    this one waits for the next run: nobody is overtaken.
 
     Parameters
     ----------
@@ -1188,7 +1373,9 @@ def reserve(
         What was reserved, with the events that have to be pushed.
     """
     made = Reservations([], [], [])
-    first: set[int] = set()  # reserved, or waiting for one that is
+    valid = [item for item in decisions if item["decision"] == "valid"]
+    by_number = {item["pull_request"]: item for item in valid}
+    settled: dict[str, bool] = {}
 
     def frozen(item: Mapping[str, Any]) -> bool:
         """Close a pull request; return whether it now holds the validated commit."""
@@ -1214,13 +1401,18 @@ def reserve(
                 _release(forge, item, made)
         return kept
 
-    for item in decisions:
-        if item["decision"] != "valid":
-            continue
-        if first.intersection(item["after"]):
-            print(f"{item['pull_request']} waits for the next run")
-            first.add(item["pull_request"])
-            continue
+    def settle(item: Mapping[str, Any]) -> bool:
+        """Reserve a submission or not; return whether those that come after it wait."""
+        name = slot(run, item)
+        if name not in settled:
+            settled[name] = any(settle(by_number[number]) for number in item["after"])
+            if settled[name]:
+                print(f"{item['pull_request']} waits for the next run")
+            else:
+                settled[name] = reserved(item)
+        return settled[name]
+
+    def reserved(item: Mapping[str, Any]) -> bool:
         if run.mode == "sweep":
             late = reserve_deferral(
                 [*events, *made.events],
@@ -1231,39 +1423,28 @@ def reserve(
             )
             if late is not None:
                 made.decisions.append(_refused(item, [late]))
-                continue
+                return False
         if run.mode != "rescore":
             try:
                 if not frozen(item):
                     print(f"{item['pull_request']} changed since it was validated")
-                    continue
-            except ForgeUnavailableError as error:
-                print(f"{error}: the other submissions wait for the next run")
-                break
+                    return False
+            except ForgeUnavailableError:
+                raise
             except Exception:
                 refused = {**item, "submission_id": None}
                 made.decisions.append(_refused(refused, [problem("E499")]))
-                continue
-            made.events.append(
-                Event(
-                    suite=run.suite,
-                    mode=run.mode,
-                    pull_request=item["pull_request"],
-                    login=item["login"],
-                    user_id=item["user_id"],
-                    head_sha=item["head_sha"],
-                    outcome="reserved",
-                    codes=(),
-                    submission_id=item["submission_id"],
-                    result=None,
-                    run_id=run.run_id,
-                    run_attempt=run.run_attempt,
-                    at=now,
-                )
-            )
+                return False
+            made.events.append(_event(run, item, "reserved", now))
         extra = {key: item[key] for key in ("kind", "revision", "cells")}
         made.reserved.append({**_subject(item), **extra})
-        first.add(item["pull_request"])
+        return True
+
+    try:
+        for item in valid:
+            settle(item)
+    except ForgeUnavailableError as error:
+        print(f"{error}: the other submissions wait for the next run")
     return made
 
 
@@ -1371,6 +1552,8 @@ def _to_rescore(ledger: Path, suite: str) -> Callable[[Mapping[str, Any]], bool]
     The plan read it from another checkout, and its MAC is checked in this one:
     what enters the new record must be in the record that was verified.
     """
+    results = list(iter_results(results_directory(ledger, suite), suite, latest=True))
+    similar = {result.submission_id: result.record["derived_auto"] for result in results}
     kept = {
         result.submission_id: (
             result.revision,
@@ -1379,9 +1562,8 @@ def _to_rescore(ledger: Path, suite: str) -> Callable[[Mapping[str, Any]], bool]
             result.record["source"]["pull_request"],
             result.record["source"]["head_sha"],
             result.files_sha256,
-            result.record["derived_auto"],
         )
-        for result in iter_results(results_directory(ledger, suite), suite, latest=True)
+        for result in results
     }
     lost = [
         (
@@ -1400,8 +1582,9 @@ def _to_rescore(ledger: Path, suite: str) -> Callable[[Mapping[str, Any]], bool]
         name = item["submission_id"]
         if name not in kept:
             return item["revision"] == 1 and (name, *source) in lost
-        files = (item["files_sha256"], item["derived_auto"])
-        return kept[name] == (item["revision"] - 1, *source, *files)
+        # Entries that were withdrawn since may have left the list.
+        listed = all(found in similar[name] for found in item["derived_auto"])
+        return listed and kept[name] == (item["revision"] - 1, *source, item["files_sha256"])
 
     return known
 
@@ -1629,15 +1812,21 @@ def _parser() -> argparse.ArgumentParser:
             "--rules", type=Path, default=RULES_DIRECTORY, metavar="DIR", help=text
         )
 
+    def amendments(command: Any) -> None:
+        text = "the directory of the amendments (default: the one of this checkout)"
+        command.add_argument(
+            "--amendments", type=Path, default=AMENDMENTS_DIRECTORY, metavar="DIR", help=text
+        )
+
     def suite_data(command: Any) -> None:
         text = f"the committed suite files (default: {_SUITE_DATA})"
         command.add_argument("--suite-data", help=text, **data)
 
     command = add("plan", _plan_command, "choose the candidates", "--ledger", "--out")
-    for option in (suite_data, rules, forge):
+    for option in (suite_data, rules, amendments, forge):
         option(command)
     command = add("validate", _validate_command, "check the candidates", "--queue", "--ledger")
-    for option in (suite_data, rules, forge):
+    for option in (suite_data, rules, amendments, forge):
         option(command)
     command = add("reserve", _reserve_command, "close and debit", "--queue", "--ledger", "--out")
     for option in (rules, forge):

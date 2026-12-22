@@ -69,19 +69,26 @@ def cached_truth_table(spec, manifest, key=None, **options):
 # --- the bench -------------------------------------------------------------------------
 
 
-def prediction(value: float) -> bytes:
-    values = np.full(N_TEST, value, dtype="<f4")
-    return _submission.npy_header(N_TEST) + values.tobytes()
+WAVE = np.exp(0.3 * np.sin(np.arange(N_TEST)))
+
+
+def packed(values: np.ndarray) -> bytes:
+    return _submission.npy_header(N_TEST) + values.astype("<f4").tobytes()
+
+
+def prediction(value: float | np.ndarray) -> bytes:
+    """Return a file whose predictions differ from row to row, as those of a model do."""
+    return packed(value * WAVE)
 
 
 def submission(
     submission_id: str = "ridge-glm",
-    value: float = 0.1,
+    value: float | np.ndarray = 0.1,
     *,
     labels: tuple[str, ...] = ("L0-H01", "L0-O01"),
     **metadata: Any,
 ) -> dict[str, bytes]:
-    """Return the files of a valid submission with constant frequencies."""
+    """Return the files of a valid submission, frequencies in proportion to `value`."""
     files = {f"{label}.frequency.npy": prediction(value) for label in labels}
     document = {
         "schema": 1,
@@ -122,6 +129,8 @@ class Bench:
         self.rules.mkdir()
         rules = json.loads((ROOT / "leaderboard/rules/suite-practice.json").read_bytes())
         self.write_rules({**rules, "suite": SUITE})
+        self.amendments = root / "amendments"
+        self.amendments.mkdir()
         self.lock = root / "lock.txt"
         self.lock.write_bytes(b"# python: 3.12.12\n")
         self.checkouts = 0
@@ -140,7 +149,7 @@ class Bench:
             "RUNNER_TEMP": str(root),
         }.items():
             monkeypatch.setenv(name, value)
-        for name in ("LB_ENV", "LB_MODE", "LB_PR", "GH_TOKEN"):
+        for name in ("LB_ENV", "LB_MODE", "LB_PR", "LB_SKIP", "GH_TOKEN"):
             monkeypatch.delenv(name, raising=False)
         for module in (sweep, record):
             monkeypatch.setattr(module, "current_time", lambda: self.now)
@@ -150,12 +159,13 @@ class Bench:
         self.rules_document = document
         (self.rules / f"{SUITE}.json").write_bytes(lb.file_bytes(document))
 
-    def start(self, mode: str = "sweep", pull: str = "") -> None:
+    def start(self, mode: str = "sweep", pull: str = "", skip: str = "") -> None:
         """Begin a new run of the workflow."""
         self.run_id += 1
         self.monkeypatch.setenv("GITHUB_RUN_ID", str(self.run_id))
         self.monkeypatch.setenv("LB_MODE", mode)
         self.monkeypatch.setenv("LB_PR", pull)
+        self.monkeypatch.setenv("LB_SKIP", skip)
         place = self.root / f"run-{self.run_id}"
         self.queue, self.reserved = place / "queue", place / "reserved"
         self.truths, self.results = place / "truth", place / "results"
@@ -172,6 +182,7 @@ class Bench:
         checked: bool = True,
         paths: list[ChangedFile] | None = None,
         modes: dict[str, str] | None = None,
+        run_at: datetime | None = None,
         **fields: Any,
     ) -> PullRequest:
         """Open a pull request, or push a new head commit to it."""
@@ -196,7 +207,8 @@ class Bench:
         changed = [ChangedFile(path, "added") for path in placed]
         self.forge.register(pull, changed if paths is None else paths)
         if checked:
-            run = CheckRun(1000 + number, head, pull.head_repo, login, "completed", "success", True)
+            at = pull.created_at if run_at is None else run_at
+            run = CheckRun(1000 + number, head, pull.head_repo, login, "completed", "success", at)
             self.forge.register_run(run)
         return pull
 
@@ -229,6 +241,7 @@ class Bench:
             sweep.main,
             *("plan", "--ledger", self.checkout(), "--out", self.queue),
             *("--suite-data", DATA, "--rules", self.rules, "--forge", self.hub),
+            *("--amendments", self.amendments),
         )
 
     def validate(self) -> Step:
@@ -236,6 +249,7 @@ class Bench:
             sweep.main,
             *("validate", "--queue", self.queue, "--ledger", self.checkout()),
             *("--suite-data", DATA, "--rules", self.rules, "--forge", self.hub),
+            *("--amendments", self.amendments),
         )
 
     def reserve(self) -> Step:
@@ -287,8 +301,8 @@ class Bench:
             steps["record"] = self.record()
         return steps
 
-    def sweep(self, mode: str = "sweep", pull: str = "") -> dict[str, Step]:
-        self.start(mode, pull)
+    def sweep(self, mode: str = "sweep", pull: str = "", skip: str = "") -> dict[str, Step]:
+        self.start(mode, pull, skip)
         return self.rest(self.plan())
 
     # what is written down
@@ -326,6 +340,29 @@ def _offline(monkeypatch):
 def bench(tmp_path, monkeypatch, capfd):
     monkeypatch.setattr(_build, "truth_table", cached_truth_table)
     return Bench(tmp_path, monkeypatch, capfd)
+
+
+def similar(*names: str, files: int = 2) -> list[dict[str, Any]]:
+    """Return the ``derived_auto`` of an entry whose files all agree with those of others."""
+    return [{"submission_id": name, "files": files} for name in names]
+
+
+def withdraw(bench: Bench, submission_id: str) -> Path:
+    """Write the amendment that withdraws an entry."""
+    document = {
+        "schema": 1,
+        "result": f"{SUITE}/{submission_id}",
+        "action": "withdraw",
+        "track": None,
+        "fields": [],
+        "note": lb.WITHDRAWALS[0],
+        "issue": "https://github.com/owner/repo/issues/12",
+        "by": "dave",
+        "date": "2027-02-01",
+    }
+    path = bench.amendments / f"20270201-{submission_id}.json"
+    path.write_bytes(lb.file_bytes(document))
+    return path
 
 
 def event(**changes: Any) -> Event:
@@ -660,7 +697,7 @@ def test_a_deleted_author_is_nobody(bench):
     login, user_id = GHOST
     pull = bench.submit(17, user_login=login, user_id=user_id, head_repo="some-org/repo")
     bench.forge.register_account(login, datetime(2008, 5, 14, tzinfo=UTC))
-    run = CheckRun(1017, pull.head_sha, "some-org/repo", login, "completed", "success", True)
+    run = CheckRun(1017, pull.head_sha, "some-org/repo", login, "completed", "success", NOW)
     bench.forge.register_run(run)
     assert bench.sweep()["plan"].lines == ["17 rejected E499"]
 
@@ -748,10 +785,102 @@ def test_a_copy_with_small_changes_is_named(bench):
     # Not from an own entry (19 of alice), but from that of bob, which is as close.
     assert found == {
         "ridge-glm": [],
-        "entry-18": ["ridge-glm"],
-        "entry-19": ["entry-18"],
+        "entry-18": similar("ridge-glm"),
+        "entry-19": similar("entry-18"),
         "entry-20": [],
     }
+
+
+def test_a_copy_with_one_changed_prediction_is_named(bench):
+    """Attack: the positions of the sketch are public, so a copy changes one of them."""
+    bench.submit(17)
+    bench.sweep()
+    factor = np.ones(N_TEST)
+    for label in ("L0-H01", "L0-O01"):
+        factor[lb.sketch_positions(label, N_TEST)[0]] = 1.002
+    # And a row that no sketch keeps, which moves the mean of the logarithms.
+    kept = {row for label in ("L0-H01", "L0-O01") for row in lb.sketch_positions(label, N_TEST)}
+    factor[min(set(range(N_TEST)) - kept)] = 100.0
+    bench.submit(18, submission("copy-id", 0.1 * factor), directory="copy-id", login="bob")
+    bench.now += DAY
+    assert bench.sweep()["score"].lines == ["18 scored"]
+    kept = bench.results_of()["copy-id"]
+    assert kept["derived_auto"] == similar("ridge-glm")
+    assert "2 of 2 files agree with ridge-glm" in bench.forge.comments(18)[0].splitlines()
+
+
+def test_a_shared_file_does_not_hold_an_entry_back_for_ever(bench):
+    """Attack: an older pull request with one file of another one, closed after each check."""
+    shared = {"L1-H01.frequency.npy": prediction(0.3)}
+
+    def with_shared(name, value):
+        files = {**submission(name, value), **shared}
+        document = json.loads(files["submission.json"])
+        entry = {"sha256": sweep._sha256(shared["L1-H01.frequency.npy"]), "n": N_TEST}
+        document["files"] = {**document["files"], "L1-H01.frequency.npy": entry}
+        return {**files, "submission.json": json.dumps(document).encode()}
+
+    bench.submit(3, with_shared("block-id", 0.2), directory="block-id", login="bob")
+    bench.submit(50, with_shared("honest-id", 0.1), directory="honest-id")
+    bench.start()
+    bench.plan()
+    waiting = "50 waits: its files agree with those of another candidate"
+    assert bench.validate().lines == ["3 valid", waiting]
+    bench.forge.close(3)
+    assert bench.reserve().lines == ["3 changed since it was validated", "50 reserved"]
+
+
+def test_constant_predictions_are_not_compared(bench):
+    """Every constant prediction of a task estimates the same mean of the portfolio."""
+    for number, login, value in ((17, "alice", 0.1), (18, "bob", 0.10005)):
+        name = f"null-{number}"
+        constant = submission(name, value / WAVE)
+        bench.submit(number, constant, directory=name, login=login)
+    assert bench.sweep()["score"].lines == ["17 scored", "18 scored"]
+    assert all(kept["derived_auto"] == [] for kept in bench.results_of().values())
+
+
+def test_a_withdrawn_entry_is_compared_with_nothing(bench):
+    """Attack: a copy that was scored first keeps its owner out, even after it is withdrawn."""
+    bench.submit(17, submission("snipe-id"), directory="snipe-id", login="bob")
+    bench.submit(18, submission("other-id", 0.2), directory="other-id", login="bob")
+    bench.sweep()
+    bench.submit(50, submission("honest-id"), directory="honest-id")
+    bench.submit(51, submission("near-id", 0.2001), directory="near-id")
+    bench.start()
+    bench.plan()
+    assert bench.validate().lines == ["50 rejected E405", "51 valid"]
+    withdraw(bench, "snipe-id")
+    withdraw(bench, "other-id")
+    bench.now += DAY
+    steps = bench.sweep()
+    assert steps["score"].lines == ["50 scored", "51 scored"]
+    kept = bench.results_of()
+    assert kept["honest-id"]["derived_auto"] == kept["near-id"]["derived_auto"] == []
+    # The id stays taken and the slots stay used.
+    bench.submit(52, submission("snipe-id", 0.4), directory="snipe-id", login="carol")
+    bench.submit(53, submission("third-id", 0.5), directory="third-id", login="bob")
+    bench.submit(54, submission("fourth-id", 0.6), directory="fourth-id", login="bob")
+    bench.now += DAY
+    steps = bench.sweep()
+    assert "52 rejected E404" in steps["plan"].lines
+    assert steps["reserve"].lines == ["53 reserved", "54 deferred E501"]
+
+
+@pytest.mark.parametrize("command", ["plan", "validate"])
+def test_a_damaged_amendment_stops_a_run(bench, command):
+    """Without its amendments a run would compare with entries that are withdrawn."""
+    bench.submit(17)
+    bench.start()
+    bench.plan()
+    path = withdraw(bench, "unknown-id")
+    done = getattr(bench, command)()
+    assert (done.status, done.outputs) == (1, {})
+    assert path.name in done.errors
+    path.unlink()
+    bench.amendments.rmdir()
+    done = getattr(bench, command)()
+    assert (done.status, done.errors) == (1, "the directory of the amendments is missing\n")
 
 
 def test_a_copy_in_the_same_run_waits_for_the_original(bench):
@@ -765,7 +894,7 @@ def test_a_copy_in_the_same_run_waits_for_the_original(bench):
     assert first["validate"].lines == ["17 valid", f"18 {waiting}", f"19 {waiting}"]
     second = bench.sweep()
     assert second["validate"].lines == ["18 valid", "19 rejected E405"]
-    assert bench.results_of()["copy-id"]["derived_auto"] == ["ridge-glm"]
+    assert bench.results_of()["copy-id"]["derived_auto"] == similar("ridge-glm")
 
 
 def test_near_copies_of_one_account_do_not_wait(bench):
@@ -796,7 +925,7 @@ def test_the_results_are_read_once_for_all_candidates(bench, monkeypatch):
         decision["pull_request"]: decision.get("derived_auto")
         for decision in sweep.read_decisions(bench.queue, Run.from_environment())
     }
-    assert found == {18: ["ridge-glm"], 19: [], 20: None}
+    assert found == {18: similar("ridge-glm"), 19: [], 20: None}
 
 
 # --- E499 ------------------------------------------------------------------------------
@@ -825,7 +954,7 @@ def test_what_cannot_be_read_is_rejected_and_the_rest_goes_on(bench, monkeypatch
     lost = dataclasses.replace(pull, head_sha="4" * 40)
     bench.forge.register(lost, bench.forge.changed_files(19))
     bench.forge.register_run(
-        CheckRun(1019, "4" * 40, "carol/repo", "carol", "completed", "failure", True)
+        CheckRun(1019, "4" * 40, "carol/repo", "carol", "completed", "failure", pull.created_at)
     )
     wrap = failing(RuntimeError(SECRET), 17)
     monkeypatch.setattr(LocalForge, "changed_files", wrap(LocalForge.changed_files))
@@ -1030,8 +1159,9 @@ def test_age_of_an_account_at_its_edge(bench, planned):
 )
 def test_the_check_run(bench, planned, changes, passes):
     pull = bench.submit(17, checked=False)
-    run = CheckRun(5, pull.head_sha, "alice/repo", "alice", "completed", "success", True)
-    bench.forge.register_run(dataclasses.replace(run, **changes))
+    run = CheckRun(5, pull.head_sha, "alice/repo", "alice", "completed", "success", NOW)
+    started = {"job_started": changes.pop("job_started", True)}
+    bench.forge.register_run(dataclasses.replace(run, **changes), **started)
     assert planned() == (([17], []) if passes else ([], ["17 deferred E504"]))
 
 
@@ -1054,6 +1184,29 @@ def test_a_deferral_is_said_once_and_decided_again(bench):
     assert len(bench.forge.comments(17)) == 2
     bench.now += SECOND
     assert bench.sweep()["score"].lines == ["17 scored"]
+
+
+def test_the_last_event_tells_why_a_head_waits_now(bench):
+    """A reason that comes back is an event again, but no second comment."""
+    late = reservations(3, NOW - 90 * DAY + SECOND)
+    bench.submit(17, checked=False)
+    bench.sweep()
+    bench.submit(17)
+    bench.add(*map(lb.event_file, late))
+    bench.sweep()
+    bench.sweep()
+    (bench.hub / "runs" / "1017.json").unlink()
+    bench.now += SECOND
+    bench.sweep()
+    bench.sweep()
+    codes = [codes for number, outcome, codes in bench.outcomes() if outcome == "deferred"]
+    assert codes == [("E504",), ("E501",), ("E504",)]
+    assert [text.split()[12] for text in bench.forge.comments(17)] == ["E504", "E501"]
+    # The stale rule counts from the last of them.
+    bench.now += 30 * DAY
+    assert bench.sweep()["plan"].lines == ["17 deferred E504"]
+    bench.now += SECOND
+    assert bench.sweep()["plan"].lines == ["17 stale"]
 
 
 def test_both_reasons_of_e504_are_said_at_once(bench):
@@ -1080,12 +1233,13 @@ def test_reserve_counts_the_quotas_again(bench):
     steps = bench.sweep()
     assert steps["plan"].outputs == {"n_candidates": 5, "n_decided": 0}
     assert steps["validate"].outputs == {"n_valid": 5, "n_decided": 5}
+    # The second pull request of alice has its turn after the first of every account.
     assert steps["reserve"].lines == [
         "17 reserved",
         "19 reserved",
         "20 reserved",
-        "18 deferred E501",
         "21 deferred E502",
+        "18 deferred E501",
     ]
     assert steps["score"].lines == ["17 scored", "19 scored", "20 scored"]
     assert [bench.state(number) for number in range(17, 22)] == [
@@ -1104,7 +1258,7 @@ def test_at_most_20_candidates(bench, planned):
     for number in range(1, 24):
         name = f"entry-{number}"
         bench.submit(number, {"submission.json": b"{}"}, directory=name, login="bob")
-    bench.submit(24, paths=changed("a/b", "c/d"))
+    bench.submit(24, paths=changed("a/b", "c/d"), login="bob")
     rejected = event(
         pull_request=22,
         head_sha=bench.forge.pull_request(22).head_sha,
@@ -1114,6 +1268,244 @@ def test_at_most_20_candidates(bench, planned):
     )
     # The oldest 20 pass; behind them only the stale rule applies.
     assert planned(rejected) == (list(range(1, 21)), ["22 stale"])
+
+
+# --- the order of the queue ------------------------------------------------------------
+
+
+def few(bench, limit: int) -> None:
+    """Let a run take fewer candidates than the rules do."""
+    bench.write_rules({**bench.rules_document, "max_candidates_per_sweep": limit})
+
+
+def test_the_accounts_take_turns(bench, planned):
+    """The oldest of every account, then the second oldest of every account, and so on."""
+    owners = {1: "alice", 2: "alice", 3: "alice", 4: "bob", 5: "carol", 6: "bob", 7: "dave"}
+    for number, login in owners.items():
+        bench.submit(number, directory=f"entry-{number}", login=login)
+    few(bench, 100)
+    assert planned() == ([1, 4, 5, 7, 2, 6, 3], [])
+    few(bench, 5)
+    assert planned() == ([1, 4, 5, 7, 2], [])
+
+
+def test_one_account_cannot_fill_a_run(bench):
+    """Attack: as many older pull requests as a run takes, one closed after every check."""
+    few(bench, 4)
+    for number in range(1, 5):
+        name = f"spam-{number:02d}"
+        bench.submit(number, submission(name), directory=name, login="bob")
+    bench.submit(50, submission("honest-id", 0.2), directory="honest-id")
+    bench.start()
+    plan = bench.plan()
+    assert plan.lines == ["1 candidate", "50 candidate", "2 candidate", "3 candidate"]
+    bench.validate()
+    bench.forge.close(1)
+    assert "50 reserved" in bench.reserve().lines
+
+
+def test_the_place_is_the_first_check_run_of_the_head_commit(bench, planned):
+    first = bench.submit(17, login="alice", run_at=NOW - 3 * SECOND)
+    bench.submit(18, login="bob", directory="bob-id", run_at=NOW - 2 * SECOND)
+    assert planned() == ([17, 18], [])
+    run = CheckRun(1, first.head_sha, "alice/repo", "alice", "completed", "success", NOW)
+    # The author closes and reopens the pull request, or a run is started again: nothing is lost.
+    bench.forge.register_run(dataclasses.replace(run, run_id=2000))
+    assert planned() == ([17, 18], [])
+    # Runs of others for the same commit, and of other commits of the author, give no place.
+    early = {"created_at": NOW - DAY}
+    second = bench.forge.pull_request(18)
+    for run_id, changes in enumerate(
+        (
+            {"head_sha": second.head_sha},
+            {"head_sha": second.head_sha, "head_repo": "bob/repo"},
+            {"head_sha": second.head_sha, "actor_login": "bob"},
+            {"actor_login": "bob", "head_repo": "bob/repo"},
+        ),
+        start=3000,
+    ):
+        bench.forge.register_run(dataclasses.replace(run, run_id=run_id, **early, **changes))
+    assert planned() == ([17, 18], [])
+    # One that waited for approval was made when the commit was pushed.
+    waited = {"head_sha": second.head_sha, "head_repo": "bob/repo", "actor_login": "bob"}
+    waited |= {"run_id": 4000, "conclusion": "action_required"}
+    bench.forge.register_run(dataclasses.replace(run, **waited, **early))
+    assert planned() == ([18, 17], [])
+
+
+def test_an_old_draft_gives_no_place_to_new_files(bench):
+    """Attack: a draft of 20 days ago gets the files of a pull request that others can read."""
+    old = {"login": "bob", "directory": "snipe-id", "created_at": NOW - 20 * DAY}
+    bench.submit(10, submission("snipe-id", 0.3), draft=True, run_at=NOW - 20 * DAY, **old)
+    assert bench.sweep()["plan"].lines == []
+    bench.submit(50, submission("honest-id"), directory="honest-id", run_at=NOW - 60 * SECOND)
+    bench.submit(10, submission("snipe-id"), run_at=NOW - SECOND, **old)
+    steps = bench.sweep()
+    assert steps["plan"].lines == ["50 candidate", "10 candidate"]
+    assert steps["score"].lines == ["50 scored"]
+    assert bench.sweep()["validate"].lines == ["10 rejected E405"]
+    # With small changes the later entry names the earlier one, and not the other way round.
+    bench.submit(11, submission("near-id", 0.10005), **{**old, "directory": "near-id"}, run_at=NOW)
+    bench.sweep()
+    found = {name: kept["derived_auto"] for name, kept in bench.results_of().items()}
+    assert found == {"honest-id": [], "near-id": similar("honest-id")}
+
+
+def test_the_earlier_place_goes_first_also_when_its_turn_is_later(bench):
+    """The copy is the first pull request of its account, the original the third of its own."""
+    for number, name in enumerate(("first-id", "second-id", "ridge-glm"), start=1):
+        bench.submit(number, submission(name, number / 10), directory=name)
+    bench.submit(4, submission("copy-id", 0.30005), directory="copy-id", login="bob")
+    bench.submit(5, submission("copy-of-copy", 0.30005), directory="copy-of-copy", login="carol")
+    steps = bench.sweep()
+    assert steps["plan"].lines == [f"{number} candidate" for number in (1, 4, 5, 2, 3)]
+    waiting = "waits: its files agree with those of another candidate"
+    assert steps["validate"].lines == [
+        *("1 valid", f"4 {waiting}", f"5 {waiting}", "2 valid", "3 valid")
+    ]
+    assert steps["validate"].outputs["n_valid"] == 3
+    assert steps["reserve"].lines == [
+        *("4 waits for the next run", "5 waits for the next run"),
+        *("1 reserved", "3 reserved", "2 reserved"),
+    ]
+    assert bench.results_of()["ridge-glm"]["derived_auto"] == []
+
+
+def test_a_head_that_ended_void_goes_behind_the_others(bench, planned):
+    pulls = [
+        bench.submit(number, directory=f"entry-{number}", login=login)
+        for number, login in ((17, "alice"), (18, "bob"), (19, "alice"), (20, "carol"))
+    ]
+    bench.submit(21, directory="entry-21", login="dave", checked=False)
+    late = {"at": NOW - 100 * DAY, "outcome": "void", "codes": ("E900",)}
+    void = event(pull_request=17, head_sha=pulls[0].head_sha, **late)
+    assert planned() == ([17, 18, 20, 19], ["21 deferred E504"])
+    assert planned(void) == ([18, 19, 20, 17], ["21 deferred E504"])
+    few(bench, 3)
+    assert planned() == ([18, 19, 20], [])
+    # The next head commit has not failed yet; nor has another pull request.
+    bench.submit(17, submission("entry-17", 0.2), directory="entry-17")
+    assert planned() == ([17, 18, 20], [])
+
+
+def test_heads_without_a_finished_run_go_last(bench, planned):
+    bench.submit(16, directory="entry-16", login="alice", checked=False)
+    bench.submit(17, directory="entry-17", login="alice")
+    bench.submit(18, directory="entry-18", login="bob")
+    assert planned() == ([17, 18], ["16 deferred E504"])
+    few(bench, 2)
+    assert planned() == ([17, 18], [])
+
+
+def test_pull_requests_whose_runs_were_not_read_wait_without_a_word(bench, monkeypatch):
+    for number, login in ((17, "alice"), (18, "bob")):
+        bench.submit(number, directory=f"entry-{number}", login=login)
+    real = LocalForge.check_runs
+
+    def lost(self, pulls):
+        found = real(self, pulls)
+        del found[17]
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(LocalForge, "check_runs", lost)
+        plan = bench.plan()
+    assert plan.lines == ["17 waits: its check runs could not be read", "18 candidate"]
+    assert plan.outputs == {"n_candidates": 1, "n_decided": 0}
+
+    def down(self, pulls):
+        raise ForgeUnavailableError("GitHub is not available")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(LocalForge, "check_runs", down)
+        plan = bench.plan()
+    assert plan.outputs == {"n_candidates": 0, "n_decided": 0}
+    assert plan.lines == ["GitHub is not available: the other pull requests wait for the next run"]
+
+
+def test_the_lookups_of_jobs_are_bounded(bench, planned, monkeypatch):
+    """Runs without a started job, which an account can make in any number."""
+    pull = bench.submit(17, checked=False)
+    run = CheckRun(0, pull.head_sha, "alice/repo", "alice", "completed", "failure", NOW)
+    for k in range(9):
+        open_one = {"status": "in_progress", "conclusion": None}
+        bench.forge.register_run(dataclasses.replace(run, run_id=5000 + k, **open_one))
+    for k in range(50):
+        bench.forge.register_run(dataclasses.replace(run, run_id=1000 + k), job_started=False)
+    real, looked = LocalForge.job_started, []
+
+    def counted(self, run):
+        looked.append(run.run_id)
+        return real(self, run)
+
+    monkeypatch.setattr(LocalForge, "job_started", counted)
+    assert planned() == ([], ["17 deferred E504"])
+    assert looked == [1049, 1048, 1047, 1046, 1045]
+    looked.clear()
+    for run_id in (1047, 1048):
+        bench.forge.register_run(dataclasses.replace(run, run_id=run_id))
+    assert planned() == ([17], [])
+    assert looked == [1049, 1048]
+
+
+# --- E503 before anything is read ------------------------------------------------------
+
+
+def refusals(n: int, **changes: Any) -> list[Event]:
+    old = {"outcome": "rejected", "codes": ("E302",), "at": NOW - DAY, **changes}
+    return [event(pull_request=900 + k, **old) for k in range(n)]
+
+
+def test_an_account_at_its_limit_of_rejections_is_not_examined(bench, planned, monkeypatch):
+    outside = ChangedFile("README.md", "modified")
+    bench.submit(17, paths=[*changed("ridge-glm/x.npy"), outside])
+    bench.submit(18, directory="other-id", login="bob")
+    listed = []
+    real = LocalForge.changed_files
+
+    def counted(self, number, *arguments):
+        listed.append(number)
+        return real(self, number, *arguments)
+
+    monkeypatch.setattr(LocalForge, "changed_files", counted)
+    assert planned(*refusals(9)) == ([18], ["17 rejected E401"])
+    listed.clear()
+    assert planned(*refusals(10)) == ([18], ["17 deferred E503"])
+    assert listed == [18]
+
+
+def test_rejections_of_the_running_plan_count(bench):
+    """Attack: many broken pull requests at once, which `plan` rejects without a limit."""
+    for number in range(1, 15):
+        bench.submit(number, paths=changed("a/b", "c/d"))
+    bench.submit(50, directory="honest-id", login="bob")
+    steps = bench.sweep()
+    assert steps["plan"].lines == [
+        "50 candidate",
+        *(f"{number} rejected E402" for number in range(1, 11)),
+        *(f"{number} deferred E503" for number in range(11, 15)),
+    ]
+    assert sum(outcome == "rejected" for _, outcome, _ in bench.outcomes()) == 10
+    bench.now += 7 * DAY
+    again = bench.sweep()["plan"].lines
+    assert again == [f"{number} rejected E402" for number in range(11, 15)]
+
+
+def test_heads_pushed_after_the_limit_are_not_rejected(bench):
+    """Attack: one broken head commit of a pull request after the other."""
+    paths = [*changed("ridge-glm/x.npy"), ChangedFile("README.md", "modified")]
+    for k in range(12):
+        bench.submit(17, submission(value=0.1 + k / 100), paths=paths)
+        bench.sweep()
+        bench.now += 60 * SECOND
+    outcomes = [(outcome, codes) for _, outcome, codes in bench.outcomes()]
+    assert outcomes == [("rejected", ("E401",))] * 10 + [("deferred", ("E503",))] * 2
+
+
+def test_e503_says_nothing_about_a_pull_request_without_a_check_run(bench, planned):
+    """The check runs for submissions only; without one it may be about anything else."""
+    bench.submit(17, checked=False, paths=[ChangedFile("docs/index.md", "modified")])
+    assert planned(*refusals(10)) == ([], [])
 
 
 # --- the stale rule --------------------------------------------------------------------
@@ -1771,6 +2163,35 @@ def test_recording_a_run_twice_changes_nothing(bench):
     assert [bench.state(number) for number in (17, 18)] == ["closed", "open"]
 
 
+def test_what_the_run_closed_is_settled_first(bench, monkeypatch):
+    """GitHub may refuse the calls half-way: 30 rejections must not come before a result."""
+    kinds = ("rejected", "stale", "scored", "deferred", "void", "released", "unfinished")
+    found = []
+    for number, kind in enumerate(kinds, start=17):
+        closed = kind in ("scored", "void", "released", "unfinished")
+        pull = bench.submit(number, state="closed" if closed else "open")
+        item = {"pull_request": number, "head_sha": pull.head_sha}
+        text = None if kind in ("released", "unfinished") else kind
+        found.append(record.Outcome(kind, item, {}, text))
+    calls = []
+
+    def noted(name, method):
+        def call(self, number, *arguments):
+            calls.append((name, number))
+            return method(self, number, *arguments)
+
+        return call
+
+    for name in ("comment", "close", "reopen"):
+        monkeypatch.setattr(LocalForge, name, noted(name, getattr(LocalForge, name)))
+    assert record.publish(bench.forge, found) == []
+    assert calls == [
+        ("comment", 19),
+        *[("reopen", 21), ("comment", 21), ("reopen", 22), ("reopen", 23)],
+        *[("comment", 17), ("close", 18), ("comment", 18), ("comment", 20)],
+    ]
+
+
 def test_nothing_is_said_before_it_is_in_the_ledger(bench, monkeypatch):
     prepared(bench)
     bench.score()
@@ -1830,6 +2251,17 @@ def test_an_open_reservation_is_not_decided_again(bench, monkeypatch):
     assert "17 has" not in bench.sweep()["plan"].errors
 
 
+def test_an_open_reservation_can_be_left_out(bench, monkeypatch):
+    """LB_SKIP names it by its submission id, although it has no result yet."""
+    bench.submit(17)
+    lose_the_record(bench, monkeypatch)
+    bench.start("rescore", "17", "ridge-glm")
+    done = bench.plan()
+    nothing = "there is no result and no open reservation to score again"
+    assert (done.status, done.errors.splitlines()[-1]) == (1, nothing)
+    assert bench.sweep("rescore", "17")["record"].lines == ["17 scored"]
+
+
 def test_an_entry_is_no_copy_of_one_that_was_reserved_later(bench, monkeypatch):
     """A lost reservation keeps its place in the order when a maintainer completes it."""
     bench.submit(16, submission("first-id", 0.1), directory="first-id", login="dave")
@@ -1842,7 +2274,8 @@ def test_an_entry_is_no_copy_of_one_that_was_reserved_later(bench, monkeypatch):
     bench.sweep()
     assert bench.sweep("rescore", "17")["record"].lines == ["17 scored"]
     found = {stem: kept["derived_auto"] for stem, kept in bench.results_of().items()}
-    assert found == {"first-id": [], "later-id": ["first-id"], "ridge-glm": ["first-id"]}
+    copied = similar("first-id")
+    assert found == {"first-id": [], "later-id": copied, "ridge-glm": copied}
 
 
 def test_a_lost_reservation_of_mode_reference_stays_a_reference(bench, monkeypatch):
@@ -1946,7 +2379,7 @@ def test_mode_rescore(bench):
             assert new[key] == old[key]
         assert new["derived_auto"] == old["derived_auto"]
     assert after["ridge-glm.r2"]["derived_auto"] == []  # the original does not name its copy
-    assert after["copy-id.r2"]["derived_auto"] == ["ridge-glm"]
+    assert after["copy-id.r2"]["derived_auto"] == similar("ridge-glm")
     new = bench.events()[n_events:]
     assert {(event.mode, event.outcome) for event in new} == {("rescore", "scored")}
     assert bench.state(17) == "closed"
@@ -1991,6 +2424,64 @@ def test_rescore_is_all_or_nothing(bench, monkeypatch):
         1,
         "there is no result and no open reservation to score again\n",
     )
+
+
+def test_rescore_leaves_out_what_is_withdrawn_or_skipped(bench):
+    for number, login, value in ((17, "alice", 0.1), (18, "bob", 0.10005), (19, "carol", 0.2)):
+        name = f"entry-{number}"
+        bench.submit(number, submission(name, value), directory=name, login=login)
+        bench.sweep()
+    bench.now += DAY
+    withdraw(bench, "entry-17")
+    # The head commit of 19 is gone: the run ends and says how to go on without it.
+    pull = bench.forge.pull_request(19)
+    (bench.base / "objects" / pull.head_sha[:2] / pull.head_sha[2:]).unlink()
+    git(bench.base, "update-ref", "-d", "refs/pull/19/head")
+    bench.start("rescore")
+    plan = bench.plan()
+    left_out = "17 is left out: its result is withdrawn"
+    assert plan.lines == [left_out, "18 candidate", "19 candidate"]
+    done = bench.validate()
+    assert (done.status, done.outputs) == (1, {})
+    assert "the result entry-19 cannot be scored again: its files cannot be read" in done.errors
+    assert "start the run again with entry-19 in LB_SKIP" in done.errors
+    steps = bench.sweep("rescore", skip="entry-19")
+    named = "19 is left out: its result is named in LB_SKIP"
+    assert steps["plan"].lines == [left_out, named, "18 candidate"]
+    assert steps["record"].lines == ["18 scored"]
+    kept = bench.results_of()
+    assert sorted(kept) == ["entry-17", "entry-18", "entry-18.r2", "entry-19"]
+    assert kept["entry-18"]["derived_auto"] == similar("entry-17")
+    assert kept["entry-18.r2"]["derived_auto"] == []  # the entry that it named is withdrawn
+
+
+def test_rescore_refuses_an_unknown_name(bench):
+    bench.submit(17)
+    bench.sweep()
+    for skip, message in (
+        ("ridge-glm-v2", "LB_SKIP names ridge-glm-v2, which has no result"),
+        ("ridge-glm  other-id", "LB_SKIP names other-id, which has no result"),
+        ("ridge-glm", "there is no result and no open reservation to score again"),
+        ("ridge-glm,other", "the variable LB_SKIP holds something else than submission ids"),
+        ("Ridge", "the variable LB_SKIP holds something else than submission ids"),
+    ):
+        bench.start("rescore", skip=skip)
+        done = bench.plan()
+        assert (done.status, done.errors.splitlines()) == (1, [message]), skip
+
+
+def test_rescore_adds_no_entry_to_the_list_of_the_record(bench):
+    """What a new record says about other entries must be in the record that was verified."""
+    bench.submit(17)
+    bench.sweep()
+    bench.start("rescore")
+    for command in (bench.plan, bench.validate, bench.reserve, bench.truth):
+        assert command().status == 0
+    decisions = bench.queue / "decisions.json"
+    document = json.loads(decisions.read_bytes())
+    document["decisions"][0]["derived_auto"] = similar("other-id")
+    decisions.write_bytes(lb.file_bytes(document))
+    assert bench.score().lines == ["17 E900"]
 
 
 def signed(record_of: dict[str, Any], key: bytes, **changes: Any) -> tuple[str, bytes]:
@@ -2084,6 +2575,7 @@ def test_the_pair_of_variables(bench, monkeypatch, suite, environment, ok):
         ("LB_SUITE", "../x", "the variable LB_SUITE is not a suite name"),
         ("LB_MODE", "all", "the variable LB_MODE must be one of sweep, reference, rescore"),
         ("LB_PR", "17", "LB_PR is for the modes reference and rescore"),
+        ("LB_SKIP", "ridge-glm", "LB_SKIP is for the mode rescore"),
         ("GITHUB_RUN_ID", "", "the variable GITHUB_RUN_ID is not set"),
         ("GITHUB_RUN_ID", "1\n2", "the variable GITHUB_RUN_ID is not a positive integer"),
         ("GITHUB_RUN_ATTEMPT", "0", "the variable GITHUB_RUN_ATTEMPT is not a positive integer"),

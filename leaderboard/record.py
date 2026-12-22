@@ -37,6 +37,7 @@ from leaderboard.ledger import (
     event_file,
     has_deferral,
     has_terminal_event,
+    last_event,
     parse_document,
     parse_time,
     read_events,
@@ -61,6 +62,8 @@ from leaderboard.sweep import (
 __all__ = ["Outcome", "main", "outcomes", "publish"]
 
 _NOTHING: Final = Reservations([], [], [])
+_CLOSED: Final = ("scored", "void", "unfinished", "released")
+"""The outcomes of the pull requests that a run has closed, or may have closed."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -145,8 +148,10 @@ def outcomes(
     """Work out the ledger files and the comment of every decision of a run.
 
     Nothing is written. What the ledger holds already is left out: a rejection
-    of a head commit with a terminal event, a deferral with the same code and
-    a reservation that has ended.
+    of a head commit with a terminal event, a deferral when the last event of
+    the head commit is one with the same code, and a reservation that has
+    ended. So the last event tells why a pull request waits now, while its
+    author hears of each reason once per head commit.
 
     Parameters
     ----------
@@ -240,11 +245,14 @@ def outcomes(
         problems = [(code, message) for code, message in item["problems"]]
         codes = tuple(code for code, _ in problems)
         number, head = item["pull_request"], item["head_sha"]
+        text: str | None
         if item["decision"] == "deferred":
             codes = codes[:1]  # the event names the code, the comment every reason for it
-            if has_deferral(events, number, head, codes[0]):
+            last = last_event([event for event in events if event.head_sha == head], number)
+            if last is not None and (last.outcome, last.codes) == ("deferred", codes):
                 return
-            text = comments.deferred(*problems, max_chars=limit)
+            said = has_deferral(events, number, head, codes[0])
+            text = None if said else comments.deferred(*problems, max_chars=limit)
         else:
             if has_terminal_event(events, number, head):
                 return
@@ -281,6 +289,10 @@ def outcomes(
 
 def publish(forge: Forge, found: Sequence[Outcome]) -> list[str]:
     """Close, reopen and comment, each pull request on its own.
+
+    Those that this run closed come first, whatever their place in the queue:
+    a run that is stopped or refused by GitHub half-way must not leave a
+    submission without its result, or closed although it was not scored.
 
     Parameters
     ----------
@@ -324,12 +336,12 @@ def publish(forge: Forge, found: Sequence[Outcome]) -> list[str]:
         if waits(outcome, "closed"):
             forge.reopen(outcome.pull_request)
 
-    for outcome in found:
+    for outcome in sorted(found, key=lambda outcome: outcome.kind not in _CLOSED):
         number, text = outcome.pull_request, outcome.comment
         if outcome.kind == "stale":
             attempt(outcome, "closing", partial(close, outcome))
             continue
-        if outcome.kind in ("void", "unfinished", "released"):
+        if outcome.kind in _CLOSED and outcome.kind != "scored":
             attempt(outcome, "reopening", partial(reopen, outcome))
         if text is not None:
             attempt(outcome, "the comment", partial(forge.comment, number, text))

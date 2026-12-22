@@ -5,8 +5,8 @@ r"""The leaderboard page of the documentation site (spec §14.9.9, §14.8.3; D-1
 ``--out`` (``docs/leaderboard`` on the runner, never committed):
 
 * ``index.md``: one table per target, the views per cell, the reading rules,
-  the notes, the withdrawn entries, the rules version, the build time and the
-  ledger commit;
+  the notes, the withdrawn pull requests, the rules version, the build time
+  and the ledger commit;
 * ``leaderboard.json`` and ``leaderboard.csv``: the same rows for reuse.
 
 `build` is a function of its arguments: the same files and the same
@@ -14,7 +14,9 @@ r"""The leaderboard page of the documentation site (spec §14.9.9, §14.8.3; D-1
 ``SOURCE_DATE_EPOCH`` when it is set, else from the clock.
 
 **Participant text is hostile.** Amendments are applied while the rows are
-made, so nothing that was redacted reaches a renderer. Then
+made, so nothing that was redacted or withdrawn reaches a renderer: of a
+withdrawn entry only the number of the pull request, the date and the reason,
+one of `leaderboard.ledger.WITHDRAWALS`, are left. Then
 
 * `visible` spells out control, format, bidirectional and line-separator
   characters;
@@ -51,7 +53,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Final
 
-from leaderboard.comments import record_url
+from leaderboard.comments import agreements, record_url
 from leaderboard.ledger import (
     TARGETS,
     Amendment,
@@ -63,15 +65,29 @@ from leaderboard.ledger import (
     read_rules,
     show,
     time_text,
+    withdrawn_ids,
 )
 
-__all__ = ["FILES", "INVALID_URL", "REDACTED", "build", "csv_text", "escape", "main", "visible"]
+__all__ = [
+    "FILES",
+    "INVALID_URL",
+    "REDACTED",
+    "WITHDRAWN",
+    "build",
+    "csv_text",
+    "escape",
+    "main",
+    "visible",
+]
 
 FILES: Final = ("index.md", "leaderboard.csv", "leaderboard.json")
 """The files that the command writes into ``--out``, and nothing else."""
 
 REDACTED: Final = "[redacted]"
 """What stands for a field that an amendment hides."""
+
+WITHDRAWN: Final = "[withdrawn]"
+"""What stands for the id of a withdrawn entry in ``derived_from`` of another one."""
 
 INVALID_URL: Final = "[not an https URL]"
 """What stands for a ``code_url`` or ``paper_url`` that breaks the pattern of spec §14.7.2."""
@@ -98,7 +114,9 @@ _COLUMNS: Final = (
     "track",
     "derived",
     "derived_from",
+    "similar",
     "derived_auto",
+    "n_files",
     "pull_request",
     "login",
     "scored_submissions",
@@ -288,13 +306,17 @@ def _ordered(rows: Iterable[Row], key: Callable[[Row], SortKey]) -> list[Row]:
     return [row for value in sorted(groups, reverse=True) for row in _after(groups[value])]
 
 
+def _similar(row: Row) -> list[str]:
+    return [item["submission_id"] for item in row["derived_auto"]]
+
+
 def _after(rows: Sequence[Row]) -> list[Row]:
     """Move each row behind the rows that its ``derived_auto`` names (spec §14.9.6)."""
     left, out = list(rows), []
     while left:
         ids = {row["submission_id"] for row in left}
         # Two rows that name each other keep their order.
-        first = next((row for row in left if ids.isdisjoint(row["derived_auto"])), left[0])
+        first = next((row for row in left if ids.isdisjoint(_similar(row))), left[0])
         left = [row for row in left if row is not first]
         out.append(first)
     return out
@@ -319,11 +341,13 @@ def _url(url: str | None) -> str | None:
     return url if _URL.fullmatch(url) and visible(url) == url else INVALID_URL
 
 
-def _row(record: Mapping[str, Any], n_cells: int, n_scored: int) -> Row:
-    """Return the row of a result record, before its amendments."""
+def _row(record: Mapping[str, Any], n_cells: int, n_scored: int, withdrawn: Collection[str]) -> Row:
+    """Return the row of a result record, before its amendments, without `withdrawn` ids."""
     submission, scorer = record["submission"], record["scorer"]
-    declarations = submission["declarations"]
-    team = submission["team"]
+    declared = submission["declarations"]["derived_from"]
+    named = [WITHDRAWN if name in withdrawn else name for name in declared]
+    similar = [item for item in record["derived_auto"] if item["submission_id"] not in withdrawn]
+    n_files, team = record["source"]["n_files"], submission["team"]
     return {
         "submission_id": submission["submission_id"],
         "revision": record["revision"],
@@ -336,9 +360,11 @@ def _row(record: Mapping[str, Any], n_cells: int, n_scored: int) -> Row:
         "code_url": _url(submission["code_url"]),
         "paper_url": _url(submission["paper_url"]),
         "track": submission["track"],
-        "declarations": declarations,
-        "derived": bool(declarations["derived_from"] or record["derived_auto"]),
-        "derived_auto": record["derived_auto"],
+        "declarations": {**submission["declarations"], "derived_from": named},
+        "derived": bool(named),
+        "similar": bool(similar),
+        "derived_auto": similar,
+        "n_files": n_files,
         "scores": record["scores"],
         "summary": {target: _summary(record["scores"], target, n_cells) for target in TARGETS},
         "pull_request": record["source"]["pull_request"],
@@ -349,7 +375,7 @@ def _row(record: Mapping[str, Any], n_cells: int, n_scored: int) -> Row:
         "rules": scorer["rules"],
         "insbench": scorer["insbench"],
         "numpy": scorer["numpy"],
-        "notes": [],
+        "notes": [_note(f"{'; '.join(agreements(similar, n_files))}.")] if similar else [],
     }
 
 
@@ -386,8 +412,8 @@ def _revisions(records: Sequence[Mapping[str, Any]]) -> str:
 
 def _read_rows(
     results: Path, amendments: Path, suite: str, labels: Collection[str], *, no_ledger: bool
-) -> tuple[list[Row], list[Row]]:
-    """Return the rows of the tables and the rows of the withdrawn entries.
+) -> tuple[list[Row], list[tuple[int, Amendment]]]:
+    """Return the rows of the tables, and the withdrawals with their pull requests.
 
     `no_ledger` says that the caller has no ledger at all. With an empty
     directory of results (job docs of ``ci.yml``, which has the amendments of
@@ -408,22 +434,22 @@ def _read_rows(
     scored = Counter(
         entry[0]["submitter"]["id"] for entry in records.values() if entry[0]["kind"] != "reference"
     )
+    amended = read_amendments(amendments, suite, records.keys())
+    withdrawn = withdrawn_ids(amended)
     rows = {}
     for submission_id, entry in records.items():
-        row = _row(entry[-1], len(labels), scored[entry[-1]["submitter"]["id"]])
+        row = _row(entry[-1], len(labels), scored[entry[-1]["submitter"]["id"]], withdrawn)
         if len(entry) > 1:
             row["notes"].append(_note(_revisions(entry)))
         rows[submission_id] = row
-    withdrawn: dict[str, list[dict[str, str | None]]] = {}
-    for amendment in read_amendments(amendments, suite, records.keys()):
+    removed = []
+    for amendment in amended:
         if amendment.action == "withdraw":
-            note = _note(amendment.note, amendment)
-            withdrawn.setdefault(amendment.submission_id, []).append(note)
+            removed.append((rows[amendment.submission_id]["pull_request"], amendment))
         else:
             _amend(rows[amendment.submission_id], amendment)
+    removed.sort(key=lambda item: (item[1].date, item[0]))
     listed = [row for submission_id, row in rows.items() if submission_id not in withdrawn]
-    # Under "Withdrawn" an entry is shown with the notes of its withdrawal only.
-    removed = [{**rows[name], "notes": notes} for name, notes in sorted(withdrawn.items())]
     _set_ranks(listed, len(labels))
     return _ordered(listed, _target_key("frequency", len(labels))), removed
 
@@ -466,7 +492,9 @@ def _csv(rows: Iterable[Row], labels: Sequence[str]) -> bytes:
             **row,
             "authors": "; ".join(row["authors"]),
             "derived_from": " ".join(row["declarations"]["derived_from"]),
-            "derived_auto": " ".join(row["derived_auto"]),
+            "derived_auto": " ".join(
+                f"{item['submission_id']}:{item['files']}" for item in row["derived_auto"]
+            ),
             "notes": " | ".join(note["text"] for note in row["notes"]),
         }
         values = [flat[name] for name in _COLUMNS]
@@ -557,12 +585,17 @@ def _text(text: str) -> str:
 
 
 def _track(row: Row) -> str:
-    if not row["derived"]:
-        return str(row["track"])
-    declared, found = row["declarations"]["derived_from"], row["derived_auto"]
-    parts = [("declared", declared), ("detected", found)]
-    title = "; ".join(f"{name}: {', '.join(ids)}" for name, ids in parts if ids)
-    return f'{row["track"]} <small title="{escape(title)}">derived</small>'
+    """Return the track with the badges ``derived`` (declared) and ``similar`` (found)."""
+    titles = {
+        "derived": f"declared: {', '.join(row['declarations']['derived_from'])}",
+        "similar": "; ".join(agreements(row["derived_auto"], row["n_files"])),
+    }
+    badges = [
+        f' <small title="{escape(title)}">{name}</small>'
+        for name, title in titles.items()
+        if row[name]
+    ]
+    return "".join([str(row["track"]), *badges])
 
 
 def _score(cell: Mapping[str, Any] | None, decimals: int) -> str:
@@ -658,8 +691,13 @@ _READING: Final = """\
   entered in both parts, ± its standard error: a check of how well results on the open worlds
   carry over to the hidden ones.
 - Rows marked "ref" are reference models of the maintainers. They are not ranked.
-- The track is what the submitter declared; it is not verified. "derived" means that an entry uses
-  predictions of other entries, by its own declaration or because its files agree with theirs.
+- The track is what the submitter declared; it is not verified. "derived" means that the submitter
+  declared to have used predictions of other entries.
+- "similar" states a finding, not where the predictions come from: files of the entry agree with
+  those of an entry of another account that was scored before. Two files agree when at least 48 of
+  64 fixed rows have the same prediction within 0.1%. The note of the row says how many files do.
+  Files with one constant prediction are not compared, and an average of other entries is not found.
+  So a row without "similar" shows nothing about where its predictions come from.
 - `family-informative`: knowing the family of worlds that the generator draws from, without any
   data of the task, already predicts the worlds of this cell well."""  # noqa: RUF001
 
@@ -680,7 +718,7 @@ tests the submission process, and its ranks mean nothing."""
 
 def _index(
     rows: Sequence[Row],
-    withdrawn: Sequence[Row],
+    withdrawn: Sequence[tuple[int, Amendment]],
     page: _Page,
     built_at: str,
     ledger_commit: str | None,
@@ -720,9 +758,9 @@ def _index(
         out += ["</ol>", ""]
     if withdrawn:
         out += ["## Withdrawn", "", '<ul data-search-exclude="true">']
-        for row in withdrawn:
-            notes = "; ".join(page.note(note) for note in row["notes"])
-            out.append(f"<li>{page.title(row)}: {notes}</li>")
+        for number, amendment in withdrawn:
+            pull = f"Pull request {number}"
+            out.append(f"<li>{pull}, {amendment.date.isoformat()}: {escape(amendment.note)}</li>")
         out += ["</ul>", ""]
     commit = "none" if ledger_commit is None else f"`{ledger_commit}`"
     if ledger_commit is not None and page.repository is not None:

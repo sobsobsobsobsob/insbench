@@ -18,10 +18,12 @@ Order of the runs::
     2  mode sweep       every case of `CASES`
     3  mode sweep       must write nothing
 
-The near-copy copies the row of run 1, because a copy of an entry of the same run
-waits for the next one. The ``main`` of the rehearsal differs from the working tree in
-the daily limit of the rules file, which is raised to `DAILY_LIMIT`; it has no
-amendments, and a stand-in for the lock file of the scoring environment if there is none.
+The near-copy has the files of the row of run 1 with one prediction in ten halved; it
+copies that row, because a copy of an entry of the same run waits for the next one. The
+``main`` of the rehearsal differs from the working tree in the daily limit of the rules
+file, which is raised to `DAILY_LIMIT` (``suite-tiny`` has no rules file: it gets that of
+``suite-practice``); it has no amendments, and a stand-in for the lock file of the scoring
+environment if there is none.
 
 The rehearsal needs git and a POSIX system, uses no network, and refuses every suite
 but the practice suites, whose key is public.
@@ -163,7 +165,7 @@ class Case:
     Attributes
     ----------
     number : int
-        The pull request; the queue is in this order.
+        The pull request; they are opened, and checked, in this order.
     login : str
         Its invented author.
     submission_id : str
@@ -202,7 +204,7 @@ CASES: Final = (
     Case(_FIRST + 10, "heidi", "hostile-texts", "scored"),
     Case(_FIRST + 11, "ivan", "near-copy", "scored"),
 )
-"""Every pull request, in queue order; the past ones were rejected 40 days ago."""
+"""Every pull request, in the order of their places; the past ones were rejected 40 days ago."""
 
 _BY_ID: Final = {case.submission_id: case for case in CASES if case.outcome != "stale"}
 _SCORED: Final = tuple(case for case in CASES if case.outcome == "scored")
@@ -636,8 +638,9 @@ def _open_pull_request(stage: Stage, case: Case, now: datetime, *, checked: bool
     actor = "mallory" if case.submission_id == "check-of-another" else case.login
     conclusion = "success" if valid else "failure"
     number = 1000 + case.number
+    repository, at = f"{actor}/insbench", created + timedelta(seconds=20)
     stage.forge.register_run(
-        CheckRun(number, head, f"{actor}/insbench", actor, "completed", conclusion, True)
+        CheckRun(number, head, repository, actor, "completed", conclusion, created_at=at)
     )
 
 
@@ -865,7 +868,8 @@ def _other_predictions(
     if spec.cell == "L0":
         yield REFERENCE.submission_id, "frequency", frequency
     if spec.visibility == "hidden" and spec.cell == "L0":
-        yield "near-copy", "frequency", frequency * (1.0 + 2e-4 * wave[::-1])
+        halved = np.where(np.arange(wave.size) % 10 == 0, 0.5, 1.0)
+        yield "near-copy", "frequency", frequency * halved * (1.0 + 2e-4 * wave[::-1])
         yield "fourth-entry", "frequency", frequency * 1.1
         yield "broken-files", "frequency", frequency * 1.2
         yield "hostile-texts", "frequency", np.full(wave.size, 50.0)  # below the floor
@@ -1046,7 +1050,13 @@ def _records(stage: Stage) -> dict[str, dict[str, Any]]:
 def _check_steps(stage: Stage) -> None:
     """Require the fixed lines of ``truth`` and ``score``, and the key in ``truth`` alone."""
     key = _answers(stage)["key"]
-    sweep = [case for case in _SCORED if case is not REFERENCE]
+    # The accounts take turns: the first of each account, then the second of each.
+    turns = {
+        case.number: sum(other.login == case.login for other in CASES[:index])
+        for index, case in enumerate(CASES)
+    }
+    sweep = sorted(_SCORED, key=lambda case: (turns[case.number], case.number))
+    sweep.remove(REFERENCE)
     for run, cases in ((_REFERENCE_RUN, [REFERENCE]), (_SWEEPS[0], sweep)):
         lines = {
             f"truth {run}": "truth step done\n",
@@ -1105,8 +1115,9 @@ def _check_scores(stage: Stage) -> None:
     _require(sorted(records) == names == sorted(expected), f"the results are {sorted(records)}")
     for name, record in records.items():
         _require(record["scores"] == expected[name], f"the Scores of {name} are not the expected")
-        copied = [REFERENCE.submission_id] if name == "near-copy" else []
-        _require(record["derived_auto"] == copied, f"derived_auto of {name} is not as expected")
+        copied = {"submission_id": REFERENCE.submission_id, "files": record["source"]["n_files"]}
+        similar = [copied] if name == "near-copy" else []
+        _require(record["derived_auto"] == similar, f"derived_auto of {name} is not as expected")
     perfect = records["true-values"]["scores"]["hidden"]
     n_cells = len(read_rules(stage.root / "main/leaderboard/rules", stage.suite).family_informative)
     for target in TARGETS:
@@ -1420,6 +1431,14 @@ def _check_comments(stage: Stage) -> None:
     [body] = stage.forge.comments(_BY_ID["broken-files"].number)
     name = show(HOSTILE_FILE).replace("`", "'")
     _require(f"unexpected file {name}:" in body, "the hostile file name is not in the comment")
+    [body] = stage.forge.comments(_BY_ID["near-copy"].number)
+    _require(_similar(stage) in body.splitlines(), "the comment does not name the entry copied")
+
+
+def _similar(stage: Stage) -> str:
+    """Return what the comment and the page say about the near-copy."""
+    n_files = _records(stage)["near-copy"]["source"]["n_files"]
+    return f"{n_files} of {n_files} files agree with {REFERENCE.submission_id}"
 
 
 class _Page(html.parser.HTMLParser):
@@ -1444,10 +1463,10 @@ class _Page(html.parser.HTMLParser):
 
 
 _TAGS: Final = frozenset(
-    {"a", "bdi", "br", "code", "details", "small", "summary", "sup"}
+    {"a", "bdi", "br", "code", "details", "li", "ol", "small", "summary", "sup"}
     | {"table", "tbody", "td", "th", "thead", "tr"}
 )
-_ATTRIBUTES: Final = frozenset({"href", "rel", "scope", "title", "data-search-exclude"})
+_ATTRIBUTES: Final = frozenset({"href", "rel", "scope", "title", "id", "data-search-exclude"})
 
 
 def _check_site(stage: Stage) -> None:
@@ -1485,8 +1504,12 @@ def _check_site(stage: Stage) -> None:
     ranks = {row["submission_id"]: row["rank"] for row in document["rows"]}
     _require(ranks["true-values"] == 1, "the true values are not at the top")
     _require(ranks[REFERENCE.submission_id] is None, "the row of the maintainers has a rank")
-    derived = {row["submission_id"] for row in document["rows"] if row["derived"]}
-    _require(derived == {"near-copy"}, f"derived entries: {sorted(derived)}")
+    marked = {
+        badge: [row["submission_id"] for row in document["rows"] if row[badge]]
+        for badge in ("derived", "similar")
+    }
+    _require(marked == {"derived": [], "similar": ["near-copy"]}, f"the badges are {marked}")
+    _require(f"{_similar(stage)}." in parsed.texts, "the page does not name the entry copied")
 
 
 CHECKS: Final[Mapping[str, Callable[[Stage], None]]] = MappingProxyType(

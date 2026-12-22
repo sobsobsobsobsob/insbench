@@ -37,6 +37,11 @@ AMENDMENT = {
 AMENDMENT_NAME = "20270301-ridge-glm-v2.json"
 
 
+def similar(name, files=1):
+    """Return an item of ``derived_auto``."""
+    return {"submission_id": name, "files": files}
+
+
 # --- canonical JSON, time, show --------------------------------------------------------
 
 
@@ -283,7 +288,14 @@ HIDDEN = {"mean": 0.99, "sd": 0.0, "n_worlds": 1, "n_floored": 0}
         ({"submitter": {"email": "x"}}, "record.submitter has the unknown key"),
         ({"source": {"n_files": 3}}, "one sketch for each of the n_files files"),
         ({"source": {"files_sha256": "AB" * 32}}, "64 lower-case hexadecimal digits"),
-        ({"derived_auto": ["b-b", "a-a"]}, "derived_auto must be sorted"),
+        ({"derived_auto": [similar("b-b"), similar("a-a")]}, "derived_auto must be sorted"),
+        ({"derived_auto": [similar("a-a"), similar("a-a", 2)]}, "derived_auto must be sorted"),
+        ({"derived_auto": ["a-a"]}, "derived_auto items must be an object"),
+        ({"derived_auto": {"a-a": 1}}, "derived_auto must be a list"),
+        ({"derived_auto": [{"submission_id": "a-a"}]}, "derived_auto items has no key files"),
+        ({"derived_auto": [similar("A a")]}, "items.submission_id must be a submission id"),
+        ({"derived_auto": [similar("a-a", 0)]}, "items.files must be an integer"),
+        ({"derived_auto": [similar("a-a", 3)]}, "items.files exceeds record.source.n_files"),
         ({"scorer": {"rules": "r1"}}, "scorer.rules must be a rules version"),
         ({"scorer": {"scored_at": "now"}}, "scored_at must be a time"),
         ({"scorer": {"seed": 1}}, "record.scorer has the unknown key 'seed'"),
@@ -518,6 +530,7 @@ def test_committed_amendments_are_valid():
     "changes",
     [
         {},
+        *({"note": note} for note in lb.WITHDRAWALS),
         {"action": "annotate", "note": "x" * 500},
         {"action": "retrack", "track": "open"},
         {"action": "redact", "fields": ["login", "method"]},
@@ -542,6 +555,8 @@ def test_valid_amendments(changes):
         ({"fields": ["method"]}, "fields must name what redact hides"),
         ({"action": "redact", "fields": ["mac"]}, "items of fields must be one of"),
         ({"action": "redact", "fields": ["team", "team"]}, "must not repeat"),
+        ({"note": "it copies ridge-glm-v1"}, "note must be one of the fixed reasons"),
+        ({"note": lb.WITHDRAWALS[0].lower()}, "note must be one of the fixed reasons"),
         ({"note": ""}, "note must be a string of 1-500 characters"),
         ({"note": "x" * 501}, "note must be a string of 1-500 characters"),
         ({"note": "a\nb"}, "control or format character"),
@@ -564,6 +579,8 @@ def test_read_amendments(tmp_path):
         (tmp_path / name).write_bytes(lb.file_bytes(document))
     found = lb.read_amendments(tmp_path, SUITE, {"ridge-glm-v2"})
     assert [amendment.action for amendment in found] == ["withdraw", "annotate"]
+    assert lb.withdrawn_ids(found) == {"ridge-glm-v2"}
+    assert lb.withdrawn_ids(found[1:]) == set()
     assert lb.read_amendments(tmp_path / "absent", SUITE, ()) == []
     with pytest.raises(LedgerError, match=f"^'{AMENDMENT_NAME}': the result does not exist"):
         lb.read_amendments(tmp_path, SUITE, {"other"})
@@ -574,13 +591,23 @@ def test_read_amendments(tmp_path):
 
 def test_the_command_of_the_amendments_readme_writes_the_canonical_form(tmp_path):
     draft, final = tmp_path / "draft.json", tmp_path / AMENDMENT_NAME
-    draft.write_text(json.dumps({**AMENDMENT, "note": "é"}, indent=2), encoding="utf-8")
+    document = {**AMENDMENT, "action": "annotate", "note": "é"}
+    draft.write_text(json.dumps(document, indent=2), encoding="utf-8")
     command = [sys.executable, "-m", "json.tool", "--sort-keys", "--compact"]
     subprocess.run([*command, str(draft), str(final)], check=True)
     found = lb.read_amendments(tmp_path / "x", SUITE, ())
     assert found == []
     draft.unlink()
     assert lb.read_amendments(tmp_path, SUITE, {"ridge-glm-v2"})[0].note == "é"
+
+
+def test_the_amendments_readme_lists_the_reasons_and_a_valid_draft():
+    text = Path(lb.__file__).with_name("amendments").joinpath("README.md").read_text("utf-8")
+    listed = [line for line in text.splitlines() if line.startswith("- `Withdrawn")]
+    assert listed == [f"- `{reason}`" for reason in lb.WITHDRAWALS]
+    draft = json.loads(text.split("```json\n")[1].split("```")[0])
+    draft["issue"] = draft["issue"].replace("<owner>/<repo>", "alice/insbench")
+    assert lb.Amendment.from_json(AMENDMENT_NAME, draft).action == "withdraw"
 
 
 # --- appending -------------------------------------------------------------------------
@@ -765,7 +792,7 @@ def test_append_refuses_a_directory_that_is_not_a_ledger(remote, event_document,
     assert git(remote, "for-each-ref") == ""
 
 
-# --- copy detection --------------------------------------------------------------------
+# --- comparing files -------------------------------------------------------------------
 
 
 def positions(task: str, n: int) -> list[int]:
@@ -800,31 +827,105 @@ def test_sketch_of_an_array_and_of_a_list():
             lb.sketch("L0-H01", bad)
 
 
+def sketch_of(values, mean_log=-2.0):
+    return {"mean_log": mean_log, "values": list(values)}
+
+
 def test_agreement_rule():
-    base = {"mean_log": -2.0, "values": [0.1, 0.2]}
+    """At least three quarters of the kept values are the same within 1e-3, relative."""
+    values = np.linspace(0.05, 0.3, 64)
+    base = sketch_of(values)
     assert lb.sketches_agree(base, base)
-    assert lb.sketches_agree({"mean_log": -2.0009, "values": [0.10009, 0.2]}, base)
-    assert not lb.sketches_agree({"mean_log": -2.0011, "values": [0.1, 0.2]}, base)
-    assert not lb.sketches_agree({"mean_log": -2.0, "values": [0.10011, 0.2]}, base)
-    assert not lb.sketches_agree({"mean_log": -2.0, "values": [0.1]}, base)
+    assert lb.sketches_agree(sketch_of(values * 1.0009), base)
+    assert not lb.sketches_agree(sketch_of(values * 1.0011), base)
+    assert not lb.sketches_agree(sketch_of(values * 0.9989), base)
+    assert not lb.sketches_agree(sketch_of(values[:-1]), base)
+    # 16 of 64 may differ, whichever they are and by however much.
+    rng = np.random.default_rng(0)
+    for changed, agree in ((16, True), (17, False)):
+        for _ in range(5):
+            other = values.copy()
+            other[rng.choice(64, changed, replace=False)] *= 5.0
+            assert lb.sketches_agree(sketch_of(other), base) is agree
+            assert lb.sketches_agree(base, sketch_of(other)) is agree
+    # The mean of the logarithms is told and not compared: one row of 40,000 can move it.
+    assert lb.sketches_agree(sketch_of(values, mean_log=3.0), base)
+
+
+@pytest.mark.parametrize(("k", "needed"), [(1, 1), (2, 2), (3, 3), (4, 3), (5, 4), (63, 48)])
+def test_agreement_of_short_files(k, needed):
+    values = np.linspace(0.05, 0.3, k)
+    if k == 1:  # one prediction is a constant one
+        assert not lb.sketches_agree(sketch_of(values), sketch_of(values))
+        return
+    for same in range(k + 1):
+        other = np.where(np.arange(k) < same, values, values * 3.0)
+        assert lb.sketches_agree(sketch_of(other), sketch_of(values)) == (same >= needed)
+
+
+def test_constant_predictions_are_never_compared():
+    varied = np.linspace(0.05, 0.3, 64)
+    for constant in (np.full(64, 0.1), 0.1 * np.linspace(1.0, 1.0009, 64)):
+        for a, b in ((constant, constant), (constant, varied), (varied, constant)):
+            assert not lb.sketches_agree(sketch_of(a), sketch_of(b))
+    # Nor is a file that has the constant of another one in most rows.
+    mostly = np.where(np.arange(64) < 60, 0.1, 0.5)
+    assert not lb.sketches_agree(sketch_of(mostly), sketch_of(np.full(64, 0.1)))
+    assert not lb.sketches_agree(sketch_of(np.full(64, 0.1)), sketch_of(mostly))
+    nearly = 0.1 * np.linspace(1.0, 1.0011, 64)
+    assert lb.sketches_agree(sketch_of(nearly), sketch_of(nearly))
+
+
+@pytest.mark.filterwarnings("ignore:.*have no claims:RuntimeWarning")  # rare levels, few rows
+def test_honest_models_do_not_agree():
+    """Other model, fewer training rows, other seed: far from three quarters on an open task."""
+    pytest.importorskip("lightgbm")
+    pytest.importorskip("statsmodels")
+    from insbench import Dataset
+    from insbench.baselines import LightGBMPoisson, PoissonGLM
+    from insbench.suite import open_task
+
+    task = open_task("L2-O01", suite="suite-tiny")
+    train, test = task.split("random", 0.2)
+    fewer = Dataset.from_frame(train.to_frame().head(1200))
+    small = {"num_boost_round": 60}
+    kept = [
+        lb.sketch("L2-O01", model.predict(test).astype("<f4"))
+        for model in (
+            PoissonGLM().fit(train),
+            PoissonGLM().fit(fewer),
+            LightGBMPoisson(**small).fit(train),
+            LightGBMPoisson(**small, seed=1).fit(train),
+        )
+    ]
+    for i, a in enumerate(kept):
+        assert lb.sketches_agree(a, a)
+        for b in kept[:i]:
+            assert not lb.sketches_agree(a, b)
+            same = np.isclose(a["values"], b["values"], rtol=1e-3, atol=0.0)
+            assert np.count_nonzero(same) <= 16
 
 
 def test_derived_auto(record_document):
     original = Result(record_document("original"))
     second = Result(record_document("a-second", submitter={"id": 7}))
-    sketches = {
-        name: {"mean_log": item["mean_log"] + 5e-4, "values": [v * 1.0005 for v in item["values"]]}
-        for name, item in original.sketches.items()
-    }
-    entries = [original, second]
-    assert lb.derived_auto(sketches, 99, entries) == ["a-second", "original"]
-    assert lb.derived_auto(sketches, 7, entries) == ["original"]
+
+    def scaled(factor):
+        return {
+            name: sketch_of([v * factor for v in item["values"]])
+            for name, item in original.sketches.items()
+        }
+
+    sketches, entries = scaled(1.0005), [original, second]
+    both = [similar("a-second", 2), similar("original", 2)]
+    assert lb.derived_auto(sketches, 99, entries) == both
+    assert lb.derived_auto(sketches, 7, entries) == [similar("original", 2)]
     one = dict([next(iter(sketches.items()))])
-    assert lb.derived_auto(one, 99, entries) == ["a-second", "original"]  # one file is enough
+    assert lb.derived_auto(one, 99, entries) == [similar("a-second"), similar("original")]
     renamed = dict(zip(["L1-H01.frequency.npy"], one.values(), strict=True))
     assert lb.derived_auto(renamed, 99, entries) == []
-    halved = {n: {**s, "mean_log": s["mean_log"] - math.log(2)} for n, s in sketches.items()}
-    assert lb.derived_auto(halved, 99, entries) == []
+    assert lb.derived_auto(scaled(0.5), 99, entries) == []
+    lb.check_result(record_document(derived_auto=both), signed=False)
 
 
 def test_a_record_with_every_sketch_has_the_stated_size(record_document):

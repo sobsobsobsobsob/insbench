@@ -18,8 +18,8 @@ hand, because GitHub cannot be reached, refuses the token or limits the rate,
 it is a `ForgeUnavailableError`: nobody may be rejected for that.
 
 The job token has a budget of requests that all pull requests share. What one
-pull request can cost is therefore bounded: the pages of its files, the lookups
-of its check runs and the bytes of its head commit.
+pull request can cost is therefore bounded: the pages of its files, the
+listings of its check runs and the bytes of its head commit.
 
 Standard library only. No message holds the token or a text of GitHub.
 """
@@ -38,8 +38,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import asdict, dataclass, field, replace
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, NoReturn, Protocol
@@ -91,8 +91,9 @@ _REPOSITORY: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
 _COMMIT: Final = re.compile(r"[0-9a-f]{40}")
 _DIRECTORY: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*")
 _NEXT: Final = re.compile(r'<([^<>]+)>\s*;\s*rel="next"')
-_LOOKUPS: Final = 5
-"""The most lookups of jobs for the check runs of one head repository and actor."""
+_PER_PAGE: Final = 100
+_RUN_REQUESTS: Final = 200
+"""The most requests for the check runs of all pull requests together (prov.)."""
 
 GHOST: Final = ("ghost", 10137)
 """The account that GitHub shows in place of a deleted one: the author is unknown."""
@@ -166,8 +167,8 @@ class CheckRun:
     actor_login: str
     status: str
     conclusion: str | None
-    job_started: bool
-    """A job with ``started_at`` and a runner name exists; looked up for completed runs only."""
+    created_at: datetime
+    """When GitHub made the run, aware, in UTC: its head commit had been pushed by then."""
 
 
 @dataclass(frozen=True)
@@ -198,13 +199,18 @@ class Forge(Protocol):
         """List the first files that a pull request changes now, at most `limit`."""
         ...
 
-    def check_runs(self, head_sha: str) -> list[CheckRun]:
-        """List the runs of ``submission-check.yml`` for a commit, the newest first.
+    def check_runs(self, pulls: Sequence[PullRequest]) -> dict[int, list[CheckRun]]:
+        """Return the runs of ``submission-check.yml`` for the head of each pull request.
 
-        Only runs of the event ``pull_request``. Older runs of the same head
-        repository and actor are left out once one with a started job is found,
-        or after five that had none.
+        Its number -> the runs of the event ``pull_request`` for its head
+        commit, whoever started them, the newest first. A pull request whose
+        runs could not be read is missing; those that come first in `pulls`
+        are looked up first.
         """
+        ...
+
+    def job_started(self, run: CheckRun) -> bool:
+        """Return whether a job of a run ever started on a runner."""
         ...
 
     def account_created(self, login: str) -> datetime | None:
@@ -465,31 +471,6 @@ class _Objects:
         return done.stdout
 
 
-def _runs_until_started(
-    runs: Iterable[CheckRun], started: Callable[[CheckRun], bool]
-) -> list[CheckRun]:
-    """Return the runs, newest first, with `job_started` looked up as rarely as possible.
-
-    One run with a started job is enough for a pair of head repository and
-    actor, so the older runs of the pair are left out: closing and reopening a
-    pull request makes any number of runs, and each lookup is a request. For
-    the same reason a pair has `_LOOKUPS` lookups at most.
-    """
-    lookups: dict[tuple[str | None, str], int] = {}
-    kept = []
-    for run in runs:
-        pair = (run.head_repo, run.actor_login)
-        used = lookups.get(pair, 0)
-        if used >= _LOOKUPS:
-            continue
-        counts = run.status == "completed" and run.conclusion in ("success", "failure")
-        looked = replace(run, job_started=counts and started(run))
-        if counts:
-            lookups[pair] = _LOOKUPS if looked.job_started else used + 1
-        kept.append(looked)
-    return kept
-
-
 # --- GitHub ----------------------------------------------------------------------------
 
 
@@ -550,6 +531,26 @@ def _pull(document: Any) -> PullRequest:
             created_at=parse_time(document["created_at"]),
             n_files=None if n_files is None else _typed(n_files, int),
         )
+
+
+def _check_run(document: Any) -> CheckRun:
+    return CheckRun(
+        run_id=_typed(document["id"], int),
+        head_sha=_commit(document["head_sha"]),
+        head_repo=_full_name(document["head_repository"]),
+        actor_login=_account(document["actor"])[0],
+        status=_typed(document["status"], str),
+        conclusion=document["conclusion"],
+        created_at=parse_time(document["created_at"]),
+    )
+
+
+def _runs_of(pulls: Iterable[PullRequest], runs: Iterable[CheckRun]) -> dict[int, list[CheckRun]]:
+    """Return the runs for the head commit of each pull request, the newest first."""
+    by_head: dict[str, list[CheckRun]] = {}
+    for run in sorted(runs, key=lambda run: -run.run_id):
+        by_head.setdefault(run.head_sha, []).append(run)
+    return {pull.number: by_head.get(pull.head_sha, []) for pull in pulls}
 
 
 class GitHubForge:
@@ -716,35 +717,87 @@ class GitHubForge:
                 break
         return files[:limit]
 
-    def check_runs(self, head_sha: str) -> list[CheckRun]:
-        """List the runs of ``submission-check.yml`` for a commit, the newest first."""
-        what = "the check runs"
-        query = f"head_sha={_commit(head_sha)}&event=pull_request&per_page=100"
-        runs: list[CheckRun] = []
-        try:
-            pages = list(self._pages(f"/actions/workflows/submission-check.yml/runs?{query}", what))
-        except ForgeError as error:
-            if error.status == 404:  # the workflow is unknown: true of every pull request
-                raise ForgeUnavailableError(f"{what}: no workflow submission-check.yml") from None
-            raise
-        with _expecting(what):
-            for document in pages:
-                runs += [
-                    CheckRun(
-                        run_id=_typed(run["id"], int),
-                        head_sha=_commit(run["head_sha"]),
-                        head_repo=_full_name(run["head_repository"]),
-                        actor_login=_account(run["actor"])[0],
-                        status=_typed(run["status"], str),
-                        conclusion=run["conclusion"],
-                        job_started=False,
-                    )
-                    for run in document["workflow_runs"]
-                    if run["event"] == "pull_request" and run["head_sha"] == head_sha
-                ]
-        return _runs_until_started(sorted(runs, key=lambda run: -run.run_id), self._started)
+    def check_runs(self, pulls: Sequence[PullRequest]) -> dict[int, list[CheckRun]]:
+        """Return the runs of ``submission-check.yml`` for the head of each pull request.
 
-    def _started(self, run: CheckRun) -> bool:
+        One listing of all runs of the workflow if it has no more pages than
+        there are pull requests, else one listing per head commit. The first
+        way may use half of the requests at most: an account that makes new
+        runs while the pages are read makes it useless, and the other way must
+        then still reach the pull requests that come first. Anyone can make
+        runs for a public commit, so when those do not fit on a page the runs
+        of the author are asked for alone.
+        """
+        what = "the check runs"
+        address = f"{self._base}/actions/workflows/submission-check.yml/runs"
+        heads = {pull.head_sha for pull in pulls}
+        runs: dict[int, CheckRun] = {}
+        seen: set[int] = set()
+        left = _RUN_REQUESTS
+
+        def read(**query: object) -> tuple[int, int]:
+            """Keep the runs of a page; return how many it has and how many there are."""
+            nonlocal left
+            left -= 1
+            url = f"{address}?{urllib.parse.urlencode({**query, 'per_page': _PER_PAGE})}"
+            try:
+                document = self._call("GET", url, what)[0]
+            except ForgeError as error:
+                if error.status == 404:  # the workflow is unknown: true of every pull request
+                    reason = f"{what}: no workflow submission-check.yml"
+                    raise ForgeUnavailableError(reason) from None
+                raise
+            with _expecting(what):
+                listed = _typed(document["workflow_runs"], list)
+                for item in listed:
+                    seen.add(_typed(item["id"], int))
+                    if item["event"] == "pull_request" and item["head_sha"] in heads:
+                        runs[item["id"]] = _check_run(item)
+                return len(listed), _typed(document["total_count"], int)
+
+        def read_all() -> bool:
+            """Read every run of the workflow if that is the cheaper way; tell if it was done."""
+            # Without a filter: GitHub gives at most 1000 results for a filtered listing.
+            total = read()[1]
+            pages = -(-total // _PER_PAGE)
+            if pages > min(len(pulls), _RUN_REQUESTS // 2):
+                return False
+            for page in range(2, pages + 1):
+                read(page=page)
+            return len(seen) >= total  # a run that was made meanwhile moves the others
+
+        def read_one(pull: PullRequest) -> bool:
+            query = {"head_sha": pull.head_sha, "event": "pull_request"}
+            size, total = read(**query)
+            if size < total:
+                if left <= 0:
+                    return False
+                read(**query, actor=pull.user_login)
+            return True
+
+        if len(pulls) > 1:
+            try:
+                if read_all():
+                    return _runs_of(pulls, runs.values())
+            except ForgeUnavailableError:
+                raise
+            except ForgeError as error:
+                print(f"{error}: the runs are looked up one head commit at a time")
+        known = []
+        for pull in pulls:
+            if left <= 0:
+                break
+            try:
+                if read_one(pull):
+                    known.append(pull)
+            except ForgeUnavailableError:
+                raise
+            except ForgeError as error:
+                print(f"{pull.number}: {error}")
+        return _runs_of(known, runs.values())
+
+    def job_started(self, run: CheckRun) -> bool:
+        """Return whether a job of a run ever started on a runner."""
         what = "the jobs of a check run"
         url = f"{self._base}/actions/runs/{run.run_id:d}/jobs?per_page=100"
         document = self._call("GET", url, what)[0]
@@ -826,9 +879,10 @@ class LocalForge:
     ``root/base.git`` is a bare repository whose ``refs/heads/main`` stands
     for ``main`` and whose ``refs/pull/<n>/head`` are the head commits;
     ``root/pulls/<n>.json`` holds the fields of `PullRequest` and the changed
-    files, ``root/runs/<run_id>.json`` a `CheckRun`, ``root/accounts.json``
-    login -> creation time, and ``root/comments/<n>.jsonl`` one JSON string per
-    comment. Same semantics as `GitHubForge`, the filter of 200 kB included.
+    files, ``root/runs/<run_id>.json`` a `CheckRun` and ``job_started``,
+    ``root/accounts.json`` login -> creation time, and
+    ``root/comments/<n>.jsonl`` one JSON string per comment. Same semantics as
+    `GitHubForge`, the filter of 200 kB included.
 
     Parameters
     ----------
@@ -853,9 +907,10 @@ class LocalForge:
         }
         self._write(f"pulls/{pull.number:d}.json", document)
 
-    def register_run(self, run: CheckRun) -> None:
-        """Write a run of the submission check."""
-        self._write(f"runs/{run.run_id:d}.json", asdict(run))
+    def register_run(self, run: CheckRun, *, job_started: bool = True) -> None:
+        """Write a run of the submission check and whether a job of it started."""
+        document = {**asdict(run), "created_at": time_text(run.created_at)}
+        self._write(f"runs/{run.run_id:d}.json", {**document, "job_started": job_started})
 
     def register_account(self, login: str, created_at: datetime) -> None:
         """Write the creation time of an account."""
@@ -912,12 +967,21 @@ class LocalForge:
             files = [ChangedFile(**item) for item in document["changed_files"]]
         return files[: min(limit, MAX_CHANGED_FILES)]
 
-    def check_runs(self, head_sha: str) -> list[CheckRun]:
-        """List the runs of ``submission-check.yml`` for a commit, the newest first."""
+    def check_runs(self, pulls: Sequence[PullRequest]) -> dict[int, list[CheckRun]]:
+        """Return the runs of ``submission-check.yml`` for the head of each pull request."""
+        runs = []
         with _expecting("the check runs"):
-            runs = [CheckRun(**self._read(f"runs/{n:d}.json")) for n in self._numbers("runs")]
-        found = [run for run in reversed(runs) if run.head_sha == head_sha]
-        return _runs_until_started(found, lambda run: run.job_started)
+            for number in self._numbers("runs"):
+                document = self._read(f"runs/{number:d}.json")
+                del document["job_started"]
+                document["created_at"] = parse_time(document["created_at"])
+                runs.append(CheckRun(**document))
+        return _runs_of(pulls, runs)
+
+    def job_started(self, run: CheckRun) -> bool:
+        """Return whether a job of a run ever started on a runner."""
+        with _expecting("the jobs of a check run"):
+            return bool(_typed(self._read(f"runs/{run.run_id:d}.json")["job_started"], bool))
 
     def account_created(self, login: str) -> datetime | None:
         """Return when an account was created, or None if that cannot be read."""

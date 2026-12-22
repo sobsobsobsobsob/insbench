@@ -12,13 +12,13 @@ holds
 
 * the schemas: `Event`, `check_result` and `Result`, `RulesFile`, `Amendment`;
 * reading: `read_events`, `iter_results`, `latest_revisions`, `read_rules`,
-  `read_amendments`;
+  `read_amendments`, `withdrawn_ids`;
 * the states of a pull request that follow from the events: `last_event`,
   `has_terminal_event`, `has_deferral`, `pending_reservations`;
 * appending: `check_additions` refuses everything but new files of the layout
   above, and `append` pushes them as one commit;
 * the MAC of the result records: `sign_result`, `verify_ledger`;
-* copy detection: `sketch`, `sketches_agree`, `derived_auto`.
+* comparing files: `sketch`, `sketches_agree`, `derived_auto`.
 
 Standard library only, and no function reads a clock: the time is an argument.
 A message names a file, a key or a rule; a value taken from a file is printed
@@ -56,6 +56,7 @@ __all__ = [
     "SUITE",
     "TARGETS",
     "VERIFICATION_FAILED",
+    "WITHDRAWALS",
     "Amendment",
     "Event",
     "LedgerError",
@@ -90,6 +91,7 @@ __all__ = [
     "sketches_agree",
     "time_text",
     "verify_ledger",
+    "withdrawn_ids",
 ]
 
 BRANCH: Final = "leaderboard-data"
@@ -124,6 +126,15 @@ REDACTABLE: Final = (
 )
 """What an amendment ``redact`` can hide."""
 
+WITHDRAWALS: Final = (
+    "Withdrawn at the request of the submitter.",
+    "Withdrawn for a false declaration.",
+    "Withdrawn because one team used more than one account.",
+    "Withdrawn for behaviour that the rules put out of bounds.",
+    "Withdrawn for a text that breaks the code of conduct.",
+)
+"""The notes of an amendment ``withdraw``: the site shows them and no other text."""
+
 SUBMISSION_ID: Final = re.compile(r"[a-z0-9][a-z0-9-]{2,39}")
 """A submission id (used with ``fullmatch``)."""
 
@@ -138,6 +149,7 @@ SKETCH_SIZE: Final = 64
 
 _SKETCH_TAG: Final = b"insbench.sketch.v1"
 _AGREEMENT: Final = 1e-3
+"""The relative difference up to which two predictions are the same (spec §14.9.6)."""
 _MAC_KEY_BYTES: Final = 32
 _MAX_INTEGER: Final = 2**53
 _EVENTS: Final = "leaderboard/events"
@@ -752,7 +764,7 @@ def has_terminal_event(events: Iterable[Event], pull_request: int, head_sha: str
 def has_deferral(events: Iterable[Event], pull_request: int, head_sha: str, code: str) -> bool:
     """Return whether a head commit was already deferred with a code.
 
-    The bot records and comments a deferral once per head commit and code.
+    The bot comments on a deferral once per head commit and code.
 
     Parameters
     ----------
@@ -859,8 +871,7 @@ def check_result(record: object, *, signed: bool = True) -> dict[str, Any]:
     n_files = _integer(source["n_files"], "record.source.n_files")
     _check_scores(values["scores"])
     _check_sketches(values["sketch"], n_files)
-    derived = _ids(values["derived_auto"], "record.derived_auto")
-    _need(derived == sorted(derived), "record.derived_auto must be sorted")
+    _check_derived(values["derived_auto"], n_files)
     scorer = _keys(values["scorer"], _SCORER_KEYS, "record.scorer")
     _matching(scorer["rules"], _VERSION, "record.scorer.rules", "a rules version")
     for name in ("insbench", "numpy", "python"):
@@ -886,6 +897,19 @@ def _ids(value: object, where: str) -> list[str]:
     ids = [_submission_id(item, f"{where} items") for item in value]
     _need(len(set(ids)) == len(ids), f"{where} must not repeat an id")
     return ids
+
+
+def _check_derived(value: object, n_files: int) -> None:
+    where = "record.derived_auto"
+    if not isinstance(value, list):
+        raise LedgerError(f"{where} must be a list")
+    ids = []
+    for item in value:
+        entry = _keys(item, ("submission_id", "files"), f"{where} items")
+        ids.append(_submission_id(entry["submission_id"], f"{where} items.submission_id"))
+        files = _integer(entry["files"], f"{where} items.files")
+        _need(files <= n_files, f"{where} items.files exceeds record.source.n_files")
+    _need(ids == sorted(set(ids)), f"{where} must be sorted by submission_id, each once")
 
 
 def _check_metadata(value: object, suite: str, kind: str) -> None:
@@ -1401,7 +1425,8 @@ class Amendment:
     fields : tuple of str
         What ``redact`` hides, of `REDACTABLE`.
     note : str
-        The public note, 1 to 500 characters.
+        The public note, 1 to 500 characters; one of `WITHDRAWALS` for
+        ``withdraw``.
     issue : str
         The URL of the public issue.
     by : str
@@ -1471,6 +1496,10 @@ class Amendment:
             not any(unicodedata.category(char)[0] == "C" for char in note),
             "note must not hold a control or format character",
         )
+        _need(
+            action != "withdraw" or note in WITHDRAWALS,
+            "note must be one of the fixed reasons for the action withdraw",
+        )
         day = _day(_matching(values["date"], _DATE, "date", "a day YYYY-MM-DD"))
         _need(
             name == f"{day:%Y%m%d}-{submission_id}.json",
@@ -1534,6 +1563,22 @@ def read_amendments(directory: Path, suite: str, known: Collection[str]) -> list
             _need(amendment.submission_id in known, "the result does not exist")
         amendments.append(amendment)
     return amendments
+
+
+def withdrawn_ids(amendments: Iterable[Amendment]) -> set[str]:
+    """Return the entries that amendments withdraw.
+
+    Parameters
+    ----------
+    amendments : iterable of Amendment
+        The amendments of one suite (`read_amendments`).
+
+    Returns
+    -------
+    set of str
+        Their submission ids, which stay taken.
+    """
+    return {each.submission_id for each in amendments if each.action == "withdraw"}
 
 
 # --- reading files ---------------------------------------------------------------------
@@ -1804,7 +1849,7 @@ def _paths(ledger: Path, *arguments: str) -> list[str]:
     return [path for path in _git(ledger, *arguments)[1].split("\0") if path]
 
 
-# --- copy detection --------------------------------------------------------------------
+# --- comparing files -------------------------------------------------------------------
 
 
 @functools.lru_cache(maxsize=1024)
@@ -1874,6 +1919,12 @@ def sketch(task: str, values: Iterable[float]) -> dict[str, Any]:
 def sketches_agree(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     """Return whether two files of the same name agree (spec §14.9.6).
 
+    At least three quarters of the kept values, 48 of 64, are the same within
+    1e-3, relative. ``mean_log`` does not enter: one changed prediction in a
+    row that no sketch keeps moves it as far as one likes. A file whose kept
+    values are all the same is not compared, because every constant prediction
+    of a task estimates the same portfolio mean.
+
     Parameters
     ----------
     a, b : Mapping
@@ -1882,22 +1933,24 @@ def sketches_agree(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     Returns
     -------
     bool
-        True when the mean logarithms differ by at most 1e-3 and every kept
-        value of `a` is within 1e-3, relative, of that of `b`.
+        True if they agree.
     """
-    return (
-        abs(a["mean_log"] - b["mean_log"]) <= _AGREEMENT
-        and len(a["values"]) == len(b["values"])
-        and all(
-            abs(x / y - 1.0) <= _AGREEMENT for x, y in zip(a["values"], b["values"], strict=True)
-        )
-    )
+    ours, others = a["values"], b["values"]
+    if len(ours) != len(others):
+        return False
+    left = len(ours) // 4  # so many may differ: ceil(0.75 k) of k have to be the same
+    for x, y in zip(ours, others, strict=True):
+        if abs(x / y - 1.0) > _AGREEMENT:
+            if left == 0:
+                return False
+            left -= 1
+    return not any(max(kept) / min(kept) - 1.0 <= _AGREEMENT for kept in (ours, others))
 
 
 def derived_auto(
     sketches: Mapping[str, Mapping[str, Any]], user_id: int, results: Iterable[Result]
-) -> list[str]:
-    """Return the entries of other accounts that a new submission copies (spec §14.9.6).
+) -> list[dict[str, Any]]:
+    """Return the entries of other accounts whose files agree with new ones (spec §14.9.6).
 
     Parameters
     ----------
@@ -1911,17 +1964,20 @@ def derived_auto(
 
     Returns
     -------
-    list of str
-        The sorted submission ids of the results of other accounts with at
-        least one agreeing file of the same name. A rescore keeps the list of
-        the revision before it: compared again, an original would name its
-        copies.
+    list of dict
+        ``{"submission_id": id, "files": n}``, sorted by id, for each result
+        of another account with ``n >= 1`` agreeing files of the same name. A
+        rescore keeps the list of the revision before it: compared again, the
+        entry that was scored first would name the later ones.
     """
-    found = set()
+    found = {}
     for result in results:
-        if result.user_id != user_id and any(
+        if result.user_id == user_id:
+            continue
+        files = sum(
             name in sketches and sketches_agree(sketches[name], other)
             for name, other in result.sketches.items()
-        ):
-            found.add(result.submission_id)
-    return sorted(found)
+        )
+        if files:
+            found[result.submission_id] = files
+    return [{"submission_id": name, "files": found[name]} for name in sorted(found)]
