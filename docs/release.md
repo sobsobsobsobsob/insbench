@@ -69,7 +69,7 @@ repository: step 8.
 ### Step 4. First cross-platform run
 
 (done: `ci.yml` was green on the head of the stage, and the weekly workflow was started on `main`
-after the merge; D-239)
+after the merge; its acceptance jobs passed; D-239, D-241)
 
 `ci.yml` runs on every push to the pull request (D-238). The long jobs are yours to
 start: `gh workflow run nightly.yml --ref stage/v1.0`. Send the lead the links of red
@@ -224,6 +224,9 @@ Then publish the site: `gh workflow run pages.yml --ref main`, wait for the job 
 site", open the address that it shows and check that the table page names `suite-practice`.
 
 ### Step 14. Practice round in public
+
+(under way: the files are published, the pull request "Practice round" is merged, and two reference
+rows were scored; D-241. Open: the outside person.)
 
 The acceptance clause "an external participant submits without help" (X10).
 `gh workflow run suite-hidden.yml --ref main -f mode=build -f suite=suite-practice`.

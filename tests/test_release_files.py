@@ -53,7 +53,7 @@ WEEKLY = {
     "slow": ("python -m pytest --runslow", 120),
     "v03": ("python -m pytest --runslow --runv03 --rundrift -m v03_acceptance", 300),
     "v04": ("python -m pytest --runslow --runv04 -m v04_acceptance", 120),
-    "prerelease": ("python -m pytest --runslow --ignore=tests/test_acceptance.py", 30),
+    "prerelease": ("python -m pytest --runslow --ignore=tests/test_acceptance.py", 120),
 }
 """Command and timeout of each job of the weekly workflow (spec §14.13.3)."""
 RUN_URL = "https://github.com/owner/repo/actions/runs/123456789"
@@ -1235,7 +1235,11 @@ def test_security_policy_and_code_of_conduct_use_private_reporting():
 def test_dependabot_updates_the_pinned_actions_only():
     config = yaml.safe_load(read(".github/dependabot.yml"))
     assert config["version"] == 2
-    assert [update["package-ecosystem"] for update in config["updates"]] == ["github-actions"]
+    (update,) = config["updates"]
+    assert update["package-ecosystem"] == "github-actions"
+    # One action has one pin everywhere, so an update has to reach both places at once.
+    assert update["directories"] == ["/", "/.github/actions/*"]
+    assert [group["group-by"] for group in update["groups"].values()] == ["dependency-name"]
 
 
 def test_issue_forms():

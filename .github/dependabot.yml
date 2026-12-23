@@ -8,6 +8,11 @@ updates:
     directories:
       - "/"
       - "/.github/actions/*"
+    # An action has one pin in all workflows and in .github/actions (a test), so one pull request
+    # has to update every place (D-241).
+    groups:
+      one-pin-per-action:
+        group-by: dependency-name
     schedule:
       interval: weekly
       day: monday

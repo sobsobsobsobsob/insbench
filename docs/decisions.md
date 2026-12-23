@@ -8827,7 +8827,8 @@ carry out the next steps of the runbook and to take the recommended decisions.
   `github-pages` had been created without a rule by the run of "Site" that the merge started,
   as step 12 warns; it has its rule now.
 - **The owner** added the pending publisher on PyPI (15) on the same day.
-- **What stays with the owner:** the outside person (14) and everything from step 17 on. The master key is never made in a session of an agent.
+- **What stays with the owner:** the outside person (14) and everything from step 17 on. The
+  master key is never made in a session of an agent.
 - **Alternatives:** one approval per outside run (rejected: see above); raising the lower limit now
   (rejected: it changes a frozen format without a measured value).
 
@@ -8855,3 +8856,29 @@ GitHub's documented behaviour. Neither opened a pull request. This is preparatio
   goes to PyPI and later runs beside the key.
 - **Mode `reference`** names a pull request that it leaves out because its head commit is decided.
 - **Alternatives:** no E405 in the practice round (rejected: the round would test other rules).
+
+## D-241 · 2026-12-22 · First live runs of the practice round and of the weekly workflow
+
+Runbook steps 4 and 14, as far as they need no outside person. The runs are progress, not gate
+evidence.
+
+- **Practice files.** The workflow "Suite (hidden)" built `suite-practice` at 96b3d94. Every
+  value equals the manifest in the package within 1.8e-13 relative (Linux against macOS); no
+  hidden archive holds a label, a truth or a seed. They are published as the release
+  `suite-practice`.
+- **Scoring on GitHub.** The reference rows `baseline-null` (pull request 9, before D-240) and
+  `baseline-glm` (pull request 11, after it) went the whole way: check, sweep, reservation,
+  score, record, comment, closing, site. The bot created the branch `leaderboard-data` under its
+  ruleset. The workflow "Site" started by itself after every scoring run, so its commented
+  `schedule` stays off (D-169). The 18 published hidden Scores of `baseline-glm` equal a
+  computation from the formulas of the specification that does not use the scoring code.
+- **Weekly workflow** at 96b3d94: the jobs `slow`, `v03` and `v04` passed, the first time on
+  Linux: 7368, 42 and 22 tests.
+- **Time limits.** `prerelease` reached its limit of 30 min; it has 120 now. The longest runs of
+  the other jobs took at most 66 % of their limits (`slow`, 80 of 120 min); the jobs of the
+  scoring run took about a minute at most.
+- **Dependabot** opened one pull request for the workflows and one for `.github/actions`. Each
+  alone breaks the rule that an action has one pin everywhere. The updates are grouped by name
+  now. GitHub's documentation does not say whether this holds for actions; the next update shows it.
+- **Still open for X10:** a pull request from a fork by another account, with the check of its
+  age and the place in the queue, and a run whose job `score` fails.
