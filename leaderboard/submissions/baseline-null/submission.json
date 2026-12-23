@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "suite": "suite-practice",
+  "submission_id": "baseline-null",
+  "method": "Reference: constant of the training part (Null)",
+  "authors": [
+    "The insbench contributors"
+  ],
+  "team": null,
+  "description": "Frequency: Null(); severity: Null(target='severity'); pure premium: Null(target='pure_premium'). Fitted on the training part of each task. The models have no tuned setting. Every target is covered. Versions: insbench 1.0.0rc1, numpy 2.5.3, scipy 1.18.1.",
+  "code_url": null,
+  "paper_url": null,
+  "track": "reference",
+  "declarations": {
+    "uses_generator_code": false,
+    "uses_other_worlds": false,
+    "uses_open_truth": false,
+    "uses_external_data": false,
+    "per_task_manual_tuning": false,
+    "derived_from": []
+  },
+  "licence": "CC0-1.0",
+  "packed_with": "1.0.0rc1",
+  "files": {
+    "L0-H01.frequency.npy": {
+      "sha256": "ccd0341a270c3d594c4b85a8309532327634302bbc89bfcb95b540e0206ba6b2",
+      "n": 40000
+    },
+    "L0-H01.pure_premium.npy": {
+      "sha256": "279fa49478024e57b843ab7b1526fbf8593c0709d02db6851370fd4b2a3ccf56",
+      "n": 40000
+    },
+    "L0-H01.severity.npy": {
+      "sha256": "b9de93112ff62b0fb71a56ff794edb47503cedf86e5253a0a4c3b8d0a35cfd1b",
+      "n": 40000
+    },
+    "L0-O01.frequency.npy": {
+      "sha256": "4dd6cf5e7452f158e1a3b8c7658daf9a266a3b44fe5e99591ad0ea1a09d91a4f",
+      "n": 40000
+    },
+    "L0-O01.pure_premium.npy": {
+      "sha256": "b18cad621ab1630e7c68e955df44c79d08c29136780ee92f9e3529c7298492ee",
+      "n": 40000
+    },
+    "L0-O01.severity.npy": {
+      "sha256": "3aff9cc0c41f904552acab5cfd72b6791f2c24ab5a1ab1176f7a8b546bc9f290",
+      "n": 40000
+    },
+    "L1-H01.frequency.npy": {
+      "sha256": "d590f390426e21758ab28911e973033c233c9520847e78b29f31b7287600cb12",
+      "n": 40000
+    },
+    "L1-H01.pure_premium.npy": {
+      "sha256": "cdd19f6475db5a833721b59ae691c188c6d8ef2e56b09c38307f45bcdec8949a",
+      "n": 40000
+    },
+    "L1-H01.severity.npy": {
+      "sha256": "071e0fe14110817b35fcda2ca477c1611ccfbb34d88ac31cb457a93ac33f22e5",
+      "n": 40000
+    },
+    "L1-O01.frequency.npy": {
+      "sha256": "eebe8a407fea9d771c04b7bab2fae239341f09a216b4c1b7a7acf39b7aafab1a",
+      "n": 40000
+    },
+    "L1-O01.pure_premium.npy": {
+      "sha256": "e1b78ea82d30ae8e9bcdffc3e265d692ebac35a6d9fe05377981b8a5d0690d43",
+      "n": 40000
+    },
+    "L1-O01.severity.npy": {
+      "sha256": "2081ca59cf16fb0d4585ab042fe3c0d042662d2918ffe78f56a5b2e3e1deb442",
+      "n": 40000
+    },
+    "L2-H01.frequency.npy": {
+      "sha256": "d43c1f98483a8a0dbc032b5f1fa9e4af28c4bc3956abf17d47cb12793817bb80",
+      "n": 40000
+    },
+    "L2-H01.pure_premium.npy": {
+      "sha256": "b575d4aa9e11898d18d1f8f55e881e8d9aec9f2b8397ba8f2e9b4ad43d17f9bf",
+      "n": 40000
+    },
+    "L2-H01.severity.npy": {
+      "sha256": "12fa7af35fde6b1bce2ba05922c3876e51af31602ab0dd46d87f0cd76e83144c",
+      "n": 40000
+    },
+    "L2-O01.frequency.npy": {
+      "sha256": "fa06233e09ae1070292207d8a00aba2d7b05ede5539b83bdeb8c91c77af722c9",
+      "n": 40000
+    },
+    "L2-O01.pure_premium.npy": {
+      "sha256": "6440062be6a95bcaf1beb9819e22cda31afa58bee6ab2db970efddc237ffac04",
+      "n": 40000
+    },
+    "L2-O01.severity.npy": {
+      "sha256": "661cb6d008a9e341e8824e7a2b30da28cce326de298c61a92a604f932e4f4949",
+      "n": 40000
+    },
+    "L3-H01.frequency.npy": {
+      "sha256": "0df09cb8be7fe06292bce0a14b8cf3b0bdec952c7c847c8a3d6e828ffc555f55",
+      "n": 40000
+    },
+    "L3-H01.pure_premium.npy": {
+      "sha256": "0a7358864cd4b245423d2d54d7d1b8a11a663ece9b7099f493375fbbe49204b8",
+      "n": 40000
+    },
+    "L3-H01.severity.npy": {
+      "sha256": "09507da200603a65c571d57851a4f783479355ff121a56f3282097846a028c29",
+      "n": 40000
+    },
+    "L3-O01.frequency.npy": {
+      "sha256": "a2441556f0f764b434e19b2417fac8fdb8395591f635c02b890ac79c9f683028",
+      "n": 40000
+    },
+    "L3-O01.pure_premium.npy": {
+      "sha256": "bdf5db2707f34171171e7a088b4f8fe45464cbc99ce177b78cc9120a55be545b",
+      "n": 40000
+    },
+    "L3-O01.severity.npy": {
+      "sha256": "634609203bb7c137787127c1b5a353769491775ba45f9beb22c9ece063e7d0ee",
+      "n": 40000
+    },
+    "L4-H01.frequency.npy": {
+      "sha256": "67afa3e90599f74f9f72988c744caa26f023df1e10386529b45032524793cb2b",
+      "n": 40000
+    },
+    "L4-H01.pure_premium.npy": {
+      "sha256": "4f90227ad7d44cce07ef44ec2ff628be195783eeacac2eac96e2fa2e1812d727",
+      "n": 40000
+    },
+    "L4-H01.severity.npy": {
+      "sha256": "2b5eb5464ccadd8161cfc744c5fd068da638d50079820afff53b036c83e9de40",
+      "n": 40000
+    },
+    "L4-O01.frequency.npy": {
+      "sha256": "7dd922b08b80519f76615619318182583cccc1efe6d1d8393924129aa85109e2",
+      "n": 40000
+    },
+    "L4-O01.pure_premium.npy": {
+      "sha256": "c996263e647f476636fc5f9f8884d38c541385e57ee92e417a9306acb560e660",
+      "n": 40000
+    },
+    "L4-O01.severity.npy": {
+      "sha256": "c90c4ff38e2d59f39e069b66c68a6052adac1bff3a1c03047e74620841968704",
+      "n": 40000
+    },
+    "L4T-H01.frequency.npy": {
+      "sha256": "8cdfcd1c083e44d247456f5c64ced1c0459873bc33127441614338fd3bced858",
+      "n": 40000
+    },
+    "L4T-H01.pure_premium.npy": {
+      "sha256": "0536e01d3e823ef17126bbf40f20922b7c455f87818b4606171c681bc4e6b4ff",
+      "n": 40000
+    },
+    "L4T-H01.severity.npy": {
+      "sha256": "33e34cdf270ff47595d39be618b6ef38220b1c8ed1edec663e02c1e65df45aa4",
+      "n": 40000
+    },
+    "L4T-O01.frequency.npy": {
+      "sha256": "59158361140446f4808b88c9be6347189384d5d7144eda00ece41f1fe0cbd481",
+      "n": 40000
+    },
+    "L4T-O01.pure_premium.npy": {
+      "sha256": "50058867b984f6612e3b86febd7ca897c105d798fe2ff12611d255803ea20e7f",
+      "n": 40000
+    },
+    "L4T-O01.severity.npy": {
+      "sha256": "b63223b78297c0c86050da980c7dc8fbb730ea7967b4a1ee40e3435eba71fbf2",
+      "n": 40000
+    }
+  }
+}
