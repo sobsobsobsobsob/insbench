@@ -67,7 +67,8 @@ lists the files of a task and what is in them.
 
 You need not verify files that you built yourself. After a build with `--tasks`, `insbench suite verify`
 compares them with the manifest in the package and can report `task.json: bytes` and `card.json: bytes`,
-because these two files name the versions of insbench and numpy that wrote them.
+because these two files name the versions of insbench and numpy that wrote them. Name the tasks that you
+built with `--tasks` there too; all others count as missing (`rows`).
 
 ### 3. Fit and predict
 
@@ -103,7 +104,8 @@ leaderboard/submissions/my-first-entry/L0-H01.frequency.npy
 everybody the same files, and files identical to those of a scored entry are rejected (E405); so is an
 id that is taken (E404). `check-submission` cannot see either. Before you open a pull request, put your
 own model in the place of `PoissonGLM`, and an id of your own in the place of `my-first-entry` in every
-command. The [table](index.md) shows the ids that are taken.
+command. The [table](index.md) shows the ids of the scored entries; the id of a withdrawn entry is
+taken too, but not shown.
 
 For all cells build all 12 tasks in step 2 and write `select()` in the place of `select(cell="L0")`.
 
@@ -203,8 +205,9 @@ When the leaderboard of `suite-2027.1` is open:
 | `--suite` in the commands | always `--suite suite-practice` | leave it out |
 | In the script | `get_suite("suite-practice")` | `get_suite()` |
 
-If the maintainers publish the files of a practice round as the release `suite-practice`, you can
-download them instead of building them. Take the manifest of the release, because the one in the
+The files of the practice round are also published as the
+[release `suite-practice`](https://github.com/sobsobsobsobsob/insbench/releases/tag/suite-practice), so
+you can download them instead of building them. Take the manifest of the release, because the one in the
 package has other checksums:
 
 ```bash
@@ -227,7 +230,7 @@ insbench suite fetch --suite suite-practice --manifest ../practice-manifest.json
 | E307 | A cell lacks tasks. Predict every task of it, or remove the cell. |
 | E308, E309 | Hidden tasks are missing. Open tasks alone are not a submission. |
 | E401 | The commit has files outside your directory. |
-| E402 | The branch holds more than one submission directory, for example because it was made from the branch of an earlier entry. Make a new branch from `main` with the one directory. |
+| E402 | The branch holds more than one submission directory, for example because it was made from the branch of an earlier entry. Remove the other one: `git rm -r leaderboard/submissions/OTHER`, commit and push to the same branch. |
 | E404 | The id is taken. Choose another one: `git mv leaderboard/submissions/OLD leaderboard/submissions/NEW`, run `finalize` again with `--id NEW`, then `git add leaderboard/submissions/NEW`, commit and push. With a plain `mv` the old directory stays in the pull request (E402). |
 | E405 | Your files are identical to those of an entry that is already scored, your own entries included. If another account copied your files, open a dispute ([Rules](rules.md#accounts-and-quotas)). |
 | `PoissonGLM` warns about columns without claims (`L3`, `L4`, `L4T`) | Not an error: rare postcodes and vehicle models have no claims in the training part. |

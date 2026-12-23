@@ -8035,6 +8035,8 @@ Implements the rehearsal of D-184 (package LB, part 4; spec §14.9.12).
 
 ## D-223 · 2026-12-22 · Leaderboard: order of the queue, agreement of files, withdrawal
 
+Amended by D-239 (2026-12-22): the changes and the fifth sentence of a withdrawal are in force.
+
 Decided by the lead after the reviews of wave 3, which played hostile accounts
 against the code of D-219 to D-221. Amends D-168 and D-169 and replaces three
 statements of D-219 and D-220, named below (spec §14.8.4, §14.8.5, §14.9.2 to
@@ -8136,6 +8138,9 @@ statements of D-219 and D-220, named below (spec §14.8.4, §14.8.5, §14.9.2 to
   0.1 %.
 
 ## D-224 · 2026-12-22 · The four suite and leaderboard workflows and their lock files
+
+Amended by D-240 (2026-12-22): the fallback suite of "Submission check" is `suite-practice` until
+runbook step 25, and the archive of uv is pinned by its checksum.
 
 Implements D-163, D-164 and D-168 (package WF; spec §14.9.1, §14.9.2, §14.9.7,
 §14.9.10). Nothing here has run on GitHub.
@@ -8846,6 +8851,7 @@ GitHub's documented behaviour. Neither opened a pull request. This is preparatio
 - **uv beside the key.** Contrary to what the action said, the download was compared only with a
   checksum that `setup-uv` reads at run time from a file outside this repository, because its own
   list ends before 0.12.23. The SHA-256 is an input now, equal to the one that the release of uv
-  publishes and to that of the downloaded archive.
+  publishes and to that of the downloaded archive. The same holds for `release.yml`, whose wheel
+  goes to PyPI and later runs beside the key.
 - **Mode `reference`** names a pull request that it leaves out because its head commit is decided.
 - **Alternatives:** no E405 in the practice round (rejected: the round would test other rules).

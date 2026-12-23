@@ -7351,10 +7351,10 @@ secret, no key other than the public practice key
 PyPI upload and nothing public.
 
 **Deliverables.** The roadmap items of v1.0 in the overview, against what
-the stage delivers at `1.0.0rc1` and what only the owner does (step $n$ =
+the stage delivers at `1.0.0rc1` and what the owner does or tells the lead to do (step $n$ =
 step of the owner runbook in `docs/release.md`):
 
-| Roadmap item (overview, v1.0) | Delivered by the stage | Only the owner |
+| Roadmap item (overview, v1.0) | Delivered by the stage | The owner's steps |
 | --- | --- | --- |
 | Task suite `suite-2027.1`: levels × worlds, part of the worlds hidden | the definition of `suite-2027.1`: six cells × 20 worlds, 48 open and 72 hidden tasks (D-158, §14.4); its open half built and its manifest committed with `status` `"open-only"` (D-164, §14.6); the practice suites `suite-practice` and `suite-tiny` (§14.4); `insbench.suite` and `insbench suite`, provisional (§14.10) | creating the key (step 17); the hidden build (step 19); merging the manifest pull request (step 20); publishing the release `suite-2027.1` (step 22) |
 | Hidden worlds: unpublished random 128-bit seeds kept in CI secrets; only the features, the exposure and the start date of the test part published; the sample seed of a hidden world secret | the derivation of every hidden seed from $K$ (D-159, §14.5); keyed sample streams `"hmac-sha256-v1"` for every hidden task, the secret relabelling and the renumbering of claims (D-160, §14.5); the published files and the manifest (D-161, §14.6); no stored truth and the truth gate (D-162, §14.6); the pinned scoring environment (D-163, §14.9) | creating $K$ in the owner's own terminal and storing it as the secret `INSBENCH_SUITE_KEY` of the environments `suite-2027-1` and `suite-2027-1-build`, with one offline copy (step 17; D-186) |
@@ -10393,7 +10393,7 @@ packages only through the composite action of §14.9.7 (D-183; asserted by
   "Hidden suite" that runs `build` or `verify --regenerate` by the mode
   passed through `env:`; `leaderboard-score.yml`: "Truth tables").
 
-**Environments** (D-164, D-186; created by the owner, runbook step 12; each
+**Environments** (D-164, D-186; created on the owner's instruction, runbook step 12, D-239; each
 with deployment branches "Selected branches and tags" → `main`, so a workflow
 on another branch cannot read the secret). They have to exist, with their
 branch rules, before a secret is put into them: GitHub creates a missing
@@ -11081,8 +11081,8 @@ runs:
   hash, so a new lower bound of hatchling in `pyproject.toml` needs a new file.
 - **uv** has the fixed version 0.12.23 and the input `checksum` in the action and
   in the job `wheel`: the SHA-256 of `uv-x86_64-unknown-linux-gnu.tar.gz` of that
-  release. `setup-uv` stops if the download differs (D-240). A new version needs a
-  new checksum.
+  release; so have the jobs `build` and `check` of `release.yml`. `setup-uv` stops if
+  the download differs (D-240). A new version needs a new checksum.
 - **No caches**, no `actions/setup-python`, no build back end in a job
   that holds the key; insbench is never imported from the checkout: the
   sparse checkouts of §14.9.2 leave no `insbench/` in the working
@@ -12569,7 +12569,9 @@ concurrency: {group: release, cancel-in-progress: false}
   `build` checked (not tried).
 - No rc tag exists: `1.0.0rc1` and later rcs are versions in the tree,
   never tags and never uploads (D-181). The first upload is `1.0.0`.
-- An agent cannot publish: the environment `pypi` needs the owner's
+- No agent publishes. For an agent that works with the owner's GitHub login this
+  is a rule and no barrier, because that login passes the gates below
+  (docs/release.md). Against everybody else: the environment `pypi` needs the owner's
   approval for every run and deploys only for tags `v*` (runbook step 12);
   PyPI accepts the upload only from the trusted publisher that the owner
   registers (repository, `release.yml`, environment `pypi`; runbook step 15);

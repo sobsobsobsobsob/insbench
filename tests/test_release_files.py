@@ -416,7 +416,16 @@ def test_release_build_steps():
     build = RELEASE["jobs"]["build"]
     assert steps(build)[0]["name"] == "Publishing only from a pushed tag"
     assert uses(build, "actions/checkout")[0]["with"]["fetch-depth"] == 0
-    # Nothing that is not pinned by hash runs before the files are uploaded.
+    # Nothing that is not pinned by hash runs before the files are uploaded, uv included.
+    # It is the uv that runs beside the key (tests/test_workflows.py states the checksum).
+    action = yaml.safe_load(read(".github/actions/scoring-env/action.yml"))["runs"]
+    for job in (build, RELEASE["jobs"]["check"]):
+        (mine,), (beside_the_key,) = (
+            uses(job, "astral-sh/setup-uv"),
+            uses(action, "astral-sh/setup-uv"),
+        )
+        for name in ("version", "checksum"):
+            assert mine["with"][name] == beside_the_key["with"][name]
     assert runs(build)[2:] == [BUILD, "python tools/release_check.py dist dist"]
     upload = uses(build, "actions/upload-artifact")
     assert upload[0]["with"]["name"] == "dist"
