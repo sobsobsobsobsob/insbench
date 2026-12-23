@@ -259,6 +259,8 @@ and commit ff91df2 the code.
   D-223; a text that breaks the code of conduct is a ground for withdrawal (D-239).
 - The page "How to submit" and the check of a submission after a dry run of the practice round;
   the archive of uv beside the key is pinned by its SHA-256 (D-240).
+- The weekly job `prerelease` has a time limit that it can keep, and Dependabot updates an action
+  in all places at once (D-241).
 - Version 1.0.0rc1, the first release candidate. No release candidate is tagged
   or uploaded (D-181).
 - Acceptance (D-179): the level-0 severity coefficient criterion (GammaGLM,

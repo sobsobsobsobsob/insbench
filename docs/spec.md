@@ -12526,7 +12526,7 @@ Python 3.14, `uv pip install -e ".[dev,baselines,parquet]"`.
 | `slow` | `python -m pytest --runslow` | the fast suite, the statistical tests and the acceptance of v0.1 and v0.2 on `dgp_seed` 1000-1019 (§9, §10.10), including the D-071 criterion on 1,000,000 policies in 1000-1019 and in 5000-5019 (D-179, two tests of `tests/test_acceptance.py`) | 120 *(prov.)* |
 | `v03` | `python -m pytest --runslow --runv03 --rundrift -m v03_acceptance` | the v0.3 acceptance on 2000-2019 (§12.12), the drift criterion included (its tests carry `v03_acceptance` and `drift`) | 300 *(prov.)* |
 | `v04` | `python -m pytest --runslow --runv04 -m v04_acceptance` | the v0.4 acceptance on 3000-3019 (§13.12) | 120 |
-| `prerelease` | `uv pip install --prerelease allow -e ".[dev,baselines,parquet]"`; `python -m pytest --runslow --ignore=tests/test_acceptance.py` | upcoming numpy, scipy and pandas releases; `continue-on-error: true`; the early warning of §14.11.4 | 30 |
+| `prerelease` | `uv pip install --prerelease allow -e ".[dev,baselines,parquet]"`; `python -m pytest --runslow --ignore=tests/test_acceptance.py` | upcoming numpy, scipy and pandas releases; `continue-on-error: true`; the early warning of §14.11.4 | 120 *(prov.)* |
 
 - There is no `d071` job and no `d071` marker (D-179): the D-071
   criterion is an ordinary slow test inside `slow`.
