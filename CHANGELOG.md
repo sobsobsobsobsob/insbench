@@ -201,7 +201,8 @@ and commit ff91df2 the code.
   the content of every file whose SHA-256 that manifest does not record. A
   manifest passed explicitly is taken as it is (D-213, D-218).
 - Leaderboard tooling in `leaderboard/`, not part of the package. The
-  leaderboard stays switched off.
+  leaderboard of `suite-2027.1` stays switched off; a practice round scores
+  `suite-practice` (D-239).
   - The ledger (schemas of events, results, rules and amendments,
     append-only commits, the MAC of the results, copy detection), the quotas
     E501 to E504, the comments of the bot, the rules files of
@@ -256,6 +257,8 @@ and commit ff91df2 the code.
 
 - The name `insbench` is final, and the leaderboard rules 2027.1-r1 contain the changes of
   D-223; a text that breaks the code of conduct is a ground for withdrawal (D-239).
+- The page "How to submit" and the check of a submission after a dry run of the practice round;
+  the archive of uv beside the key is pinned by its SHA-256 (D-240).
 - Version 1.0.0rc1, the first release candidate. No release candidate is tagged
   or uploaded (D-181).
 - Acceptance (D-179): the level-0 severity coefficient criterion (GammaGLM,

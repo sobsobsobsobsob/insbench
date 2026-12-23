@@ -1,3 +1,3 @@
 # Leaderboard
 
-No results yet.
+No results yet. [How to submit](submit.md).

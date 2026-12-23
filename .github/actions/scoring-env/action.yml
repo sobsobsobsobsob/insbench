@@ -5,8 +5,8 @@ description: Python, dependencies and insbench pinned by hash (spec §14.9.7, D-
 # and the jobs validate and score of leaderboard-score.yml, all on ubuntu-24.04. The caller
 # checks out leaderboard/ and .github/actions/ at the root of the workspace, and no insbench/.
 #
-# Everything that runs beside the key is fixed by this commit: uv by `version`, Python by the
-# header of the lock file, the dependencies by version and hash, and insbench by the SHA-256
+# Everything that runs beside the key is fixed by this commit: uv by `version` and `checksum`,
+# Python by the header of the lock file, the dependencies by version and hash, and insbench by the SHA-256
 # that the job wheel of the same run passes on, or by the lock file once that pins a released
 # insbench. The option --only-binary in the lock file keeps every build back end out.
 
@@ -36,6 +36,7 @@ runs:
     - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
       with:
         version: "0.12.23"
+        checksum: "9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6"
         python-version: ${{ steps.lock.outputs.python }}
         activate-environment: true
         enable-cache: false

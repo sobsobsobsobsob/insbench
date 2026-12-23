@@ -22,7 +22,8 @@ oracle, 0 is the best constant prediction.
 
 ## Install
 
-insbench is not on PyPI yet. From a clone of the repository (Python 3.11 or newer):
+insbench is not on PyPI yet. From a clone of the
+[repository](https://github.com/sobsobsobsobsob/insbench) (Python 3.11 or newer):
 
 ```bash
 pip install -e .                  # the generator and the metrics (numpy, scipy, pandas)

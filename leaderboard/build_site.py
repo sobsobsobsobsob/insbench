@@ -728,6 +728,8 @@ def _index(
     out = ["# Leaderboard", ""]
     if not rows and not withdrawn:
         out += [_NO_RESULTS, ""]
+        if rules.suite in _PRACTICE:
+            out += [_PRACTICE_NOTE, ""]
     else:
         page.number_notes(rows)
         out += [

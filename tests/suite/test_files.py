@@ -371,8 +371,9 @@ def test_load_part_reads_an_archive(tiny: TinyBuild) -> None:
 def test_load_part_refusals(tiny: TinyBuild, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="part must be 'train' or 'test'"):
         load_part(tiny.root, "L0-O01", "validation")
-    with pytest.raises(ValueError, match=r"task L0-O02: task\.json is missing"):
+    with pytest.raises(ValueError, match=r"task L0-O02: task\.json is missing") as missing:
         load_part(tiny.root, "L0-O02", "train")
+    assert str(missing.value).endswith(f" in {tiny.root}")
     archive = tiny.root / f"{SUITE}-L0-open.zip"
     with pytest.raises(ValueError, match=r"task L0-H01: task\.json is missing"):
         load_part(archive, "L0-H01", "train")

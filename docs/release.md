@@ -1,6 +1,6 @@
 # Release runbook (owner)
 
-What only the owner of the repository can do for insbench 1.0: the clicks and
+What the owner of the repository does, or tells the lead to do, for insbench 1.0: the clicks and
 commands of spec §14.13 (D-164, D-181, D-185, D-186), in order. The specification
 cites these steps as "runbook step N"; the numbers never change, and a step that no
 longer applies stays as "(void)".
@@ -9,11 +9,12 @@ longer applies stays as "(void)".
   checkout, `gh` finds the repository itself and `--repo OWNER/REPO` may be left out.
 - Menu labels are GitHub's and PyPI's as read on 2026-12-17; a label may have been
   renamed since. The `gh` command beside a click does the same thing.
-- State of 2026-12-22 (D-239): steps 1-4 and 7-13 are done, and step 14 is under way (5, 6 and
-  16 are void). Open for you: step 15, and the outside person of step 14. Steps 17-26 are the
-  release. Every step is yours; the lead carries one out only when you say so, as you did for
-  steps 2-14. No agent ever creates, sees or stores the master key (step 17), approves
-  the hidden build of `suite-2027.1` (19), publishes that suite (22) or the tag `v1.0.0` (23).
+- State of 2026-12-22 (D-239): steps 1-4, 7-13 and 15 are done, and step 14 is under way (5,
+  6 and 16 are void). Open for you: the outside person of step 14. Steps 17-26 are the release.
+  Every step is yours; the lead carries one out only when you say so, as you did for steps 2, 4 and
+  9-14 and for the fork setting of step 8. No agent ever creates, sees or stores the master key
+  (step 17), approves the hidden build of `suite-2027.1` (19), publishes that suite (22) or the tag
+  `v1.0.0` (23).
 
 ## Which commit each gate runs on
 
@@ -53,12 +54,12 @@ and alerts.
 (done on 2026-12-22; D-239)
 
 Settings → Actions → General → Actions permissions → tick "Require actions to be
-pinned to a full-length commit SHA". Every workflow on `stage/v1.0` pins its actions
-by SHA (`tests/test_hygiene.py` checks it). The workflows of v0.4 that are still on
-`main` do not, so their own runs on `main` fail this check until the stage is merged
-(step 7); runs of `stage/v1.0` and of its pull request are not affected.
+pinned to a full-length commit SHA". Every workflow pins its actions by SHA
+(`tests/test_hygiene.py` checks it).
 
 ### Step 3. Token and fork settings
+
+(done; read back on 2026-12-22)
 
 Settings → Actions → General → Workflow permissions → "Read repository contents and
 packages permissions"; untick "Allow GitHub Actions to create and approve pull
@@ -109,8 +110,8 @@ commits of the stage. `main` then carries version `1.0.0rc1`.
 (done by the owner on 2026-12-22, before the release candidate; D-238. For pull requests from
 forks the second setting below was chosen; D-239)
 
-The draft preprint in `docs/paper/` and the whole history are visible; no secret has
-ever been configured. Do steps 9, 10 and 15 now. A pending
+The draft preprint in `docs/paper/` and the whole history are visible; no secret had been
+configured before that. A pending
 publisher does not reserve the name `insbench` on PyPI: until the first upload
 (step 23) anyone can register it, and the pending publisher then lapses. From here
 `ci.yml` runs every job on every pull request without any edit.
@@ -246,17 +247,19 @@ the age of the account, add the label `leaderboard:allow-new-account`.
 
 In this round the lead also checks on GitHub what could only be tried locally (D-224):
 
-- a pull request from a fork starts "Submission check", and its summary names the right suite;
+- a pull request from a fork starts "Submission check", and the log of its step "Check the pull
+  request" names the right suite (`LB_SUITE`);
 - the scoring run finds that check, scores the entry and opens or closes the pull request;
 - a run whose job `score` fails leaves the outcomes that spec §14.9.2 gives for `record`;
 - the scoring run can push to `leaderboard-data` under the ruleset of step 9, and after a second
   attempt of a check run the listing still gives the right place in the queue (D-223);
 - after the scoring run the workflow "Site" starts by itself and the site shows the new row; if
   not, the commented `schedule` in `pages.yml` is switched on (D-169);
-- the log of `setup-uv` shows that the download of uv was checked (D-224);
 - the times of all jobs against their time limits, which are provisional.
 
 ### Step 15. PyPI
+
+(done by the owner on 2026-12-22)
 
 pypi.org → Your account → Publishing → Add a new pending publisher: PyPI project name
 `insbench`, owner `OWNER`, repository `REPO`, workflow name `release.yml`, environment
@@ -428,7 +431,8 @@ then start it again. Read the table on the site. Check that no
 cell of `leaderboard/rules/suite-2027.1.json` on `main` has `family_informative`
 `null` (the lead writes the marks once, from the results of W3 and W4, before
 the leaderboard opens; D-170, D-174). Merge the pull request "Open the leaderboard", which the lead
-prepares: it removes the notes that say that the leaderboard is not open. Then
+prepares: it replaces the notes on the practice round and makes `suite-2027.1` the fallback of
+`submission-check.yml` again (D-240). Then
 `gh variable set LEADERBOARD_ENABLED --body true`. Waiting runs and the label for a young account:
 step 14.
 

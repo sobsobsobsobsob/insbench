@@ -397,7 +397,7 @@ def _is_columns(value: object) -> bool:
 
 def _task_document(folder: _Folder, task: str) -> dict[str, Any]:
     if folder.find("task.json") is None:
-        raise ValueError(f"task {task}: task.json is missing")
+        raise ValueError(f"task {task}: task.json is missing in {os.fspath(folder.path)}")
     try:
         document = json.loads(folder.read("task.json").decode("utf-8"))
     except (ValueError, RecursionError):  # damaged, not UTF-8, not JSON or nested too deeply

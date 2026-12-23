@@ -521,7 +521,8 @@ the site says "declared track".
 key; results are recorded in a ledger authenticated with a key derived from the master key, and a
 static site shows the tables (specification §14.9, D-168, D-169). A scoring round has been rehearsed
 with the practice key on a local stand-in for the hosting service, which does not test the service
-itself (D-222). The leaderboard is switched off until the owner opens it (D-167).
+itself (D-222). The leaderboard of `suite-2027.1` is switched off until the owner opens it
+(D-167); a practice round with the public key tests the process (D-239).
 
 # Results {#results}
 

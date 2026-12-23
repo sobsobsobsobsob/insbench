@@ -256,6 +256,7 @@ def test_an_empty_ledger_builds_and_says_nothing_about_the_switch(ledger, exists
     site = ledger.build(ledger_commit=None)
     assert "\nNo results yet.\n" in site.page
     assert "[How to submit](submit.md)" in site.page
+    assert "practice" not in site.page
     # The page is built in the practice round too, and build_site does not know the switch.
     assert "not open" not in site.page
     assert "<table" not in site.page
@@ -546,6 +547,10 @@ def test_a_practice_suite_is_named_as_such(tmp_path, record_document):
     page = files["index.md"].decode("utf-8")
     assert "This is a practice suite" in page
     assert "mark pending" not in page  # its marks are false
+    empty = build(tmp_path / "none", ledger.amendments, ledger.rules, suite, built_at=NOW)
+    page = empty["index.md"].decode("utf-8")
+    assert "\nNo results yet.\n" in page
+    assert "This is a practice suite" in page
 
 
 # --- marks, revisions, amendments ------------------------------------------------------------

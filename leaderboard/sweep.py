@@ -836,9 +836,10 @@ def plan(
         if stale is not None:
             checked = time_text(stale.at)
             decisions.append({**subject_of(pull), "decision": "stale", "checked": checked})
-        elif (number, head) not in reserved and not has_terminal_event(
-            events, pull_request=number, head_sha=head
-        ):
+        elif has_terminal_event(events, pull_request=number, head_sha=head):
+            if run.mode == "reference":
+                print(f"{number} is left out: its head commit is decided already")
+        elif (number, head) not in reserved:
             waiting.append(pull)
     try:
         if run.mode == "sweep":
@@ -1750,7 +1751,12 @@ def _check_pr_command(args: argparse.Namespace) -> int:
         report("The pull request holds no submission.", [])
         return 0
     if manifest.status == "open-only":
-        raise SweepError(f"the manifest of {suite} is not complete: nothing can be submitted yet")
+        report(
+            f"Nothing can be submitted to {suite} yet: its hidden tasks do not exist. "
+            'The page "How to submit" names the suite that is scored now.',
+            [],
+        )
+        return 1
     name, problems = found
     if name is not None and not problems:
         try:
