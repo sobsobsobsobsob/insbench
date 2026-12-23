@@ -10,8 +10,9 @@ of this page is changed after its run.
 GitHub Actions runs for the repository since 2026-12-22 (D-238). A result on this page was
 measured locally unless it names a run.
 
-`1.0.0rc1` is accepted locally: X1–X8 and X12 hold. X9–X11 and X13 are pending, because they need
-the release commit, an outside person and the owner. The release does not wait for X10 (D-242).
+`1.0.0rc1` was accepted locally: X1–X8 and X12 hold. X9 and X11 are gates on the release commit; the
+release record `docs/release-records/1.0.0.md`, written after them, holds their runs. X10 needs an
+outside person, and the release does not wait for it (D-242). X13 is the release itself.
 
 ## Pre-registered worlds
 

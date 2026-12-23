@@ -13,26 +13,32 @@ Score a whole model class can reach (its *ceiling*) can be computed. A Score of 
 oracle, 0 is the best constant prediction.
 
 !!! note "Status"
-    This is the release candidate 1.0.0rc1 of the frozen benchmark. Levels 0–4 of v0.4
-    are frozen: their data never change within major version 1. The 48 open tasks of the
-    [suite](suite.md) `suite-2027.1` can be used from the package. Its 72 hidden tasks do not
-    exist yet, and its leaderboard is not open. A practice round of the leaderboard runs with
-    `suite-practice`: [how to submit](leaderboard/submit.md). No version of insbench is released yet; the stability
-    promise of [Stability](stability.md) applies from 1.0.0.
+    insbench is stable since version 1.0.0: the data of levels 0–4 never change within major
+    version 1 ([Stability](stability.md)). The 48 open tasks of the [suite](suite.md)
+    `suite-2027.1` can be used from the package, and the provisional command
+    `insbench suite fetch` downloads the files of these and of the 72 hidden tasks. The
+    leaderboard of this suite is not open: it opens after the release of 1.0.0. Until then a
+    practice round scores `suite-practice`: [how to submit](leaderboard/submit.md).
 
 ## Install
 
-insbench is not on PyPI yet. From a clone of the
-[repository](https://github.com/sobsobsobsobsob/insbench) (Python 3.11 or newer):
+insbench needs Python 3.11 or newer:
 
 ```bash
-pip install -e .                  # the generator and the metrics (numpy, scipy, pandas)
-pip install -e ".[baselines]"     # also the baseline models (statsmodels, patsy, lightgbm)
-pip install -e ".[parquet]"       # also Parquet output of the command line (pyarrow)
-pip install -e ".[docs]"          # also this site (mkdocs-material, mkdocstrings)
+pip install insbench                  # the generator and the metrics (numpy, scipy, pandas)
+pip install "insbench[baselines]"     # also the baseline models (statsmodels, patsy, lightgbm)
+pip install "insbench[parquet]"       # also Parquet output of the command line (pyarrow)
 ```
 
 On macOS, LightGBM needs the OpenMP runtime: `brew install libomp`.
+
+To work on insbench itself, install it from a clone of the
+[repository](https://github.com/sobsobsobsobsob/insbench):
+
+```bash
+pip install -e ".[dev,baselines,parquet]"
+pip install -e ".[docs]"          # also this site (mkdocs-material, mkdocstrings)
+```
 
 ## A first task
 

@@ -9,8 +9,7 @@ worlds of a suite are only worth something while their truth stays hidden.
 | Version | Supported |
 | --- | --- |
 | The latest 1.x minor release | yes |
-| Before 1.0.0: the `main` branch and the latest release candidate | yes |
-| Anything older | no |
+| Anything older, versions before 1.0.0 included | no |
 
 The hidden tasks of a suite are supported while its manifest has the status
 `complete`, that is until the suite is retired (status `retired`).

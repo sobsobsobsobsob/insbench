@@ -7,7 +7,7 @@ the models produce are results, not part of the contract.
 
 Importing `insbench.baselines` needs only the core dependencies, and so does `PoissonGLMM`.
 `PoissonGLM`, `PoissonGAM` and `GammaGLM` need statsmodels (and patsy for `PoissonGAM`);
-`LightGBMPoisson` and `LightGBMTweedie` need lightgbm: `pip install -e ".[baselines]"`.
+`LightGBMPoisson` and `LightGBMTweedie` need lightgbm: `pip install "insbench[baselines]"`.
 
 ::: insbench.baselines
     options:

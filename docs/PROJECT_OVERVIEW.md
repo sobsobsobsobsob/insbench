@@ -455,7 +455,7 @@ Stages are carried out strictly in order. The next one starts only after the hum
 - [x] API stabilisation: the public interface at 1.0 and the reading of cards, still schema 4 (D-175, D-178, D-217), the stability contract with a data clause (`docs/stability.md`, D-176), levels 0–4 frozen for major 1 (D-177).
 - [ ] The switch to semantic versioning with the release 1.0.0: merged, tagged and uploaded to PyPI by the human (D-164, D-181).
 
-**Acceptance:** an external participant submits a result without help from a maintainer; generation of the whole suite is reproduced in CI.
+**Acceptance:** an external participant submits a result without help from a maintainer; generation of the whole suite is reproduced in CI. On 2026-12-23 the first clause was unmet: no outside person had submitted (D-242).
 
 ## Testing and self-checks
 

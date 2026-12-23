@@ -8899,3 +8899,27 @@ evidence.
   would stop entries; its repair needs no change to the data or files of a suite.
 - **Alternatives:** recording X10 as passed (rejected: it did not happen); waiting for the person
   (not wanted by the owner).
+
+## D-243 · 2026-12-23 · What the release pull request of 1.0.0 contains
+
+- **Texts ahead of the facts.** README, the site and the package describe the day on which 1.0.0
+  is published, because PyPI never lets the text of a version change. From the merge (commit X)
+  to step 23 they are ahead of it by hours or days. They say that the leaderboard of
+  `suite-2027.1` opens after the release. The checklist, the roadmap and the preprint claim no
+  step before it has happened.
+- **Verified numpy.** Spec §14.11.4 asks for the golden snapshots on three systems, but
+  `golden-numpy` ran 2.2, 2.3 and 2.4 on Linux only. On macOS arm64 there was the local check L2, on
+  Windows nothing. The job runs on the three systems now, and the label "macOS arm64 only, CI
+  pending" goes away. The names of the new checks are not required by the ruleset, as before.
+- **Interface.** `tests/api/public_api_1.0.0.json` is the snapshot of `1.0.0rc1`, unchanged.
+- **PyPI page.** The project addresses gain "Documentation".
+- **Dates.** `CHANGELOG.md` and `CITATION.cff` carry the day of the merge. If the tag follows on
+  another day, the changelog may still change in the manifest commit (check M1).
+- **The practice suites** keep the manifests written by `1.0.0rc1`; a comparison ignores the
+  version (D-161).
+- **Order.** The pull request "suite-2027.1 key commitment" comes first: without it check S9 fails,
+  and so do the tests of this one. Replacing the two `null` values gives, byte for byte, the
+  manifest that `insbench suite build --open --manifest-only` writes (tried with a value that
+  belongs to no key).
+- **Alternatives:** weaker words on numpy (rejected: a run costs minutes); a README that describes
+  the state before the release (rejected: it would stay on PyPI).

@@ -13,7 +13,7 @@ license-files = ["LICENSE", "DATA_LICENSE"]
 authors = [{ name = "The insbench contributors" }]
 keywords = ["insurance", "actuarial", "benchmark", "synthetic data", "pricing", "GLM"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Education",
     "Operating System :: OS Independent",
@@ -68,6 +68,7 @@ docs = [
 insbench = "insbench.cli:main"
 
 [project.urls]
+Documentation = "https://sobsobsobsobsob.github.io/insbench/"
 Source = "https://github.com/sobsobsobsobsob/insbench"
 Changelog = "https://github.com/sobsobsobsobsob/insbench/blob/main/CHANGELOG.md"
 

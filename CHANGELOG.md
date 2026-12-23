@@ -15,8 +15,23 @@ not change within a major version, so "Data changes" stays empty in every
 
 ## [Unreleased]
 
-Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
-(9b877de).
+## [1.0.0] - 2026-12-23
+
+The first release of insbench. It generates synthetic motor-insurance portfolios
+whose true claim frequency, severity and pure premium are known, at five levels
+of difficulty, and scores pricing models against that truth.
+
+- The data of levels 0-4 are frozen for major version 1, and the public interface
+  follows semantic versioning ([docs/stability.md](https://sobsobsobsobsob.github.io/insbench/stability/)).
+- The task suite `suite-2027.1` has 48 open tasks and 72 hidden ones. The package
+  holds its definition and manifest, the GitHub release `suite-2027.1` its files.
+- The leaderboard of `suite-2027.1` opens after this release. The
+  [site](https://sobsobsobsobsob.github.io/insbench/leaderboard/) shows its state.
+- All portfolios are synthetic. Read the
+  [scope and known limitations](https://sobsobsobsobsob.github.io/insbench/limitations/) first.
+
+The lists below give the changes against the last development version,
+0.4.0.dev0 (commit 9b877de), which was never released.
 
 A wider family of worlds, behind a knob `world_structure` with card schema 5,
 was tried in this stage and not adopted (D-217); spec §14.2 has the numbers
@@ -57,7 +72,7 @@ and commit ff91df2 the code.
   keywords (D-175).
 - `insbench.Calibration` and `insbench.WorldError` (re-exports), and
   `insbench.ReproducibilityWarning`: `make_task` warns once per process on a
-  numpy outside `VERIFIED_NUMPY` (2.1-2.5, macOS arm64 only, CI pending)
+  numpy outside `VERIFIED_NUMPY` (2.1-2.5)
   (D-176).
 - `Dataset.from_frame(frame, *, claims=None, feature_dag=None)`, the inverse
   of `to_frame` (D-175).
@@ -119,7 +134,7 @@ and commit ff91df2 the code.
   the API reference api/.
 - `.github/workflows/pages.yml` ("Site"). It builds the site with the
   leaderboard table from the ledger branch and deploys it to GitHub Pages from
-  `main`, once the repository is public (D-169). It is not enabled.
+  `main` (D-169).
 - `tests/test_docs.py`. It covers the strict site build (skipped without the
   extra `docs`), the `pycon` examples of the pages, README links inside the
   repository, an Examples section for every stable public object, no reference
@@ -130,7 +145,7 @@ and commit ff91df2 the code.
   hidden tasks, 200,000 policies each) and the open half of its manifest.
   `insbench suite list`, `get_suite()`, `open_task("L0-O01")` and `insbench suite
   verify --suite suite-2027.1 --regenerate --open` work with it. The hidden half
-  and the published files follow with the release of 1.0.0 (D-231).
+  is built at the release commit, and its digests complete the manifest (D-231).
 - Results of the seven reference entries on the 48 open tasks of `suite-2027.1`
   (`docs/results/suite-2027.1-open.md`), and the marks `family-informative` in
   `leaderboard/rules/suite-2027.1.json`: all six cells carry the mark (D-234).
@@ -200,9 +215,9 @@ and commit ff91df2 the code.
   beside the files with the complete manifest of the installed insbench, and
   the content of every file whose SHA-256 that manifest does not record. A
   manifest passed explicitly is taken as it is (D-213, D-218).
-- Leaderboard tooling in `leaderboard/`, not part of the package. The
-  leaderboard of `suite-2027.1` stays switched off; a practice round scores
-  `suite-practice` (D-239).
+- Leaderboard tooling in `leaderboard/`, not part of the package. A practice
+  round scores `suite-practice` until the leaderboard of `suite-2027.1` opens
+  (D-239).
   - The ledger (schemas of events, results, rules and amendments,
     append-only commits, the MAC of the results, copy detection), the quotas
     E501 to E504, the comments of the bot, the rules files of
@@ -245,8 +260,7 @@ and commit ff91df2 the code.
   `.github/actions/scoring-env`, which installs the scoring environment from
   the lock files `leaderboard/env/suite-2027.1.txt` and `suite-practice.txt`.
   The build back end of the wheel that runs beside the key is pinned by hash
-  in `leaderboard/env/build.txt`. None of them has run on GitHub yet (D-163,
-  D-168, D-224).
+  in `leaderboard/env/build.txt` (D-163, D-168, D-224).
 - Tests: `tests/suite/`, `tests/leaderboard/`, `tests/test_workflows.py`
   (22 rules for the workflows, each with a broken copy that it must notice) and
   `tests/test_baseline_runner.py`; the rebuild of `suite-practice`, its
@@ -255,14 +269,14 @@ and commit ff91df2 the code.
 
 ### Changed
 
+- The CI job `golden-numpy` runs on macOS and Windows too, so every verified numpy release is
+  checked on three systems (D-243).
 - The name `insbench` is final, and the leaderboard rules 2027.1-r1 contain the changes of
   D-223; a text that breaks the code of conduct is a ground for withdrawal (D-239).
 - The page "How to submit" and the check of a submission after a dry run of the practice round;
   the archive of uv beside the key is pinned by its SHA-256 (D-240).
 - The weekly job `prerelease` has a time limit that it can keep, and Dependabot updates an action
   in all places at once (D-241).
-- Version 1.0.0rc1, the first release candidate. No release candidate is tagged
-  or uploaded (D-181).
 - Acceptance (D-179): the level-0 severity coefficient criterion (GammaGLM,
   robust clustered joint Wald p ≥ 0.001, threshold unchanged) runs on
   1,000,000 policies instead of 200,000 in the worlds 1000-1019; the other
@@ -315,7 +329,8 @@ and commit ff91df2 the code.
   no source` and `not calibrated` (D-177, O6). No number or source changed.
 - `Task.__repr__` prints `seed=<keyed>` for a keyed sample seed and never its
   digits (spec §14.5.5).
-- The package classifier is `Development Status :: 4 - Beta` (spec §14.11.1).
+- The package classifier is `Development Status :: 5 - Production/Stable` (spec
+  §14.11.1).
 - This file: the record of the development versions 0.1.0.dev0 to 0.4.0.dev0
   moved, unchanged, into the section "Development history before 1.0" at the
   end; `tools/release_check.py` (check S4) pins its text by SHA-256.

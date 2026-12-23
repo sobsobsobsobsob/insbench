@@ -11,14 +11,13 @@ in the same way, so results can be compared (spec §14.4, D-158).
   are derived from a secret master key and are never published (spec §14.5). The leaderboard
   scores the predictions for it.
 
-!!! note "What exists today"
-    The package contains the definition of `suite-2027.1` and the digests of its 48 open tasks.
-    You can [use the open tasks from the package](#read-an-open-task-from-the-package) now.
-    **The release with the files does not exist yet**: nobody has built the 72 hidden tasks,
-    there is nothing to download, and the leaderboard of this suite is not open. The hidden tasks are
-    to come with insbench 1.0.0. Until then the [practice suites](#practice-suites) have hidden tasks
-    that you can build yourself, and a practice round of the leaderboard scores `suite-practice`
-    ([how to submit](leaderboard/submit.md)).
+!!! note "Where to start"
+    The package contains the definition and the manifest of `suite-2027.1`. You can
+    [use its 48 open tasks from the package](#read-an-open-task-from-the-package) without a download,
+    or [download the files](#download-and-verify) of the open and the hidden tasks. The leaderboard of
+    this suite opens after the release of insbench 1.0.0. Until then a practice round of the
+    leaderboard scores `suite-practice`, one of the [practice suites](#practice-suites).
+    [How to submit](leaderboard/submit.md) says which suite is scored now.
 
 ## `suite-2027.1`
 
@@ -157,18 +156,19 @@ and digests), `postcodes-2000.csv.gz` (`postcode_table(2000)`, for the levels wi
 `README.txt` (the layout and the reading rules).
 
 The files are packed as one ZIP archive per cell and visibility, for example
-`suite-2027.1-L4T-hidden.zip`. The archives, the manifest, the postcode table and the README will
-be the assets of the GitHub release `suite-2027.1`, which the owner publishes. The hidden archives
-will exist only there. The open files can also be written by insbench 1.0.0 itself
+`suite-2027.1-L4T-hidden.zip`. The archives, the manifest, the postcode table and the README are
+the assets of the GitHub release
+[`suite-2027.1`](https://github.com/sobsobsobsobsob/insbench/releases/tag/suite-2027.1). The hidden
+archives exist only there. The open files can also be written by insbench 1.0.0 itself
 (`insbench suite build`); every other version refuses to write them. Suite files are never
 committed to the repository.
 
 ### Sizes
 
-The release does not exist yet, so these are not download sizes read from it. The open archives
-were measured on the 48 open tasks (2026-12-22, macOS, zlib 1.2.12); another zlib gives slightly
-other sizes. The hidden archives *(prov.)* are 12 times the size of one hidden task of
-`suite-practice`. 1 MB is one million bytes.
+The exact size of every archive is in `manifest.json`. The sizes in this table were not read from the
+release. The open archives were measured on the 48 open tasks (2026-12-22, macOS, zlib 1.2.12);
+another zlib gives slightly other sizes. The hidden archives *(prov.)* are 12 times the size of one
+hidden task of `suite-practice`. 1 MB is one million bytes.
 
 | Cell | Open archive (8 tasks) | One open task | Hidden archive (12 tasks) |
 | --- | --- | --- | --- |
@@ -182,7 +182,7 @@ other sizes. The hidden archives *(prov.)* are 12 times the size of one hidden t
 
 ### Download and verify
 
-Once the release exists, these commands of insbench 1.0.0 fetch the files and check them:
+These commands fetch the files and check them:
 
 ```bash
 insbench suite fetch --hidden --out suite-files              # the hidden tasks of every cell
@@ -196,12 +196,6 @@ tasks, and without `--open` and `--hidden` you get both. `verify` reads the file
 each file that is missing or changed. If you fetched some cells only, name their tasks with
 `--tasks`, or verify the archives one by one: `insbench suite verify DIR/ARCHIVE.zip`. Files that
 you did not fetch are reported as missing otherwise.
-
-Today `fetch` answers
-
-```text
-insbench suite fetch: error: suite-2027.1 has no published files yet (status open-only) (see insbench suite fetch --help)
-```
 
 [The command line](api/cli.md#insbench-suite-provisional) describes every command and option.
 
@@ -328,10 +322,9 @@ L0 frequency, open tasks: Score 0.0000, sd 0.0000, 1 worlds, 1 below the floor
 >>> shutil.rmtree(work)
 ```
 
-An entry for `suite-2027.1` is made in the same way, once its files are published: get them with
-`fetch`, write `suite-2027.1` in the place of `suite-tiny`, and predict all 12 hidden tasks of a cell
-(and all 8 open ones, if you want their Scores). [How to submit](leaderboard/submit.md) goes on
-from here.
+An entry for `suite-2027.1` is made in the same way: get the files with `fetch`, write
+`suite-2027.1` in the place of `suite-tiny`, and predict all 12 hidden tasks of a cell (and all 8
+open ones, if you want their Scores). [How to submit](leaderboard/submit.md) goes on from here.
 
 ## What a hidden task shows and hides
 

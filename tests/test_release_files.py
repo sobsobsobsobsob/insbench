@@ -247,6 +247,9 @@ def test_golden_numpy_matrix_is_the_middle_of_verified_numpy():
     assert verified is not None, "VERIFIED_NUMPY in insbench/_numpy.py"
     job = CI["jobs"]["golden-numpy"]
     assert job["strategy"]["matrix"]["numpy"] == [f"{a}.{b}" for a, b in verified[1:-1]]
+    # A release is verified only if it passed on the three systems of the stability contract.
+    assert job["strategy"]["matrix"]["os"] == CI["jobs"]["golden"]["strategy"]["matrix"]["os"]
+    assert job["runs-on"] == "${{ matrix.os }}"
     assert runs(job)[-1] == "python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py"
 
 

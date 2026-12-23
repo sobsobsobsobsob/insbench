@@ -51,7 +51,9 @@ PRE_1_0_HISTORY_SHA256: Final[str | None] = (
 Set in the commit that moves the history of versions 0.1.0.dev0 to 0.4.0.dev0
 into that section; afterwards the section is never edited (invariant 8).
 """
-PUBLIC_API_1_0_0_SHA256: Final[str | None] = None
+PUBLIC_API_1_0_0_SHA256: Final[str | None] = (
+    "94c627bb0b8ba34dd124b784d3e98716729d4bab1142bd493c6322475d78c668"
+)
 """SHA-256 of ``tests/api/public_api_1.0.0.json`` (S6); set by the release pull request."""
 
 VERSION_PATTERN: Final = re.compile(r"\d+\.\d+\.\d+((a|b|rc)\d+)?(\.dev\d+)?")

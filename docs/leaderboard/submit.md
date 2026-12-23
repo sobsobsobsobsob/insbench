@@ -10,7 +10,7 @@ retrievable at `refs/pull/<N>/head`. Everything in a submission is public and pe
     The leaderboard scores the practice suite `suite-practice` now: follow the steps below with a model
     and an id of your own, and the bot scores your pull request. The suite has the cells and sizes of `suite-2027.1`, with one open and one
     hidden task per cell. Its key is public, so its hidden tasks are hidden in form only, and a practice
-    result says little about a method. The files of `suite-2027.1` do not exist yet, and an entry for
+    result says little about a method. The files of `suite-2027.1` are published, but an entry for
     that suite is rejected until its leaderboard opens.
 
 ## What you need
@@ -38,7 +38,7 @@ git clone https://github.com/YOUR-LOGIN/insbench.git
 cd insbench
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[baselines]"
+pip install "insbench[baselines]"
 ```
 
 The extra `baselines` installs the baseline models, which the example uses. On macOS, LightGBM needs
@@ -220,9 +220,9 @@ insbench suite fetch --suite suite-practice --manifest ../practice-manifest.json
 
 | Message | Reason and remedy |
 | --- | --- |
-| `the manifest of suite-2027.1 lists the open tasks only`, `is not in the manifest of suite-2027.1`, or `the practice key is refused for suite-2027.1` | You left out `--suite suite-practice` (in Python: `suite="suite-practice"`). |
+| `the practice key is refused for suite-2027.1`, E207 `this leaderboard scores suite-2027.1`, or E307 `1 of 12 are present` | You left out `--suite suite-practice`. |
 | `policy_id has 160000 values, the test part … has 40000` | You predicted the training part. |
-| `policy_id is not the set of test policies` | You predicted the test part of another task. |
+| `policy_id is not the set of test policies` | You predicted the test part of another task, or you left out `--suite suite-practice` (in Python: `suite="suite-practice"`). |
 | E101 | `submission.json` is missing. Run `insbench suite finalize` (step 4) and add the file to the commit. |
 | E102 `unexpected file` | The directory holds something else, for example `.DS_Store` of the macOS Finder. Delete it. |
 | E208 | `--id` and the name of the directory differ. |
