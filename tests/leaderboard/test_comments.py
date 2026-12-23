@@ -205,7 +205,7 @@ def test_fixed_comments():
     )
     assert comments.stale(NOW, 30) == (
         "Closed: the last check of this pull request (2027-02-01) rejected it or waited for "
-        "approval, and no new commit followed within 30 days. Push a new commit and reopen the "
+        "approval, and no new commit followed within 30 days. Push a new commit and open a new "
         "pull request to try again."
     )
 

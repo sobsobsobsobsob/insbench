@@ -1396,7 +1396,7 @@ _FIXED: Final[Mapping[str, str]] = MappingProxyType(
         "commit; nothing was counted against your scored quota.",
         "deferred": "This submission is queued; it is decided by a later run.",
         "stale": "Closed: the last check of this pull request ({date}) rejected it or waited for "
-        "approval, and no new commit followed within 30 days. Push a new commit and reopen the "
+        "approval, and no new commit followed within 30 days. Push a new commit and open a new "
         "pull request to try again.",
     }
 )

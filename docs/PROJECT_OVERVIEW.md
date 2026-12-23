@@ -524,7 +524,7 @@ What was done; what deviates from the specification and why; a table of the Scor
 | Risk | Mitigation |
 | --- | --- |
 | numpy does not guarantee that the streams of `Generator` methods stay the same between versions (NEP 19) | golden tests on a matrix of numpy versions, a bounded numpy range in the dependencies, the numpy version in the card |
-| The criticism "this is toy data" | calibration on aggregates and review by practising actuaries before 1.0 |
+| The criticism "this is toy data" | calibration on aggregates and review by practising actuaries before 1.0 (no such review took place; spec §14.12.8) |
 | Methods are fitted to the generator family | hidden worlds, new versions of the suite, separate open and blind tracks, the mark `family-informative`; a wider structural randomisation per world was tried and not adopted (2026-12-22, D-217) |
 | Levels do not meet their ceiling criteria | change the shapes or the presets, not the tests |
 | The project depends on one person | a small core, co-maintainers from v0.2 |

@@ -1,6 +1,6 @@
 # Citation metadata (Citation File Format 1.2.0). `version` equals insbench.__version__;
 # tests/test_release_files.py and tools/release_check.py (check S2) keep them equal.
-# `date-released` is the date of the version in `CHANGELOG.md`.
+# `date-released` is the day on which the release pull request was merged (D-243).
 cff-version: 1.2.0
 message: "If you use insbench in your work, please cite it with the metadata below."
 type: software

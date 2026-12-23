@@ -856,6 +856,22 @@ def test_limitations_page_has_every_sentence() -> None:
 FORMULA = re.compile(r"\$[^$\n]+\$")
 
 
+def test_commands_to_copy_have_no_comment_behind_them() -> None:
+    """The interactive zsh of macOS passes ``#`` and what follows to the program (D-243)."""
+    pages = [ROOT / "README.md", *(ROOT / "docs" / "leaderboard").glob("*.md")]
+    pages += (ROOT / "docs" / "api").glob("*.md")
+    pages += (ROOT / "docs" / f"{name}.md" for name in ("index", "quickstart", "release", "suite"))
+    blocks = re.compile(r"^ *```bash\n(.*?)^ *```", re.MULTILINE | re.DOTALL)
+    lines = [
+        (page.name, line)
+        for page in pages
+        for block in blocks.findall(page.read_text(encoding="utf-8"))
+        for line in block.splitlines()
+    ]
+    assert ("README.md", "pip install insbench") in lines
+    assert [item for item in lines if re.search(r"\S\s+#", item[1])] == []
+
+
 def test_pages_for_users_have_no_tex() -> None:
     # The site loads no MathJax: a formula would show as its source. The reference record may.
     record = {"spec.md", "decisions.md", "calibration.md", "release.md", "PROJECT_OVERVIEW.md"}

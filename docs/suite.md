@@ -82,6 +82,8 @@ seed     = dgp_seed + 500
 An open task is one public call, for example
 
 ```python
+from insbench import make_task
+
 make_task(2, n_policies=200_000, dgp_seed=27102003, seed=27102503).split("random", 0.2)
 ```
 
@@ -182,11 +184,11 @@ hidden task of `suite-practice`. 1 MB is one million bytes.
 
 ### Download and verify
 
-These commands fetch the files and check them:
+These commands fetch the hidden tasks of every cell, or of two cells, and check them:
 
 ```bash
-insbench suite fetch --hidden --out suite-files              # the hidden tasks of every cell
-insbench suite fetch --hidden --cells L0 L2 --out two-cells  # or of two cells
+insbench suite fetch --hidden --out suite-files
+insbench suite fetch --hidden --cells L0 L2 --out two-cells
 insbench suite verify suite-files --hidden
 ```
 

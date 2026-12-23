@@ -25,10 +25,14 @@ oracle, 0 is the best constant prediction.
 insbench needs Python 3.11 or newer:
 
 ```bash
-pip install insbench                  # the generator and the metrics (numpy, scipy, pandas)
-pip install "insbench[baselines]"     # also the baseline models (statsmodels, patsy, lightgbm)
-pip install "insbench[parquet]"       # also Parquet output of the command line (pyarrow)
+pip install insbench
+pip install "insbench[baselines]"
+pip install "insbench[parquet]"
 ```
+
+The first line installs the generator and the metrics (with numpy, scipy and pandas), the second
+also the baseline models (statsmodels, patsy, lightgbm), the third also the Parquet output of the
+command line (pyarrow).
 
 On macOS, LightGBM needs the OpenMP runtime: `brew install libomp`.
 
@@ -37,8 +41,10 @@ To work on insbench itself, install it from a clone of the
 
 ```bash
 pip install -e ".[dev,baselines,parquet]"
-pip install -e ".[docs]"          # also this site (mkdocs-material, mkdocstrings)
+pip install -e ".[docs]"
 ```
+
+The second line adds what builds this site (mkdocs-material, mkdocstrings).
 
 ## A first task
 

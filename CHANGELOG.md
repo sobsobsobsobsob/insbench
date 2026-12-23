@@ -174,7 +174,7 @@ and commit ff91df2 the code.
   resolves to an entry with a `verified` record, that every number in the
   prose carries a source span found verbatim in docs/spec.md or
   docs/decisions.md, that the generated-table blocks name their producer, the
-  must-not-claim list (19 patterns, each with its own self-test), the authors
+  must-not-claim list (23 patterns, each with its own self-test), the authors
   placeholder and the absence of e-mail addresses, and that the draft is
   excluded from the documentation site and the sdist.
 - `insbench.card.MIN_READABLE_SCHEMA` is 4, the current card schema. Cards of
@@ -294,10 +294,10 @@ and commit ff91df2 the code.
   seeds, like the earlier acceptance worlds; the property tests never draw
   them (`tests/_seeds.py`, D-191).
 - CI (D-185, D-190): every action pinned to a commit SHA; fixed runner labels
-  (ubuntu-24.04, macos-15, windows-2025); a timeout on every job; a reduced
-  matrix while the repository is private (Linux test cells, the golden
+  (ubuntu-24.04, macos-15, windows-2025); a timeout on every job; one
+  matrix for pushes and pull requests (Linux test cells, the golden
   snapshots and the frozen manifest on three systems, golden checks at numpy
-  2.2-2.4, the full macOS and Windows suites outside pull requests). The
+  2.2-2.4, the full macOS and Windows suites). The
   nightly workflow runs weekly. The sdist ships `tools/`.
 - `Dataset.claim_count` is `NDArray[np.int64] | None`. An unlabelled dataset
   has no claims, can be predicted by every baseline, and makes every `fit`,

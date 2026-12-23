@@ -39,10 +39,14 @@ kind of structure each model can and cannot capture.
 insbench needs Python 3.11 or newer:
 
 ```bash
-pip install insbench                  # the generator and the metrics (numpy, scipy, pandas)
-pip install "insbench[baselines]"     # also the baseline models (statsmodels, patsy, lightgbm)
-pip install "insbench[parquet]"       # also Parquet output of the command line (pyarrow)
+pip install insbench
+pip install "insbench[baselines]"
+pip install "insbench[parquet]"
 ```
+
+The first line installs the generator and the metrics (with numpy, scipy and pandas), the second
+also the baseline models (statsmodels, patsy, lightgbm), the third also the Parquet output of the
+command line (pyarrow).
 
 On macOS, LightGBM needs the OpenMP runtime: `brew install libomp`.
 
@@ -58,8 +62,8 @@ pip install -e ".[dev,baselines,parquet]"
 
 ## Quickstart
 
-The code blocks below form one Python session; run them in order. Together they
-take about a minute on a laptop.
+The code blocks below form one Python session; run them in order. They need the
+extra `baselines`. Together they take about a minute on a laptop.
 
 Make a task: level 1, 100,000 policies, world `dgp_seed=7`, sample `seed=42`.
 
@@ -1026,10 +1030,10 @@ the two policies tables by `policy_id` (a copy with the policy `policy_id` −
 ```bash
 insbench generate --out data --level 2 --n-policies 200000 --dgp-seed 7 --seed 42 \
     --set tail_prob=0.05 severity_family=lognormal
-insbench generate --out data3 --level 3 --n-policies 20000    # also writes postcodes.csv
-insbench generate --out data4 --level 4 --n-policies 20000    # also policies_clean.csv
+insbench generate --out data3 --level 3 --n-policies 20000
+insbench generate --out data4 --level 4 --n-policies 20000
 insbench generate --out data2m --level 2 --set missing_rate=0.05 missing_mechanism=MAR
-insbench levels        # the levels and their preset knobs
+insbench levels
 insbench --help
 ```
 

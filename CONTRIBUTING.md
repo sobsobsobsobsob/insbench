@@ -52,6 +52,9 @@ pytest --runslow --runv04 -m v04_acceptance     # the v0.4 acceptance alone (wee
 python tools/release_check.py source --dry-run  # version, CITATION.cff, classifier, CHANGELOG (job package)
 ```
 
+In zsh, the shell of macOS, run `setopt interactive_comments` once before you paste lines with a
+comment behind them.
+
 `ci.yml` runs these jobs (spec §14.13.2): `lint`; `test` (Linux, Python
 3.11-3.14, with coverage); `core-only`; `minimum-versions`; `golden` (every
 golden snapshot and the frozen manifest on Linux, macOS and Windows at the
@@ -63,7 +66,7 @@ middle of the verified numpy releases); `test-os` (the whole suite on macOS and 
 is pinned to a full commit SHA with its release named in a comment
 (`tests/test_hygiene.py`, `tests/test_release_files.py`).
 
-The fast suite takes about 13 min in one process (7283 passed, 153 skipped with
+The fast suite takes about 13 min in one process (7285 passed, 152 skipped with
 `pytest -q`, without coverage, on a laptop running other jobs, 2026-12-22, during
 the stage v1.0), with a peak resident set of 2.9 GB. In v0.4 it took about 400 s
 (4381 passed, 147 skipped; 4372 passed in 384 s before the level-4 golden

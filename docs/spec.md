@@ -10994,7 +10994,7 @@ Fixed texts (`{…}` filled by the bot; `{record}` and `{site}` are links):
 | rejected | `This head commit was not scored. Fix the problems below and push a new commit; nothing was counted against your scored quota.` | one line per problem, `<code> <message>` |
 | deferred | `This submission is queued; it is decided by a later run.` | `<code> <message>`; for E504 one line per reason that holds |
 | void | `<code> <message>` of E900, then `. This commit stays in the queue, behind the others; a new commit takes a new place.` | none |
-| stale | `Closed: the last check of this pull request ({date}) rejected it or waited for approval, and no new commit followed within {days} days. Push a new commit and reopen the pull request to try again.` | none |
+| stale | `Closed: the last check of this pull request ({date}) rejected it or waited for approval, and no new commit followed within {days} days. Push a new commit and open a new pull request to try again.` | none |
 
 **Stale pull requests.** `plan` hands to `record` every pull
 request whose last event in the suite is `rejected`, or `deferred` with

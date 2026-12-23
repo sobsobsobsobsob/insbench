@@ -133,7 +133,7 @@ erased by withdrawing it. Reference rows and rescoring runs count against nothin
 creation date of an account cannot be read, the label is required.
 
 A pull request whose last check rejected it, or that waits because of E504, is closed after 30
-days *(prov.)* without a new commit; push a new commit and reopen it to try again.
+days *(prov.)* without a new commit; push a new commit and open a new pull request to try again.
 
 **Order of the queue.** The place of a pull request is the time of the first "Submission check"
 run of its current head commit. A new commit takes a new place; the time at which the pull
