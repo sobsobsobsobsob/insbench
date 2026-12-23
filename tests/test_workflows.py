@@ -1461,14 +1461,17 @@ def test_both_key_workflows_build_the_wheel_in_the_same_way():
     assert score["outputs"] == hidden["outputs"] == {"sha256": "${{ steps.wheel.outputs.sha256 }}"}
 
 
+UV = ("0.12.23", "9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6")
+"""Version of uv beside the key and SHA-256 of its archive for Linux x86-64 (D-240)."""
+
+
 def test_the_tools_beside_the_key_have_one_version():
     found = {
-        step["with"].get("version")
+        (step["with"].get("version"), step["with"].get("checksum"))
         for _, step in FILES.steps(*KEY_STEPS, ACTION)
         if action_of(step) == "astral-sh/setup-uv"
     }
-    assert len(found) == 1
-    assert re.fullmatch(r"\d+\.\d+\.\d+", str(*found))
+    assert found == {UV}
 
 
 @ON_POSIX
@@ -1740,6 +1743,8 @@ def pull_request(work: Path, files: Mapping[str, str]) -> None:
 
 
 ENTRY = "leaderboard/submissions/alice-gam/submission.json"
+SCORED_NOW = "suite-practice"
+"""The fallback of the check: the practice round, then ``suite-2027.1`` (runbook step 25)."""
 
 
 @ON_POSIX
@@ -1751,14 +1756,14 @@ ENTRY = "leaderboard/submissions/alice-gam/submission.json"
         ("", {ENTRY: '{"suite": "suite-practice"}'}, "suite-practice"),
         ("", {ENTRY: '{"suite": "suite-2027.1"}'}, "suite-2027.1"),
         # Anything else is checked against the suite of the leaderboard.
-        ("", {}, "suite-2027.1"),
-        ("", {"leaderboard/notes.json": '{"suite": "suite-practice"}'}, "suite-2027.1"),
-        ("", {ENTRY: '{"suite": "build"}'}, "suite-2027.1"),
-        ("", {ENTRY: '{"suite": "../env/suite-practice"}'}, "suite-2027.1"),
-        ("", {ENTRY: '{"suite": "suite-practice\\nx=y"}'}, "suite-2027.1"),
-        ("", {ENTRY: '{"suite": ["suite-practice"]}'}, "suite-2027.1"),
-        ("", {ENTRY: '["suite"]'}, "suite-2027.1"),
-        ("", {ENTRY: "{"}, "suite-2027.1"),
+        ("", {}, SCORED_NOW),
+        ("", {"leaderboard/notes.json": '{"suite": "suite-2027.1"}'}, SCORED_NOW),
+        ("", {ENTRY: '{"suite": "build"}'}, SCORED_NOW),
+        ("", {ENTRY: '{"suite": "../env/suite-2027.1"}'}, SCORED_NOW),
+        ("", {ENTRY: '{"suite": "suite-2027.1\\nx=y"}'}, SCORED_NOW),
+        ("", {ENTRY: '{"suite": ["suite-2027.1"]}'}, SCORED_NOW),
+        ("", {ENTRY: '["suite"]'}, SCORED_NOW),
+        ("", {ENTRY: "{"}, SCORED_NOW),
     ],
 )
 def test_the_submission_check_finds_the_suite_and_its_python(shell, variable, files, suite):
@@ -1866,4 +1871,5 @@ def test_the_public_practice_key_is_the_only_key_in_sight():
     practice = (ROOT / "leaderboard" / "practice.key").read_text(encoding="ascii")
     assert practice == bytes(range(32)).hex()
     for name, text in FILES.texts.items():
-        assert not re.search(r"\b[0-9a-f]{64}\b", text), name
+        rest = text.replace(f'checksum: "{UV[1]}"', "")
+        assert not re.search(r"\b[0-9a-f]{64}\b", rest), name

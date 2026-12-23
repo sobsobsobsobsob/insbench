@@ -2349,6 +2349,19 @@ def test_mode_reference(bench):
     assert bench.sweep()["validate"].lines == ["20 rejected E205"]
 
 
+def test_mode_reference_names_a_row_whose_head_was_decided_by_a_sweep(bench):
+    """The label came after a sweep had rejected the head commit; a new commit is needed."""
+    files = submission("late-label", track="reference")
+    bench.submit(17, files, directory="late-label", author_association="OWNER")
+    assert bench.sweep()["validate"].lines == ["17 rejected E205"]
+    label = frozenset({sweep.REFERENCE_LABEL})
+    labelled = dataclasses.replace(bench.forge.pull_request(17), labels=label)
+    bench.forge.register(labelled, bench.forge.changed_files(17))
+    left_out = "17 is left out: its head commit is decided already"
+    assert bench.sweep("reference")["plan"].lines == [left_out]
+    assert bench.sweep()["plan"].lines == []
+
+
 def test_mode_rescore(bench):
     """Every result gets a second revision, with its files, its kind and its copies."""
     bench.submit(17)
@@ -2734,10 +2747,11 @@ def test_check_pr_before_the_hidden_build(bench, merge, monkeypatch):
     monkeypatch.setattr(_manifest, "read_manifest", early)
     files = {f"{SUBMISSIONS}/ridge-glm/{name}": data for name, data in submission().items()}
     done = bench.step(sweep.main, "check-pr", "--root", merge(files))
-    assert (done.status, done.errors) == (
-        1,
-        f"the manifest of {SUITE} is not complete: nothing can be submitted yet\n",
-    )
+    assert (done.status, done.errors) == (1, "")
+    assert done.lines == [
+        f"Nothing can be submitted to {SUITE} yet: its hidden tasks do not exist. "
+        'The page "How to submit" names the suite that is scored now.'
+    ]
 
 
 def test_check_pr_without_a_merge_commit(bench, tmp_path, monkeypatch):

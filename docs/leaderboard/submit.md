@@ -6,12 +6,12 @@ pull request is scored by the leaderboard workflows and then closed, never merge
 retrievable at `refs/pull/<N>/head`. Everything in a submission is public and permanent
 ([Rules](rules.md#licence-publicity-conduct)).
 
-!!! note "The leaderboard is not switched on"
-    A pull request is not scored before the owner opens the leaderboard, and the files of
-    `suite-2027.1` do not exist yet. You can do steps 1 to 5 below today with the practice suite
-    `suite-practice`. It has the cells and sizes of `suite-2027.1`, with one open and one hidden task
-    per cell. Its key is public, so its hidden tasks are hidden in form only. Practice rounds of the
-    leaderboard will use it too.
+!!! note "Practice round"
+    The leaderboard scores the practice suite `suite-practice` now: follow the steps below with a model
+    and an id of your own, and the bot scores your pull request. The suite has the cells and sizes of `suite-2027.1`, with one open and one
+    hidden task per cell. Its key is public, so its hidden tasks are hidden in form only, and a practice
+    result says little about a method. The files of `suite-2027.1` do not exist yet, and an entry for
+    that suite is rejected until its leaderboard opens.
 
 ## What you need
 
@@ -31,7 +31,7 @@ an open-task Score. All commands run in the root directory of your clone.
 
 ### 1. Fork, clone and install
 
-Fork the repository on GitHub, without renaming it. Then:
+[Fork the repository](https://github.com/sobsobsobsobsob/insbench/fork) on GitHub, without renaming it. Then:
 
 ```bash
 git clone https://github.com/YOUR-LOGIN/insbench.git
@@ -60,9 +60,15 @@ L0-H01 ok
 built 2 tasks (1 open, 1 hidden) in ../practice
 ```
 
-Without `--tasks` you get all 12 tasks (312 MB, about a minute). If `../practice` holds these tasks
-already, the command refuses to replace them; go on with step 3. [Suite](../suite.md#published-files)
+Without `--tasks` you get all 12 tasks (312 MB, about a minute). The command refuses a directory
+that holds files of the suite already. If your tasks are there, go on with step 3. To add other tasks,
+pass `--overwrite`: tasks that you do not name stay as they are. [Suite](../suite.md#published-files)
 lists the files of a task and what is in them.
+
+You need not verify files that you built yourself. After a build with `--tasks`, `insbench suite verify`
+compares them with the manifest in the package and can report `task.json: bytes` and `card.json: bytes`,
+because these two files name the versions of insbench and numpy that wrote them. Name the tasks that you
+built with `--tasks` there too; all others count as missing (`rows`).
 
 ### 3. Fit and predict
 
@@ -94,7 +100,16 @@ leaderboard/submissions/my-first-entry/L0-O01.frequency.npy
 leaderboard/submissions/my-first-entry/L0-H01.frequency.npy
 ```
 
-Put your own model in the place of `PoissonGLM`. It gets the training part of the task: `train.X`,
+**The example as it stands can be scored only once, for the first person who sends it.** It gives
+everybody the same files, and files identical to those of a scored entry are rejected (E405); so is an
+id that is taken (E404). `check-submission` cannot see either. Before you open a pull request, put your
+own model in the place of `PoissonGLM`, and an id of your own in the place of `my-first-entry` in every
+command. The [table](index.md) shows the ids of the scored entries; the id of a withdrawn entry is
+taken too, but not shown.
+
+For all cells build all 12 tasks in step 2 and write `select()` in the place of `select(cell="L0")`.
+
+Your model gets the training part of the task: `train.X`,
 `train.exposure`, `train.claim_count`, `train.claims` and `train.start_date`. It returns one number per
 test policy: claims per year of exposure for `frequency`, the amount of one claim for `severity`, and
 the amount per year of exposure for `pure_premium`.
@@ -151,14 +166,15 @@ Commits are public, with the name and the e-mail address that Git is set to. Git
 address for this in your account settings, under "Emails".
 
 ```bash
-git switch -c my-first-entry
+git switch -c my-first-entry main
 git add leaderboard/submissions/my-first-entry
 git commit -m "Submission my-first-entry"
-git show --stat
+git diff --stat main...HEAD
 git push -u origin my-first-entry
 ```
 
-`git show --stat` must list only files of your directory. Then open a pull request on GitHub from this
+`git diff --stat main...HEAD` must list only files of your directory. Start every further entry from
+`main` in the same way, with a new branch: one pull request is one entry. Then open a pull request on GitHub from this
 branch against `main` of the original repository. Delete the text that GitHub puts into the
 description: that checklist is for changes of the code. Do not open it as a draft, because drafts are
 not scored.
@@ -189,8 +205,9 @@ When the leaderboard of `suite-2027.1` is open:
 | `--suite` in the commands | always `--suite suite-practice` | leave it out |
 | In the script | `get_suite("suite-practice")` | `get_suite()` |
 
-If the maintainers publish the files of a practice round as the release `suite-practice`, you can
-download them instead of building them. Take the manifest of the release, because the one in the
+The files of the practice round are also published as the
+[release `suite-practice`](https://github.com/sobsobsobsobsob/insbench/releases/tag/suite-practice), so
+you can download them instead of building them. Take the manifest of the release, because the one in the
 package has other checksums:
 
 ```bash
@@ -203,16 +220,18 @@ insbench suite fetch --suite suite-practice --manifest ../practice-manifest.json
 
 | Message | Reason and remedy |
 | --- | --- |
-| `the manifest of suite-2027.1 lists the open tasks only`, or `is not in the manifest of suite-2027.1` | You left out `--suite suite-practice` (in Python: `suite="suite-practice"`). |
+| `the manifest of suite-2027.1 lists the open tasks only`, `is not in the manifest of suite-2027.1`, or `the practice key is refused for suite-2027.1` | You left out `--suite suite-practice` (in Python: `suite="suite-practice"`). |
 | `policy_id has 160000 values, the test part … has 40000` | You predicted the training part. |
 | `policy_id is not the set of test policies` | You predicted the test part of another task. |
+| E101 | `submission.json` is missing. Run `insbench suite finalize` (step 4) and add the file to the commit. |
 | E102 `unexpected file` | The directory holds something else, for example `.DS_Store` of the macOS Finder. Delete it. |
 | E208 | `--id` and the name of the directory differ. |
 | E211, E304 | A prediction file changed after `finalize`. Run `finalize` again. |
 | E307 | A cell lacks tasks. Predict every task of it, or remove the cell. |
 | E308, E309 | Hidden tasks are missing. Open tasks alone are not a submission. |
 | E401 | The commit has files outside your directory. |
-| E404 | The id is taken. Choose another one and rename the directory. |
+| E402 | The branch holds more than one submission directory, for example because it was made from the branch of an earlier entry. Remove the other one: `git rm -r leaderboard/submissions/OTHER`, commit and push to the same branch. |
+| E404 | The id is taken. Choose another one: `git mv leaderboard/submissions/OLD leaderboard/submissions/NEW`, run `finalize` again with `--id NEW`, then `git add leaderboard/submissions/NEW`, commit and push. With a plain `mv` the old directory stays in the pull request (E402). |
 | E405 | Your files are identical to those of an entry that is already scored, your own entries included. If another account copied your files, open a dispute ([Rules](rules.md#accounts-and-quotas)). |
 | `PoissonGLM` warns about columns without claims (`L3`, `L4`, `L4T`) | Not an error: rare postcodes and vehicle models have no claims in the training part. |
 

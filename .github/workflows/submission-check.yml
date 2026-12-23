@@ -47,13 +47,15 @@ jobs:
         id: lock
         # A suite named in the submission counts only if it has a lock file. The scoring run
         # compares it with the suite of the leaderboard (E207).
+        # The fallback is the suite of the practice round until the leaderboard of suite-2027.1
+        # opens (docs/release.md, step 25).
         run: |
           suite="$LB_SUITE"
           if [ -z "$suite" ]; then
             suite="$(git diff --name-only --diff-filter=A HEAD^1 HEAD -- \
               ':(glob)leaderboard/submissions/*/submission.json' | python3 -c '
           import json, pathlib, sys
-          suite = "suite-2027.1"
+          suite = "suite-practice"
           try:
               text = pathlib.Path(sys.stdin.readline().rstrip("\n")).read_text(encoding="utf-8")
               named = json.loads(text)["suite"]

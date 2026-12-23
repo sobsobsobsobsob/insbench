@@ -15,9 +15,10 @@ in the same way, so results can be compared (spec §14.4, D-158).
     The package contains the definition of `suite-2027.1` and the digests of its 48 open tasks.
     You can [use the open tasks from the package](#read-an-open-task-from-the-package) now.
     **The release with the files does not exist yet**: nobody has built the 72 hidden tasks,
-    there is nothing to download, and the leaderboard is switched off. The hidden tasks are to come
-    with insbench 1.0.0. Until then the [practice suites](#practice-suites) have hidden tasks that
-    you can build yourself.
+    there is nothing to download, and the leaderboard of this suite is not open. The hidden tasks are
+    to come with insbench 1.0.0. Until then the [practice suites](#practice-suites) have hidden tasks
+    that you can build yourself, and a practice round of the leaderboard scores `suite-practice`
+    ([how to submit](leaderboard/submit.md)).
 
 ## `suite-2027.1`
 

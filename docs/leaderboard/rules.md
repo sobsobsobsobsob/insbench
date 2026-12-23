@@ -2,13 +2,15 @@
 
 The rules of the leaderboard of `suite-2027.1`, version `2027.1-r1` (spec §14.8, D-168, D-170). The
 owner approved them on 2026-12-17 (D-167); the later changes of D-223 (the order of the queue, the
-comparison of files, withdrawal) wait for approval. Values marked *(prov.)* are provisional: a limit of the rules
-changes only with a new rules version ([Rules versions](#rules-versions)). The data are
-synthetic: a rank says nothing about real tariffs or portfolios.
+comparison of files, withdrawal) were adopted on 2026-12-22 (D-239). Values marked *(prov.)* are
+provisional: a limit of the rules changes only with a new rules version ([Rules
+versions](#rules-versions)). The data are synthetic: a rank says nothing about real tariffs or
+portfolios.
 
-!!! note "Not final yet"
-    The leaderboard is not switched on. The machine-readable rules file
-    `leaderboard/rules/suite-2027.1.json` holds the limits of this page.
+!!! note "Practice round"
+    The leaderboard of `suite-2027.1` is not open yet. A practice round with `suite-practice` runs under
+    the same rules and limits. The machine-readable rules files `leaderboard/rules/suite-2027.1.json` and
+    `leaderboard/rules/suite-practice.json` hold the limits of this page.
 
 ## The number per task
 
@@ -79,7 +81,7 @@ that it makes, which is their point.
 
 | Declaration | `true` means |
 | --- | --- |
-| `uses_generator_code` | the code, the specification or the documentation of the generator of insbench (worlds, portfolios, claims, observation layer; spec §1–§14) informed the predictions, the features, the model structure or the priors. Loading files with `load_part`, writing with `write_predictions`, scoring open tasks, and fitting the classes of `insbench.baselines` as published are not such use |
+| `uses_generator_code` | the code, the specification or the documentation of the generator of insbench (worlds, portfolios, claims, observation layer; spec §1–§14) informed the predictions, the features, the model structure or the priors. Building the files of a practice suite with `insbench suite build`, loading files with `load_part`, writing with `write_predictions`, scoring open tasks, and fitting the classes of `insbench.baselines` as published are not such use |
 | `uses_other_worlds` | fitted state from data of any world other than the task's own training part enters the predictions of a task: parameters, priors, embeddings, pre-training or tuning on other tasks' files or on worlds generated with insbench. Choosing the method and its fixed settings while looking at one's own Scores on open tasks is not such use |
 | `uses_open_truth` | the per-policy truth (`truth.csv.gz`: `lambda_true`, `mu_true`, `pp_true`) or the card (`card.json`) of an open task was used as model input or training target |
 | `uses_external_data` | data other than the published files of the suite (real portfolios included) were used |
@@ -209,14 +211,17 @@ every printed digit could be used, probing would gain about 0.02 in a month and 
   identifiers or file artefacts; probing the scorer with submissions made to learn about the
   hidden truth; automated or coordinated submissions; more than one account per team.
   Weaknesses are reported privately (private vulnerability reporting), not exploited.
-- **Disputes**: a public issue with the label `leaderboard-dispute`; maintainers answer in the
+- **Disputes**: a public issue with the form ["Leaderboard dispute"](https://github.com/sobsobsobsobsob/insbench/issues/new?template=leaderboard.yml),
+  which sets the label `leaderboard-dispute`; maintainers answer in the
   issue; the outcome is an amendment, which the site shows; the owner decides appeals. Grounds
-  for withdrawal: false declarations, more than one account, out-of-bounds behaviour. A rescore
-  after a defect applies to every entry that is not withdrawn.
-- **Withdrawal**: you can also ask for it yourself, with the issue form "Contact the maintainers". The entry leaves the tables.
+  for withdrawal: false declarations, more than one account, out-of-bounds behaviour, a text that
+  breaks the [code of conduct](https://github.com/sobsobsobsobsob/insbench/blob/main/CODE_OF_CONDUCT.md).
+  A rescore after a defect applies to every entry that is not withdrawn.
+- **Withdrawal**: you can also ask for it yourself, with the issue form
+  ["Contact the maintainers"](https://github.com/sobsobsobsobsob/insbench/issues/new?template=contact.yml). The entry leaves the tables.
   The site then shows only the number of the pull request, the date and a fixed reason, without
   your method, your name or the submission id. The record stays in the public ledger, and so do
   the pull request and its files; the submission id stays taken, and the submission still counts
   for the quotas.
-- **Operation**: scoring is unattended; the leaderboard stays switched off until the owner
-  switches it on.
+- **Operation**: scoring is unattended; the leaderboard of `suite-2027.1` stays switched off until
+  the owner switches it on.

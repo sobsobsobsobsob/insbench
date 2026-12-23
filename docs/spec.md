@@ -14,7 +14,8 @@ the leaderboard, the public interface and semantic versioning), is §14,
 which extends and overrides §1–§13 where they disagree; it was written ahead
 of its implementation, its table "Where §14 overrides earlier sections"
 lists the places, and §14.12 gives the status of every item of §11.
-Requirements come from [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md);
+Requirements come from
+[PROJECT_OVERVIEW.md](https://github.com/sobsobsobsobsob/insbench/blob/main/docs/PROJECT_OVERVIEW.md);
 deviations and their reasons are in [decisions.md](decisions.md) (cited as
 D-0xx). Numbers marked *(prov.)* are provisional: the feature-distribution
 parameters have no calibration source yet (see
@@ -7350,18 +7351,18 @@ secret, no key other than the public practice key
 PyPI upload and nothing public.
 
 **Deliverables.** The roadmap items of v1.0 in the overview, against what
-the stage delivers at `1.0.0rc1` and what only the owner does (step $n$ =
+the stage delivers at `1.0.0rc1` and what the owner does or tells the lead to do (step $n$ =
 step of the owner runbook in `docs/release.md`):
 
-| Roadmap item (overview, v1.0) | Delivered by the stage | Only the owner |
+| Roadmap item (overview, v1.0) | Delivered by the stage | The owner's steps |
 | --- | --- | --- |
 | Task suite `suite-2027.1`: levels × worlds, part of the worlds hidden | the definition of `suite-2027.1`: six cells × 20 worlds, 48 open and 72 hidden tasks (D-158, §14.4); its open half built and its manifest committed with `status` `"open-only"` (D-164, §14.6); the practice suites `suite-practice` and `suite-tiny` (§14.4); `insbench.suite` and `insbench suite`, provisional (§14.10) | creating the key (step 17); the hidden build (step 19); merging the manifest pull request (step 20); publishing the release `suite-2027.1` (step 22) |
 | Hidden worlds: unpublished random 128-bit seeds kept in CI secrets; only the features, the exposure and the start date of the test part published; the sample seed of a hidden world secret | the derivation of every hidden seed from $K$ (D-159, §14.5); keyed sample streams `"hmac-sha256-v1"` for every hidden task, the secret relabelling and the renumbering of claims (D-160, §14.5); the published files and the manifest (D-161, §14.6); no stored truth and the truth gate (D-162, §14.6); the pinned scoring environment (D-163, §14.9) | creating $K$ in the owner's own terminal and storing it as the secret `INSBENCH_SUITE_KEY` of the environments `suite-2027-1` and `suite-2027-1-build`, with one offline copy (step 17; D-186) |
 | Widening of the structural randomisation, or separate open and blind tracks | the tracks `blind`, `open` and `reference` by declaration (D-170, §14.8); the family-risk statistics and the mark `family-informative` (D-173, §14.3). Widening was tried in two tuning passes and not adopted (D-171 to D-174, D-217, §14.2) | nothing further (the route and its no-go rule are owner-approved) |
-| Leaderboard: predictions by pull request, scored in GitHub Actions, a table on GitHub Pages | the submission format (D-166, §14.7); the rules `2027.1-r1` (D-167, §14.8); the workflows, the ledger and the site (D-168, D-169, §14.9); the rehearsal with `LocalForge` and the practice key (X5 of §14.14) | Actions billing (step 1) and the public repository (step 8), both done on 2026-12-22 (D-238); action pinning and token settings (steps 2–3); rulesets, vulnerability reporting, Pages, environments, variables and labels (steps 9–13); opening the leaderboard (step 25) |
+| Leaderboard: predictions by pull request, scored in GitHub Actions, a table on GitHub Pages | the submission format (D-166, §14.7); the rules `2027.1-r1` (D-167, §14.8); the workflows, the ledger and the site (D-168, D-169, §14.9); the rehearsal with `LocalForge` and the practice key (X5 of §14.14) | Actions billing (step 1) and the public repository (step 8), both done on 2026-12-22 (D-238); action pinning and token settings (steps 2–3), rulesets, vulnerability reporting, Pages, environments, variables and labels (steps 9–13), all in place since 2026-12-22 (D-239); opening the leaderboard of `suite-2027.1` (step 25) |
 | Published results of the baseline models | the seven reference rows of D-170 on the 48 open tasks, with the class ceilings and the standard deviations of paired differences, in `docs/results/suite-2027.1-open.md` (D-182) | none: the reference entries on the hidden cells are scored by the leaderboard when it opens (step 25) |
 | Draft preprint with the methodology; the human publishes it | the draft in `docs/paper/` (D-180) | authors, whether and where to publish, any announcement (step 26) |
-| API stabilisation and the switch to semantic versioning | the public interface and the card, still schema 4 (D-175, D-178, D-217, §14.10); the stability contract and `VERIFIED_NUMPY` (D-176, §14.11); `release.yml` and `tools/release_check.py` (D-181, §14.13) | the PyPI pending publisher (step 15); merging "Release 1.0.0" (step 18); the tag `v1.0.0` and the approval of the PyPI run (step 23); merging "Start 1.0.1.dev0" (step 24) |
+| API stabilisation and the switch to semantic versioning | the public interface and the card, still schema 4 (D-175, D-178, D-217, §14.10); the stability contract and `VERIFIED_NUMPY` (D-176, §14.11); `release.yml` and `tools/release_check.py` (D-181, §14.13) | the PyPI pending publisher (step 15, done on 2026-12-22); merging "Release 1.0.0" (step 18); the tag `v1.0.0` and the approval of the PyPI run (step 23); merging "Start 1.0.1.dev0" (step 24) |
 | Acceptance: an external participant submits a result without help from a maintainer | the practice suites, the documentation site and the practice leaderboard | finding one outside person and the practice round in public (step 14; X10) |
 | Acceptance: generation of the whole suite is reproduced in CI | `suite-open.yml` and the verify mode of `suite-hidden.yml` (§14.9, §14.13) | starting gate G5 on the release commit (step 21; X11) |
 
@@ -10002,7 +10003,7 @@ The declarations, as the rules page states them:
 
 | Key | `true` means |
 | --- | --- |
-| `uses_generator_code` | the code, the specification or the documentation of the generator of insbench (worlds, portfolios, claims, observation layer; spec §1-§14) informed the predictions, the features, the model structure or the priors. Loading files with `load_part`, writing with `write_predictions`, scoring open tasks, and fitting the classes of `insbench.baselines` as published are not such use |
+| `uses_generator_code` | the code, the specification or the documentation of the generator of insbench (worlds, portfolios, claims, observation layer; spec §1-§14) informed the predictions, the features, the model structure or the priors. Building the files of a practice suite with `insbench suite build` (D-240), loading files with `load_part`, writing with `write_predictions`, scoring open tasks, and fitting the classes of `insbench.baselines` as published are not such use |
 | `uses_other_worlds` | fitted state from data of any world other than the task's own training part enters the predictions of a task: parameters, priors, embeddings, pre-training or tuning on other tasks' files or on worlds generated with insbench. Choosing the method and its fixed settings while looking at one's own Scores on open tasks is not such use (D-170) |
 | `uses_open_truth` | the per-policy truth (`truth.csv.gz`: `lambda_true`, `mu_true`, `pp_true`) or the card (`card.json`) of an open task was used as model input or training target |
 | `uses_external_data` | data other than the published files of the suite (real portfolios included) were used |
@@ -10285,7 +10286,8 @@ withdrawal; the rules page states this line too. E502 is the limit that matters
   maintainers answer in the issue; the outcome is an amendment, which the site
   shows (of a withdrawal the pull request, the date and one of the fixed
   reasons of §14.9.5); the owner decides appeals. Grounds for withdrawal: false
-  declarations, more than one account, out-of-bounds behaviour. A rescore after
+  declarations, more than one account, out-of-bounds behaviour, a text that
+  breaks the code of conduct (the last one since D-239). A rescore after
   a defect applies to every entry that is not withdrawn (mode `rescore`,
   §14.9.2).
 - **Mode of operation** (owner-approved, O7): scoring is unattended (the
@@ -10383,14 +10385,15 @@ packages only through the composite action of §14.9.7 (D-183; asserted by
   every participant from outside at E504. It therefore runs for a fork whatever
   the switch says, and the suite is `vars.LEADERBOARD_SUITE` or, if that is
   empty, the key `suite` of the added `submission.json` when a lock file of
-  that name exists, else `suite-2027.1`. The scoring run, which has the
-  variables, compares the suite again (E207).
+  that name exists, else the suite that is scored: `suite-practice` in the practice
+  round, `suite-2027.1` from runbook step 25 on (D-240). The scoring run, which has
+  the variables, compares the suite again (E207).
 - In each of the two workflows that name `INSBENCH_SUITE_KEY`, the secret
   appears in exactly one step of one job (`suite-hidden.yml`: one step
   "Hidden suite" that runs `build` or `verify --regenerate` by the mode
   passed through `env:`; `leaderboard-score.yml`: "Truth tables").
 
-**Environments** (D-164, D-186; created by the owner, runbook step 12; each
+**Environments** (D-164, D-186; created on the owner's instruction, runbook step 12, D-239; each
 with deployment branches "Selected branches and tags" → `main`, so a workflow
 on another branch cannot read the secret). They have to exist, with their
 branch rules, before a secret is put into them: GitHub creates a missing
@@ -10439,8 +10442,10 @@ wheel ──▶ validate ──▶ reserve ──▶ score ──▶ record
 Workflow-level settings: `permissions: {}`; `defaults: {run: {shell: bash}}`;
 `concurrency: {group: leaderboard-score, cancel-in-progress: false}` (one run
 at a time; GitHub keeps one waiting run per group: a waiting sweep that a newer
-run replaces loses nothing, because the sweep is idempotent, but a waiting run
-of mode `reference` or `rescore` has to be started again); `env: {LB_SUITE:
+sweep replaces loses nothing, because the sweep is idempotent; if a run of mode
+`reference` or `rescore` replaces it, its entries wait for the next sweep, at the
+latest the daily one; a waiting run of mode `reference` or `rescore` that is
+replaced has to be started again); `env: {LB_SUITE:
 "${{ vars.LEADERBOARD_SUITE }}", LB_ENV: "${{ vars.LEADERBOARD_ENV }}",
 LB_MODE: "${{ inputs.mode || 'sweep' }}", LB_PR: "${{ inputs.pr }}", LB_SKIP:
 "${{ inputs.mode == 'rescore' && inputs.skip || '' }}"}` (`LB_ENV` is read by
@@ -10907,8 +10912,7 @@ submission id could go on saying in public what the withdrawal was to remove
 declaration.`, `Withdrawn because one team used more than one account.`,
 `Withdrawn for behaviour that the rules put out of bounds.` and `Withdrawn for
 a text that breaks the code of conduct.` The last one rests on
-`CODE_OF_CONDUCT.md`; it is not among the grounds of §14.8.8 that the owner
-approved and waits for that approval. `date` equals the date of the file name,
+`CODE_OF_CONDUCT.md` and was adopted with D-239. `date` equals the date of the file name,
 so there is at most one amendment per result and day. Several amendments of one
 result apply in file-name order. `build_site` refuses (exit 2, naming the file)
 an amendment that does not parse, names an unknown result, or has a key set
@@ -11027,6 +11031,7 @@ runs:
     - uses: astral-sh/setup-uv@<40-hex>
       with:
         version: "0.12.23"
+        checksum: "<SHA-256 of the Linux x86-64 archive of this version>"
         python-version: ${{ steps.lock.outputs.python }}
         activate-environment: true
         enable-cache: false
@@ -11074,9 +11079,10 @@ runs:
   are pinned by version and hash in `leaderboard/env/build.txt`, which belongs
   to no suite. The build stops if a package is missing there or has another
   hash, so a new lower bound of hatchling in `pyproject.toml` needs a new file.
-- **uv** has the fixed version 0.12.23 in the action and in the job `wheel`.
-  Not verified: whether the pinned `setup-uv` knows the checksum of that
-  version and so checks the download; its input `checksum` is not set.
+- **uv** has the fixed version 0.12.23 and the input `checksum` in the action and
+  in the job `wheel`: the SHA-256 of `uv-x86_64-unknown-linux-gnu.tar.gz` of that
+  release; so have the jobs `build` and `check` of `release.yml`. `setup-uv` stops if
+  the download differs (D-240). A new version needs a new checksum.
 - **No caches**, no `actions/setup-python`, no build back end in a job
   that holds the key; insbench is never imported from the checkout: the
   sparse checkouts of §14.9.2 leave no `insbench/` in the working
@@ -12321,7 +12327,7 @@ status after 2026-12-17:
 
 | Question | Status | Decision |
 | --- | --- | --- |
-| Final name | not decided: `insbench` stays the working name; the owner fixes it with the first upload to PyPI, which is the owner's release step (§14.13) | — |
+| Final name | answered on 2026-12-22: `insbench`; the first upload to PyPI (§14.13) takes the name there | D-239 |
 | Code licence (checked) | answered before: MIT for the code, CC0 for generated data | D-002 |
 | Language (checked) | answered before: English | D-003 |
 | Calibration targets and their sources | frozen by default (O6): every constant without a source is `frozen, no source` (§14.12.6) | D-177 |
@@ -12563,7 +12569,9 @@ concurrency: {group: release, cancel-in-progress: false}
   `build` checked (not tried).
 - No rc tag exists: `1.0.0rc1` and later rcs are versions in the tree,
   never tags and never uploads (D-181). The first upload is `1.0.0`.
-- An agent cannot publish: the environment `pypi` needs the owner's
+- No agent publishes. For an agent that works with the owner's GitHub login this
+  is a rule and no barrier, because that login passes the gates below
+  (docs/release.md). Against everybody else: the environment `pypi` needs the owner's
   approval for every run and deploys only for tags `v*` (runbook step 12);
   PyPI accepts the upload only from the trusted publisher that the owner
   registers (repository, `release.yml`, environment `pypi`; runbook step 15);

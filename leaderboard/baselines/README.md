@@ -94,6 +94,11 @@ python -m leaderboard.baselines.run finalize suite-out/all --suite-dir suite-202
 - **`finalize`** writes the track `reference`, which only the maintainers can use
   (`leaderboard:reference`, spec §14.9), and validates the directory as the bot does. A suite whose
   manifest is `open-only` has no hidden tasks, so there is nothing to submit yet.
+  `insbench suite check-submission` and the workflow "Submission check" refuse this track with E205.
+  For a reference row that is expected: the mode `reference` does not look at the check and validates
+  the files itself. Open the pull request with its label at once (`gh pr create --label
+  leaderboard:reference`). A sweep that finds it without the label rejects its head commit, and only a
+  new commit can then be scored.
 - **The mark `family-informative`** is written by `benchmarks/family_risk.py mark`, which reads
   `open_scores.jsonl` as its `--rows`.
 

@@ -9,7 +9,8 @@ in the data that models see, while the truth and the evaluation stay clean. The
 data of these levels are frozen for major version 1
 ([docs/stability.md](docs/stability.md)). The 48 open tasks of the suite
 `suite-2027.1` can be used from the package ([docs/suite.md](docs/suite.md)); its
-72 hidden tasks do not exist yet, and the leaderboard is switched off
+72 hidden tasks do not exist yet, and its leaderboard is not open. A practice
+round of the leaderboard scores the suite `suite-practice`
 ([how to submit](docs/leaderboard/submit.md)). Read the
 [scope and known limitations](docs/limitations.md) first.
 

@@ -9,6 +9,8 @@ overview's "decide independently" rules.
 
 ## D-001 · 2026-10-08 · Working name `insbench`
 
+Answered by D-239 (2026-12-22, owner): the name `insbench` is final.
+
 - **Decision:** keep `insbench` as the package and import name. The final name
   remains an open question for the owner.
 - **Checked:** `insbench`, `ins-bench`, `insurance-bench`, `insurbench` are all
@@ -8033,6 +8035,8 @@ Implements the rehearsal of D-184 (package LB, part 4; spec §14.9.12).
 
 ## D-223 · 2026-12-22 · Leaderboard: order of the queue, agreement of files, withdrawal
 
+Amended by D-239 (2026-12-22): the changes and the fifth sentence of a withdrawal are in force.
+
 Decided by the lead after the reviews of wave 3, which played hostile accounts
 against the code of D-219 to D-221. Amends D-168 and D-169 and replaces three
 statements of D-219 and D-220, named below (spec §14.8.4, §14.8.5, §14.9.2 to
@@ -8135,6 +8139,9 @@ statements of D-219 and D-220, named below (spec §14.8.4, §14.8.5, §14.9.2 to
 
 ## D-224 · 2026-12-22 · The four suite and leaderboard workflows and their lock files
 
+Amended by D-240 (2026-12-22): the fallback suite of "Submission check" is `suite-practice` until
+runbook step 25, and the archive of uv is pinned by its checksum.
+
 Implements D-163, D-164 and D-168 (package WF; spec §14.9.1, §14.9.2, §14.9.7,
 §14.9.10). Nothing here has run on GitHub.
 
@@ -8211,8 +8218,8 @@ Implements D-163, D-164 and D-168 (package WF; spec §14.9.1, §14.9.2, §14.9.7
   idempotent, the last one is enough, and an account that pushes often could
   otherwise fill the queue for hours. The runbook asks to check that a run in
   mode `reference` or `rescore` really started.
-- **Not verified before the practice round:** the outputs of a failed job `score`; whether the pinned `setup-uv` checks
-  the download of this uv version; all timeouts *(prov.)*. The environments
+- **Not verified before the practice round:** the outputs of a failed job `score`; all timeouts
+  *(prov.)*. (The download of uv is checked against a fixed checksum since D-240.) The environments
   must exist, with their branch rules, before a secret is put into them:
   GitHub creates a missing one without protection when a run names it (its
   documentation says so), and the monthly verify of `suite-hidden.yml` can do
@@ -8791,3 +8798,60 @@ lead noticed it only at 16:42 UTC. The runs of the day were red. Runbook steps 1
   runner ("The job was not acquired by Runner"); they are started again.
 - `1.0.0rc1` is the last commit of the stage (D-181): nothing was tagged or uploaded,
   so these repairs do not make an rc2.
+
+## D-239 · 2026-12-22 · Stage accepted, name fixed, practice round prepared
+
+The owner merged the stage (pull request 6, merge commit 96b3d94), confirmed that the
+repository was made public by the owner, fixed the name `insbench`, and told the lead to
+carry out the next steps of the runbook and to take the recommended decisions.
+
+- **Name** (owner): `insbench` is final. This answers D-001 and the open question of the
+  overview. PyPI had no project of this name on 2026-12-22; only the first upload takes it.
+- **Rules 2027.1-r1** (lead, on that instruction): the changes of D-223 are in force: the
+  order of the queue and the turns of the accounts, the comparison of files, the limit
+  of rejections (E503) asked before the files are read, and what a withdrawn entry shows. A text that breaks the code of
+  conduct is the fourth ground and the fifth fixed sentence of a withdrawal. Nothing had been
+  scored before, so the number of the rules stays r1.
+- **Pull requests from forks** (lead): GitHub asks for approval only for people who are new to
+  GitHub. Reason: scoring is unattended (O7), the run holds a read token and no secret, and an
+  entry that waits for a click can be copied and handed in first.
+- **Lower limit of a frequency prediction** (lead): the next version of the rules raises it above
+  1e-9 (E305, D-237). The value follows from a measurement that shows that no reference row
+  and no reasonable model reaches it. Rules r1 and the format of 1.0.0 stay as they are.
+- **Overview** (lead): the testing table says "weekly CI" for the statistical tests (D-181).
+- **Settings on GitHub**, made by the lead as the runbook gives them: pinned actions required
+  (step 2); the rulesets `main`, `release-tags` and `leaderboard-data` (9); private vulnerability
+  reporting (10); Pages (11); the environments `suite-practice`, `suite-2027-1`,
+  `suite-2027-1-build`, `pypi` and `github-pages` (12); the variables and labels of the practice
+  round (13). The only secret is that of `suite-practice`: the practice key, which is public.
+  `github-pages` had been created without a rule by the run of "Site" that the merge started,
+  as step 12 warns; it has its rule now.
+- **The owner** added the pending publisher on PyPI (15) on the same day.
+- **What stays with the owner:** the outside person (14) and everything from step 17 on. The master key is never made in a session of an agent.
+- **Alternatives:** one approval per outside run (rejected: see above); raising the lower limit now
+  (rejected: it changes a frozen format without a measured value).
+
+## D-240 · 2026-12-22 · Corrections before the practice round, after a dry run of it
+
+An agent that had only the site followed "How to submit" in three fresh installations up to the
+commit and tried about 45 mistakes of a newcomer. A second one compared the workflows with
+GitHub's documented behaviour. Neither opened a pull request. This is preparation, not X10.
+
+- **How to submit.** The unchanged example gives everybody the same files, so only the first
+  person can have it scored (E404, E405); the page says so now. Its remedy for E404 and its way to
+  a second entry both ended in E402. It names the fork, all cells, E101 and E402 now.
+- **The site** links to the repository. `repo_url` is not set, because its script asks a third
+  party, against D-180. The empty table says that the suite is a practice suite.
+- **Declaration `uses_generator_code`.** Building the files of a practice suite with `insbench
+  suite build` is no such use. The example already declared that; the rules did not say it.
+- **Submission check.** Without the repository variable, an entry that names no known suite is
+  checked against `suite-practice` until the leaderboard of `suite-2027.1` opens; before, a
+  forgotten `submission.json` was answered with a line about the manifest of `suite-2027.1`. An
+  entry for a suite without hidden tasks gets a sentence in the summary.
+- **uv beside the key.** Contrary to what the action said, the download was compared only with a
+  checksum that `setup-uv` reads at run time from a file outside this repository, because its own
+  list ends before 0.12.23. The SHA-256 is an input now, equal to the one that the release of uv
+  publishes and to that of the downloaded archive. The same holds for `release.yml`, whose wheel
+  goes to PyPI and later runs beside the key.
+- **Mode `reference`** names a pull request that it leaves out because its head commit is decided.
+- **Alternatives:** no E405 in the practice round (rejected: the round would test other rules).

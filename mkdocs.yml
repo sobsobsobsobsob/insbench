@@ -24,6 +24,14 @@ theme:
     - navigation.top
     - content.code.copy
 
+# A plain link in the footer. `repo_url` would show the repository in the header, but its script
+# asks api.github.com for the number of stars.
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/sobsobsobsobsob/insbench
+      name: insbench on GitHub
+
 # The overview is the owner's requirements document for the agents, not a page of the site;
 # the preprint is built by pandoc (package PAPER).
 exclude_docs: |
