@@ -5,8 +5,8 @@ This directory stays empty on `main`. A submission is a pull request that adds o
 nothing else. It is scored and then closed, never merged; its files stay at
 `refs/pull/<N>/head`.
 
-The leaderboard is switched off until the owner of the project opens it: a pull request is not
-scored before that.
+A practice round scores entries for `suite-practice` now. The leaderboard of `suite-2027.1` is
+switched off until the owner of the project opens it; an entry for that suite is rejected before that.
 
 What to know before you open one:
 

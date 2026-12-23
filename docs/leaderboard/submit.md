@@ -6,12 +6,12 @@ pull request is scored by the leaderboard workflows and then closed, never merge
 retrievable at `refs/pull/<N>/head`. Everything in a submission is public and permanent
 ([Rules](rules.md#licence-publicity-conduct)).
 
-!!! note "The leaderboard is not switched on"
-    A pull request is not scored before the owner opens the leaderboard, and the files of
-    `suite-2027.1` do not exist yet. You can do steps 1 to 5 below today with the practice suite
-    `suite-practice`. It has the cells and sizes of `suite-2027.1`, with one open and one hidden task
-    per cell. Its key is public, so its hidden tasks are hidden in form only. Practice rounds of the
-    leaderboard will use it too.
+!!! note "Practice round"
+    The leaderboard scores the practice suite `suite-practice` now: follow the steps below, and the bot
+    scores your pull request. The suite has the cells and sizes of `suite-2027.1`, with one open and one
+    hidden task per cell. Its key is public, so its hidden tasks are hidden in form only, and a practice
+    result says little about a method. The files of `suite-2027.1` do not exist yet, and an entry for
+    that suite is rejected until its leaderboard opens.
 
 ## What you need
 

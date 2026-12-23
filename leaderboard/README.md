@@ -1,7 +1,8 @@
 # Leaderboard tooling
 
-The code and the data behind the leaderboard of the benchmark suites. **The leaderboard is
-switched off** until the owner of the project opens it: no submission is scored before that.
+The code and the data behind the leaderboard of the benchmark suites. **A practice round runs with
+`suite-practice`**; the leaderboard of `suite-2027.1` is switched off until the owner of the project
+opens it, and no entry for that suite is scored before that.
 
 - Rules: [docs/leaderboard/rules.md](../docs/leaderboard/rules.md).
 - Submission format: [docs/leaderboard/submit.md](../docs/leaderboard/submit.md).

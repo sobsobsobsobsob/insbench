@@ -10285,7 +10285,8 @@ withdrawal; the rules page states this line too. E502 is the limit that matters
   maintainers answer in the issue; the outcome is an amendment, which the site
   shows (of a withdrawal the pull request, the date and one of the fixed
   reasons of §14.9.5); the owner decides appeals. Grounds for withdrawal: false
-  declarations, more than one account, out-of-bounds behaviour. A rescore after
+  declarations, more than one account, out-of-bounds behaviour, a text that
+  breaks the code of conduct (the last one since D-239). A rescore after
   a defect applies to every entry that is not withdrawn (mode `rescore`,
   §14.9.2).
 - **Mode of operation** (owner-approved, O7): scoring is unattended (the
@@ -10907,8 +10908,7 @@ submission id could go on saying in public what the withdrawal was to remove
 declaration.`, `Withdrawn because one team used more than one account.`,
 `Withdrawn for behaviour that the rules put out of bounds.` and `Withdrawn for
 a text that breaks the code of conduct.` The last one rests on
-`CODE_OF_CONDUCT.md`; it is not among the grounds of §14.8.8 that the owner
-approved and waits for that approval. `date` equals the date of the file name,
+`CODE_OF_CONDUCT.md` and was adopted with D-239. `date` equals the date of the file name,
 so there is at most one amendment per result and day. Several amendments of one
 result apply in file-name order. `build_site` refuses (exit 2, naming the file)
 an amendment that does not parse, names an unknown result, or has a key set
@@ -12321,7 +12321,7 @@ status after 2026-12-17:
 
 | Question | Status | Decision |
 | --- | --- | --- |
-| Final name | not decided: `insbench` stays the working name; the owner fixes it with the first upload to PyPI, which is the owner's release step (§14.13) | — |
+| Final name | answered on 2026-12-22: `insbench`; the first upload to PyPI (§14.13) takes the name there | D-239 |
 | Code licence (checked) | answered before: MIT for the code, CC0 for generated data | D-002 |
 | Language (checked) | answered before: English | D-003 |
 | Calibration targets and their sources | frozen by default (O6): every constant without a source is `frozen, no source` (§14.12.6) | D-177 |

@@ -2,13 +2,15 @@
 
 The rules of the leaderboard of `suite-2027.1`, version `2027.1-r1` (spec §14.8, D-168, D-170). The
 owner approved them on 2026-12-17 (D-167); the later changes of D-223 (the order of the queue, the
-comparison of files, withdrawal) wait for approval. Values marked *(prov.)* are provisional: a limit of the rules
-changes only with a new rules version ([Rules versions](#rules-versions)). The data are
-synthetic: a rank says nothing about real tariffs or portfolios.
+comparison of files, withdrawal) were adopted on 2026-12-22 (D-239). Values marked *(prov.)* are
+provisional: a limit of the rules changes only with a new rules version ([Rules
+versions](#rules-versions)). The data are synthetic: a rank says nothing about real tariffs or
+portfolios.
 
-!!! note "Not final yet"
-    The leaderboard is not switched on. The machine-readable rules file
-    `leaderboard/rules/suite-2027.1.json` holds the limits of this page.
+!!! note "Practice round"
+    The leaderboard of `suite-2027.1` is not open yet. A practice round with `suite-practice` runs under
+    the same rules and limits. The machine-readable rules files `leaderboard/rules/suite-2027.1.json` and
+    `leaderboard/rules/suite-practice.json` hold the limits of this page.
 
 ## The number per task
 
@@ -211,12 +213,13 @@ every printed digit could be used, probing would gain about 0.02 in a month and 
   Weaknesses are reported privately (private vulnerability reporting), not exploited.
 - **Disputes**: a public issue with the label `leaderboard-dispute`; maintainers answer in the
   issue; the outcome is an amendment, which the site shows; the owner decides appeals. Grounds
-  for withdrawal: false declarations, more than one account, out-of-bounds behaviour. A rescore
-  after a defect applies to every entry that is not withdrawn.
+  for withdrawal: false declarations, more than one account, out-of-bounds behaviour, a text that
+  breaks the [code of conduct](https://github.com/sobsobsobsobsob/insbench/blob/main/CODE_OF_CONDUCT.md).
+  A rescore after a defect applies to every entry that is not withdrawn.
 - **Withdrawal**: you can also ask for it yourself, with the issue form "Contact the maintainers". The entry leaves the tables.
   The site then shows only the number of the pull request, the date and a fixed reason, without
   your method, your name or the submission id. The record stays in the public ledger, and so do
   the pull request and its files; the submission id stays taken, and the submission still counts
   for the quotas.
-- **Operation**: scoring is unattended; the leaderboard stays switched off until the owner
-  switches it on.
+- **Operation**: scoring is unattended; the leaderboard of `suite-2027.1` stays switched off until
+  the owner switches it on.

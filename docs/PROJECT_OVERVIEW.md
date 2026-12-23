@@ -468,7 +468,7 @@ Tests check three things: that the code is correct, that the data are reproducib
 | Golden tests | hashes of integer and categorical columns, floating-point columns with `rtol=1e-10`; 3 worlds × 3 levels × 5,000 policies | every PR, the whole OS and numpy matrix |
 | Frozen manifest (from v1.0) | per golden cell, the column digests of the data and the truth and the card without its version fields equal those of v0.4 (`tests/golden/frozen_major_1.json`, `tests/test_frozen.py`), so the default path stays frozen for major 1 (D-177) | every PR, the whole OS and numpy matrix |
 | Monte Carlo check of the metric | the mean difference between the observed deviances of a model and of the oracle over 1,000 simulations of N converges to the analytical Excess | every PR, small sample |
-| Statistical (`@pytest.mark.slow`) | mean frequency, coefficient recovery at level 0, class ceilings per level; from v0.2 mean severity and severity coefficient recovery at level 0 | nightly CI and before a release |
+| Statistical (`@pytest.mark.slow`) | mean frequency, coefficient recovery at level 0, class ceilings per level; from v0.2 mean severity and severity coefficient recovery at level 0 | weekly CI and before a release |
 | Performance | time and memory for 1 M policies | before a release, `benchmarks/` |
 | Suite (from v1.0, `tests/suite/`) | test vectors of the derivation of hidden seeds and of the keyed streams; the suite files built, verified and read back, an open task equal to `make_task`, a task rebuilt from another world refused; submission files, error codes and scoring (D-159 to D-162, D-166, D-167) | every PR (`suite-tiny`); the slow suite (`suite-practice`); the open tasks of a published suite by the workflow "Suite (open)" (spec §14.9) |
 | Leaderboard (from v1.0, `tests/leaderboard/`, `tests/test_workflows.py`) | every event of the scoring pipeline with `LocalForge` and the public practice key; quotas, the MAC of the ledger, hostile pull requests and comment texts, the escaped site; the workflows: actions pinned by SHA, the key in one step of one job (D-168, D-169, D-183) | every PR; the full rehearsal `python -m leaderboard.rehearsal` before a release |
@@ -532,7 +532,7 @@ What was done; what deviates from the specification and why; a table of the Scor
 
 ### Open questions to the human
 
-- [ ] Final name (insbench is a working name; it is free on PyPI, and on GitHub there is only the unrelated, inactive `chasercodeio/INSBench`, checked on 2026-10-08).
+- [x] Final name. Answered on 2026-12-22: `insbench` (D-239). The name was free on PyPI, and on GitHub there is only the unrelated, inactive `chasercodeio/INSBench`, checked on 2026-10-08.
 - [x] Code licence: MIT (D-002).
 - [x] Language of the code, docstrings, README and documentation: English (D-003). This overview is in English too, by the owner's instruction of 2026-12-12.
 - [x] Calibration targets (mean frequency, share of policies with claims, feature distributions) and their sources. Frozen by the owner's decision of 2026-12-17: every constant without a source has the status "frozen, no source" in `docs/calibration.md` (D-177).

@@ -254,6 +254,8 @@ and commit ff91df2 the code.
 
 ### Changed
 
+- The name `insbench` is final, and the leaderboard rules 2027.1-r1 contain the changes of
+  D-223; a text that breaks the code of conduct is a ground for withdrawal (D-239).
 - Version 1.0.0rc1, the first release candidate. No release candidate is tagged
   or uploaded (D-181).
 - Acceptance (D-179): the level-0 severity coefficient criterion (GammaGLM,

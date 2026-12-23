@@ -16,7 +16,8 @@ oracle, 0 is the best constant prediction.
     This is the release candidate 1.0.0rc1 of the frozen benchmark. Levels 0–4 of v0.4
     are frozen: their data never change within major version 1. The 48 open tasks of the
     [suite](suite.md) `suite-2027.1` can be used from the package. Its 72 hidden tasks do not
-    exist yet, and the leaderboard is switched off. Nothing is released yet; the stability
+    exist yet, and its leaderboard is not open. A practice round of the leaderboard runs with
+    `suite-practice`: [how to submit](leaderboard/submit.md). Nothing is released yet; the stability
     promise of [Stability](stability.md) applies from 1.0.0.
 
 ## Install

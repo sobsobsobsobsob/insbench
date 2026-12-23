@@ -8791,3 +8791,35 @@ lead noticed it only at 16:42 UTC. The runs of the day were red. Runbook steps 1
   runner ("The job was not acquired by Runner"); they are started again.
 - `1.0.0rc1` is the last commit of the stage (D-181): nothing was tagged or uploaded,
   so these repairs do not make an rc2.
+
+## D-239 · 2026-12-22 · Stage accepted, name fixed, practice round prepared
+
+The owner merged the stage (pull request 6, merge commit 96b3d94), confirmed that the
+repository was made public by the owner, fixed the name `insbench`, and told the lead to
+carry out the next steps of the runbook and to take the recommended decisions.
+
+- **Name** (owner): `insbench` is final. This answers D-001 and the open question of the
+  overview. PyPI had no project of this name on 2026-12-22; only the first upload takes it.
+- **Rules 2027.1-r1** (lead, on that instruction): the changes of D-223 are in force: the
+  order of the queue and the turns of the accounts, the comparison of files, the wait after
+  10 rejections in 7 days, and what a withdrawn entry shows. A text that breaks the code of
+  conduct is the fourth ground and the fifth fixed sentence of a withdrawal. Nothing had been
+  scored before, so the number of the rules stays r1.
+- **Pull requests from forks** (lead): GitHub asks for approval only for people who are new to
+  GitHub. Reason: scoring is unattended (O7), the run holds a read token and no secret, and an
+  entry that waits for a click can be copied and handed in first.
+- **Lower limit of a frequency prediction** (lead): the next version of the rules raises it above
+  1e-9 (E305, D-237). The value follows from a measurement that shows that no reference row
+  and no reasonable model reaches it. Rules r1 and the format of 1.0.0 stay as they are.
+- **Overview** (lead): the testing table says "weekly CI" for the statistical tests (D-181).
+- **Settings on GitHub**, made by the lead as the runbook gives them: pinned actions required
+  (step 2); the rulesets `main`, `release-tags` and `leaderboard-data` (9); private vulnerability
+  reporting (10); Pages (11); the environments `suite-practice`, `suite-2027-1`,
+  `suite-2027-1-build`, `pypi` and `github-pages` (12); the variables and labels of the practice
+  round (13). The only secret is that of `suite-practice`: the practice key, which is public.
+  `github-pages` had been created without a rule by the run of "Site" that the merge started,
+  as step 12 warns; it has its rule now.
+- **What stays with the owner:** the pending publisher on PyPI (15), the outside person (14), and
+  everything from step 17 on. The master key is never made in a session of an agent.
+- **Alternatives:** one approval per outside run (rejected: see above); raising the lower limit now
+  (rejected: it changes a frozen format without a measured value).

@@ -9,11 +9,11 @@ longer applies stays as "(void)".
   checkout, `gh` finds the repository itself and `--repo OWNER/REPO` may be left out.
 - Menu labels are GitHub's and PyPI's as read on 2026-12-17; a label may have been
   renamed since. The `gh` command beside a click does the same thing.
-- State of 2026-12-22 (D-238): steps 1 and 3 and the first part of step 8 are done. Open
-  now: 2, 4, 9, 10, 15 and the approval setting of step 8; then 7 and 11-14 (5, 6 and 16
-  are void). Steps 17-26 are the release. Every step is yours; where the lead prepares a pull
-  request or a record for it, the step says so. No agent creates a key, a secret, a
-  tag, a release, or anything public.
+- State of 2026-12-22 (D-239): steps 1-4 and 7-13 are done, and step 14 is under way (5, 6 and
+  16 are void). Open for you: step 15, and the outside person of step 14. Steps 17-26 are the
+  release. Every step is yours; the lead carries one out only when you say so, as you did for
+  steps 2-14. No agent ever creates, sees or stores the master key (step 17), approves
+  the hidden build of `suite-2027.1` (19), publishes that suite (22) or the tag `v1.0.0` (23).
 
 ## Which commit each gate runs on
 
@@ -50,6 +50,8 @@ and alerts.
 
 ### Step 2. Require pinned actions
 
+(done on 2026-12-22; D-239)
+
 Settings → Actions → General → Actions permissions → tick "Require actions to be
 pinned to a full-length commit SHA". Every workflow on `stage/v1.0` pins its actions
 by SHA (`tests/test_hygiene.py` checks it). The workflows of v0.4 that are still on
@@ -64,6 +66,9 @@ requests". The setting for pull requests from forks exists only for a public
 repository: step 8.
 
 ### Step 4. First cross-platform run
+
+(done: `ci.yml` was green on the head of the stage, and the weekly workflow was started on `main`
+after the merge; D-239)
 
 `ci.yml` runs on every push to the pull request (D-238). The long jobs are yours to
 start: `gh workflow run nightly.yml --ref stage/v1.0`. Send the lead the links of red
@@ -86,6 +91,8 @@ a separate pull request.
 
 ### Step 7. Merge the stage
 
+(done by the owner on 2026-12-22: merge commit `96b3d94`)
+
 Read the pull request `stage/v1.0` → `main`: its text is the stage report (X1-X8 and
 X12 with their evidence; X9-X11, X13 and X14 with their state and the step of each).
 Merge it with "Create a merge commit", not with squash or rebase: the decision log cites
@@ -99,7 +106,8 @@ commits of the stage. `main` then carries version `1.0.0rc1`.
 
 ### Step 8. Make the repository public
 
-(done on 2026-12-22, before the release candidate; D-238. The choice below is open.)
+(done by the owner on 2026-12-22, before the release candidate; D-238. For pull requests from
+forks the second setting below was chosen; D-239)
 
 The draft preprint in `docs/paper/` and the whole history are visible; no secret has
 ever been configured. Do steps 9, 10 and 15 now. A pending
@@ -117,9 +125,11 @@ contributors". The choice is yours:
   unattended, as O7 says. The run has a read token and no secret, and E504 asks for an
   account of 30 days in any case.
 
-Until you choose, take the first one; steps 14 and 25 say how to approve.
+The second one is set. Steps 14 and 25 say how to approve a run that waits.
 
 ### Step 9. Rulesets
+
+(done on 2026-12-22; D-239)
 
 Settings → Rules → Rulesets.
 
@@ -157,16 +167,22 @@ Settings → Rules → Rulesets.
 
 ### Step 10. Private vulnerability reporting
 
+(done on 2026-12-22; D-239)
+
 Settings → Code security → Private vulnerability reporting → Enable, or
 `gh api -X PUT repos/OWNER/REPO/private-vulnerability-reporting`. `SECURITY.md` and
 `CODE_OF_CONDUCT.md` send private reports there.
 
 ### Step 11. Pages
 
+(done on 2026-12-22; D-239: <https://sobsobsobsobsob.github.io/insbench/>)
+
 Settings → Pages → Build and deployment → Source: "GitHub Actions", or
 `gh api -X POST repos/OWNER/REPO/pages -f build_type=workflow`.
 
 ### Step 12. Environments
+
+(done on 2026-12-22; D-239. The two environments of `suite-2027.1` hold no secret until step 17.)
 
 Settings → Environments → New environment. Deployment branches and tags: "Selected
 branches and tags", with the rules given here, so that a workflow on any other branch
@@ -187,6 +203,8 @@ The secret of `suite-practice`:
 `gh secret set INSBENCH_SUITE_KEY --env suite-practice --repo OWNER/REPO < leaderboard/practice.key`.
 
 ### Step 13. Variables and labels
+
+(done on 2026-12-22; D-239)
 
 ```bash
 gh variable set LEADERBOARD_SUITE --body suite-practice
@@ -217,7 +235,7 @@ files themselves, or to pass the `manifest.json` of this release with `--manifes
 (D-233). Before you look for a participant, merge the pull request "Practice round", which the
 lead prepares: it changes the notes that say that nothing is scored (`docs/leaderboard/submit.md`,
 `docs/leaderboard/rules.md`, `docs/index.md`, `docs/suite.md`, `leaderboard/README.md`,
-`leaderboard/submissions/README.md`) to say that `suite-practice` is scored now. Find one outside
+`leaderboard/submissions/README.md`, `README.md`) to say that `suite-practice` is scored now. Find one outside
 person and send only the link to the documentation site; do not answer questions. The lead
 records in `docs/acceptance.md` (X10) what the person had to ask.
 

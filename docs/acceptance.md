@@ -121,7 +121,7 @@ both passes are in spec §14.2. The code is in the history at commit `ff91df2`.
 | X7 | Release rehearsal, including `mkdocs build --strict` and the API snapshot | `1.0.0rc1` | done: checks L4 and L5 pass |
 | X8 | Local reproducibility L1–L3: lower bounds; numpy 2.2, 2.3 and 2.4; x86-64 | `1.0.0rc1` | done: checks L1, L2 and L3 pass |
 | X9 | Gates G1–G4 and G6 green on runners on the release commit | `1.0.0` | pending (runbook steps 18 and 21): counts on the release commit only |
-| X10 | Practice round in public: an outside person submits using only the documentation | `1.0.0` | pending (owner) |
+| X10 | Practice round in public: an outside person submits using only the documentation | `1.0.0` | under way: the practice round is open (D-239); it needs one outside person |
 | X11 | Gate G5: the open half reproduced on three systems; the hidden half verified | `1.0.0` | pending (runbook steps 19–21): the hidden half needs the owner's key |
 | X12 | The D-071 criterion run on 1000–1019 and 5000–5019 at 1,000,000 policies and reported | `1.0.0` | done locally: pass (above) |
 | X13 | Tag, PyPI, suite release, reference entries scored, leaderboard switched on | the end of the stage | pending (owner) |
