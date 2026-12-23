@@ -12935,14 +12935,15 @@ generator is tuned to FR1 or FR2 (D-173, D-177).
 | X7 | Release rehearsal: `uv build`, `twine check --strict`, `tools/release_check.py`, wheel smoke test (check L4); `mkdocs build --strict` (check L5); the API snapshot `tests/api/public_api.json` | lead, local | `1.0.0rc1` |
 | X8 | Local reproducibility L1–L3 (§14.13): lower bounds; numpy 2.2, 2.3 and 2.4; x86-64 under Rosetta 2 | lead, local | `1.0.0rc1` |
 | X9 | Actions runs (since 2026-12-22, D-238); gates G1–G4 and G6 green on runners on the release commit | owner (step 1; starts the runs in steps 18 and 21); CI | `1.0.0` |
-| X10 | Practice round in public, after the repository becomes public at rc1: an outside person submits to the practice leaderboard using only the documentation; no maintainer answers a question; what the person had to ask is recorded | owner (steps 8, 14); lead records | `1.0.0` |
+| X10 | Practice round in public, after the repository becomes public at rc1: an outside person submits to the practice leaderboard using only the documentation; no maintainer answers a question; what the person had to ask is recorded | owner (steps 8, 14); lead records | nothing since D-242; `1.0.0` before |
 | X11 | Gate G5 on the release commit X+1: the open half on three systems at both numpy ends, compared by column digest; the hidden half in verify mode | CI; owner starts (step 21) | `1.0.0` |
 | X12 | The D-071 criterion as decided on 2026-12-17 has been run on 1000–1019 and 5000–5019 at 1 000 000 policies and its result reported, pass or fail (gate G7) | lead, local | `1.0.0` |
 | X13 | Tag `v1.0.0`, PyPI, suite release `suite-2027.1` published, reference entries scored, leaderboard switched on | owner (steps 17–25) | the end of the stage |
 | X14 | Preprint read by the owner; not a condition of the tag | owner (step 26) | none |
 
-`1.0.0rc1` needs X1–X8. The tag `v1.0.0` needs X9–X12. The stage is complete
-with X13, which contains the tag itself and what follows it. X12 is local and
+`1.0.0rc1` needs X1–X8. The tag `v1.0.0` needs X9, X11 and X12, and no longer X10: the
+owner lets the release go on without the outside person, and X10 stays open (D-242). The stage is
+complete with X13, which contains the tag itself and what follows it. X12 is local and
 is run before rc1 (D-179), so the rc1 report already gives its result. The
 state of each item is in `docs/acceptance.md`.
 

@@ -10,7 +10,8 @@ longer applies stays as "(void)".
 - Menu labels are GitHub's and PyPI's as read on 2026-12-17; a label may have been
   renamed since. The `gh` command beside a click does the same thing.
 - State of 2026-12-22 (D-239): steps 1-4, 7-13 and 15 are done, and step 14 is under way (5,
-  6 and 16 are void). Open for you: the outside person of step 14. Steps 17-26 are the release.
+  6 and 16 are void). The release does not wait for the outside person of step 14 (D-242), so step
+  17 is next for you. Steps 17-26 are the release.
   Every step is yours; the lead carries one out only when you say so, as you did for steps 2, 4 and
   9-14 and for the fork setting of step 8. No agent ever creates, sees or stores the master key
   (step 17), approves the hidden build of `suite-2027.1` (19), publishes that suite (22) or the tag
@@ -226,7 +227,7 @@ site", open the address that it shows and check that the table page names `suite
 ### Step 14. Practice round in public
 
 (under way: the files are published, the pull request "Practice round" is merged, and two reference
-rows were scored; D-241. Open: the outside person.)
+rows were scored; D-241. Open: the outside person, for whom the release does not wait; D-242.)
 
 The acceptance clause "an external participant submits without help" (X10).
 `gh workflow run suite-hidden.yml --ref main -f mode=build -f suite=suite-practice`.
@@ -277,7 +278,7 @@ The questions on keyed streams, the data freeze, the leaderboard rules and D-071
 
 ### Step 17. Create the key
 
-Start only when X10 is recorded in `docs/acceptance.md` (step 14). In your own terminal, never
+This step does not wait for X10 any more (D-242). In your own terminal, never
 inside an agent session, in an up-to-date checkout of `main` with insbench installed in its `.venv`:
 
 ```bash
