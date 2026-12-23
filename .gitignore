@@ -9,6 +9,9 @@ dist/
 .venv/
 venv/
 
+# `uv run` writes a lock file; the project pins nothing with it
+/uv.lock
+
 # Tooling caches
 .pytest_cache/
 .mypy_cache/
@@ -33,3 +36,19 @@ htmlcov/
 
 # OS
 .DS_Store
+
+# Suite keys and truth (D-162, D-165): no key file is ever committed, except the public
+# practice key; scoring tables live only in the runner's temporary directory.
+*.key
+!leaderboard/practice.key
+*.truth.npz
+/suite-out/
+
+# Built documentation and preprint, and the leaderboard table that build_site writes
+# into docs/ on the runner (D-180, spec §14.9.9): never committed.
+/site/
+docs/leaderboard/leaderboard.csv
+docs/leaderboard/leaderboard.json
+docs/paper/*.pdf
+docs/paper/*.html
+docs/paper/*.tex

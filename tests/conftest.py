@@ -1,5 +1,8 @@
 import os
+import re
+import sys
 
+import numpy as np
 import pytest
 from hypothesis import HealthCheck, settings
 
@@ -16,20 +19,56 @@ settings.register_profile(
 settings.register_profile("dev", deadline=None)
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
 
+# D-194: the Accelerate builds of numpy 2.1 and 2.2 on macOS set these floating-point flags
+# in matmul on finite input (numpy 2.3 and later do not); they carry no information.
+SPURIOUS_MATMUL_MESSAGES = (
+    "divide by zero encountered in matmul",
+    "overflow encountered in matmul",
+    "invalid value encountered in matmul",
+)
+
+
+def spurious_matmul_warnings() -> bool:
+    """Return whether numpy's matmul may warn spuriously here: macOS and numpy below 2.3."""
+    version = re.match(r"(\d+)\.(\d+)", np.__version__)
+    return (
+        sys.platform == "darwin"
+        and version is not None
+        and (int(version[1]), int(version[2])) < (2, 3)
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # By message with a builtin category, as every filter of the suite (D-176, D-194).
+    if spurious_matmul_warnings():
+        for message in SPURIOUS_MATMUL_MESSAGES:
+            config.addinivalue_line("filterwarnings", f"ignore:{message}:RuntimeWarning")
+
+
+def pytest_make_parametrize_id(val: object, argname: str) -> str | None:
+    """Name a very long text by its length.
+
+    pytest puts the name of the running test into an environment variable, and Python 3.11
+    on Windows refuses one of more than 32,767 characters.
+    """
+    if isinstance(val, (str, bytes)) and len(val) > 1000:
+        return f"{argname}-{len(val)}-long"
+    return None
+
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--runslow",
         action="store_true",
         default=False,
-        help="run statistical tests marked slow (nightly CI and before releases)",
+        help="run statistical tests marked slow (weekly CI and before releases)",
     )
     parser.addoption(
         "--rundrift",
         action="store_true",
         default=False,
         help="run the drift acceptance criterion (marked drift, about 0.5-1 h and 5 GB; "
-        "nightly CI job drift); it is also marked slow, so it needs --runslow too",
+        "weekly CI job v03); it is also marked slow, so it needs --runslow too",
     )
     parser.addoption(
         "--runv03",

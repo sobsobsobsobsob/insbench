@@ -2,11 +2,26 @@
 
 Scripts that measure insbench as a whole: generation cost, the class ceilings
 of the levels, the Scores of the baselines and the realism of the generated
-portfolios, and the tools of the tuning rules (drift, level 4). They are not part of the test
+portfolios, and the tools of the tuning rules (drift, level 4) and of the family
+risk. They are not part of the test
 suite (pytest collects only `tests/` and `insbench/`) and are not shipped in
 the wheel. They need the package installed (`pip install -e ".[dev,baselines]"`)
 and use only the standard library besides insbench and its core dependencies
-(`realism.py` imports scipy).
+(`realism.py`, `family_risk.py` and `probing.py` import scipy).
+
+**`--override KEY=VALUE`** (repeatable; spec §14.3.8) on the `run`
+commands of `score_table.py`, `drift_table.py`, `learning_curves.py` and
+`realism.py` and on `screen` and `confirm` of `level4_tuning.py` sets one knob
+on top of the preset: `KEY` is a knob of `insbench.config.KNOB_NAMES`, `VALUE`
+is read as JSON, otherwise as a string (`--override severity_family=lognormal`).
+The knobs are in the field `overrides` of every output line, and lines with
+different overrides are summarized apart. A knob set twice to different values
+is refused; so is a drift knob in `drift_table.py` with more than one
+`--setting`, and a defect knob in `level4_tuning.py` (the rule and the twin
+set those). With it every reserved and acceptance world is refused, also
+1000-1019 and 2000-2019, where `--overrides` of `score_table.py` and
+`learning_curves.py` only warns. Without `--override` the tools do what they
+did before.
 
 ## `generation.py`: time and memory of 1,000,000 policies
 
@@ -542,11 +557,14 @@ python benchmarks/realism.py summary realism.jsonl
 
 The criteria of v0.1 and v0.2 are checked in each of the 20 acceptance worlds
 `dgp_seed` 1000-1019 (`seed = dgp_seed`, 200,000 policies, ceilings and Scores
-on the test part). All hold except the level-0 severity coefficient recovery,
-which fails in `dgp_seed` 1015 (p = 1.06e-4, D-071). The owner decides whether
-that criterion stays at 200,000 policies or moves to 1,000,000 (spec §11).
-Until then `pytest --runslow` fails on
-`test_level_0_severity_wald_p_value_at_least_0001_in_every_world`. The
+on the test part). The level-0 severity coefficient recovery failed in
+`dgp_seed` 1015 at 200,000 policies (p = 1.06e-4, D-071); since the owner's
+decision of 2026-12-17 (D-179) that criterion runs on 1,000,000 policies in
+the worlds 1000-1019
+(`test_level_0_severity_wald_p_value_at_least_0001_in_every_world`) and in
+the fresh worlds 5000-5019
+(`test_level_0_severity_wald_p_value_at_least_0001_in_every_fresh_world`),
+with the threshold unchanged; its results are recorded in spec §10.10. The
 criteria of v0.3 are checked in the 20 fresh worlds `dgp_seed` 2000-2019 with
 the same protocol (D-090); their results are recorded after the acceptance
 run.
@@ -560,7 +578,7 @@ run.
 | Level 2: 1 − additive ceiling ≥ 0.08 | docs/spec.md §9 | `tests/test_acceptance.py` (slow) |
 | Frequency: ΣN / Σe within ±2 % of `target_freq` on 1,000,000 policies (`dgp_seed` 1000, `seed` 1000, levels 0-2) | docs/spec.md §9 | `tests/test_acceptance.py` (slow) |
 | Severity: Σ amount / ΣN within ±5 % of `target_sev` on 1,000,000 policies (`dgp_seed` 1000, `seed` 1000, levels 0-2, three severity settings) | docs/spec.md §10.10, D-071 | `tests/test_acceptance.py` (slow) |
-| Level 0: severity coefficient-recovery Wald p ≥ 0.001 (`GammaGLM`) | docs/spec.md §10.10, D-071 | `tests/test_acceptance.py` (slow; fails in `dgp_seed` 1015, D-071) |
+| Level 0: severity coefficient-recovery Wald p ≥ 0.001 (`GammaGLM`) | docs/spec.md §10.10, D-071 | `tests/test_acceptance.py` (slow; on 1,000,000 policies since D-179) |
 | The six severity knobs leave the policies, λ, the counts and the split unchanged; v0.1 world snapshots byte-identical | docs/spec.md §10.10 | `tests/test_acceptance.py` (slow), `tests/golden` |
 | 1,000,000 policies in < 10 s on one core and < 2 GB (levels 0-4) | docs/PROJECT_OVERVIEW.md, docs/spec.md §12.12, §13.12 | `benchmarks/generation.py` |
 | v0.3, L3.1-L3.3 at level 3 (worlds 2000-2019): `PoissonGLMM` beats the flat `PoissonGLM` and `PoissonGLM-nohc` in ≥ 18 of 20 worlds; hc share sum ≥ 0.08 in every world | docs/spec.md §12.12, D-085, D-090 | `tests/test_acceptance.py` (slow, `--runv03`); read in `score_table.py summary` |
@@ -598,7 +616,8 @@ checks (`dgp_seed` 5). The drift criterion
 (`tests/test_acceptance_drift.py`), measured on tuning worlds 0 and 1, takes
 about 14, 14, 24 and 28 s per world at levels 0-3 on an idle laptop (27 min to
 about 1 h for 20 worlds and 4 levels) and peaks at 4.9 GB at level 2
-(`PoissonGAM`). Neither run is measured yet on the worlds 2000-2019.
+(`PoissonGAM`). On the worlds 2000-2019 the module took 4.5 min and the drift
+criterion 26 to 30 min ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 `score_table.py` computes the same ceilings and adds the Scores of all
 baselines for reports; its criteria lines are for reading, the tests are the
 check.
@@ -620,6 +639,86 @@ the worlds 3000-3019, `score_table.py`, `learning_curves.py` and
 `drift_table.py` run only the level-4 protocol (`seed = dgp_seed`, no
 overrides or tuning options; level 4 only) and refuse anything else, and
 `level4_tuning.py` refuses every seed outside 0-99.
+
+The worlds 4000-4019, 5000-5019 and 10000-10999 are reserved for v1.0 (D-157)
+and refused, as worlds and as sample seeds, by every script here that takes a
+range of worlds; the one exception is `family_risk.py confirm` after the
+registration entry. `generation.py` has no such guard: leave its `--dgp-seed`
+outside these ranges. `fr1` and `fr2` of `family_risk.py` run on 0-99.
+
+## `family_risk.py`: what knowing the generator is worth
+
+The statistics FR1 and FR2 of docs/spec.md §14.3 (D-173) and the marks
+`family_informative` of the leaderboard cells.
+
+* `fr1`: the leave-one-out prior. The prediction for a world is the geometric
+  mean of the true rates of all the other worlds of the family on the same rows,
+  scaled to the world's own expected total, so it uses no training data; FR1 is
+  the mean of `max(Score, 0)`.
+* `fr2`: the dictionary. An additive model plus, for the best pairs, the ten
+  leading directions of the interactions of the worlds 20-99, fitted on the
+  training part of each task `dgp_seed` 0-19; FR2 is its mean Score minus
+  `S_ref`. `--pca` adds the second line: directions of whole log truths, charged
+  0.00025 per parameter.
+* `summary`: `S_ref(L)`, the largest mean of `max(Score, 0)` over the
+  baselines on worlds 0-19 (`PoissonGLMM` at levels 3-4 only), per level and
+  for the out-of-time cell L4T, from one or more `score_table.py` files run
+  without overrides, and the tables of §14.3.7. The rules (FR1 at most `S_ref` - 0.08, FR2
+  at most -0.02) are judged only with a complete `S_ref` and, for FR2, on all
+  20 tasks; the column "Missing" names the gaps.
+* `confirm` computes FR1 on the reserved worlds 10000-10999 (W3 of §14.14.2);
+  `mark` derives the marks from it and prints them as JSON on stdout, with a
+  table of FR1, cap, FR2 and both rules per cell on stderr, and with `--write`
+  sets them in the rules file. The table ends with `S_ref(L)` in full
+  precision: compare it with the registration entry before `--write`. Both need `--registered D-NNN`: an entry of
+  docs/decisions.md numbered 218 or higher whose heading says "registration" or
+  "registered" and whose section cites D-174 (§14.14.1). `mark` refuses a
+  missing Score, a confirmation without a finite FR1 or without all 1000
+  worlds (worlds left out for a `WorldError` are counted), and a mark that is
+  already set.
+
+`fr1` and `fr2` run on `dgp_seed` 0-99 only. The reference rows
+`family-prior` and `family-dictionary` of the leaderboard are the functions
+`family_prior` and `family_dictionary` of this file.
+
+**Files.** Each command appends one JSON line per job and skips what is in
+the file, so the same command resumes an interrupted run; a line cut by the
+interruption is computed again. A job that raises is named on stderr, the
+others go on, and the exit status is 1. If a worker process dies (for example
+for lack of memory) the command stops with a message instead of waiting. Two
+processes must not write to one file. `score_table.py`, `drift_table.py` and
+`level4_tuning.py` do not repair a line cut by an interruption: they stop with
+a JSON error (exit status 2) before computing anything; delete the last line of
+the file and run the command again.
+
+Files of the tuning runs of the wide family (docs/spec.md §14.2, not adopted;
+D-217) can still be read by `summary`: their lines with `"structure": "narrow"`
+are those of the family of insbench, the others are left out and counted in the
+last line of the output.
+
+```bash
+python benchmarks/family_risk.py fr1 fr1.jsonl --first 0 --last 99 --workers 3
+python benchmarks/family_risk.py fr2 fr2.jsonl --first 0 --last 19 --pca --workers 2
+python benchmarks/family_risk.py summary fr1.jsonl fr2.jsonl --scores scores_0_19.jsonl
+```
+
+## `probing.py`: what the published hidden numbers can leak
+
+Measures on the 48 open tasks of `suite-2027.1` what a competitor can gain by
+choosing among many submissions and by probing (docs/spec.md §14.8.7, D-237). The
+definitions stand at the top of the script. It builds no hidden, tuning or
+reserved world, and needs the output directory of `leaderboard/baselines/run.py`,
+which holds the predictions of the reference rows.
+
+```bash
+python benchmarks/probing.py run probing.jsonl --base OUT \
+    --parts measure recalibrated columns boosted --workers 3
+python benchmarks/probing.py run probing.jsonl --base OUT --parts reading regression --workers 1
+python benchmarks/probing.py summary probing.jsonl
+```
+
+About 20 minutes in all. The part `regression` needs 4.8 GB at level 2 and the
+part `reading` 2.2 GB, so both run with one worker.
 
 ## `drift_table.py`: Scores out of time against random under drift
 

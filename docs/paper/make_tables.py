@@ -1,0 +1,599 @@
+"""Write the generated tables of the draft preprint (D-180, D-207).
+
+Usage, from the root of the repository, with insbench installed::
+
+    python docs/paper/make_tables.py             # tables/*.md and the blocks of paper.md
+    python docs/paper/make_tables.py --out DIR   # the four tables only, into DIR
+
+Four tables are written: ``levels``, ``acceptance``, ``base_open`` and ``family_risk``. The
+knobs come from ``insbench.list_levels()``. Every other number is read from a document of the
+repository: ``docs/spec.md``, ``docs/decisions.md`` or ``docs/results/suite-2027.1-open.md``.
+The wording of the acceptance table is written here, and the script stops when one of its
+numbers does not appear in the section that the row names. No world is built and nothing is
+measured. The output depends on the documents and on the presets only, so two runs give the
+same bytes; ``tests/test_paper.py`` compares them with the committed files.
+
+The blocks ``hidden`` and ``reproducibility`` of the paper stay pending and are not touched.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+
+import insbench
+
+PAPER_DIR = Path(__file__).resolve().parent
+DOCS = PAPER_DIR.parent
+PAPER = PAPER_DIR / "paper.md"
+SPEC = DOCS / "spec.md"
+DECISIONS = DOCS / "decisions.md"
+RESULTS = DOCS / "results" / "suite-2027.1-open.md"
+
+CELLS = ("L0", "L1", "L2", "L3", "L4", "L4T")
+FIXED_COLUMNS = ("level", "name", "since", "available", "structure", "description")
+
+Row = Sequence[str]
+MINUS = "\N{MINUS SIGN}"
+
+# --- Reading the documents -----------------------------------------------------------------
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _slice(path: Path, heading: str) -> str:
+    """Return the part of ``path`` from the heading that matches to the next of its level."""
+    pattern = re.compile(rf"^(#{{2,6}}) {heading}")
+    lines = _read(path).splitlines()
+    start, level, in_fence = -1, 0, False
+    for index, line in enumerate(lines):
+        if line.startswith("```"):
+            in_fence = not in_fence
+        if in_fence:
+            continue
+        found = pattern.match(line)
+        if start < 0 and found:
+            start, level = index, len(found.group(1))
+        elif start >= 0 and (other := re.match(r"(#{1,6}) ", line)) and len(other[1]) <= level:
+            return "\n".join(lines[start:index])
+    if start < 0:
+        raise LookupError(f"{path.name} has no heading {heading!r}")
+    return "\n".join(lines[start:])
+
+
+def _source(ref: str) -> str:
+    """Return the text of ``§n`` of the specification or of the decision ``D-nnn``."""
+    if ref.startswith("§"):
+        return _slice(SPEC, rf"{re.escape(ref[1:])}\.? ")
+    return _slice(DECISIONS, rf"{re.escape(ref)} ")
+
+
+def _tables(text: str) -> list[list[list[str]]]:
+    """Return every pipe table of ``text`` as rows of cells, without the separator row."""
+    tables: list[list[list[str]]] = []
+    previous = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("|"):
+            if not previous:
+                tables.append([])
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            if not all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+                tables[-1].append(cells)
+        previous = line.startswith("|")
+    return tables
+
+
+def _table(text: str, *header: str) -> list[dict[str, str]]:
+    """Return the only table of ``text`` whose header holds every name of ``header``."""
+    found = [table for table in _tables(text) if set(header) <= set(table[0])]
+    if len(found) != 1:
+        raise LookupError(f"{len(found)} tables with the columns {header}, expected one")
+    names, *rows = found[0]
+    if any(len(row) != len(names) for row in rows):
+        raise LookupError(f"a row of the table with the columns {header} has another length")
+    return [dict(zip(names, row, strict=True)) for row in rows]
+
+
+# --- Writing Markdown ------------------------------------------------------------------------
+
+
+def _markdown(caption: str, header: Row, rows: Sequence[Row], widths: Sequence[int]) -> str:
+    """Return a pandoc pipe table; ``widths`` are the relative widths of wrapped columns."""
+    if any(len(row) != len(header) for row in (*rows, widths)):
+        raise ValueError(f"table {caption[:40]!r}: rows and widths need {len(header)} columns")
+    lines = [f"Table: {caption}", ""]
+    lines.append("| " + " | ".join(header) + " |")
+    lines.append("| " + " | ".join("-" * width for width in widths) + " |")
+    lines.extend("| " + " | ".join(row) + " |" for row in rows)
+    return "\n".join(lines)
+
+
+# --- levels ------------------------------------------------------------------------------------
+
+# Every knob that differs between levels needs its meaning here; a missing one is an error.
+KNOB_MEANINGS: Mapping[str, str] = {
+    "weights": "weights of the components `lin` / `nonlin` / `inter`",
+    "n_interactions": "interaction terms",
+    "step_share": "share of step functions in the non-linear component",
+    "frailty_var": "variance of the frailty",
+    "n_noise_features": "features without an effect",
+    "tail_prob": "probability that a claim amount has a Pareto tail",
+    "n_vehicle_models": "vehicle models, nested in 12 brands",
+    "vehicle_model_weight": "weight of the vehicle-model effect",
+    "n_postcodes": "postcodes, nested in regions",
+    "postcode_weight": "weight of the postcode effect",
+    "covariate_drift": "strength of the drift of the features, 0 to 1",
+    "concept_drift": "strength of the drift of the true frequency, 0 to 1",
+    "inflation": "claims inflation per year",
+    "missing_rate": "probability that an eligible cell is missing",
+    "missing_mechanism": "how missingness arises (no effect at rate 0)",
+    "error_rate": "probability of an input error in an eligible cell",
+    "duplicate_rate": "probability that a policy has a duplicate record",
+    "exposure_error_rate": "probability that a recorded exposure is an artefact",
+}
+
+
+def _knob(value: object) -> str:
+    if isinstance(value, tuple):
+        return " / ".join(_knob(part) for part in value)
+    return f"`{value}`" if isinstance(value, str) else f"{value:g}"
+
+
+def levels() -> str:
+    """Return the knobs that differ between the levels, and those that do not."""
+    records = insbench.list_levels().to_dict("records")
+    knobs = [name for name in records[0] if name not in FIXED_COLUMNS]
+    values = {name: [_knob(record[name]) for record in records] for name in knobs}
+    varying = [name for name in knobs if len(set(values[name])) > 1]
+    if set(varying) != set(KNOB_MEANINGS):
+        raise LookupError(f"KNOB_MEANINGS and the presets differ: {varying}")
+    header = ["Knob", "Meaning", *(f"{record['level']} `{record['name']}`" for record in records)]
+    rows = [[f"`{name}`", KNOB_MEANINGS[name], *values[name]] for name in varying]
+    table = _markdown(
+        "The knobs that differ between the levels, from `insbench.list_levels()`.",
+        header,
+        rows,
+        [20, 34, 10, 14, 16, 16, 16],
+    )
+    fixed = ", ".join(f"`{name}` {values[name][0]}" for name in knobs if name not in varying)
+    return f"{table}\n\nThe other knobs have one value at every level: {fixed}.\n"
+
+
+# --- acceptance --------------------------------------------------------------------------------
+
+# (stage, criterion, worlds, recorded result, verdict, sources). Numbers as the sources write
+# them: _check_row compares each of them with the text of the sources.
+ACCEPTANCE: Sequence[tuple[str, str, str, str, str, tuple[str, ...]]] = (
+    (
+        "v0.1",
+        "Level 0: linear ceiling 1 up to rounding; Score of `PoissonGLM` at least 0.95; Wald "
+        "$p$ of its coefficients at least 0.001",
+        "1000-1019",
+        "smallest Score 0.9848, smallest $p$ 0.196; 20 / 20 worlds",
+        "holds",
+        ("§9",),
+    ),
+    (
+        "v0.1",
+        "Level 1: additive ceiling at least 0.98; additive minus linear at least 0.08",
+        "1000-1019",
+        "smallest additive ceiling 0.999983, smallest difference 0.1024; 20 / 20 worlds",
+        "holds",
+        ("§9",),
+    ),
+    (
+        "v0.1",
+        "Level 2: one minus additive at least 0.08",
+        "1000-1019",
+        "smallest value 0.1905; 20 / 20 worlds",
+        "holds",
+        ("§9",),
+    ),
+    (
+        "v0.1",
+        "Levels 0-2: claim frequency of 1 000 000 policies within ±2 % of the target",
+        "1000",
+        "+0.23 %, -0.22 % and +0.32 %",
+        "holds",
+        ("§9",),
+    ),
+    (
+        "v0.2",
+        "Levels 0-2: mean severity of 1 000 000 policies within ±5 % of the target, in three "
+        "settings",
+        "1000",
+        "recorded as met, without values",
+        "holds",
+        ("§10.10",),
+    ),
+    (
+        "v0.2",
+        "The severity knobs leave the features, the true frequency and the split unchanged",
+        "snapshots",
+        "recorded as met",
+        "holds",
+        ("§10.10",),
+    ),
+    (
+        "v0.2",
+        "Level 0: Wald $p$ of the severity coefficients at least 0.001, on 200 000 policies",
+        "1000-1019",
+        "19 of 20 worlds; $p$ = 1.06e-4 in world 1015",
+        "**fails**",
+        ("§10.10",),
+    ),
+    (
+        "v0.2, amended",
+        "The same criterion on 1 000 000 policies, a size decided after that failure",
+        "1000-1019",
+        "20 of 20 worlds; smallest $p$ 0.0453, world 1015 $p$ = 0.331",
+        "holds",
+        ("§10.10", "D-179"),
+    ),
+    (
+        "v0.2, amended",
+        "The same criterion on 1 000 000 policies in fresh worlds",
+        "5000-5019",
+        "20 of 20 worlds; smallest $p$ 0.0645",
+        "holds",
+        ("§10.10", "D-179"),
+    ),
+    (
+        "v0.3",
+        "L3.1: `PoissonGLMM` has a higher Score than the flat `PoissonGLM` in at least 18 of "
+        "the 20 worlds",
+        "2000-2019",
+        "20 of 20 worlds; smallest difference 0.4254, median 0.5535",
+        "holds",
+        ("§12.12", "§13.12"),
+    ),
+    (
+        "v0.3",
+        "L3.2: the same against `PoissonGLM` without the columns `vehicle_model` and `postcode`",
+        "2000-2019",
+        "20 of 20 worlds; smallest difference 0.0613, median 0.0763",
+        "holds",
+        ("§12.12", "§13.12"),
+    ),
+    (
+        "v0.3",
+        "L3.3: the vehicle-model and postcode effects carry at least 0.08 of the variance of "
+        "the true log frequency",
+        "2000-2019",
+        "20 of 20 worlds; smallest share 0.1679",
+        "holds",
+        ("§12.12", "§13.12"),
+    ),
+    (
+        "v0.3",
+        "Level 3: claim frequency of 1 000 000 policies within ±2 % of the target; new knobs "
+        "leave unrelated outputs unchanged",
+        "2000",
+        "recorded as met",
+        "holds",
+        ("§12.12", "§13.12"),
+    ),
+    (
+        "v0.3",
+        "With drift switched on, every model scores lower out of time than on the random split, "
+        "at levels 0-3 and in every world",
+        "2000-2019",
+        "12 of 12 tests pass; smallest loss of a fitted model 0.1280",
+        "holds",
+        ("§12.12", "§13.12"),
+    ),
+    (
+        "v0.4",
+        "A1: without defects the data are those of v0.3, bit for bit",
+        "fast tests",
+        "recorded as met",
+        "holds",
+        ("§13.12",),
+    ),
+    (
+        "v0.4",
+        "A2: defects change the observed records only, in seven settings",
+        "3000",
+        "met in every setting",
+        "holds",
+        ("§13.12",),
+    ),
+    (
+        "v0.4",
+        "A3: every evaluation uses the clean truth, and the oracle scores exactly 1",
+        "3000-3019",
+        "no failure, both splits, three targets",
+        "holds",
+        ("§13.12",),
+    ),
+    (
+        "v0.4",
+        "L4.1: every baseline fits the defective data and predicts finite positive values",
+        "3000-3019",
+        "every fit in every world",
+        "holds",
+        ("§13.12",),
+    ),
+    (
+        "v0.4",
+        "L4.2: each of six models scores lower with the defects than without, in at least 18 of "
+        "the 20 worlds",
+        "3000-3019",
+        "20 of 20 worlds for each model; smallest drop 0.033 (`PoissonGAM` without the two "
+        "columns)",
+        "holds",
+        ("§13.12",),
+    ),
+    (
+        "v0.4",
+        "L4.3: vehicle-model and postcode share at least 0.08; one minus additive at least "
+        "0.08; the oracle frozen in time loses out of time; the severity tail is on",
+        "3000-3019",
+        "smallest share 0.160; smallest value 0.268; smallest loss 0.0098; tail on in 20 of 20 "
+        "worlds",
+        "holds",
+        ("§13.12",),
+    ),
+    (
+        "v0.4",
+        "Level 4: claim frequency of 1 000 000 policies within ±2 % of its expectation",
+        "3000",
+        "-1.04 %",
+        "holds",
+        ("§13.12",),
+    ),
+)
+
+_CHECKED_NUMBER = re.compile(
+    r"(?<![\w.])(?:\d+ (?:of(?: the)?|/) \d+|\d+(?:\.\d+)?(?:e-\d+)?(?: %)?(?![\d.]*\d))"
+)
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.replace(MINUS, "-").replace("≥ 18", "at least 18").split())
+
+
+def _check_row(row: tuple[str, str, str, str, str, tuple[str, ...]]) -> None:
+    """Raise ``LookupError`` if a number of the row is in none of its sources."""
+    _, criterion, worlds, result, _, refs = row
+    source = _plain(" ".join(_source(ref) for ref in refs))
+    for match in _CHECKED_NUMBER.finditer(_plain(f"{criterion} ; {worlds} ; {result}")):
+        number = re.escape(match.group(0))
+        if not re.search(rf"(?<![\w.]){number}(?!\d|\.\d)", source):
+            raise LookupError(f"{match.group(0)!r} is not in {', '.join(refs)}")
+
+
+def acceptance() -> str:
+    """Return the acceptance criteria of v0.1 to v0.4 with their recorded results."""
+    for row in ACCEPTANCE:
+        _check_row(row)
+    rerun = "4493 passed and 1 failed"
+    if rerun not in _plain(_source("§13.12")):
+        raise LookupError(f"{rerun!r} is not in §13.12")
+    table = _markdown(
+        "The acceptance criteria of v0.1 to v0.4 and their recorded results. A criterion must "
+        "hold in every world of the row unless it names a smaller number. Worlds are given by "
+        "their `dgp_seed`.",
+        ["Stage", "Criterion", "Worlds", "Recorded result", "Verdict", "Source"],
+        [[*row[:5], ", ".join(row[5])] for row in ACCEPTANCE],
+        [6, 44, 12, 34, 9, 14],
+    )
+    note = (
+        "The criteria of v0.1 to v0.3 were run again with the code of v0.4 (§13.12): "
+        f"{rerun}, the failure being the severity criterion in world 1015; the drift criterion "
+        "was run separately."
+    )
+    return f"{table}\n\n{note}\n"
+
+
+# --- base_open -----------------------------------------------------------------------------------
+
+LIGHTGBM, ADDITIVE = "`baseline-lightgbm`", "*additive ceiling*"
+PAIRS = (
+    ("`baseline-glm`", "`baseline-gam`"),
+    ("`baseline-gam`", LIGHTGBM),
+    (LIGHTGBM, "`baseline-glmm`"),
+    (LIGHTGBM, "`family-prior`"),
+    (LIGHTGBM, "`family-dictionary`"),
+)
+
+
+def _entry(rows: list[dict[str, str]], key: str, name: str) -> dict[str, str]:
+    (row,) = [row for row in rows if row[key] == name]
+    return row
+
+
+def _worlds_above(section: str, cell: str) -> str:
+    """Count the worlds of a cell in which the boosted model is above the additive ceiling."""
+    rows = _table(section, cell, "O01")
+    model, ceiling = _entry(rows, cell, LIGHTGBM), _entry(rows, cell, ADDITIVE)
+    worlds = [name for name in model if name != cell]
+    above = sum(float(model[world]) > float(ceiling[world]) for world in worlds)
+    return f"{above} of {len(worlds)}"
+
+
+def base_open() -> str:
+    """Return the baseline results on the open tasks, from the generated results page."""
+    page = {name: _slice(RESULTS, f"{name}$") for name in ("Frequency", "Severity", "Pure premium")}
+    header = ["Entry", *CELLS]
+    widths = [22, *[18] * len(CELLS)]
+    scores = _markdown(
+        "Frequency Scores on the open tasks of `suite-2027.1`: mean ± standard deviation over "
+        "the 8 open worlds of a cell, one fit per world. A Score below 0 counts as 0; (n*) is "
+        "the number of worlds in which that happened. The last two rows are class ceilings, not "
+        "models.",
+        header,
+        [[row[name] for name in header] for row in _table(page["Frequency"], "Entry", *CELLS)],
+        widths,
+    )
+    above = ", ".join(f"{_worlds_above(page['Frequency'], cell)} (`{cell}`)" for cell in CELLS)
+    amounts = _markdown(
+        "Severity and pure premium on the same tasks, in the same form. The Score of "
+        "`baseline-null` is 0 in every cell and is left out.",
+        ["Target", *header],
+        [
+            [target.lower(), *(row[name] for name in header)]
+            for target in ("Severity", "Pure premium")
+            for row in _table(page[target], "Entry", *CELLS)
+            if row["Entry"] != "`baseline-null`"
+        ],
+        [14, *widths],
+    )
+    differences = _table(_slice(RESULTS, "Paired differences, frequency$"), "Pair", *CELLS)
+    halves = _table(_slice(RESULTS, "Resolution, frequency$"), "Pair", *CELLS)
+    names = [f"{first} {MINUS} {second}" for first, second in PAIRS]
+    resolution = _markdown(
+        "Paired differences of the frequency Score, first entry minus second: mean ± standard "
+        "deviation over the 8 open worlds, and in brackets the half-width of the 95 % interval "
+        "(Student t) that a mean difference over the 12 hidden worlds of the cell would have if "
+        "its standard deviation were that of the open worlds.",
+        ["Pair", *CELLS],
+        [
+            [
+                name,
+                *(
+                    f"{_entry(differences, 'Pair', name)[cell]} "
+                    f"({_entry(halves, 'Pair', name)[cell]})"
+                    for cell in CELLS
+                ),
+            ]
+            for name in names
+        ],
+        widths,
+    )
+    count = f"{LIGHTGBM} is above the additive ceiling in this many open worlds: {above}."
+    return f"{scores}\n\n{count}\n\n{amounts}\n\n{resolution}\n"
+
+
+# --- family_risk ---------------------------------------------------------------------------------
+
+
+def family_risk() -> str:
+    """Return the results of W3 and W4 with the marks of the cells."""
+    section = _source("§14.3.7")
+    confirmed = _table(section, "FR1", "R-FR1 (W3)")
+    errors = _table(_source("D-228"), "Level", "Standard error", "FR1 - cap")
+    marks = _table(section, "R-FR1 (W3)", "R-FR2 (W4)", "`family_informative`")
+    reference = r"$S_\text{ref}$"
+    rows = []
+    for row in confirmed:
+        error = _entry(errors, "Level", row["Level"])
+        if (error["FR1"], error["Cap"]) != (row["FR1"], row["Cap"]):
+            raise LookupError(f"D-228 and spec §14.3.7 differ at level {row['Level']}")
+        rows.append(
+            [
+                row["Level"],
+                row["FR1"],
+                error["Standard error"],
+                row["Median"],
+                row["Above cap"],
+                row[reference],
+                row["Cap"],
+                error["FR1 - cap"],
+                row["R-FR1 (W3)"],
+            ]
+        )
+    prior = _markdown(
+        "The rule R-FR1 (run W3 of the specification) on the 1000 family worlds 10000-10999 of "
+        "each level. The limit is "
+        f"{reference} minus 0.08, with {reference} from the tuning worlds 0-19. The standard "
+        "error is that of FR1 and takes the limit as given.",
+        [
+            "Level",
+            "FR1",
+            "Standard error",
+            "Median",
+            "Share of worlds above the limit",
+            f"{reference} (baseline)",
+            "Limit",
+            "FR1 minus limit",
+            "R-FR1",
+        ],
+        rows,
+        [7, 8, 10, 8, 14, 26, 8, 10, 8],
+    )
+    informative = {"true": "yes", "false": "no"}
+    dictionary = _markdown(
+        "The rule R-FR2 (run W4 of the specification) on the 8 open tasks of each cell, and the "
+        "resulting mark. R-FR2 "
+        "holds when FR2 is at most -0.02. A cell is marked when one of the two rules fails.",
+        [
+            "Cell",
+            "Dictionary model",
+            "Best fitted baseline",
+            "FR2",
+            "Tasks in which the dictionary model scores higher",
+            "R-FR2",
+            "R-FR1",
+            "Mark `family-informative`",
+        ],
+        [
+            [
+                row["Cell"],
+                row[r"Mean $\max(S_\text{dict}, 0)$"],
+                row[r"$S_\text{ref}(T_\text{cell})$"],
+                row["FR2"],
+                row[r"Tasks with $S_\text{dict}$ above the baseline"],
+                row["R-FR2 (W4)"],
+                row["R-FR1 (W3)"],
+                informative[row["`family_informative`"]],
+            ]
+            for row in marks
+        ],
+        [6, 11, 28, 9, 18, 8, 8, 12],
+    )
+    return f"{prior}\n\n{dictionary}\n"
+
+
+# --- Command line ----------------------------------------------------------------------------
+
+TABLES: Mapping[str, Callable[[], str]] = {
+    "levels": levels,
+    "acceptance": acceptance,
+    "base_open": base_open,
+    "family_risk": family_risk,
+}
+
+
+def _typeset(text: str) -> str:
+    """Write a negative number with a minus sign; a range such as 0-19 keeps its hyphen."""
+    return re.sub(r"(?<![\w-])-(?=\d)", MINUS, text)
+
+
+def fill_block(paper: str, name: str, content: str) -> str:
+    """Return ``paper`` with the body of the table block ``name`` replaced by ``content``."""
+    start, end = rf"<!-- table: {name} \|[^>]*-->\n", rf"<!-- end table: {name} -->"
+    block = re.compile(rf"({start}).*?({end})", re.DOTALL)
+    filled, count = block.subn(lambda m: f"{m[1]}\n{content.strip()}\n\n{m[2]}", paper)
+    if count != 1:
+        raise LookupError(f"paper.md has {count} blocks {name!r}, expected one")
+    return filled
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Write the tables and, without ``--out``, fill the blocks of ``paper.md``."""
+    parser = argparse.ArgumentParser(description="Write the generated tables of the preprint.")
+    parser.add_argument("--out", type=Path, help="write the tables here and leave paper.md alone")
+    out = parser.parse_args(argv).out
+    contents = {name: _typeset(make()) for name, make in TABLES.items()}
+    directory = PAPER_DIR / "tables" if out is None else out
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, content in contents.items():
+        (directory / f"{name}.md").write_text(content, encoding="utf-8", newline="\n")
+    if out is None:
+        paper = _read(PAPER)
+        for name, content in contents.items():
+            paper = fill_block(paper, name, content)
+        PAPER.write_text(paper, encoding="utf-8", newline="\n")
+    print(f"wrote {', '.join(contents)} to {directory}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

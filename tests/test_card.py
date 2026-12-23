@@ -1,8 +1,10 @@
-"""Tests of insbench.card.Card: content, strict deterministic JSON, rebuilding."""
+"""Tests of insbench.card.Card: content, strict deterministic JSON, rebuilding, schema 4."""
 
+import copy
 import dataclasses
 import json
 import math
+import re
 
 import numpy as np
 import pandas as pd
@@ -10,8 +12,9 @@ import pytest
 
 import insbench
 from insbench import Card, Task, make_task
-from insbench.card import DATA_LICENSE, DISCLAIMER, SCHEMA_VERSION
-from insbench.config import COPY_ID_OFFSET, DEFECT_KNOBS
+from insbench import card as card_module
+from insbench.card import DATA_LICENSE, DISCLAIMER, MIN_READABLE_SCHEMA, SCHEMA_VERSION
+from insbench.config import COPY_ID_OFFSET, DEFECT_KNOBS, KNOB_NAMES
 from insbench.corruption import ERROR_FORMS
 from insbench.geography import postcode_table
 from insbench.portfolio import (
@@ -22,6 +25,7 @@ from insbench.portfolio import (
     feature_dag,
     linear_design,
 )
+from insbench.rng import KeyedSeed
 from insbench.world import World
 
 N = 2_000
@@ -98,12 +102,15 @@ def test_card_describes_the_task(task, card):
 
 
 def test_card_carries_its_schema_version_first(card):
-    assert card.schema_version == SCHEMA_VERSION == 4
+    assert card.schema_version == SCHEMA_VERSION == 4  # spec §13.11, §14.10.6
+    assert MIN_READABLE_SCHEMA == 4
     assert next(iter(card.to_dict())) == "schema_version"
     assert card.to_json().startswith('{\n  "schema_version": 4,\n')
     assert json.loads(card.to_json(indent=None))["schema_version"] == 4
     assert "card schema version 4" in str(card)
+    assert f"schema version {SCHEMA_VERSION}" in " ".join((Task.card.__doc__ or "").split())
     assert len(card.knobs) == 29  # the 24 knobs of v0.3 and the five of v0.4 (spec §13.1)
+    assert list(card.knobs) == list(card.world["knobs"]) == list(KNOB_NAMES)
     data = card.to_dict()
     del data["schema_version"]
     with pytest.raises(ValueError, match="missing keys: schema_version"):
@@ -995,3 +1002,217 @@ def test_str_of_a_defect_card(defect_card):
     assert lines[4].startswith("    exposure: full_term = ")
     assert lines[5] == f"    recorded_frequency = {observed['recorded_frequency']:.6g}"
     assert lines[6:] == ["data licence: CC0-1.0", DISCLAIMER]
+
+
+# --- the version of the layout and the seeds (spec §14.10.6, D-178, D-209, D-217) ---------
+
+OLD_LAYOUTS = {
+    1: (
+        "the frequency-only layout of insbench 0.1 (no severity knobs, no world['severity'], "
+        "no severity statistics)"
+    ),
+    2: (
+        "the layout of insbench 0.2 (16 knobs, three components and three shares, no "
+        "vehicle models, postcodes or dates)"
+    ),
+    3: "the layout of insbench 0.3 (24 knobs, no data-quality knobs, no corruption)",
+}
+
+
+def _exactly(message: str) -> str:
+    return f"^{re.escape(message)}$"
+
+
+def test_the_upgrader_chain_covers_every_readable_version():
+    # insbench 0.4 and 1.0 write the same layout, so there is nothing to upgrade (D-217).
+    assert (MIN_READABLE_SCHEMA, SCHEMA_VERSION) == (4, 4)
+    assert set(card_module._UPGRADERS) == set(range(MIN_READABLE_SCHEMA, SCHEMA_VERSION)) == set()
+    assert sorted(card_module._OLD_LAYOUTS) == [1, 2, 3]
+    assert card_module._OLD_LAYOUTS == OLD_LAYOUTS
+
+
+def test_a_card_of_insbench_0_4_is_read_as_it_is(card):
+    data = {**card.to_dict(), "insbench_version": "0.4.0"}
+    old = Card.from_json(json.dumps(data))
+    assert old.insbench_version == "0.4.0"  # the provenance is kept
+    assert old.to_dict() == Card(**data).to_dict() == data
+
+
+@pytest.mark.parametrize("version", [1, 2, 3, SCHEMA_VERSION + 1, SCHEMA_VERSION + 10])
+def test_unreadable_versions_are_refused_by_every_reader(card, version):
+    # Spec §14.10.6: schemas 1-3 and newer schemas, through from_dict, from_json and the
+    # constructor; the version is read first, whatever the other keys.
+    data = card.to_dict()
+    data["schema_version"] = version
+    readable = "this version of insbench reads schema_version 4"
+    if version < MIN_READABLE_SCHEMA:
+        message = (
+            f"the card has schema_version {version}; {readable}. Version {version} is "
+            f"{OLD_LAYOUTS[version]}; regenerate the card with this version of insbench: "
+            "make_task with the card's level, n_policies, dgp_seed, seed and knobs, then "
+            "Task.card()"
+        )
+    else:
+        message = (
+            f"the card has schema_version {version}; {readable}: the card was written by a "
+            "newer insbench"
+        )
+    with pytest.raises(ValueError, match=_exactly(message)):
+        Card.from_dict(data)
+    with pytest.raises(ValueError, match=_exactly(message)):
+        Card.from_json(json.dumps(data))
+    with pytest.raises(ValueError, match=_exactly(message)):
+        Card(**data)
+
+
+def test_the_knobs_must_be_those_of_schema_4(card):
+    # The strict knob set of KNOB_NAMES, in every reader.
+    data = card.to_dict()
+    for knobs in (data["knobs"], data["world"]["knobs"]):
+        del knobs["exposure_error_rate"]
+    message = "knobs must be the 29 knobs of schema_version 4 (missing: exposure_error_rate)"
+    with pytest.raises(ValueError, match=_exactly(message)):
+        Card.from_dict(data)
+    with pytest.raises(ValueError, match=_exactly(message)):
+        Card(**data)
+    for knobs in (data["knobs"], data["world"]["knobs"]):
+        knobs["exposure_error_rate"] = 0.0
+        knobs["colour"] = "red"
+    message = "knobs must be the 29 knobs of schema_version 4 (unexpected: colour)"
+    with pytest.raises(ValueError, match=_exactly(message)):
+        Card.from_dict(data)
+    for knobs in (data["knobs"], data["world"]["knobs"]):
+        del knobs["target_freq"]
+    message = (
+        "knobs must be the 29 knobs of schema_version 4 (missing: target_freq; unexpected: colour)"
+    )
+    with pytest.raises(ValueError, match=_exactly(message)):
+        Card.from_json(json.dumps(data))
+
+
+class _Seed(int):
+    """A subclass of int: not a plain int."""
+
+
+@pytest.mark.parametrize("name", ["dgp_seed", "seed"])
+@pytest.mark.parametrize(
+    "value",
+    [True, np.int64(8), np.uint8(8), _Seed(8), KeyedSeed(8)],
+    ids=["bool", "int64", "uint8", "int-subclass", "KeyedSeed"],
+)
+def test_a_seed_whose_type_is_not_int_is_refused(card, name, value):
+    # D-178: type(seed) is int, so bool, numpy integers and every subclass are refused.
+    data = card.to_dict()
+    data[name] = value
+    message = f"{name} must be an int, got {type(value).__name__}"
+    with pytest.raises(TypeError, match=_exactly(message)):
+        Card(**data)
+    with pytest.raises(TypeError, match=_exactly(message)):
+        Card.from_dict(data)
+
+
+def test_dgp_seed_is_checked_before_seed(card):
+    data = card.to_dict()
+    data["dgp_seed"], data["seed"] = np.int64(8), True
+    with pytest.raises(TypeError, match=_exactly("dgp_seed must be an int, got int64")):
+        Card(**data)
+    data["dgp_seed"] = 8
+    with pytest.raises(TypeError, match=_exactly("seed must be an int, got bool")):
+        Card(**data)
+    data["seed"] = 9
+    assert Card(**data) == card
+
+
+def test_a_task_with_a_keyed_seed_has_no_card():
+    # Spec §14.5.5, §14.10.6: the keyed sample seed of a hidden suite task reaches Card and is
+    # refused, so no card of a hidden task can be written. Tuning worlds only.
+    keyed = make_task(0, n_policies=200, dgp_seed=7, seed=KeyedSeed(11))
+    with pytest.raises(TypeError, match=_exactly("seed must be an int, got KeyedSeed")):
+        keyed.card()
+    plain = make_task(0, n_policies=200, dgp_seed=7, seed=11).card()
+    assert type(plain.seed) is int
+    assert type(plain.dgp_seed) is int
+    assert plain.seed == 11
+
+
+# --- a later schema, played through with a synthetic knob ----------------------------------
+
+
+def _add_colour(data: dict) -> dict:
+    """A synthetic upgrader 4 -> 5: the knob ``colour`` in both copies of the knobs."""
+    out = copy.deepcopy(data)
+    for knobs in (out["knobs"], out["world"]["knobs"]):
+        knobs["colour"] = "red"
+    out["schema_version"] = 5
+    return out
+
+
+def _later_schema(monkeypatch, version: int, upgraders: dict) -> list[int]:
+    """Patch in a later schema with the knob ``colour``; return the list of applied steps."""
+    calls: list[int] = []
+
+    def step(number, upgrade):
+        def run(data):
+            assert data["schema_version"] == number
+            calls.append(number)
+            return upgrade(data)
+
+        return run
+
+    monkeypatch.setattr(card_module, "SCHEMA_VERSION", version)
+    monkeypatch.setattr(card_module, "KNOB_NAMES", (*KNOB_NAMES, "colour"))
+    monkeypatch.setattr(
+        card_module, "_UPGRADERS", {number: step(number, up) for number, up in upgraders.items()}
+    )
+    return calls
+
+
+def test_a_registered_upgrader_is_applied_exactly_once(monkeypatch, card):
+    data = card.to_dict()
+    before = copy.deepcopy(data)
+    calls = _later_schema(monkeypatch, 5, {4: _add_colour})
+    upgraded = Card.from_json(json.dumps(data))
+    assert calls == [4]
+    assert Card.from_dict(data) == upgraded
+    assert calls == [4, 4]
+    assert data == before  # the caller's mapping is left alone
+    # The upgrade adds the knob and changes nothing else: versions, seeds, world, statistics.
+    assert upgraded.schema_version == 5
+    assert upgraded.knobs["colour"] == upgraded.world["knobs"]["colour"] == "red"
+    stripped = upgraded.to_dict()
+    del stripped["knobs"]["colour"], stripped["world"]["knobs"]["colour"]
+    assert {**stripped, "schema_version": 4} == before
+    # A card of the running schema is validated, never upgraded.
+    assert Card.from_dict(upgraded.to_dict()) == upgraded
+    assert calls == [4, 4]
+    # What the upgrader returns is validated: a contradiction in it is reported.
+    data["world"]["knobs"]["target_freq"] = 0.2
+    with pytest.raises(ValueError, match=r"world\['knobs'\] differs from knobs"):
+        Card.from_dict(data)
+
+
+def test_the_upgrader_chain_applies_each_step_once_in_order(monkeypatch, card):
+    # Schema 6 adds nothing to schema 5: a card of schema 4 passes 4 -> 5 -> 6.
+    data = card.to_dict()
+    calls = _later_schema(
+        monkeypatch, 6, {4: _add_colour, 5: lambda data: {**data, "schema_version": 6}}
+    )
+    old = Card.from_json(json.dumps(data))
+    assert calls == [4, 5]
+    assert old.schema_version == 6
+    calls.clear()
+    assert Card.from_dict(_add_colour(data)).schema_version == 6
+    assert calls == [5]
+    message = "reads schema_version 4 to 6: the card was written by a newer insbench"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        Card.from_dict({**data, "schema_version": 7})
+    message = "reads schema_version 4 to 6. Version 3 is the layout of insbench 0.3"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        Card.from_dict({**data, "schema_version": 3})
+    # The constructor takes the running schema only and names the reader that upgrades.
+    message = (
+        "the card has schema_version 4; construct it with Card.from_dict or Card.from_json, "
+        "which upgrade it to schema_version 6"
+    )
+    with pytest.raises(ValueError, match=_exactly(message)):
+        Card(**data)

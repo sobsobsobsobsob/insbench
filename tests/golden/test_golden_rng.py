@@ -8,14 +8,23 @@ keep stable across releases (NEP 19). CI runs this file at both ends of the supp
 numpy range, so a numpy release that changes a sampler is caught before it silently
 changes generated data. Each primitive draws from its own sub-stream, so adding a
 primitive here never changes the others.
+
+``keyed_streams`` pins the bit streams of keyed sample seeds (spec §14.5.5, D-160): the
+HMAC-SHA-256 entropy on top of the same PCG64DXSM + SeedSequence + stream keys. It is an
+addition: plain seeds keep the streams of ``raw_streams``.
 """
 
 import numpy as np
 
-from insbench.rng import STREAMS, Domain, sample_stream, world_stream
+from insbench.rng import STREAMS, Domain, KeyedSeed, sample_stream, world_stream
 
 N = 1_000
 SEEDS = (0, 2**127 + 12345)
+KEYED_SEEDS = (*SEEDS, 137036052288502636482370491255370861971)
+"""The seeds above and the sample seed of ``suite-practice`` ``L2-H01`` under the public
+practice key (spec §14.5.6)."""
+KEYED_PATHS = (("features", "density"), ("corruption", "errors", "fuel"))
+"""Sub-streams pinned besides the roots: a feature and a level-4 corruption column."""
 
 
 def test_raw_streams(golden):
@@ -25,6 +34,17 @@ def test_raw_streams(golden):
             factory = world_stream if domain is Domain.WORLD else sample_stream
             columns[f"{name}/{seed}"] = factory(seed, name).bit_generator.random_raw(64)
     golden("rng_raw_streams", columns)
+
+
+def test_keyed_streams(golden):
+    columns = {}
+    for seed in KEYED_SEEDS:
+        keyed = KeyedSeed(seed)
+        paths = [(name,) for name, domain in sorted(STREAMS.items()) if domain is Domain.SAMPLE]
+        for path in (*paths, *KEYED_PATHS):
+            stream = sample_stream(keyed, *path)
+            columns[f"{'/'.join(path)}/{seed}"] = stream.bit_generator.random_raw(16)
+    golden("keyed_streams", columns)
 
 
 def primitive(name: str) -> np.random.Generator:

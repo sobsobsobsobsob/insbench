@@ -1,0 +1,335 @@
+name: Leaderboard scoring
+
+# The scoring run of the leaderboard (spec §14.9.1 and §14.9.2; D-168). It scores the open
+# submission pull requests against the hidden tasks without ever executing, importing or
+# checking out anything a participant sent:
+#
+#   wheel -> validate -> reserve -> score -> record
+#
+#   wheel     builds insbench from the checked-out commit; no secret
+#   validate  chooses the candidates and checks their files; read token, no secret
+#   reserve   closes the pull requests and debits the quotas before any Score exists
+#   score     the only job that names a key environment; one step of it sees the key
+#   record    writes the outcomes to the branch leaderboard-data, then comments
+#
+# Every command is python -m leaderboard.<module>; leaderboard/rehearsal.py runs the same
+# command lines on one machine and tests/leaderboard/test_rehearsal.py compares them.
+#
+# - Every checkout is that of github.sha, so that all jobs of a run use one commit of main.
+# - Every job checks the ledger out itself, because plan, reserve and record refuse a checkout
+#   that is not the head of leaderboard-data. The checkout may fail: before the first push the
+#   branch does not exist. Only reserve and record keep the credentials, for their push.
+# - Artifacts carry the number of the attempt: after a failure re-run all jobs, never only the
+#   failed ones.
+# - GitHub keeps one waiting run per concurrency group. A waiting sweep that a newer run
+#   replaces loses nothing, but a waiting reference or rescore run has to be started again.
+# - Without LEADERBOARD_ENABLED == 'true' only a dispatch in mode reference or rescore runs.
+#
+# Actions are pinned to commit SHAs and runners to fixed labels. Timeouts are provisional
+# until the first measured run.
+
+on:
+  workflow_run:
+    workflows: ["Submission check"]
+    types: [completed]
+  schedule:
+    - cron: "41 5 * * *"  # daily 05:41 UTC
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "sweep: the queue; reference: the rows of the maintainers; rescore: existing results"
+        type: choice
+        options: [sweep, reference, rescore]
+        required: true
+        default: sweep
+      pr:
+        description: "only this pull request (modes reference and rescore)"
+        type: string
+        required: false
+        default: ""
+      skip:
+        description: "submission ids that keep their result, separated by spaces (mode rescore; ignored otherwise)"
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: leaderboard-score
+  cancel-in-progress: false
+
+env:
+  LB_SUITE: ${{ vars.LEADERBOARD_SUITE }}
+  LB_ENV: ${{ vars.LEADERBOARD_ENV }}  # read by plan only, which checks that the two fit
+  LB_MODE: ${{ inputs.mode || 'sweep' }}
+  LB_PR: ${{ inputs.pr }}
+  LB_SKIP: ${{ inputs.mode == 'rescore' && inputs.skip || '' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  wheel:
+    name: Wheel
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (vars.LEADERBOARD_ENABLED == 'true'
+      || (github.event_name == 'workflow_dispatch' && inputs.mode != 'sweep')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.wheel.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          version: "0.12.23"
+          python-version: "3.12"
+          activate-environment: true
+          enable-cache: false
+      - name: Build the wheel
+        id: wheel
+        # The wheel runs beside the key, so the back end that makes it is pinned by hash too.
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/wheel" \
+            --build-constraints leaderboard/env/build.txt --require-hashes
+          set -- "$RUNNER_TEMP"/wheel/*.whl
+          test "$#" -eq 1
+          sha256="$(sha256sum "$1" | cut -d ' ' -f 1)"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 (tag v7)
+        with:
+          name: insbench-wheel-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/wheel/*.whl
+          retention-days: 3
+          if-no-files-found: error
+
+  validate:
+    name: Validate
+    needs: wheel
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (vars.LEADERBOARD_ENABLED == 'true'
+      || (github.event_name == 'workflow_dispatch' && inputs.mode != 'sweep')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read  # the runs of submission-check.yml (E504)
+    outputs:
+      n_valid: ${{ steps.validate.outputs.n_valid || '0' }}
+      # validate can reject what plan passed on, so its count replaces that of plan.
+      n_decided: ${{ steps.validate.outputs.n_decided || steps.plan.outputs.n_decided }}
+    steps:
+      # No insbench/ at the root, where it would shadow the installed wheel.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            leaderboard
+            .github/actions
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          path: suite-data
+          persist-credentials: false
+          sparse-checkout: insbench/suite/data
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        continue-on-error: true
+        with:
+          ref: leaderboard-data
+          path: ledger
+          persist-credentials: false
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m leaderboard.sweep plan --ledger ledger --out "$RUNNER_TEMP/queue"
+      - uses: ./.github/actions/scoring-env
+        if: ${{ steps.plan.outputs.n_candidates != '0' }}
+        with:
+          suite: ${{ env.LB_SUITE }}
+          wheel-sha256: ${{ needs.wheel.outputs.sha256 }}
+      - name: Validate
+        id: validate
+        if: ${{ steps.plan.outputs.n_candidates != '0' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python -m leaderboard.sweep validate --queue "$RUNNER_TEMP/queue" --ledger ledger
+          --suite-data suite-data/insbench/suite/data
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 (tag v7)
+        with:
+          name: queue-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/queue
+          retention-days: 3
+          if-no-files-found: error
+
+  reserve:
+    name: Reserve
+    needs: validate
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (vars.LEADERBOARD_ENABLED == 'true'
+      || (github.event_name == 'workflow_dispatch' && inputs.mode != 'sweep'))
+      && needs.validate.outputs.n_valid != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write  # one commit on leaderboard-data
+      pull-requests: write  # close and reopen
+    outputs:
+      n_reserved: ${{ steps.reserve.outputs.n_reserved }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          persist-credentials: false
+          sparse-checkout: leaderboard
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        continue-on-error: true
+        with:
+          ref: leaderboard-data
+          path: ledger
+          persist-credentials: true  # the push of the reservations
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 (tag v8)
+        with:
+          name: queue-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/queue
+      - name: Reserve
+        id: reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 -m leaderboard.sweep reserve --queue "$RUNNER_TEMP/queue" --ledger ledger
+          --out "$RUNNER_TEMP/reserved"
+      # Also after a failed push: record reads there which pull requests it has to reopen.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 (tag v7)
+        if: always()
+        with:
+          name: reserved-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reserved
+          retention-days: 7
+          if-no-files-found: ignore
+
+  score:
+    name: Score
+    needs: [wheel, validate, reserve]
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (vars.LEADERBOARD_ENABLED == 'true'
+      || (github.event_name == 'workflow_dispatch' && inputs.mode != 'sweep'))
+      && needs.reserve.outputs.n_reserved != '' && needs.reserve.outputs.n_reserved != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ vars.LEADERBOARD_ENV }}
+    permissions:
+      contents: read
+    outputs:
+      results: ${{ steps.results.outputs.artifact-id }}  # empty when there was nothing to upload
+    steps:
+      # No insbench/ at the root, where it would shadow the installed wheel.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            leaderboard
+            .github/actions
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          path: suite-data
+          persist-credentials: false
+          sparse-checkout: insbench/suite/data
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        continue-on-error: true
+        with:
+          ref: leaderboard-data
+          path: ledger
+          persist-credentials: false
+      - uses: ./.github/actions/scoring-env
+        with:
+          suite: ${{ env.LB_SUITE }}
+          wheel-sha256: ${{ needs.wheel.outputs.sha256 }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 (tag v8)
+        with:
+          name: queue-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/queue
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 (tag v8)
+        with:
+          name: reserved-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reserved
+      - name: Truth tables
+        # The only step that sees the key. It reads no byte of a submission and no record of
+        # the ledger, and prints one fixed line.
+        env:
+          INSBENCH_SUITE_KEY: ${{ secrets.INSBENCH_SUITE_KEY }}
+        run: >-
+          python -W error -m leaderboard.sweep truth --reserved "$RUNNER_TEMP/reserved"
+          --suite-data suite-data/insbench/suite/data --out "$RUNNER_TEMP/truth"
+          --key-env INSBENCH_SUITE_KEY
+      - name: Score
+        # The truth tables and the derived key of the ledger, but not the key of the suite.
+        run: >-
+          python -W error -m leaderboard.sweep score --queue "$RUNNER_TEMP/queue"
+          --reserved "$RUNNER_TEMP/reserved" --truth "$RUNNER_TEMP/truth" --ledger ledger
+          --suite-data suite-data/insbench/suite/data --out "$RUNNER_TEMP/results"
+      - name: Delete the truth tables
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/truth"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 (tag v7)
+        id: results
+        if: always()
+        with:
+          name: results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results
+          retention-days: 7
+          if-no-files-found: ignore
+
+  record:
+    name: Record
+    needs: [validate, reserve, score]
+    # Also after a failure of reserve or score, and also when the switch was turned off while
+    # the run was going on: a reservation without an outcome leaves its pull request closed.
+    if: >-
+      ${{ always() && github.ref == 'refs/heads/main' && needs.validate.result == 'success'
+      && needs.validate.outputs.n_decided != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write  # one commit on leaderboard-data
+      pull-requests: write  # comment, close and reopen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          persist-credentials: false
+          sparse-checkout: leaderboard
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        continue-on-error: true
+        with:
+          ref: leaderboard-data
+          path: ledger
+          persist-credentials: true  # the push of the outcomes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 (tag v8)
+        with:
+          name: queue-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/queue
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 (tag v8)
+        continue-on-error: true  # there is none when nothing was valid or reserve broke off
+        with:
+          name: reserved-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reserved
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 (tag v8)
+        # There may be none only if score did not succeed and uploaded nothing. If results exist
+        # and do not arrive, stop here: record would void what was scored. The reservations stay
+        # open, and mode rescore completes them.
+        continue-on-error: ${{ needs.score.result != 'success' && needs.score.outputs.results == '' }}
+        with:
+          name: results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results
+      - name: Record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 -m leaderboard.record --queue "$RUNNER_TEMP/queue"
+          --reserved "$RUNNER_TEMP/reserved" --results "$RUNNER_TEMP/results" --ledger ledger

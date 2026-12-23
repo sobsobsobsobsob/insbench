@@ -1,0 +1,81 @@
+name: Submission check
+
+# Feedback for a participant on a submission pull request (spec §14.9.1; D-168): the rules of
+# the format and the Scores of the open tasks, in the job summary. It is no control. The
+# workflow file and the code are those of the pull request (its merge commit), so the job has
+# a read token and no secret, and nothing it writes is read by another workflow. The scoring
+# run asks only whether a run of this workflow by the author of the pull request has completed
+# (E504) and checks every file again itself. The insbench/ of the merge commit is tested, not a
+# wheel; its dependencies are those of the scoring environment.
+# Nothing here needs a repository variable: GitHub is reported to pass none to a pull request
+# from a fork, and that is how everybody from outside takes part. Without them the job runs
+# whatever the switch says, and the suite is the one that the submission names.
+# Actions are pinned to commit SHAs and runners to fixed labels. The timeout is provisional
+# until the first measured run.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["leaderboard/submissions/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: submission-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  LB_SUITE: ${{ vars.LEADERBOARD_SUITE }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check the submission
+    if: ${{ vars.LEADERBOARD_ENABLED == 'true' || github.event.pull_request.head.repo.fork }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          fetch-depth: 2  # the merge commit and its parents: check-pr compares HEAD^1 with HEAD
+          persist-credentials: false
+      - name: Suite and lock file
+        id: lock
+        # A suite named in the submission counts only if it has a lock file. The scoring run
+        # compares it with the suite of the leaderboard (E207).
+        run: |
+          suite="$LB_SUITE"
+          if [ -z "$suite" ]; then
+            suite="$(git diff --name-only --diff-filter=A HEAD^1 HEAD -- \
+              ':(glob)leaderboard/submissions/*/submission.json' | python3 -c '
+          import json, pathlib, sys
+          suite = "suite-2027.1"
+          try:
+              text = pathlib.Path(sys.stdin.readline().rstrip("\n")).read_text(encoding="utf-8")
+              named = json.loads(text)["suite"]
+              if named in {path.stem for path in pathlib.Path("leaderboard/env").glob("suite-*.txt")}:
+                  suite = named
+          except (OSError, ValueError, LookupError, TypeError, RecursionError):
+              pass
+          print(suite)')"
+          fi
+          python="$(sed -n 's/^# python: //p' "leaderboard/env/$suite.txt")"
+          test -n "$python"
+          echo "suite=$suite" >> "$GITHUB_OUTPUT"
+          echo "python=$python" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          python-version: ${{ steps.lock.outputs.python }}
+          activate-environment: true
+          enable-cache: false
+      - run: uv pip install --require-hashes -r "leaderboard/env/$LB_SUITE.txt"
+        env:
+          LB_SUITE: ${{ steps.lock.outputs.suite }}
+      - name: Check the pull request
+        env:
+          LB_SUITE: ${{ steps.lock.outputs.suite }}
+        run: python -m leaderboard.sweep check-pr --summary "$GITHUB_STEP_SUMMARY"

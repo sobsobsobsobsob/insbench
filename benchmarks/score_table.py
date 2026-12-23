@@ -99,7 +99,9 @@ models of L4.2 (`L42_MODELS`) and the twin are the single source for
 The worlds ``dgp_seed`` 3000-3019 (v0.4, D-129) run only the protocol: level
 4, ``seed = dgp_seed``, no overrides, every model and target; anything else
 there is refused (exit status 2), and so is their sample seed on any other
-world.
+world. The reserved worlds of v1.0, ``dgp_seed`` 4000-4019, 5000-5019 and
+10000-10999 (`RESERVED_WORLDS`, D-157), are refused as worlds and as sample
+seeds (exit status 2).
 
 Usage::
 
@@ -115,6 +117,10 @@ Usage::
         --workers 2                     # its step 2: the L3.2 gap on tuning worlds 0-19
     python benchmarks/score_table.py run models4.jsonl --levels 4 --first 0 --last 4 --seed 0 \
         --workers 2                     # level 4: three Scores per model, L4.1-L4.3
+    python benchmarks/score_table.py run scores_0_19.jsonl --levels 0 1 2 3 4 --first 0 \
+        --last 19 --seed 0              # S_ref of family_risk.py (spec §14.3.4)
+    python benchmarks/score_table.py run lognormal.jsonl --levels 2 --first 0 --last 19 \
+        --seed 0 --override severity_family=lognormal   # one knob off its preset
     python benchmarks/score_table.py run v04.jsonl --levels 4 --first 3000 --last 3019 \
         --workers 2                     # the v0.4 acceptance worlds, for the stage report
     python benchmarks/score_table.py summary scores.jsonl
@@ -152,7 +158,7 @@ import numpy as np  # noqa: E402
 import insbench.baselines  # noqa: E402
 import insbench.timeline  # noqa: E402
 from insbench import make_task  # noqa: E402
-from insbench.config import DEFECT_KNOBS, resolve_knobs  # noqa: E402
+from insbench.config import DEFECT_KNOBS, KNOB_NAMES, resolve_knobs  # noqa: E402
 from insbench.corruption import error_columns  # noqa: E402
 from insbench.task import Dataset  # noqa: E402
 
@@ -168,6 +174,9 @@ ACCEPTANCE_WORLDS_V03 = range(2000, 2020)
 """Pre-registered acceptance worlds of the v0.3 criteria (spec §12.12, D-090)."""
 ACCEPTANCE_WORLDS_V04 = range(3000, 3020)
 """Pre-registered acceptance worlds of the v0.4 criteria (spec §13.12, D-129): protocol only."""
+RESERVED_WORLDS = (range(4000, 4020), range(5000, 5020), range(10000, 11000))
+"""Reserved worlds of v1.0 (D-157): 4000-4019, never built (D-217), the D-071 criterion (D-179)
+and the family worlds. No protocol of this tool runs on them: refused as worlds and as seeds."""
 MODELS = ("Null", "PoissonGLM", "PoissonGAM", "LightGBMPoisson")
 """Frequency models fitted at levels 0-2 unless ``--ceilings-only``, by class name."""
 NOHC = "PoissonGLM-nohc"
@@ -327,6 +336,84 @@ def overrides_key(overrides: dict[str, Any] | None) -> str:
         Sorted-key JSON; ``"{}"`` for no overrides.
     """
     return json.dumps(overrides or {}, sort_keys=True)
+
+
+def parse_override(text: str) -> tuple[str, Any]:
+    """Parse one ``--override KEY=VALUE`` (spec §14.3.8).
+
+    Parameters
+    ----------
+    text : str
+        ``KEY=VALUE`` with ``KEY`` in `insbench.config.KNOB_NAMES`.
+
+    Returns
+    -------
+    tuple
+        ``(KEY, value)``: ``VALUE`` parsed as JSON, otherwise the text itself
+        (``severity_family=lognormal`` gives ``"lognormal"``,
+        ``signal_strength=0.5`` gives ``0.5``).
+
+    Raises
+    ------
+    argparse.ArgumentTypeError
+        If there is no ``=`` or ``KEY`` is not a knob.
+    """
+    key, separator, value = text.partition("=")
+    if not separator or key not in KNOB_NAMES:
+        raise argparse.ArgumentTypeError(
+            f"expected KEY=VALUE with KEY one of the knobs (insbench.config.KNOB_NAMES), "
+            f"got {text!r}"
+        )
+    try:
+        return key, json.loads(value)
+    except json.JSONDecodeError:
+        return key, value
+
+
+def merge_overrides(
+    overrides: Mapping[str, Any] | None, pairs: Sequence[tuple[str, Any]] | None
+) -> dict[str, Any] | None:
+    """Return `overrides` (``--overrides``) extended by the ``--override`` `pairs`.
+
+    Returns
+    -------
+    dict or None
+        `overrides` unchanged (``None`` stays ``None``) without `pairs`.
+
+    Raises
+    ------
+    ValueError
+        If a knob gets two different values.
+    """
+    if not pairs:
+        return None if overrides is None else dict(overrides)
+    merged = dict(overrides or {})
+    for key, value in pairs:
+        if key in merged and merged[key] != value:
+            raise ValueError(f"the knob {key!r} is overridden twice: {merged[key]!r} and {value!r}")
+        merged[key] = value
+    return merged
+
+
+def check_override_worlds(dgp_seeds: Iterable[int]) -> None:
+    """Refuse ``--override`` on the acceptance worlds of v0.1-v0.4 (D-211, spec §14.3.8).
+
+    The protocols run on the presets only. ``--overrides`` keeps its rule of
+    v0.4: a warning on 1000-1019 and 2000-2019, a refusal on 3000-3019.
+
+    Raises
+    ------
+    ValueError
+        If a world is in `ACCEPTANCE_WORLDS`, `ACCEPTANCE_WORLDS_V03` or
+        `ACCEPTANCE_WORLDS_V04`.
+    """
+    acceptance = {*ACCEPTANCE_WORLDS, *ACCEPTANCE_WORLDS_V03, *ACCEPTANCE_WORLDS_V04}
+    worlds = sorted(acceptance.intersection(dgp_seeds))
+    if worlds:
+        raise ValueError(
+            f"--override does not run on the pre-registered acceptance worlds {worlds[:5]} "
+            "(1000-1019, 2000-2019, 3000-3019; D-023, D-090, D-129); tune on dgp_seed 0-99"
+        )
 
 
 def sampling_key(seed: int | None) -> str:
@@ -1255,6 +1342,31 @@ def target_models(row: dict[str, Any], target: str) -> tuple[str, ...]:
     return tuple(row.get(f"{target}_models", ()))
 
 
+def check_reserved(seed: int | None, dgp_seeds: Iterable[int]) -> None:
+    """Refuse the reserved worlds of v1.0 as worlds and as sample seeds (D-157).
+
+    Parameters
+    ----------
+    seed : int or None
+        The sample seed of every world, or ``None`` for ``seed = dgp_seed``.
+    dgp_seeds : iterable of int
+        The worlds of the run.
+
+    Raises
+    ------
+    ValueError
+        If `seed` or a world of `dgp_seeds` is in `RESERVED_WORLDS`.
+    """
+    values = {*dgp_seeds, *(() if seed is None else (seed,))}
+    reserved = sorted(value for value in values if any(value in r for r in RESERVED_WORLDS))
+    if reserved:
+        shown = ", ".join(map(str, reserved[:5])) + (", ..." if len(reserved) > 5 else "")
+        raise ValueError(
+            f"{shown}: reserved worlds of v1.0 (4000-4019, 5000-5019, 10000-10999; D-157), "
+            "used only by their registered acceptance tests; tune on dgp_seed 0-99"
+        )
+
+
 def check_sample_seed(seed: int | None, dgp_seeds: Iterable[int]) -> None:
     """Refuse the sample seed of an acceptance world on any other world (D-058, D-090).
 
@@ -1465,13 +1577,15 @@ def run(
     Raises
     ------
     ValueError
-        If `seed` is the sample seed of an acceptance world and another world
+        If a world or `seed` is a reserved world of v1.0 (`check_reserved`),
+        `seed` is the sample seed of an acceptance world and another world
         is run with it (`check_sample_seed`), or the run is not the protocol
         on the worlds 3000-3019 (`check_protocol_v04`), before anything is
         computed.
     """
     seeds = list(dgp_seeds)
     levels = list(levels)
+    check_reserved(seed, seeds)
     check_sample_seed(seed, seeds)
     explicit = None if targets is None else canonical_targets(targets)
     check_protocol_v04(
@@ -2326,6 +2440,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="knob overrides as JSON, e.g. '{\"signal_strength\": 0.45}'",
     )
     run_parser.add_argument(
+        "--override",
+        type=parse_override,
+        action="append",
+        default=None,
+        metavar="KEY=VALUE",
+        help="one knob override, repeatable; VALUE as JSON, else a string "
+        "(e.g. severity_family=lognormal); merged with --overrides",
+    )
+    run_parser.add_argument(
         "--ceilings-only", action="store_true", help="compute the ceilings, fit no model"
     )
     run_parser.add_argument(
@@ -2349,6 +2472,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error("--seed must not be negative")
         if args.overrides is not None and not isinstance(args.overrides, dict):
             parser.error("--overrides must be a JSON object")
+        if args.override:
+            try:
+                args.overrides = merge_overrides(args.overrides, args.override)
+            except ValueError as error:
+                parser.error(str(error))
         if args.ceilings_only and args.targets not in (None, ["frequency"]):
             parser.error("--ceilings-only fits no model; it cannot be combined with --targets")
         if args.targets is not None:  # otherwise the level's default (level_targets)
@@ -2373,6 +2501,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     if args.command == "run":
         try:
+            if args.override:
+                check_override_worlds(range(args.first, args.last + 1))
             count = run(
                 args.path,
                 args.levels,

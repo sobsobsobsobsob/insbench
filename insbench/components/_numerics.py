@@ -147,20 +147,30 @@ _REPORT: Final = (
 class WorldError(RuntimeError):
     """A world cannot be built: a quantity is degenerate on the reference sample.
 
-    Raised instead of dividing by a (near) zero standard deviation or solving an
-    ill-conditioned least-squares problem. With the default reference sample
-    this is an internal error, not a user error.
+    `insbench.make_task` raises it instead of dividing by a (near) zero
+    standard deviation or solving an ill-conditioned least-squares problem.
+    The knobs and ``dgp_seed`` alone decide it: another ``n_policies`` or
+    ``seed`` raises it again, another ``dgp_seed`` gives another world. It is
+    not expected at the level presets.
 
     Examples
     --------
-    >>> import numpy as np
-    >>> from insbench.components import WorldError
-    >>> from insbench.components._numerics import spread
-    >>> try:
-    ...     spread(np.ones(5), scale=1.0, what="a constant")
-    ... except WorldError as error:
-    ...     print(str(error).split(":")[0])
-    a constant has (near) zero variance on the reference sample
+    A loop over worlds with unusual knobs can skip a world that cannot be
+    built:
+
+    >>> from insbench import WorldError, make_task
+    >>> tasks = []
+    >>> for dgp_seed in range(2):
+    ...     try:
+    ...         task = make_task(
+    ...             0, n_policies=100, dgp_seed=dgp_seed, overrides={"signal_strength": 1.5}
+    ...         )
+    ...     except WorldError as error:
+    ...         print(f"no world for dgp_seed {dgp_seed}: {error}")
+    ...     else:
+    ...         tasks.append(task)
+    >>> [task.dgp_seed for task in tasks]
+    [0, 1]
     """
 
 

@@ -10,7 +10,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from insbench.portfolio import FEATURES, HIGH_CARDINALITY_FEATURES
-from insbench.task import Dataset
+from insbench.task import Dataset, claim_counts, unlabelled_error
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -45,12 +45,12 @@ TARGETS: Final[tuple[str, ...]] = ("frequency", "severity", "pure_premium")
 class Model(Protocol):
     """The interface of every model of `insbench.baselines`: ``fit`` and ``predict``.
 
-    A model predicts one of three targets (`TARGETS`): the annual claim
-    frequency (`FrequencyModel`), the mean claim amount or the annual pure
-    premium. The two methods are the same for all of them; only the meaning
-    of the prediction differs. No base class is needed: any object with these
-    two methods qualifies, so ``isinstance`` checks only that the methods
-    exist, not which target the model predicts.
+    A model predicts one of three targets: the annual claim frequency
+    (`FrequencyModel`), the mean claim amount or the annual pure premium. The
+    two methods are the same for all of them; only the meaning of the
+    prediction differs. No base class is needed: any object with these two
+    methods qualifies, so ``isinstance`` checks only that the methods exist,
+    not which target the model predicts.
 
     Rules
     -----
@@ -64,13 +64,11 @@ class Model(Protocol):
       frequency or pure-premium prediction is per year of exposure; the
       exposure is never multiplied in.
 
-    ======================  ================================  ===============================
-    target                  prediction                        scored by
-    ======================  ================================  ===============================
-    frequency               claims per year                   ``Task.evaluate``
-    severity                mean amount of one claim          ``Task.evaluate_severity``
-    pure premium            total claim amount per year       ``Task.evaluate_pure_premium``
-    ======================  ================================  ===============================
+    | target       | prediction                  | scored by                      |
+    | ------------ | --------------------------- | ------------------------------ |
+    | frequency    | claims per year             | ``Task.evaluate``              |
+    | severity     | mean amount of one claim    | ``Task.evaluate_severity``     |
+    | pure premium | total claim amount per year | ``Task.evaluate_pure_premium`` |
 
     The product of a frequency and a severity prediction is a pure-premium
     prediction.
@@ -89,11 +87,64 @@ class Model(Protocol):
     """
 
     def fit(self, data: Dataset) -> Self:
-        """Learn from a training dataset and return the model itself."""
+        """Learn from a training dataset and return the model itself.
+
+        Parameters
+        ----------
+        data : insbench.Dataset
+            The training policies, for example the first part that
+            `insbench.Task.split` returns.
+
+        Returns
+        -------
+        Self
+            The model, now fitted, so that a prediction can follow in the same
+            line.
+
+        Examples
+        --------
+        >>> from insbench import make_task
+        >>> from insbench.baselines import Null
+        >>> task = make_task(0, n_policies=2_000)
+        >>> train, test = task.split()
+        >>> model = Null(target="severity")  # the mean claim amount of the training policies
+        >>> model.fit(train) is model
+        True
+        >>> round(model.constant), round(float(train.claims["amount"].mean()))
+        (1584, 1584)
+        """
         ...
 
     def predict(self, data: Dataset) -> FloatArray:
-        """Return the prediction of the model's target for every policy of `data`."""
+        """Return the prediction of the model's target for every policy of `data`.
+
+        Parameters
+        ----------
+        data : insbench.Dataset
+            The policies to predict for. Only ``data.X`` may be read.
+
+        Returns
+        -------
+        numpy.ndarray
+            float64 array of shape ``(len(data),)`` in the order of `data`,
+            finite and strictly positive.
+
+        Examples
+        --------
+        A pure premium is an amount per year. The risk premium of a policy is
+        the pure premium times its exposure:
+
+        >>> from insbench import make_task
+        >>> from insbench.baselines import Null
+        >>> task = make_task(0, n_policies=2_000)
+        >>> train, test = task.split()
+        >>> pure_premium = Null(target="pure_premium").fit(train).predict(test)
+        >>> pure_premium.shape, pure_premium.dtype.name
+        ((400,), 'float64')
+        >>> risk_premium = pure_premium * test.exposure
+        >>> bool((risk_premium <= pure_premium).all())  # no policy runs longer than a year
+        True
+        """
         ...
 
 
@@ -130,8 +181,8 @@ class FrequencyModel(Model, Protocol):
 
     >>> import numpy as np
     >>> import pandas as pd
+    >>> from insbench import Dataset
     >>> from insbench.baselines import FrequencyModel
-    >>> from insbench.task import Dataset
     >>> class FuelFrequency:
     ...     def fit(self, data):
     ...         table = pd.DataFrame(
@@ -157,11 +208,66 @@ class FrequencyModel(Model, Protocol):
     """
 
     def fit(self, data: Dataset) -> Self:
-        """Learn from a training dataset and return the model itself."""
+        """Learn from a training dataset and return the model itself.
+
+        Parameters
+        ----------
+        data : insbench.Dataset
+            The training policies with their claim counts and exposure, for
+            example the first part that `insbench.Task.split` returns.
+
+        Returns
+        -------
+        Self
+            The model, now fitted, so that a prediction can follow in the same
+            line.
+
+        Examples
+        --------
+        The constant model learns one number, the claims per year of exposure:
+
+        >>> from insbench import make_task
+        >>> from insbench.baselines import Null
+        >>> task = make_task(0, n_policies=2_000)
+        >>> train, test = task.split()
+        >>> model = Null().fit(train)
+        >>> per_year = train.claim_count.sum() / train.exposure.sum()
+        >>> bool(abs(model.constant - per_year) < 1e-12)
+        True
+        >>> per_policy = train.claim_count.mean()  # smaller: many policies run less than a year
+        >>> round(float(per_year), 3), round(float(per_policy), 3)
+        (0.119, 0.066)
+        """
         ...
 
     def predict(self, data: Dataset) -> FloatArray:
-        """Return the predicted annual claim frequency of every policy of `data`."""
+        """Return the predicted annual claim frequency of every policy of `data`.
+
+        Parameters
+        ----------
+        data : insbench.Dataset
+            The policies to predict for. Only ``data.X`` may be read.
+
+        Returns
+        -------
+        numpy.ndarray
+            float64 array of shape ``(len(data),)`` in the order of `data`:
+            claims per year of exposure, finite and strictly positive.
+
+        Examples
+        --------
+        The prediction is a rate per year. Multiply it by the exposure to get
+        the expected number of claims of a policy:
+
+        >>> from insbench import make_task
+        >>> from insbench.baselines import Null
+        >>> task = make_task(0, n_policies=2_000)
+        >>> train, test = task.split()
+        >>> frequency = Null().fit(train).predict(test)
+        >>> expected_claims = frequency * test.exposure
+        >>> round(float(expected_claims.sum())), int(test.claim_count.sum())
+        (26, 30)
+        """
         ...
 
 
@@ -287,6 +393,44 @@ def check_dataset(data: object, where: str) -> Dataset:
     return data
 
 
+def check_training_data(data: object, where: str) -> Dataset:
+    """Return `data` if it is a `Dataset` with claim counts, otherwise raise.
+
+    The first check of every ``fit`` (spec §14.10.2): the type of the dataset,
+    then its claim counts, before any other check.
+
+    Parameters
+    ----------
+    data : object
+        The argument of ``fit``.
+    where : str
+        ``"<Model>.fit"``, for the error messages.
+
+    Raises
+    ------
+    TypeError
+        If `data` is not a `Dataset`.
+    ValueError
+        If the dataset has no claim counts (an unlabelled part).
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from insbench import Dataset
+    >>> from insbench.baselines._base import check_training_data
+    >>> part = Dataset(np.array([1, 2]), pd.DataFrame({"a": [1, 2]}), np.ones(2), None)
+    >>> check_training_data(part, "PoissonGLM.fit")
+    Traceback (most recent call last):
+    ...
+    ValueError: PoissonGLM.fit needs claim counts; this dataset has none (an unlabelled part)
+    """
+    dataset = check_dataset(data, where)
+    if dataset.claim_count is None:
+        raise unlabelled_error(where)
+    return dataset
+
+
 def capped_exposure(exposure: npt.ArrayLike) -> FloatArray:
     """Return ``min(exposure, 1)``, the exposure every baseline reads (spec §13.9, rule 5).
 
@@ -326,13 +470,14 @@ def training_arrays(data: Dataset, model: str) -> tuple[FloatArray, FloatArray]:
     Raises
     ------
     ValueError
-        If the dataset has no policies or no claims: the frequency is then not
-        estimable (the Poisson likelihood grows as the rate falls to 0, so its
-        maximum-likelihood estimate does not exist).
+        If the dataset has no claim counts (an unlabelled part), no policies
+        or no claims: the frequency is then not estimable (the Poisson
+        likelihood grows as the rate falls to 0, so its maximum-likelihood
+        estimate does not exist).
     """
+    counts = claim_counts(data, f"{model}.fit").astype(np.float64)
     if len(data) == 0:
         raise ValueError(f"{model}.fit needs at least one policy, but the dataset is empty")
-    counts = data.claim_count.astype(np.float64)
     if not counts.any():
         raise ValueError(
             f"{model}.fit needs at least one claim, but the {len(data):,} policies of the "
@@ -435,6 +580,33 @@ def numeric_values(
             f"values (first at row {int(np.argmax(bad))}); {model} needs {need}"
         )
     return values
+
+
+def quiet_matmul(a: FloatArray, b: FloatArray) -> FloatArray:
+    """Return ``a @ b`` without the spurious floating-point warnings of Accelerate (D-194).
+
+    The Accelerate builds of numpy 2.1 and 2.2 on macOS set the flags
+    "divide by zero", "overflow" and "invalid value" in ``matmul`` on finite
+    input (numpy 2.3 and later do not). A product divides nothing, and a real
+    overflow or invalid operation leaves an infinity or a NaN in the result,
+    since a non-finite partial sum never becomes finite again. So the product
+    is computed with the three flags ignored and, only when the result is not
+    finite, computed again under the caller's error state, which then warns
+    exactly as a plain ``a @ b`` does. The value is that of ``a @ b`` bit for
+    bit.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from insbench.baselines._base import quiet_matmul
+    >>> quiet_matmul(np.array([[1.0, 2.0], [3.0, 4.0]]), np.array([1.0, -1.0]))
+    array([-1., -1.])
+    """
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        product = np.asarray(a @ b, dtype=np.float64)
+    if not np.isfinite(product).all():
+        product = np.asarray(a @ b, dtype=np.float64)  # warns as a plain product would
+    return product
 
 
 def rate_from_log(log_rate: FloatArray) -> FloatArray:

@@ -30,7 +30,7 @@ from insbench.baselines.gamma import GammaGLM
 from insbench.baselines.glm import PoissonGLM
 from insbench.config import DEFECT_KNOBS
 from insbench.portfolio import DESIGN_COLUMNS
-from insbench.task import Task
+from insbench.task import Task, unlabelled_error
 
 __all__ = ["CoefficientRecovery", "coefficient_recovery"]
 
@@ -141,7 +141,9 @@ def coefficient_recovery(
         defects (a ``missing_rate``, ``error_rate``, ``duplicate_rate`` or
         ``exposure_error_rate`` above 0), or the covariance of the model is
         not available (a rank-deficient design). The task is checked before a
-        model is fitted, so these errors need no statsmodels.
+        model is fitted, so these errors need no statsmodels. Also if the
+        training part to fit on has no claim counts (an unlabelled part,
+        spec §14.10.2; the parts of ``task.split()`` always have them).
     RuntimeError
         If `model` is not fitted.
     ImportError
@@ -201,13 +203,14 @@ def coefficient_recovery(
 
     The chi-squared reference distribution is asymptotic. With few claims per
     coefficient the sandwich covariance is too small and the test rejects too
-    often; the acceptance protocol of insbench uses 160,000 training policies.
-    That is enough for the frequency. For the severity the same portfolio
-    holds only about 9,000 training claims, at which the clustered Wald
-    statistic is stochastically larger than chi-squared (measured size about
-    0.33 % at the 0.001 level on tuning worlds), so its chi-squared reference
-    is approximate. With about 45,000 training claims (a portfolio of
-    1,000,000 policies) the measured size is nominal.
+    often. For the frequency the acceptance protocol of insbench uses
+    portfolios of 200,000 policies (160,000 for training), which is enough.
+    For the severity such a portfolio holds only about 9,000 training claims,
+    at which the clustered Wald statistic is stochastically larger than
+    chi-squared (measured size about 0.33 % at the 0.001 level on tuning
+    worlds), so its chi-squared reference is approximate. The protocol
+    therefore uses 1,000,000 policies for the severity (about 45,000 training
+    claims), where the measured size is nominal.
 
     For the severity, the covariance of `GammaGLM` is clustered by policy, so
     the test keeps its size when the claims of a policy are dependent
@@ -317,6 +320,8 @@ def coefficient_recovery(
     expected: type[PoissonGLM] | type[GammaGLM] = PoissonGLM if target == "frequency" else GammaGLM
     if model is None:
         train, _ = task.split()
+        if train.claim_count is None:  # spec §14.10.2; a split part of a task has counts
+            raise unlabelled_error("coefficient_recovery")
         model = expected().fit(train)
     elif not isinstance(model, expected):
         where = "" if target == "frequency" else f" for target={target!r}"

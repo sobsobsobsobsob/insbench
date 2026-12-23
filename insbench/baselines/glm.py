@@ -57,54 +57,53 @@ class PoissonGLM(PoissonRegression):
     """Poisson GLM with log link, fitted with statsmodels.
 
     The model is ``claim_count ~ Poisson(exposure * exp(design @ params))``.
-    Its design is exactly the linear design of the truth (spec §5.1, D-025;
-    `insbench.portfolio.linear_design`): an intercept, the six numeric features
-    after their fixed transforms (``log(bonus_malus / 100)``, ``log(density)``,
-    the others as they are) and one-hot columns of ``vehicle_brand``, ``fuel``
-    and ``region`` without their first level. ``area`` is not used: it is a
-    coarsening of ``density``, and the truth does not use it either. Every
-    other numeric column of ``X`` (the noise features ``aux_*``) enters
-    linearly, after the 39 columns of the linear design. Other columns are
-    ignored, except the two below.
+    Its design is exactly the linear design of the truth (spec §5.1, D-025): an
+    intercept, the six numeric features after their fixed transforms
+    (``log(bonus_malus / 100)``, ``log(density)``, the others as they are) and
+    one-hot columns of ``vehicle_brand``, ``fuel`` and ``region`` without their
+    first level. ``area`` is not used: it is a coarsening of ``density``, and
+    the truth does not use it either. Every other numeric column of ``X`` (the
+    noise features ``aux_*``) enters linearly, after the 39 columns of the
+    linear design. Other columns are ignored, except the two below.
 
     **High-cardinality columns** (spec §12.10, D-089, D-099). If ``X`` has a
     column ``vehicle_model`` or ``postcode`` (a task has them when its
     ``n_vehicle_models`` or ``n_postcodes`` is positive, as at level 3), this
     is the *flat* GLM: after the columns above, the design gains one block of
     indicators per such column, ``vehicle_model`` first, named
-    ``vehicle_model[<label>]`` and ``postcode[<label>]``: one per level
-    except one reference level per brand or region, the parent the level is
-    nested in. With the brand and region columns, the blocks then span every
-    level. The reference of a
-    parent is, among its levels with training claims, the one with the most
-    training exposure (the smallest code on a tie); a parent without training
-    claims takes its level with the most training exposure. The flat GLM is
-    fitted by a sparse Newton engine (numpy and scipy) instead of
-    statsmodels; a level without training claims is dropped as above, with a
+    ``vehicle_model[<label>]`` and ``postcode[<label>]``: one per level except
+    one reference level per brand or region, the parent the level is nested in.
+    With the brand and region columns, the blocks then span every level. The
+    reference of a parent is, among its levels with training claims, the one
+    with the most training exposure (the smallest code on a tie); a parent
+    without training claims takes its level with the most training exposure.
+    The flat GLM is fitted by a sparse Newton engine (numpy and scipy) instead
+    of statsmodels; a level without training claims is dropped as above, with a
     `RuntimeWarning`, and predicted at its parent's reference rate, like a
     level without training policies. The column must be a pandas
-    ``Categorical`` whose categories are exactly the labels of
-    `insbench.portfolio.vehicle_model_catalogue` or
-    `insbench.geography.postcode_table` for their number, and at predict
+    ``Categorical`` with the category list of a task that has as many levels:
+    the vehicle models ``B01-001``, ``B01-002``, ... brand by brand, or the
+    ``postcode`` column of `insbench.postcode_table`. At predict it must have
     exactly the categories seen at fit. A missing value takes its parent's
     effect (its row of the block is zero).
 
     **Data defects** (spec §13.9, D-127). Missing and invalid values and
-    recorded exposures above 1 are handled internally, by rules that act
-    only on a cell or row with a defect, so on data without defects the fit
-    is that of v0.3. A numeric feature outside its logical range
-    (`insbench.portfolio.FEATURE_RANGE`, such as a sentinel age of 99) is
-    treated as missing. Every missing value of a numeric column is imputed
-    with the lower median of its valid training values, and every missing
-    ``vehicle_brand``, ``fuel`` or ``region`` with its training mode
-    weighted by ``min(exposure, 1)``. For each column with missing training
-    values the design gains, at its end (before the blocks of
-    ``vehicle_model`` and ``postcode``), an indicator column
-    ``missing[<column>]``, 1 where the value is missing; columns missing on
-    the same training policies share one indicator, named after the first,
+    recorded exposures above 1 are handled internally, by rules that act only
+    on a cell or row with a defect, so on data without defects they change
+    nothing. A numeric feature outside its logical range (such as a sentinel
+    age of 99) is treated as missing. The ranges are ``driver_age`` 18 to 90,
+    ``licence_years`` 0 to 72, ``bonus_malus`` 50 to 230, ``vehicle_age`` 0 to
+    30, ``vehicle_power`` 4 to 15 and ``density`` 1 to 30,000. Every missing
+    value of a numeric column is imputed with the lower median of its valid
+    training values, and every missing ``vehicle_brand``, ``fuel`` or
+    ``region`` with its training mode weighted by ``min(exposure, 1)``. For
+    each column with missing training values the design gains, at its end
+    (before the blocks of ``vehicle_model`` and ``postcode``), an indicator
+    column ``missing[<column>]``, 1 where the value is missing; columns missing
+    on the same training policies share one indicator, named after the first,
     and an indicator whose policies have no claim is left out. The offset is
-    ``log(min(exposure, 1))``. A label outside its category list still
-    raises ``ValueError``, and the rules never warn.
+    ``log(min(exposure, 1))``. A label outside its category list still raises
+    ``ValueError``, and the rules never warn.
 
     At level 0 the truth is log-linear in this design, so the GLM is correctly
     specified and its coefficients estimate the true ones (spec §8.4).
@@ -153,40 +152,43 @@ class PoissonGLM(PoissonRegression):
     Examples
     --------
     >>> import numpy as np
+    >>> from insbench import make_task
     >>> from insbench.baselines import PoissonGLM
-    >>> from insbench.portfolio import sample_exposure, sample_features
-    >>> from insbench.rng import sample_stream
-    >>> from insbench.task import Dataset
-    >>> n = 5000
-    >>> X = sample_features(
-    ...     lambda name: sample_stream(0, "features", name), n, dependence_strength=1.0
-    ... )
-    >>> exposure = sample_exposure(
-    ...     lambda name: sample_stream(0, "exposure", name), n, full_year_share=0.25
-    ... )
-    >>> rate = 0.3 * (X["bonus_malus"].to_numpy() / 100.0) ** 2.0
-    >>> counts = sample_stream(0, "claims").poisson(exposure * rate)
-    >>> data = Dataset(np.arange(1, n + 1), X, exposure, counts)
-    >>> model = PoissonGLM().fit(data)
-    >>> model.converged, len(model.params)
-    (True, 39)
+    >>> task = make_task(0, n_policies=20_000)
+    >>> train, test = task.split()
+    >>> model = PoissonGLM().fit(train)
+    >>> model.converged, model.n_iter < 20, len(model.columns)
+    (True, True, 39)
+    >>> round(task.evaluate(model.predict(test), on=test).score, 1)
+    0.9
+
+    The coefficients are on the log scale. At level 0 each one estimates a
+    true coefficient, which the card of the task records:
+
     >>> estimate, error = model.params["bonus_malus"], model.std_errors["bonus_malus"]
-    >>> bool(abs(estimate - 2.0) < 3 * error)
-    True
-    >>> prediction = model.predict(data)
-    >>> prediction.shape, bool((prediction > 0).all())
-    ((5000,), True)
+    >>> true = task.card().linear_coefficients["bonus_malus"]
+    >>> round(float(estimate), 2), round(float(error), 2), round(true, 2)
+    (1.24, 0.15, 1.35)
+
+    ``fuel[diesel]`` and ``fuel[hybrid]`` compare with petrol, the reference
+    level. Their difference compares diesel with hybrid: the ratio of the two
+    frequencies, and from the covariance the standard error of its logarithm:
+
+    >>> diesel, hybrid = "fuel[diesel]", "fuel[hybrid]"
+    >>> relativity = np.exp(model.params[diesel] - model.params[hybrid])
+    >>> cov = model.covariance
+    >>> variance = cov.loc[diesel, diesel] + cov.loc[hybrid, hybrid] - 2 * cov.loc[diesel, hybrid]
+    >>> round(float(relativity), 2), round(float(np.sqrt(variance)), 2)
+    (0.91, 0.14)
 
     With a ``vehicle_model`` column it is the flat GLM: one indicator per
     model except the reference of each brand (here the more popular of its
     two models, which has the most exposure):
 
-    >>> from insbench.portfolio import sample_vehicle_models
-    >>> X["vehicle_model"] = sample_vehicle_models(
-    ...     lambda name: sample_stream(0, "features", name), X["vehicle_brand"], 24
-    ... )
-    >>> flat = PoissonGLM().fit(Dataset(np.arange(1, n + 1), X, exposure, counts))
-    >>> len(flat.params), flat.columns[39:41]
+    >>> task = make_task(0, n_policies=20_000, overrides={"n_vehicle_models": 24})
+    >>> train, test = task.split()
+    >>> flat = PoissonGLM().fit(train)
+    >>> len(flat.columns), flat.columns[39:41]
     (51, ('vehicle_model[B01-002]', 'vehicle_model[B02-002]'))
     """
 

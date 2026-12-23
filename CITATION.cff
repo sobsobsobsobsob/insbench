@@ -1,0 +1,25 @@
+# Citation metadata (Citation File Format 1.2.0). `version` equals insbench.__version__;
+# tests/test_release_files.py and tools/release_check.py (check S2) keep them equal. The
+# release pull request adds `date-released`.
+cff-version: 1.2.0
+message: "If you use insbench in your work, please cite it with the metadata below."
+type: software
+title: "insbench: synthetic insurance datasets with known ground truth"
+abstract: >-
+  insbench generates synthetic motor-insurance portfolios (policies, claim counts, claim
+  amounts) from worlds whose true claim frequency, severity and pure premium are known
+  exactly, at five levels of difficulty, and scores pricing models against that truth
+  (oracle-relative Scores). It ships baseline models and the definition of a frozen task
+  suite with open and hidden tasks, made for a public leaderboard.
+authors:
+  - name: "The insbench contributors"
+version: 1.0.0rc1
+license: MIT
+repository-code: "https://github.com/sobsobsobsobsob/insbench"
+keywords:
+  - insurance
+  - actuarial science
+  - benchmark
+  - synthetic data
+  - pricing
+  - generalized linear models

@@ -185,16 +185,15 @@ _MAX_TRIALS: Final[int] = 60  # step sizes 1, 1/2, ..., 2**-59: below any useful
 class Ceilings:
     """The largest Score a linear and an additive model can reach on a dataset.
 
-    Returned by ``Task.ceilings``. A ceiling is the Score of the best
-    predictor of a model class, ``1 - min Excess / best_constant_excess``,
-    computed from the truth (see `insbench.ceilings`). It is the in-sample
-    optimum of the class on the dataset: a model of the class fitted on other
-    data stays below it by its estimation error plus any approximation error
-    against the class, and the optimum itself overstates what unlimited
-    training data would give by about 0.003 on a 40,000-policy test part (more
-    on small datasets). A model outside the class, such as a tree ensemble,
-    may exceed it. All excesses are per unit of
-    exposure, as in `insbench.Report`.
+    Returned by ``Task.ceilings``. A ceiling is the Score of the best predictor
+    of a model class, ``1 - min Excess / best_constant_excess``, computed from
+    the truth (spec §9). It is the in-sample optimum of the class on the
+    dataset: a model of the class fitted on other data stays below it by its
+    estimation error plus any approximation error against the class, and the
+    optimum itself overstates what unlimited training data would give by about
+    0.003 on a 40,000-policy test part (more on small datasets). A model
+    outside the class, such as a tree ensemble, may exceed it. All excesses are
+    per unit of exposure, as in `insbench.Report`.
 
     Attributes
     ----------
@@ -222,7 +221,10 @@ class Ceilings:
     undefined value (``NaN``) equal to itself. Instances are immutable and not
     hashable. At ``interaction_order`` 2 the truth is a sum of functions of
     pairs of features, so a pairwise class would reach 1; ``1 - additive``
-    is the share of the attainable Score that only interactions carry.
+    is then the part of the attainable Score that only interactions carry.
+    Neither class has the vehicle model, the postcode or the start date, so
+    with vehicle-model and postcode effects (levels 3 and 4) or concept drift
+    (level 4) ``1 - additive`` holds these too.
 
     Examples
     --------
@@ -266,7 +268,7 @@ class Ceilings:
 
         Examples
         --------
-        >>> from insbench.ceilings import Ceilings
+        >>> from insbench import Ceilings
         >>> nan = float("nan")
         >>> Ceilings(nan, nan, 0.0, 0.0, 0.0, 1).to_dict()["linear"] is None
         True

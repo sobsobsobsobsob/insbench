@@ -13,7 +13,7 @@ license-files = ["LICENSE", "DATA_LICENSE"]
 authors = [{ name = "The insbench contributors" }]
 keywords = ["insurance", "actuarial", "benchmark", "synthetic data", "pricing", "GLM"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Education",
     "Operating System :: OS Independent",
@@ -54,6 +54,14 @@ dev = [
     "hypothesis>=6.100",
     "ruff==0.16.10",
     "mypy==2.4.0",
+    # Tests that read the workflow files (tests/test_hygiene.py; D-183).
+    "pyyaml>=6.0.5",
+]
+# The documentation site (mkdocs-material with mkdocstrings; D-180). Never imported by
+# the package. Lower bounds are the releases current at the opening of v1.0.
+docs = [
+    "mkdocs-material>=9.8.3",
+    "mkdocstrings[python]>=1.0.8",
 ]
 
 [project.scripts]
@@ -68,9 +76,11 @@ path = "insbench/__init__.py"
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "insbench", "tests", "benchmarks", "notebooks", "docs", "conftest.py",
-    "CHANGELOG.md", "README.md", "CONTRIBUTING.md", "LICENSE", "DATA_LICENSE",
+    "/insbench", "/tests", "/tools", "/benchmarks", "/notebooks", "/docs", "/conftest.py",
+    "/CHANGELOG.md", "/README.md", "/CONTRIBUTING.md", "/LICENSE", "/DATA_LICENSE",
 ]
+# The draft preprint stays out of the sdist (check D5 of tools/release_check.py).
+exclude = ["docs/paper"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["insbench"]
@@ -107,7 +117,7 @@ convention = "numpy"
 
 [tool.mypy]
 python_version = "3.11"
-files = ["insbench"]
+files = ["insbench", "tools"]
 strict = true
 warn_unreachable = true
 
@@ -124,13 +134,18 @@ minversion = "8.3"
 testpaths = ["tests", "insbench"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--doctest-modules"]
 markers = [
-    "slow: statistical checks; skipped unless --runslow is given (nightly CI and before releases)",
-    "drift: the drift acceptance criterion of v0.3 (about 0.5-1 h, about 5 GB); also marked slow, skipped unless --rundrift is given (nightly CI job drift)",
+    "slow: statistical checks; skipped unless --runslow is given (weekly CI and before releases)",
+    "drift: the drift acceptance criterion of v0.3 (about 0.5-1 h, about 5 GB); also marked slow, skipped unless --rundrift is given (weekly CI job v03)",
     "v03_acceptance: a v0.3 acceptance criterion on the pre-registered worlds dgp_seed 2000-2019; also marked slow, skipped unless --runv03 is given (only once the level-3 preset and the drift settings are recorded, D-098 and D-107)",
     "v04_acceptance: a v0.4 acceptance criterion on the pre-registered worlds dgp_seed 3000-3019; also marked slow, skipped unless both --runslow and --runv04 are given (only once the level-4 preset is tuned and recorded, D-129, D-139 and D-140)",
 ]
 xfail_strict = true
-filterwarnings = ["error"]
+# D-176: the verified-numpy warning is filtered by its message with a builtin category,
+# never by a warning class from insbench (tests/test_hygiene.py).
+filterwarnings = [
+    "error",
+    "default:numpy .* is not a verified numpy:UserWarning",
+]
 
 # --- coverage ---------------------------------------------------------------
 

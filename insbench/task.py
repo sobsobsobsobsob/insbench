@@ -23,15 +23,17 @@ clean portfolio, and the truth, the evaluation and the ceilings use it;
 """
 
 import copy
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
 from insbench import metrics
+from insbench._numpy import check_numpy
 from insbench.card import Card
 from insbench.ceilings import Ceilings, class_ceilings
 from insbench.claims import sample_claim_amounts, sample_claim_counts, sample_frailty
@@ -73,7 +75,7 @@ from insbench.portfolio import (
     sample_features,
     sample_noise_features,
 )
-from insbench.rng import check_seed, sample_stream
+from insbench.rng import KeyedSeed, check_seed, sample_stream
 from insbench.timeline import (
     N_START_DAYS,
     ORIGIN,
@@ -129,6 +131,38 @@ _START_YEARS: Final[tuple[int, ...]] = tuple(
 
 # The unit of the dates in the frames: pandas holds no datetime64[D] (spec §12.9).
 _FRAME_DATE_UNIT: Final[str] = "datetime64[s]"
+
+# The columns of a policies table that are not features (Dataset.to_frame, Dataset.from_frame).
+_FRAME_FIELDS: Final[frozenset[str]] = frozenset(
+    {"policy_id", "exposure", "claim_count", "start_date"}
+)
+
+# The only text form of a start date that Dataset.from_frame parses (spec §14.10.2).
+_ISO_DAY: Final[re.Pattern[str]] = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def unlabelled_error(subject: str) -> ValueError:
+    """Return the error of a callable that needs claim counts, on an unlabelled dataset.
+
+    Spec §14.10.2 (D-175): every ``fit``, ``Task.evaluate*``, ``Task.ceilings``
+    and ``coefficient_recovery`` raise it, with `subject` the qualified name of
+    the callable.
+
+    Examples
+    --------
+    >>> from insbench.task import unlabelled_error
+    >>> unlabelled_error("PoissonGLM.fit")
+    ValueError('PoissonGLM.fit needs claim counts; this dataset has none (an unlabelled part)')
+    """
+    return ValueError(f"{subject} needs claim counts; this dataset has none (an unlabelled part)")
+
+
+def claim_counts(data: "Dataset", subject: str) -> npt.NDArray[np.int64]:
+    """Return the claim counts of a dataset, or raise `unlabelled_error` if it has none."""
+    counts = data.claim_count
+    if counts is None:
+        raise unlabelled_error(subject)
+    return counts
 
 
 def _vector(name: str, values: object) -> npt.NDArray[Any]:
@@ -326,6 +360,14 @@ class Dataset:
     ``start_date[i]``, and `claims` lists the individual claims of these
     policies. Predictions are matched to a dataset by position.
 
+    A dataset without claim counts (``claim_count=None``, and then
+    ``claims=None``) is *unlabelled*, as the published test part of a hidden
+    suite task (spec §14.10.2): ``len``, `X`, `exposure`, `start_date`,
+    `policy_id` and the ``predict`` of every baseline work on it, while every
+    ``fit``, `insbench.Task.evaluate` and its two siblings,
+    `insbench.Task.ceilings` and ``coefficient_recovery`` raise
+    ``ValueError``. `from_frame` builds a dataset from a policies table.
+
     Parameters
     ----------
     policy_id : numpy.ndarray
@@ -338,17 +380,19 @@ class Dataset:
     exposure : numpy.ndarray
         Time at risk in years, finite and strictly positive, shape ``(n,)``.
         Stored as float64.
-    claim_count : numpy.ndarray
+    claim_count : numpy.ndarray or None
         Observed number of claims, non-negative integers, shape ``(n,)``.
-        Stored as int64.
+        Stored as int64. ``None`` for an unlabelled dataset; it has no
+        default and is passed, ``None`` included, in its position.
     claims : pandas.DataFrame or None, default None
         The individual claims of the policies, one row per claim, with exactly
         the columns ``policy_id`` and ``claim_id`` (integers) and ``amount``
         (real numbers, finite and strictly positive), and optionally
         ``claim_date`` (dates, with the rules of `start_date`), in any order.
         Every ``policy_id`` must be one of the dataset's, every policy must
-        have exactly ``claim_count`` rows, and ``claim_id`` must be unique.
-        When both ``claim_date`` and `start_date` are given, every claim must
+        have exactly ``claim_count`` rows, and ``claim_id`` must be unique;
+        an unlabelled dataset has no claims. When both ``claim_date`` and
+        `start_date` are given, every claim must
         lie in its policy's period: ``0 <= claim_date - start_date <= D - 1``
         days, with ``D = max(1, floor(365 * exposure + 1/2))`` the days at
         risk. Claims can be attached only when `policy_id` has no duplicates:
@@ -396,7 +440,8 @@ class Dataset:
         unknown policy, a number of rows per policy other than its
         ``claim_count``, an amount that is not finite and positive, a claim
         date that breaks the rules of `start_date` or lies outside its
-        policy's period, or is given while `policy_id` has duplicates.
+        policy's period, or is given while `policy_id` has duplicates or
+        `claim_count` is ``None``.
 
     Notes
     -----
@@ -413,14 +458,15 @@ class Dataset:
 
     ``len(dataset)`` is the number of policies. Two datasets are equal when
     all their fields hold the same values, `claims` and `start_date`
-    included (a dataset with dates differs from the same one without); a
-    dataset is not hashable.
+    included (a dataset with dates differs from the same one without, and
+    an unlabelled one from the same one with counts); a dataset is not
+    hashable.
 
     Examples
     --------
     >>> import numpy as np
     >>> import pandas as pd
-    >>> from insbench.task import Dataset
+    >>> from insbench import Dataset
     >>> data = Dataset(
     ...     policy_id=np.array([1, 2, 3]),
     ...     X=pd.DataFrame({"driver_age": [23, 41, 67]}),
@@ -431,8 +477,8 @@ class Dataset:
     Dataset(n_policies=3, n_features=1, total_exposure=1.75, n_claims=1)
     >>> len(data)
     3
-    >>> float(data.claim_count.sum() / data.exposure.sum())  # observed annual frequency
-    0.5714285714285714
+    >>> round(float(data.claim_count.sum() / data.exposure.sum()), 4)  # claims per year
+    0.5714
 
     With the claims of the policies (policy 2 has one claim):
 
@@ -466,12 +512,20 @@ class Dataset:
     >>> dated.claims
        policy_id  claim_id  amount claim_date
     0          2         1  1250.0 2024-05-17
+
+    Without claim counts (an unlabelled part):
+
+    >>> unlabelled = Dataset(np.array([1, 2, 3]), data.X, data.exposure, None)
+    >>> unlabelled
+    Dataset(n_policies=3, n_features=1, total_exposure=1.75, claim_count=None)
+    >>> unlabelled.claim_count is None, unlabelled.claims is None
+    (True, True)
     """
 
     policy_id: npt.NDArray[np.int64]
     X: pd.DataFrame
     exposure: npt.NDArray[np.float64]
-    claim_count: npt.NDArray[np.int64]
+    claim_count: npt.NDArray[np.int64] | None
     claims: pd.DataFrame | None = None
     start_date: npt.NDArray[np.datetime64] | None = None
 
@@ -507,14 +561,16 @@ class Dataset:
         if bad.any():
             raise ValueError(_first_bad("exposure", exposure, bad, "finite and strictly positive"))
 
-        claim_count = _integers("claim_count", self.claim_count)
-        if claim_count.size != n:
-            raise ValueError(
-                f"claim_count has length {claim_count.size:,} but policy_id has {n:,} entries"
-            )
-        negative = claim_count < 0
-        if negative.any():
-            raise ValueError(_first_bad("claim_count", claim_count, negative, "non-negative"))
+        claim_count = None
+        if self.claim_count is not None:  # None: an unlabelled dataset (spec §14.10.2)
+            claim_count = _integers("claim_count", self.claim_count)
+            if claim_count.size != n:
+                raise ValueError(
+                    f"claim_count has length {claim_count.size:,} but policy_id has {n:,} entries"
+                )
+            negative = claim_count < 0
+            if negative.any():
+                raise ValueError(_first_bad("claim_count", claim_count, negative, "non-negative"))
 
         start_date = None
         if self.start_date is not None:
@@ -524,15 +580,20 @@ class Dataset:
                     f"start_date has length {start_date.size:,} but policy_id has {n:,} entries"
                 )
 
-        claims = (
-            None
-            if self.claims is None
-            else _check_claims(self.claims, policy_id, claim_count, exposure, start_date)
-        )
+        claims = None
+        if self.claims is not None:
+            if claim_count is None:
+                raise ValueError(
+                    "claims must be None when claim_count is None (an unlabelled part has no "
+                    "claims)"
+                )
+            claims = _check_claims(self.claims, policy_id, claim_count, exposure, start_date)
 
         object.__setattr__(self, "policy_id", _read_only(policy_id))
         object.__setattr__(self, "exposure", _read_only(exposure))
-        object.__setattr__(self, "claim_count", _read_only(claim_count))
+        object.__setattr__(
+            self, "claim_count", None if claim_count is None else _read_only(claim_count)
+        )
         object.__setattr__(self, "claims", claims)
         object.__setattr__(
             self, "start_date", None if start_date is None else _read_only(start_date)
@@ -542,10 +603,14 @@ class Dataset:
         return int(self.policy_id.size)
 
     def __repr__(self) -> str:
+        claims = (
+            "claim_count=None"
+            if self.claim_count is None
+            else f"n_claims={int(self.claim_count.sum())}"
+        )
         return (
             f"Dataset(n_policies={len(self)}, n_features={self.X.shape[1]}, "
-            f"total_exposure={float(self.exposure.sum()):.6g}, "
-            f"n_claims={int(self.claim_count.sum())})"
+            f"total_exposure={float(self.exposure.sum()):.6g}, {claims})"
         )
 
     def to_frame(self) -> pd.DataFrame:
@@ -556,20 +621,21 @@ class Dataset:
         pandas.DataFrame
             One row per policy, in the order of the dataset, with a fresh
             ``RangeIndex``: ``policy_id`` (int64), the columns of `X`,
-            ``exposure`` (float64), ``claim_count`` (int64) and, when the
-            dataset has dates, ``start_date`` (``datetime64[s]``, pandas
-            holds no ``datetime64[D]``; every value a midnight). This is the
-            layout of freMTPL2freq-like data, ready for a formula interface or
-            for writing to a file; the individual claims are the separate
-            table `claims` (freMTPL2sev-like). The table is an independent
-            copy: changing it does not change the dataset. It never holds the
-            truth.
+            ``exposure`` (float64), ``claim_count`` (int64; not for an
+            unlabelled dataset) and, when the dataset has dates,
+            ``start_date`` (``datetime64[s]``, pandas holds no
+            ``datetime64[D]``; every value a midnight). This is the layout of
+            freMTPL2freq-like data, ready for a formula interface or for
+            writing to a file; the individual claims are the separate table
+            `claims` (freMTPL2sev-like). The table is an independent copy:
+            changing it does not change the dataset. It never holds the
+            truth. `from_frame` is its inverse.
 
         Examples
         --------
         >>> import numpy as np
         >>> import pandas as pd
-        >>> from insbench.task import Dataset
+        >>> from insbench import Dataset
         >>> data = Dataset(
         ...     policy_id=np.array([1, 2, 3]),
         ...     X=pd.DataFrame({"driver_age": [23, 41, 67]}),
@@ -592,10 +658,118 @@ class Dataset:
         frame.index = pd.RangeIndex(len(self))
         frame.insert(0, "policy_id", self.policy_id.copy())
         frame["exposure"] = self.exposure.copy()
-        frame["claim_count"] = self.claim_count.copy()
+        if self.claim_count is not None:
+            frame["claim_count"] = self.claim_count.copy()
         if self.start_date is not None:
             frame["start_date"] = self.start_date.astype(_FRAME_DATE_UNIT)
         return frame
+
+    @classmethod
+    def from_frame(
+        cls,
+        frame: pd.DataFrame,
+        *,
+        claims: pd.DataFrame | None = None,
+        feature_dag: Mapping[str, Any] | None = None,
+    ) -> "Dataset":
+        """Build a dataset from a policies table, the inverse of `to_frame` (spec §14.10.2).
+
+        Parameters
+        ----------
+        frame : pandas.DataFrame
+            One row per policy, taken by position (the index is ignored), with
+            the columns ``policy_id`` and ``exposure`` and optionally
+            ``claim_count`` and ``start_date``; every other column is a
+            feature of `X`, in frame order. Without ``claim_count`` the
+            dataset is unlabelled. ``start_date`` may be of a time-zone-naive
+            ``datetime64`` dtype of any unit, or text ``YYYY-MM-DD`` (as read
+            from a CSV file).
+        claims : pandas.DataFrame or None, default None
+            The individual claims, as for the constructor; ``None`` for an
+            unlabelled dataset. Keyword only.
+        feature_dag : mapping or None, default None
+            The value of ``Card.feature_dag`` (or the ``feature_dag`` of a
+            suite's ``task.json``). Every column of `X` that its
+            ``"features"`` describe gets the dtype it gives:
+            ``"categorical"`` and ``"ordered categorical"`` columns become
+            pandas ``Categorical`` with the listed categories in their order
+            (a missing value stays missing); an ``"int64"`` column of an
+            integer dtype becomes int64, while a float column stays float64
+            and must hold whole numbers or missing values (the convention of
+            observed data with missing values, spec §13.6); a ``"float64"``
+            column becomes float64. Other columns are kept as given, as is
+            every column without `feature_dag`. Keyword only.
+
+        Returns
+        -------
+        Dataset
+            The dataset, with new arrays and a new `X` with a fresh
+            ``RangeIndex``.
+
+        Raises
+        ------
+        TypeError
+            If `frame` is not a DataFrame, an integer feature of `feature_dag`
+            has neither an integer nor a float dtype, a float feature is not
+            numeric, or a field has the wrong type for the constructor.
+        ValueError
+            If ``policy_id`` or ``exposure`` is missing, a column name
+            repeats, a start date is neither a ``datetime64`` value nor text
+            ``YYYY-MM-DD`` (a missing one included), a label lies outside
+            the categories of `feature_dag`, an integer feature holds a
+            non-integral value, `claims` is given without ``claim_count``, or
+            a rule of the constructor fails.
+
+        Examples
+        --------
+        >>> from insbench import Dataset, make_task
+        >>> task = make_task(0, n_policies=1_000)
+        >>> train, test = task.split()
+        >>> dag = task.card().feature_dag
+        >>> Dataset.from_frame(test.to_frame(), claims=test.claims, feature_dag=dag) == test
+        True
+
+        Without the column ``claim_count`` the dataset is unlabelled, as the
+        published test part of a hidden suite task:
+
+        >>> policies = test.to_frame().drop(columns="claim_count")
+        >>> unlabelled = Dataset.from_frame(policies, feature_dag=dag)
+        >>> unlabelled.claim_count is None, len(unlabelled) == len(test)
+        (True, True)
+        """
+        if not isinstance(frame, pd.DataFrame):
+            raise TypeError(f"frame must be a pandas DataFrame, got {type(frame).__name__}")
+        for required in ("policy_id", "exposure"):
+            if required not in frame.columns:
+                raise ValueError(
+                    f"the frame has no column '{required}'; Dataset.from_frame needs policy_id "
+                    "and exposure"
+                )
+        if not frame.columns.is_unique:
+            repeated = [str(c) for c in frame.columns[frame.columns.duplicated()].unique()]
+            raise ValueError(f"the frame has duplicate column names: {', '.join(repeated)}")
+        features = [name for name in frame.columns if name not in _FRAME_FIELDS]
+        # A new frame: without copy-on-write only a deep copy is independent of the caller's.
+        X = frame[features].copy(deep=not _PANDAS_HAS_COPY_ON_WRITE)  # noqa: N806
+        X.index = pd.RangeIndex(len(frame))
+        if feature_dag is not None:
+            for name, entry in _described_features(feature_dag).items():
+                if name in X.columns:
+                    X[name] = _typed_feature(name, X[name], entry)
+        claim_count = (
+            frame["claim_count"].to_numpy(copy=True) if "claim_count" in frame.columns else None
+        )
+        start_date = (
+            _frame_start_dates(frame["start_date"]) if "start_date" in frame.columns else None
+        )
+        return cls(
+            frame["policy_id"].to_numpy(copy=True),
+            X,
+            frame["exposure"].to_numpy(copy=True),
+            claim_count,
+            claims=claims,
+            start_date=start_date,
+        )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Dataset):
@@ -604,10 +778,12 @@ class Dataset:
             return False
         if (self.start_date is None) != (other.start_date is None):
             return False
+        if (self.claim_count is None) != (other.claim_count is None):
+            return False  # two unlabelled datasets compare their other fields (spec §14.10.2)
         return bool(
             np.array_equal(self.policy_id, other.policy_id)
             and np.array_equal(self.exposure, other.exposure)
-            and np.array_equal(self.claim_count, other.claim_count)
+            and (self.claim_count is None or np.array_equal(self.claim_count, other.claim_count))
             and (self.start_date is None or np.array_equal(self.start_date, other.start_date))
             and self.X.equals(other.X)
             and (self.claims is None or self.claims.equals(other.claims))
@@ -617,6 +793,95 @@ class Dataset:
         # Rebuild through __init__ so that an unpickled or copied dataset is validated and
         # its arrays are read-only again (numpy does not keep that flag).
         return (type(self), tuple(getattr(self, field.name) for field in fields(self)))
+
+
+def _described_features(feature_dag: object) -> Mapping[str, Any]:
+    """Return ``feature_dag["features"]``, the descriptions of the features by column name."""
+    described = feature_dag.get("features") if isinstance(feature_dag, Mapping) else None
+    if not isinstance(described, Mapping):
+        raise TypeError(
+            "feature_dag must be a mapping with the mapping 'features', as Card.feature_dag, got "
+            f"{type(feature_dag).__name__}"
+        )
+    return described
+
+
+def _typed_feature(name: object, column: pd.Series, entry: object) -> Any:
+    """Return a column of a policies table with the dtype that `feature_dag` gives it.
+
+    Spec §14.10.2, rule 5: categorical columns by their categories, integer
+    columns as int64 (float64 when they hold missing values) and float columns
+    as float64; a column whose description has another dtype is kept as given.
+    """
+    dtype = entry.get("dtype") if isinstance(entry, Mapping) else None
+    types = pd.api.types
+    if dtype in ("categorical", "ordered categorical"):
+        assert isinstance(entry, Mapping)
+        categories = list(entry["categories"])
+        # Checked before the conversion: pandas 3 warns on a label outside the categories.
+        outside = np.asarray(column.notna(), dtype=np.bool_) & ~np.asarray(
+            column.isin(categories), dtype=np.bool_
+        )
+        if outside.any():
+            label = column.iloc[int(np.argmax(outside))]
+            if isinstance(label, np.generic):  # the repr of the value, not of a numpy scalar
+                label = label.item()
+            raise ValueError(
+                f"column '{name}' has the label {label!r}, which is not one of its "
+                f"{len(categories)} categories in feature_dag"
+            )
+        return pd.Categorical(column, categories=categories, ordered=dtype != "categorical")
+    if dtype == "int64":
+        if types.is_integer_dtype(column.dtype) and not types.is_bool_dtype(column.dtype):
+            if column.isna().any():  # a nullable integer column with missing values
+                return column.to_numpy(dtype=np.float64, na_value=np.nan)
+            values = column.to_numpy()
+            if values.dtype.kind not in "iu":
+                values = column.to_numpy(dtype=np.int64)
+            return _integers(f"column '{name}'", values)
+        if types.is_float_dtype(column.dtype):
+            floats = column.to_numpy(dtype=np.float64, na_value=np.nan)
+            bad = ~np.isnan(floats) & ~(np.isfinite(floats) & (floats == np.floor(floats)))
+            if bad.any():
+                raise ValueError(
+                    f"column '{name}' is an integer feature in feature_dag but holds the "
+                    f"non-integral value {floats[int(np.argmax(bad))].item()!r}"
+                )
+            return floats
+        raise TypeError(
+            f"column '{name}' is an integer feature in feature_dag but has the dtype {column.dtype}"
+        )
+    if dtype == "float64":
+        if not types.is_numeric_dtype(column.dtype) or types.is_complex_dtype(column.dtype):
+            raise TypeError(
+                f"column '{name}' is a float feature in feature_dag but has the dtype "
+                f"{column.dtype}"
+            )
+        return column.to_numpy(dtype=np.float64, na_value=np.nan)
+    return column
+
+
+def _frame_start_dates(column: pd.Series) -> Any:
+    """Return the start dates of a policies table for the constructor (spec §14.10.2, rule 4).
+
+    A column of text is parsed, ``YYYY-MM-DD`` only; any other column goes to
+    the constructor as it is (`insbench.timeline.as_day_dates` checks it).
+    """
+    if not (column.dtype == object or isinstance(column.dtype, pd.StringDtype)):
+        return column
+    values = column.to_numpy(dtype=object)
+    well_formed = np.fromiter(
+        (isinstance(value, str) and _ISO_DAY.fullmatch(value) is not None for value in values),
+        dtype=np.bool_,
+        count=values.size,
+    )
+    text = pd.Series(np.where(well_formed, values, None), dtype=object)
+    parsed = pd.to_datetime(text, format="%Y-%m-%d", errors="coerce")  # 2024-02-30: NaT
+    bad = ~well_formed | np.asarray(parsed.isna(), dtype=np.bool_)
+    if bad.any():
+        row = int(np.argmax(bad))
+        raise ValueError(f"start_date must hold dates YYYY-MM-DD; row {row} holds {values[row]!r}")
+    return parsed.to_numpy()
 
 
 def _test_count(test_size: object, n_policies: int) -> int:
@@ -740,6 +1005,14 @@ def _check_observed(observed: object, data: Dataset) -> Observed:
     )
 
 
+if TYPE_CHECKING:
+
+    class _LabelledDataset(Dataset):
+        """The type of the task's own data, whose claim counts are always known."""
+
+        claim_count: npt.NDArray[np.int64]
+
+
 def _package_version() -> str:
     # Imported here: the package imports this module while it is being initialised.
     import insbench
@@ -759,12 +1032,12 @@ class Task:
 
     The task keeps the truth of every policy apart from the data: the true
     annual claim frequency ``lambda_true``, the true mean claim amount
-    ``mu_true`` and the true pure premium ``pp_true = lambda_true *
-    mu_true`` (spec §10.3). Models get datasets (`split`, `data`) that do not
-    contain it; `evaluate`, `evaluate_severity` and `evaluate_pure_premium`
-    compare predictions with it; `truth` hands it out on request; `ceilings`
-    gives the best Score a linear and an additive model of the frequency can
-    reach; `card` describes the world it comes from.
+    ``mu_true`` and the true pure premium ``pp_true = lambda_true * mu_true``
+    (spec §10.3). Models get datasets (`split`, `data`) that do not contain it;
+    `evaluate`, `evaluate_severity` and `evaluate_pure_premium` compare
+    predictions with it; `truth` hands it out on request; `ceilings` gives the
+    best Score a linear and an additive model of the frequency can reach;
+    `card` describes the world it comes from.
 
     A *defect task* (a task with a positive ``missing_rate``, ``error_rate``,
     ``duplicate_rate`` or ``exposure_error_rate``, spec §13) hands out
@@ -780,8 +1053,9 @@ class Task:
         The level the knobs started from.
     seed : int
         The sample seed.
-    world : insbench.world.World
-        The world; it carries the resolved knobs and ``dgp_seed``.
+    world : object
+        The world, an internal object; it carries the resolved knobs and
+        ``dgp_seed``.
     data : Dataset
         All policies, with ``policy_id`` equal to 1, 2, ..., n, without
         claims (``data.claims is None``): they are passed as `claim_policy`
@@ -798,20 +1072,20 @@ class Task:
         ``m`` (from 0) has ``claim_id`` ``m + 1``.
     start_day : numpy.ndarray
         The start day of every policy of `data`: integers from 0 to 1825,
-        days since 2021-01-01 (`insbench.timeline.ORIGIN`). If
-        ``data.start_date`` is not ``None`` it must be these dates.
+        days since 2021-01-01. If ``data.start_date`` is not ``None`` it must
+        be these dates.
     claim_offset : numpy.ndarray
         The day of every claim within its policy's period, in the order of
         `claim_policy`: integers from 0 to ``D - 1``, with ``D`` the days at
         risk of the policy (``exposure * 365``). The claim date is the start
         date plus the offset (spec §12.8).
-    observed : insbench.corruption.Observed or None, default None
-        The observed records of a defect task (`insbench.corruption.observe`),
-        ``None`` for every other task. Its ``X`` has the rows of `data` and
-        the columns of ``data.X`` in their order, its ``days`` are int64
-        between the clean days at risk and 448, its ``exposure`` is ``days /
-        365`` and its ``duplicated`` flags are bool, one per policy. The task
-        keeps read-only copies of the three arrays.
+    observed : object or None, default None
+        The observed records of a defect task, an internal object; ``None`` for
+        every other task. Its ``X`` has the rows of `data` and the columns of
+        ``data.X`` in their order, its ``days`` are int64 between the clean
+        days at risk and 448, its ``exposure`` is ``days / 365`` and its
+        ``duplicated`` flags are bool, one per policy. The task keeps read-only
+        copies of the three arrays.
 
     Attributes
     ----------
@@ -843,6 +1117,12 @@ class Task:
     --------
     >>> from insbench import make_task
     >>> task = make_task(0, n_policies=2_000, dgp_seed=7, seed=42)
+    >>> task.level, task.n_policies, task.dgp_seed, task.seed
+    (0, 2000, 7, 42)
+    >>> task.knobs["target_freq"], task.knobs["signal_strength"]
+    (0.1, 0.6)
+    >>> task.data.X.shape  # all policies, unsplit
+    (2000, 10)
     >>> train, test = task.split()
     >>> len(train), len(test)
     (1600, 400)
@@ -902,7 +1182,7 @@ class Task:
                 "data must not carry claims (data.claims must be None): the claims of a task "
                 "are passed as claim_policy and claim_amount"
             )
-        counts = data.claim_count
+        counts = claim_counts(data, "Task")
         policy = np.asarray(claim_policy)
         if policy.dtype.kind not in "iu":
             raise TypeError(f"claim_policy must be an array of integers, got dtype {policy.dtype}")
@@ -914,7 +1194,7 @@ class Task:
         self._level = int(level)
         self._seed = check_seed(seed, "seed")
         self._world = world
-        self._data = data
+        self._data = cast("_LabelledDataset", data)  # its claim counts were checked above
         self._lambda_true = _positive_copy("lambda_true", lambda_true, n)
         self._mu_true = _positive_copy("mu_true", mu_true, n)
         self._claim_amount = _positive_copy("claim_amount", claim_amount, policy.size)
@@ -1016,6 +1296,28 @@ class Task:
         of copies, and the copy of ``X`` is a full one (about 0.05 s for
         1,000,000 policies at level 4). `clean_data` gives the clean
         policies.
+
+        Examples
+        --------
+        >>> from insbench import make_task
+        >>> task = make_task(0, n_policies=2_000)
+        >>> data = task.data  # one copy, kept
+        >>> data.X.shape, list(data.X.columns[:3])
+        ((2000, 10), ['driver_age', 'licence_years', 'bonus_malus'])
+
+        The exposure, the claim counts and the start dates are not columns of
+        ``X``. The observed claim frequency is claims per year of exposure:
+
+        >>> round(float(data.claim_count.sum() / data.exposure.sum()), 3)
+        0.122
+        >>> str(data.start_date.min()) >= "2021-01-01"
+        True
+
+        A change to the copy does not reach the task:
+
+        >>> data.X["driver_age"] = 0
+        >>> bool((task.data.X["driver_age"] >= 18).all())
+        True
         """
         if self._record_id is not None:
             return self._records(np.arange(self._record_id.size, dtype=np.intp))
@@ -1191,8 +1493,11 @@ class Task:
             start_date=dates_from_days(self._start_day[positions]),
         )
 
-    def _part(self, positions: npt.NDArray[np.intp]) -> Dataset:
-        """Return the policies at the given positions as a dataset that owns its data."""
+    def _part(self, positions: npt.NDArray[np.intp], *, labelled: bool = True) -> Dataset:
+        """Return the policies at the given positions as a dataset that owns its data.
+
+        Without `labelled`, an unlabelled dataset: no claim counts and no claims.
+        """
         data = self._data
         features = data.X.take(positions)
         features.index = pd.RangeIndex(positions.size)
@@ -1200,8 +1505,8 @@ class Task:
             policy_id=data.policy_id[positions],
             X=features,
             exposure=data.exposure[positions],
-            claim_count=data.claim_count[positions],
-            claims=self._claims_frame(positions),
+            claim_count=data.claim_count[positions] if labelled else None,
+            claims=self._claims_frame(positions) if labelled else None,
             start_date=dates_from_days(self._start_day[positions]),
         )
 
@@ -1238,18 +1543,22 @@ class Task:
 
     # --- truth and evaluation --------------------------------------------------------
 
-    def _positions(self, on: object, where: str) -> npt.NDArray[np.int64]:
+    def _positions(self, on: object, where: str, *, labels: bool) -> npt.NDArray[np.int64]:
         """Return the positions of the policies of the rows of `on` in the task, or reject `on`.
 
         The identity rule of D-037 (ids, exposure, claim count, start date) on a task
         without defects; on a defect task that of spec §13.8 (ids of originals and of
-        existing copies, the record's claim count, start date; not the exposure).
+        existing copies, the record's claim count, start date; not the exposure). An
+        unlabelled `on` skips the count comparison (spec §14.10.2); with `labels` it is
+        refused right after the type check, by `unlabelled_error` of `where`.
         """
         if not isinstance(on, Dataset):
             raise TypeError(
                 f"{where} expects a Dataset of this task (from Task.split or Task.data) "
                 f"as `on`, got {type(on).__name__}"
             )
+        if labels and on.claim_count is None:
+            raise unlabelled_error(where)
         ids = on.policy_id
         if self._observed is None:
             positions = self._policy_positions(on)
@@ -1274,7 +1583,10 @@ class Task:
         return positions
 
     def _policy_positions(self, on: Dataset) -> npt.NDArray[np.int64]:
-        """Check the ids, exposures and claim counts of `on` by D-037 (a task without defects)."""
+        """Check the ids, exposures and claim counts of `on` by D-037 (a task without defects).
+
+        The claim counts only if `on` has them (spec §14.10.2).
+        """
         n = self.n_policies
         ids = on.policy_id
         unknown = (ids < 1) | (ids > n)
@@ -1286,10 +1598,12 @@ class Task:
                 f"{int(ids[first])}; the task has the policies 1 to {n:,})"
             )
         positions: npt.NDArray[np.int64] = ids - 1
-        for name, mine, theirs in (
-            ("exposure", self._data.exposure, on.exposure),
-            ("claim_count", self._data.claim_count, on.claim_count),
-        ):
+        compared: list[tuple[str, npt.NDArray[Any], npt.NDArray[Any]]] = [
+            ("exposure", self._data.exposure, on.exposure)
+        ]
+        if on.claim_count is not None:  # an unlabelled dataset has no counts to compare
+            compared.append(("claim_count", self._data.claim_count, on.claim_count))
+        for name, mine, theirs in compared:
             differs = mine[positions] != theirs
             if differs.any():
                 first = int(np.argmax(differs))
@@ -1333,6 +1647,8 @@ class Task:
                 f"copy records, policy_id {COPY_ID_OFFSET} + i for a policy i with a copy)"
             )
         positions: npt.NDArray[np.int64] = np.where(original, ids - 1, copy_position)
+        if on.claim_count is None:  # an unlabelled dataset has no counts to compare
+            return positions
         expected = np.where(original, self._data.claim_count[positions], np.int64(0))
         differs = expected != on.claim_count
         if differs.any():
@@ -1347,7 +1663,7 @@ class Task:
             )
         return positions
 
-    def evaluate(self, pred_rate: npt.ArrayLike, *, on: Dataset) -> metrics.Report:
+    def evaluate(self, pred_rate: npt.ArrayLike, /, *, on: Dataset) -> metrics.Report:
         """Score predictions against the true frequency.
 
         Parameters
@@ -1355,7 +1671,7 @@ class Task:
         pred_rate : array-like
             Predicted annual claim frequency (not the expected number of
             claims), one finite, strictly positive number per policy of `on`,
-            in the order of `on`.
+            in the order of `on`. Positional only.
         on : Dataset
             The policies the predictions are for: a dataset of this task,
             usually the test part of `split`. Policies are identified by
@@ -1370,10 +1686,10 @@ class Task:
         Returns
         -------
         Report
-            The report of `insbench.metrics.evaluate`, unchanged: Score,
-            Excess, Gini, calibration and the rest. ``print(report)`` shows a
-            compact table. The truth, the exposure and the claim counts are
-            the task's clean values of each row's policy: on a defect task a
+            The report of `insbench.evaluate`, unchanged: Score, Excess,
+            Gini, calibration and the rest. ``print(report)`` shows a compact
+            table. The truth, the exposure and the claim counts are the
+            task's clean values of each row's policy: on a defect task a
             copy row counts with its policy's clean exposure and claims, and
             ``total_exposure`` and the observed deviances are those of the
             clean exposure, not of ``on.exposure``.
@@ -1383,11 +1699,11 @@ class Task:
         TypeError
             If `on` is not a `Dataset`, or `pred_rate` is not numeric.
         ValueError
-            If `on` does not belong to this task (unknown ``policy_id``, or
-            an exposure, claim count or start date that differs from the
-            task's) or has no policies, or if `pred_rate` has the wrong
-            length or shape, or values that are missing, not finite or not
-            positive.
+            If `on` has no claim counts (an unlabelled part, spec §14.10.2),
+            does not belong to this task (unknown ``policy_id``, or an
+            exposure, claim count or start date that differs from the task's)
+            or has no policies, or if `pred_rate` has the wrong length or
+            shape, or values that are missing, not finite or not positive.
 
         Examples
         --------
@@ -1399,7 +1715,7 @@ class Task:
         >>> report.n_policies, bool(report.excess > 0), bool(report.score <= 0)
         (400, True, True)
         """
-        positions = self._positions(on, "Task.evaluate")
+        positions = self._positions(on, "Task.evaluate", labels=True)
         if positions.size == 0:
             raise ValueError("the dataset has no policies: there is nothing to evaluate")
         # The clean exposure and counts of the rows' policies (spec §13.8): on a task without
@@ -1417,7 +1733,7 @@ class Task:
             product: FloatArray = self._lambda_true[positions] * self._mu_true[positions]
         return product
 
-    def evaluate_severity(self, pred_severity: npt.ArrayLike, *, on: Dataset) -> metrics.Report:
+    def evaluate_severity(self, pred_severity: npt.ArrayLike, /, *, on: Dataset) -> metrics.Report:
         """Score predicted mean claim amounts against the true severity (spec §10.7).
 
         The prediction is scored on every policy of `on`, also on those
@@ -1430,7 +1746,7 @@ class Task:
         ----------
         pred_severity : array-like
             Predicted mean amount of one claim, one finite, strictly positive
-            number per policy of `on`, in the order of `on`.
+            number per policy of `on`, in the order of `on`. Positional only.
         on : Dataset
             The policies the predictions are for: a dataset of this task (see
             `evaluate`), usually the test part of `split`. Any subset,
@@ -1443,7 +1759,7 @@ class Task:
         Returns
         -------
         Report
-            The report of `insbench.metrics.evaluate_severity`, with
+            The report of `insbench.evaluate_severity`, with
             ``target="severity"`` and ``power=2.0``: Score, Excess, Gini,
             calibration and the rest. The observed deviances are per observed
             claim and ``NaN`` when the policies of `on` have no claims.
@@ -1453,10 +1769,11 @@ class Task:
         TypeError
             If `on` is not a `Dataset`, or `pred_severity` is not numeric.
         ValueError
-            If `on` does not belong to this task (unknown ``policy_id``, or
-            an exposure or claim count that differs from the task's) or has
-            no policies, or if `pred_severity` has the wrong length or shape,
-            or values that are missing, not finite or not positive.
+            If `on` has no claim counts (an unlabelled part, spec §14.10.2),
+            does not belong to this task (unknown ``policy_id``, or an
+            exposure, claim count or start date that differs from the task's)
+            or has no policies, or if `pred_severity` has the wrong length or
+            shape, or values that are missing, not finite or not positive.
 
         See Also
         --------
@@ -1476,7 +1793,7 @@ class Task:
         >>> report.target, report.n_claims == len(test.claims), bool(report.score <= 0)
         ('severity', True, True)
         """
-        positions = self._positions(on, "Task.evaluate_severity")
+        positions = self._positions(on, "Task.evaluate_severity", labels=True)
         if positions.size == 0:
             raise ValueError("the dataset has no policies: there is nothing to evaluate")
         rows = self._claim_rows(positions)
@@ -1492,7 +1809,7 @@ class Task:
         )
 
     def evaluate_pure_premium(
-        self, pred_premium: npt.ArrayLike, *, on: Dataset, power: float = 1.5
+        self, pred_premium: npt.ArrayLike, /, *, on: Dataset, power: float = 1.5
     ) -> metrics.Report:
         """Score predicted pure premiums against the true pure premium (spec §10.7).
 
@@ -1507,7 +1824,7 @@ class Task:
         pred_premium : array-like
             Predicted annual pure premium (expected total claim amount per
             year of exposure, not per policy), one finite, strictly positive
-            number per policy of `on`, in the order of `on`.
+            number per policy of `on`, in the order of `on`. Positional only.
         on : Dataset
             The policies the predictions are for: a dataset of this task (see
             `evaluate_severity`). The observed deviances use the total amount
@@ -1520,7 +1837,7 @@ class Task:
         Returns
         -------
         Report
-            The report of `insbench.metrics.evaluate_pure_premium`, with
+            The report of `insbench.evaluate_pure_premium`, with
             ``target="pure_premium"`` and the power.
 
         Raises
@@ -1529,7 +1846,8 @@ class Task:
             If `on` is not a `Dataset`, `pred_premium` is not numeric or
             `power` is not a real number.
         ValueError
-            If `on` does not belong to this task or has no policies, if
+            If `on` has no claim counts (an unlabelled part, spec §14.10.2),
+            does not belong to this task or has no policies, if
             `pred_premium` has the wrong length or shape, or values that are
             missing, not finite or not positive, or if `power` is outside
             ``(1, 2)``.
@@ -1553,7 +1871,7 @@ class Task:
         >>> report.target, report.power, bool(report.score <= 0)
         ('pure_premium', 1.2, True)
         """
-        positions = self._positions(on, "Task.evaluate_pure_premium")
+        positions = self._positions(on, "Task.evaluate_pure_premium", labels=True)
         if positions.size == 0:
             raise ValueError("the dataset has no policies: there is nothing to evaluate")
         rows = self._claim_rows(positions)
@@ -1583,7 +1901,8 @@ class Task:
         ----------
         on : Dataset
             A dataset of this task (see `evaluate`), for example ``task.data``
-            for all policies.
+            for all policies. An unlabelled part of the task works too (its
+            claim counts are not compared, spec §14.10.2).
 
         Returns
         -------
@@ -1606,7 +1925,7 @@ class Task:
             in calendar time and ``lambda_true`` is its average over the
             policy's period; under ``inflation`` ``mu_true`` is the mean claim
             amount over the period, weighted by the claim times. Without them
-            (the presets) they depend on the features alone. The table is a
+            (levels 0 to 3) they depend on the features alone. The table is a
             copy.
 
         Raises
@@ -1626,7 +1945,7 @@ class Task:
         >>> bool((truth["pp_true"] == truth["lambda_true"] * truth["mu_true"]).all())
         True
         """
-        positions = self._positions(on, "Task.truth")
+        positions = self._positions(on, "Task.truth", labels=False)
         return pd.DataFrame(
             {
                 "policy_id": on.policy_id.copy(),
@@ -1663,8 +1982,10 @@ class Task:
             ``n_policies``), the clean ``X`` with the dtypes of the task
             without defects and a fresh ``RangeIndex``, the clean exposure,
             the claim count and the claims of the policy (with their
-            ``claim_date``) and its start date. A new dataset that shares no
-            writable memory with the task. ``task.clean_data(task.data)`` is
+            ``claim_date``) and its start date; for an unlabelled `on` an
+            unlabelled dataset, without claim counts and claims (spec
+            §14.10.2). A new dataset that shares no writable memory with the
+            task. ``task.clean_data(task.data)`` is
             the ``data`` of the same task with every defect knob at 0, and
             likewise for both parts of both splits.
 
@@ -1686,7 +2007,7 @@ class Task:
         Examples
         --------
         >>> from insbench import make_task
-        >>> task = make_task(2, n_policies=1_000, dgp_seed=7, seed=42,
+        >>> task = make_task(0, n_policies=1_000, dgp_seed=7, seed=42,
         ...                  overrides={"missing_rate": 0.1, "duplicate_rate": 0.05})
         >>> data = task.data  # observed records: each copy follows its original
         >>> task.n_policies, len(data), int(data.X["bonus_malus"].isna().sum())
@@ -1694,7 +2015,7 @@ class Task:
         >>> clean = task.clean_data(data)
         >>> len(clean), int(clean.X.isna().sum().sum()), str(clean.X["bonus_malus"].dtype)
         (1000, 0, 'int64')
-        >>> twin = make_task(2, n_policies=1_000, dgp_seed=7, seed=42)  # no defects
+        >>> twin = make_task(0, n_policies=1_000, dgp_seed=7, seed=42)  # no defects
         >>> clean == twin.data
         True
         >>> train, test = task.split()
@@ -1702,27 +2023,26 @@ class Task:
         >>> task.evaluate(pred, on=test) == task.evaluate(pred, on=task.clean_data(test))
         True
         """
-        positions = self._positions(on, "Task.clean_data")
+        positions = self._positions(on, "Task.clean_data", labels=False)
         # The first record of each policy, in the order of first appearance.
         _, first = np.unique(positions, return_index=True)
-        return self._part(positions[np.sort(first)])
+        return self._part(positions[np.sort(first)], labelled=on.claim_count is not None)
 
     def ceilings(self, *, on: Dataset) -> Ceilings:
         """Return the largest Score a linear and an additive model can reach on a dataset.
 
-        The ceilings are those of the claim frequency (`evaluate`) only: in
-        insbench 0.2 there are no ceilings for the severity
-        (`evaluate_severity`) or the pure premium (`evaluate_pure_premium`).
+        The ceilings are those of the claim frequency (`evaluate`) only.
+        insbench has none for the severity (`evaluate_severity`) or the pure
+        premium (`evaluate_pure_premium`).
 
         The ceiling of a model class is the Score of its best predictor,
-        ``1 - min Excess / Excess(c*)``: the Kullback-Leibler projection of
-        the true frequency on the class (see `insbench.ceilings`). It is the
-        in-sample optimum of the class on `on`: a fitted model of the class
-        stays below it by its estimation error plus any approximation error
-        against the class, and the optimum overstates what unlimited training
-        data would give by about 0.003 on a 40,000-policy test part, more on
-        small datasets. The levels are defined through these ceilings (spec
-        §9).
+        ``1 - min Excess / Excess(c*)``: the Kullback-Leibler projection of the
+        true frequency on the class (spec §9). It is the in-sample optimum of
+        the class on `on`: a fitted model of the class stays below it by its
+        estimation error plus any approximation error against the class, and
+        the optimum overstates what unlimited training data would give by about
+        0.003 on a 40,000-policy test part, more on small datasets. The levels
+        are defined through these ceilings (spec §9).
 
         Parameters
         ----------
@@ -1741,16 +2061,17 @@ class Task:
             Both are ``NaN`` when all true frequencies of `on` are equal.
             ``area``, the noise features and the high-cardinality columns
             ``vehicle_model`` and ``postcode`` are part of neither class (spec
-            §12.6, D-097): at level 3, one minus the additive ceiling holds
-            the vehicle-model and postcode effects together with the
-            interactions.
+            §12.6, D-097): at levels 3 and 4, one minus the additive ceiling
+            holds the vehicle-model and postcode effects together with the
+            interactions, at level 4 the concept drift as well.
 
         Raises
         ------
         TypeError
             If `on` is not a `Dataset`.
         ValueError
-            If `on` does not belong to this task or has no policies.
+            If `on` has no claim counts (an unlabelled part, spec §14.10.2),
+            does not belong to this task or has no policies.
         RuntimeError
             If a projection does not converge (not expected; please report).
 
@@ -1773,7 +2094,7 @@ class Task:
         >>> round(ceilings.linear, 9)  # level 0 is log-linear in the GLM design
         1.0
         """
-        positions = self._positions(on, "Task.ceilings")
+        positions = self._positions(on, "Task.ceilings", labels=True)
         if positions.size == 0:
             raise ValueError("the dataset has no policies: there are no ceilings to compute")
         features = self._data.X[[*NUMERIC_FEATURES, *CATEGORICAL_FEATURES]].take(positions)
@@ -1910,8 +2231,10 @@ class Task:
             calibration targets and the statistics achieved on this portfolio,
             claims and high-cardinality columns included, with those of the
             observed records last, the data licence and the disclaimer (card
-            schema version 4, spec §13.11). A new, independent card on every
-            call; equal tasks give equal cards and byte-identical JSON.
+            schema version 4, spec §14.10.6). A new, independent card on every
+            call; equal tasks give equal cards and byte-identical JSON. A task
+            with a keyed sample seed (a hidden suite task) has no card:
+            ``TypeError``.
 
         Examples
         --------
@@ -1924,7 +2247,8 @@ class Task:
         >>> text = card.to_json()  # strict JSON, ready for a card.json file
         >>> card.corruption is None  # no data defects
         True
-        >>> card = make_task(4, n_policies=1_000, dgp_seed=7, seed=42).card()
+        >>> defects = {"missing_rate": 0.1, "missing_mechanism": "MNAR", "duplicate_rate": 0.05}
+        >>> card = make_task(0, n_policies=1_000, dgp_seed=7, seed=42, overrides=defects).card()
         >>> card.corruption["missing"]["mechanism"], card.corruption["duplicates"]["id_offset"]
         ('MNAR', 1000000000)
         >>> observed = card.calibration["achieved"]["observed"]
@@ -1962,6 +2286,13 @@ class Task:
         knobs = self.knobs
         preset = LEVELS.get(self._level)
         name = f" {preset.name!r}" if preset is not None else ""
+        if isinstance(self._seed, KeyedSeed):
+            # A hidden suite task: neither seed is printed, and no total of its data, from
+            # which the published training part would give those of the test part (spec §14.5.5).
+            return (
+                f"Task(level={self._level}{name}, n_policies={self.n_policies:,}, "
+                "dgp_seed=<hidden>, seed=<keyed>)"
+            )
         lines = [
             f"Task(level={self._level}{name}, n_policies={self.n_policies:,}, "
             f"dgp_seed={self.dgp_seed}, seed={self._seed})"
@@ -2162,7 +2493,7 @@ def _restore_task(
         data=data,
         lambda_true=lambda_true,
         mu_true=mu_true,
-        claim_policy=np.repeat(np.arange(len(data), dtype=np.int64), data.claim_count),
+        claim_policy=np.repeat(np.arange(len(data), dtype=np.int64), claim_counts(data, "Task")),
         claim_amount=claim_amount,
         start_day=start_day,
         claim_offset=claim_offset,
@@ -2226,6 +2557,17 @@ def make_task(
         positive and `n_policies` is not below 1,000,000,000.
     NotImplementedError
         If the level or a knob arrives in a later version of insbench.
+    insbench.WorldError
+        If no world can be built for the knobs and `dgp_seed` (not expected
+        at the presets; another `dgp_seed` gives another world).
+
+    Warns
+    -----
+    insbench.ReproducibilityWarning
+        Once per process, if the running numpy is not a verified numpy
+        release (``docs/stability.md``): the data is generated as usual, but
+        the promise that it equals the reference data holds only on a
+        verified release (spec §14.11.4).
 
     Notes
     -----
@@ -2234,9 +2576,10 @@ def make_task(
     The two seeds never interact. The world depends only on `dgp_seed` and
     the knobs; the features, the exposure and the split depend only on `seed`
     and the knobs of the portfolio; the claim counts and amounts depend on
-    both. The same arguments always give the same task: integer and
-    categorical data are identical on every platform and supported numpy
-    version, floats agree to a relative tolerance of 1e-10.
+    both. The same arguments always give the same task. Across the platforms
+    and numpy releases that ``docs/stability.md`` lists as verified, integer,
+    categorical and date data are identical and floats agree to a relative
+    tolerance of 1e-10.
 
     Every policy starts on a day from 2021-01-01 to 2025-12-31, drawn
     uniformly from the sample stream ``timeline/start``, and runs for its
@@ -2247,16 +2590,17 @@ def make_task(
     are uniform on the period.
 
     Three knobs make the portfolio and the truth move in calendar time (spec
-    §12.8), each 0 (off) at every preset:
+    §12.8), each 0 (off) at levels 0 to 3 and positive at level 4:
 
     * ``covariate_drift`` shifts the mix of the portfolio with the start
       date: drivers and vehicles get older, diesel gives way to hybrids,
       density rises. The truth stays the same function of the features.
     * ``concept_drift`` moves the true frequency from the world's to a
       second, drift world over the six years of the calendar, with a level
-      trend. ``lambda_true`` is then the average of the rate over the
-      policy's period, so the expected number of claims is still ``exposure
-      * lambda_true``, and the claim days follow the rate within the period.
+      trend. ``lambda_true`` is then the average of the rate over the policy's
+      period, so the expected number of claims is still
+      ``exposure * lambda_true``, and the claim days follow the rate within the
+      period.
     * ``inflation`` multiplies every claim amount by the price index
       ``(1 + inflation) ** t`` at its claim time ``t`` (years since
       2021-01-01, price level 1 there); ``mu_true`` is the mean claim amount
@@ -2300,13 +2644,13 @@ def make_task(
     Examples
     --------
     >>> from insbench import make_task
-    >>> task = make_task(level=2, n_policies=1_000, dgp_seed=7, seed=42,
+    >>> task = make_task(level=1, n_policies=1_000, dgp_seed=7, seed=42,
     ...                  overrides={"n_noise_features": 3})
     >>> task.n_policies, task.data.X.shape
     (1000, (1000, 13))
     >>> list(task.data.X.columns[-4:])
     ['area', 'aux_01', 'aux_02', 'aux_03']
-    >>> same = make_task(level=2, n_policies=1_000, dgp_seed=7, seed=42,
+    >>> same = make_task(level=1, n_policies=1_000, dgp_seed=7, seed=42,
     ...                  overrides={"n_noise_features": 3})
     >>> same.data == task.data
     True
@@ -2352,6 +2696,7 @@ def make_task(
     world_seed = check_seed(dgp_seed, "dgp_seed")
     sample_seed = check_seed(seed, "seed")
     check_copy_ids(n, knobs)  # spec §13.1 (D-130): a copy id never equals an original id
+    check_numpy()  # spec §14.11.4: one ReproducibilityWarning per process on an unverified numpy
 
     world = build_world(knobs, world_seed)
     # Step 3 of spec §12.3: the start days, a draw of their own that no other draw depends on.

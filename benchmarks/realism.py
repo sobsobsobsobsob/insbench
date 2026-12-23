@@ -55,8 +55,9 @@ recorded total exposure. The freMTPL2 numbers are the aggregates of D-132
 
 The report informs calibration, so it runs on the tuning worlds only:
 ``dgp_seed`` 1000-1019 (v0.1 and v0.2, D-023), 2000-2019 (v0.3, D-090) and
-3000-3019 (v0.4, D-129) are the pre-registered acceptance worlds and are
-refused, and so is their
+3000-3019 (v0.4, D-129) are the pre-registered acceptance worlds, and
+4000-4019, 5000-5019 and 10000-10999 the reserved worlds of v1.0 (D-157); all
+are refused, and so is their
 use as the sample seed ``--seed`` of other worlds (a portfolio is a function
 of its sample seed, D-058). Levels are those that `insbench.list_levels` marks as
 available. Measured on a laptop in one process at 200,000 policies,
@@ -73,7 +74,13 @@ Usage::
     python benchmarks/realism.py run quick.jsonl --levels 0 --first 0 --last 4 \
         --settings default heavy_tail --n-policies 50000
     python benchmarks/realism.py run defects.jsonl --levels 4 --settings default --workers 3
+    python benchmarks/realism.py run frailty.jsonl --first 0 --last 19 --seed 0 \
+        --override frailty_var=0.5 --workers 3   # one knob off its preset
     python benchmarks/realism.py summary realism.jsonl
+
+``--override KEY=VALUE`` (repeatable; spec §14.3.8) adds a knob override on top of each
+setting's (replacing a setting's value for the same knob); the line's ``overrides`` is then
+the canonical JSON of the effective overrides. Without ``--override`` nothing changes.
 """
 
 from __future__ import annotations
@@ -88,7 +95,7 @@ import statistics
 import sys
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 # One numerical thread per process; set before numpy is imported (also in the
@@ -106,7 +113,12 @@ from scipy.special import betainc  # noqa: E402
 
 import insbench  # noqa: E402
 from insbench import list_levels, make_task  # noqa: E402
-from insbench.config import COPY_ID_OFFSET, DEFECT_KNOBS, check_n_policies  # noqa: E402
+from insbench.config import (  # noqa: E402
+    COPY_ID_OFFSET,
+    DEFECT_KNOBS,
+    KNOB_NAMES,
+    check_n_policies,
+)
 from insbench.corruption import error_columns  # noqa: E402
 from insbench.portfolio import feature_dag  # noqa: E402
 from insbench.rng import check_seed  # noqa: E402
@@ -123,8 +135,12 @@ ACCEPTANCE_RANGES = (
     (ACCEPTANCE_WORLDS, "D-023"),
     (ACCEPTANCE_WORLDS_V03, "D-090"),
     (ACCEPTANCE_WORLDS_V04, "D-129"),
+    (range(4000, 4020), "D-157, D-174"),
+    (range(5000, 5020), "D-157, D-179"),
+    (range(10000, 11000), "D-157, D-174"),
 )
-"""Every range of acceptance worlds with the decision that fixes it."""
+"""Every range of reserved worlds with the decision that fixes it: the acceptance worlds of
+v0.1-v0.4 and the reserved worlds of v1.0 (4000-4019, never built, D-217; D-071; family worlds)."""
 FREMTPL2_CLAIMANT_COPY_BOUND = 0.0137
 """freMTPL2: at most this share of the rows with claims has a zero-claim twin with the same
 features and exposure (D-132, spec §13.7); the bound for ``duplicate_rate``."""
@@ -574,6 +590,39 @@ def overrides_key(overrides: dict[str, Any]) -> str:
     return json.dumps(overrides, sort_keys=True)
 
 
+def parse_override(text: str) -> tuple[str, Any]:
+    """Parse one ``--override KEY=VALUE`` as ``score_table.parse_override`` (spec §14.3.8).
+
+    ``KEY`` must be in `insbench.config.KNOB_NAMES`; ``VALUE`` is parsed as
+    JSON, otherwise taken as a string.
+
+    Raises
+    ------
+    argparse.ArgumentTypeError
+        If there is no ``=`` or ``KEY`` is not a knob.
+
+    Examples
+    --------
+    >>> parse_override("severity_family=lognormal"), parse_override("tail_prob=0.05")
+    (('severity_family', 'lognormal'), ('tail_prob', 0.05))
+    """
+    key, separator, value = text.partition("=")
+    if not separator or key not in KNOB_NAMES:
+        raise argparse.ArgumentTypeError(
+            f"expected KEY=VALUE with KEY one of the knobs (insbench.config.KNOB_NAMES), "
+            f"got {text!r}"
+        )
+    try:
+        return key, json.loads(value)
+    except json.JSONDecodeError:
+        return key, value
+
+
+def setting_overrides(setting: str, extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Return the overrides of a task: the setting's, then the ``--override`` knobs `extra`."""
+    return {**SETTINGS[setting], **(extra or {})}
+
+
 def sampling_key(seed: int | None) -> str:
     """Describe how the sample seed of a world is chosen, used to group and resume tasks.
 
@@ -595,14 +644,15 @@ def sampling_key(seed: int | None) -> str:
     return "seed = dgp_seed" if seed is None else f"seed = {seed}"
 
 
-def describe_task(job: tuple[int, str, int, int | None, int]) -> dict[str, Any]:
+def describe_task(job: tuple[Any, ...]) -> dict[str, Any]:
     """Generate one task and compute its portfolio statistics.
 
     Parameters
     ----------
     job : tuple
-        ``(level, setting, dgp_seed, seed, n_policies)``; ``setting`` is a
-        key of `SETTINGS`, ``seed`` ``None`` means ``seed = dgp_seed``.
+        ``(level, setting, dgp_seed, seed, n_policies)``, optionally followed
+        by the ``--override`` knobs (a dict); ``setting`` is a key of
+        `SETTINGS`, ``seed`` ``None`` means ``seed = dgp_seed``.
 
     Returns
     -------
@@ -654,8 +704,8 @@ def describe_task(job: tuple[int, str, int, int | None, int]) -> dict[str, Any]:
         policies (``task.clean_data(task.data)``), and the line adds the
         realised defects of the observed records (`defect_statistics`).
     """
-    level, setting, dgp_seed, seed, n_policies = job
-    overrides = SETTINGS[setting]
+    level, setting, dgp_seed, seed, n_policies, *rest = job
+    overrides = setting_overrides(setting, rest[0] if rest else None)
     sample_seed = dgp_seed if seed is None else seed
     start = time.perf_counter()
     task = make_task(
@@ -942,6 +992,7 @@ def run(
     workers: int,
     *,
     seed: int | None = None,
+    overrides: Mapping[str, Any] | None = None,
 ) -> int:
     """Describe every missing task and append it to `path`.
 
@@ -955,14 +1006,19 @@ def run(
         Keys of `SETTINGS` to run at each level.
     dgp_seeds : iterable of int
         Worlds to run for each level and setting; valid seeds
-        (`insbench.rng.check_seed`), none of 1000-1019, 2000-2019 and 3000-3019.
+        (`insbench.rng.check_seed`), none of the reserved ranges of
+        `ACCEPTANCE_RANGES` (1000-1019, 2000-2019, 3000-3019, 4000-4019,
+        5000-5019, 10000-10999).
     n_policies : int
         Policies per task, at least 1 (`insbench.config.check_n_policies`).
     workers : int
         Number of worker processes, at least 1; 1 runs in this process.
     seed : int, optional
-        Sample seed of every world (`insbench.rng.check_seed`), none of
-        1000-1019, 2000-2019 and 3000-3019; by default ``seed = dgp_seed``.
+        Sample seed of every world (`insbench.rng.check_seed`), none of the
+        ranges of `ACCEPTANCE_RANGES`; by default ``seed = dgp_seed``.
+    overrides : mapping, optional
+        The ``--override`` knobs, on top of each setting's
+        (`setting_overrides`).
 
     Returns
     -------
@@ -1016,14 +1072,14 @@ def run(
     )
     if acceptance:
         raise ValueError(
-            "dgp_seed must not be one of the acceptance worlds 1000-1019, 2000-2019 and "
-            f"3000-3019, got {acceptance}: the realism report informs calibration, which uses "
-            "tuning worlds only (D-023, D-090, D-129)"
+            "dgp_seed must not be one of the reserved worlds 1000-1019, 2000-2019, 3000-3019, "
+            f"4000-4019, 5000-5019 and 10000-10999, got {acceptance}: the realism report "
+            "informs calibration, which uses tuning worlds only (D-023, D-090, D-129, D-157)"
         )
     if any(seed in worlds for worlds, _ in ACCEPTANCE_RANGES):
         raise ValueError(
-            f"seed must not be the sample seed of an acceptance world, got {seed}: a portfolio "
-            "is a function of its sample seed (D-058, D-090, D-129)"
+            f"seed must not be the sample seed of a reserved world, got {seed}: a portfolio "
+            "is a function of its sample seed (D-058, D-090, D-129, D-157)"
         )
     level_list = list(dict.fromkeys(levels))
     available = available_levels()
@@ -1046,9 +1102,10 @@ def run(
         )
     sampling = sampling_key(seed)
     done = {resume_key(row) for row in rows}
-    keys = {name: overrides_key(SETTINGS[name]) for name in names}
-    jobs = [
-        (level, name, dgp_seed, seed, n_policies)
+    extra = dict(overrides) if overrides else None
+    keys = {name: overrides_key(setting_overrides(name, extra)) for name in names}
+    jobs: list[tuple[Any, ...]] = [
+        (level, name, dgp_seed, seed, n_policies, *([extra] if extra else []))
         for level in level_list
         for name in names
         for dgp_seed in seeds
@@ -1462,6 +1519,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     run_parser.add_argument("--n-policies", type=int, default=N_POLICIES)
     run_parser.add_argument("--workers", type=int, default=1, help="worker processes")
+    run_parser.add_argument(
+        "--override",
+        type=parse_override,
+        action="append",
+        default=None,
+        metavar="KEY=VALUE",
+        help="one knob override on top of each setting's, repeatable; VALUE as JSON, else a "
+        "string (e.g. severity_family=lognormal)",
+    )
     summary_parser = commands.add_parser("summary", help="print the Markdown summary of a file")
     summary_parser.add_argument("path", help="output file of run")
     args = parser.parse_args(argv)
@@ -1503,6 +1569,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 check_seed(args.seed, "seed")
         except ValueError as error:
             run_parser.error(str(error))
+        args.overrides = None
+        for key, value in args.override or []:
+            args.overrides = args.overrides or {}
+            if key in args.overrides and args.overrides[key] != value:
+                run_parser.error(
+                    f"the knob {key!r} is overridden twice: {args.overrides[key]!r} and {value!r}"
+                )
+            args.overrides[key] = value
     return args
 
 
@@ -1534,6 +1608,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.n_policies,
                 args.workers,
                 seed=args.seed,
+                overrides=args.overrides,
             )
             print(
                 f"described {count} tasks into {args.path} "

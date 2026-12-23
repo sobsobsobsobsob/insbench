@@ -1,0 +1,120 @@
+# The documentation site (D-180; spec §14.9.9 and §14.12). Build: `mkdocs build --strict`
+# (extra `docs`). The leaderboard table `docs/leaderboard/index.md` is committed as a
+# placeholder and rewritten by `python -m leaderboard.build_site` in the workflow checkout
+# of `.github/workflows/pages.yml` before the build. The site loads nothing from a third
+# party: no web fonts, no analytics, no remote script.
+site_name: insbench
+# GitHub Pages serves the site below /insbench/. Only the page for missing addresses (404.html)
+# and sitemap.xml depend on this.
+site_url: https://sobsobsobsobsob.github.io/insbench/
+site_description: >-
+  Synthetic insurance datasets with known ground truth and tunable difficulty, plus
+  oracle-relative model evaluation.
+docs_dir: docs
+site_dir: site
+copyright: >-
+  Code: MIT licence. Generated data: CC0 1.0. Synthetic data; no generated number describes
+  a real insurer, portfolio or tariff.
+
+theme:
+  name: material
+  font: false
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+
+# The overview is the owner's requirements document for the agents, not a page of the site;
+# the preprint is built by pandoc (package PAPER).
+exclude_docs: |
+  PROJECT_OVERVIEW.md
+  paper/
+
+# Pages that are built but deliberately left out of the navigation: the generated table of the
+# baseline results (package BASE, linked from results/index.md) and the release record of each
+# tagged version (linked from the runbook). Every other page must be in `nav` (strict build).
+not_in_nav: |
+  /results/suite-*.md
+  /release-records/[0-9]*.md
+
+# With --strict every warning fails the build: a broken link or anchor, a page outside the
+# navigation, a navigation entry without a file.
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+    absolute_links: info
+  links:
+    not_found: warn
+    absolute_links: info
+    unrecognized_links: warn
+    anchors: warn
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      # GitHub's heading anchors, so that links between the files of docs/ work on GitHub
+      # and on the site alike.
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  # Keeps $...$ and $$...$$ out of the Markdown parser, so formulas show as their TeX source.
+  # No MathJax is loaded, so pages for users write formulas as text (D-233).
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+plugins:
+  - search
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [.]
+          options:
+            docstring_style: numpy
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: true
+            show_signature_annotations: true
+            separate_signature: true
+            members_order: source
+            # The public classes of insbench.baselines inherit fit, predict and the fitted
+            # attributes from private base classes; show them on the public class.
+            inherited_members: true
+            filters: ["!^_"]
+            heading_level: 2
+
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Suite: suite.md
+  - Leaderboard:
+      - Table: leaderboard/index.md
+      - How to submit: leaderboard/submit.md
+      - Rules 2027.1-r1: leaderboard/rules.md
+  - Results: results/index.md
+  - API reference:
+      - Overview: api/index.md
+      - insbench: api/insbench.md
+      - insbench.baselines: api/baselines.md
+      - insbench.suite (provisional): api/suite.md
+      - Command line: api/cli.md
+  - Stability: stability.md
+  - Limitations: limitations.md
+  - Acceptance: acceptance.md
+  - Reference record:
+      - Specification: spec.md
+      - Decisions: decisions.md
+      - Calibration: calibration.md
+  - Maintainers:
+      - Release runbook: release.md
+      - Release records: release-records/README.md

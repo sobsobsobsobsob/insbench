@@ -1179,26 +1179,24 @@ def list_levels() -> pd.DataFrame:
     pandas.DataFrame
         One row per level 0 to 4 (the row label equals the level), with columns
 
-        * ``level`` (int64), ``name``, ``since`` (the insbench version in
-          which the level becomes available), ``available`` (bool: whether this
-          version implements it), ``structure`` (what the level adds to the
-          true frequency) and ``description``;
+        * ``level`` (int64), ``name``, ``since`` (the insbench version that
+          added the level), ``available`` (bool: whether this version
+          implements it, true for all five levels), ``structure`` (what the
+          level adds to the true frequency) and ``description``;
         * one column per knob, named as in ``overrides``: the level's preset
           value. ``weights`` holds ``(lin, nonlin, inter)`` tuples,
           ``severity_family`` and ``missing_mechanism`` strings (all three
           ``object`` dtype); integer knobs
           (including the counts ``n_vehicle_models`` and ``n_postcodes``) use
           the nullable ``Int64`` dtype and the other knobs ``float64``.
-          Knob values are missing (``isna``) for levels that are not available
-          yet.
 
     See Also
     --------
-    resolve_knobs : The knobs of a level with overrides applied.
+    make_task : Generate a task at a level; ``overrides`` replaces knob values.
 
     Examples
     --------
-    >>> from insbench.config import list_levels
+    >>> from insbench import list_levels
     >>> levels = list_levels()
     >>> levels[["level", "name", "since", "available"]]
        level          name since  available

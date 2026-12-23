@@ -89,6 +89,14 @@ Usage::
     python benchmarks/level4_tuning.py summary screen4.jsonl confirm4.jsonl
     python benchmarks/level4_tuning.py screen smoke.jsonl --first 0 --last 1 \
         --n-policies 20000                       # a smoke test, no verdict
+    python benchmarks/level4_tuning.py screen screen4n.jsonl --candidates 0 \
+        --override n_noise_features=20 --workers 4   # the chain with one knob off the preset
+
+``--override KEY=VALUE`` (repeatable; spec §14.3.8) adds a knob override to every task, on
+top of the candidate's (and of the twin's): such lines gain ``"overrides"`` (canonical JSON
+of the ``--override`` knobs) and are summarized apart; the knobs the rule tunes or the twin
+sets (``missing_rate``, ``error_rate`` and the defect knobs) cannot be overridden. Without
+``--override`` nothing changes.
 """
 
 from __future__ import annotations
@@ -148,7 +156,8 @@ NOISE_SEEDS = range(1, 21)
 """Sample seeds of the noise estimate: neither acceptance worlds nor acceptance seeds."""
 ALLOWED_SEEDS = range(0, 100)
 """Every ``dgp_seed`` and ``seed`` of this tool: the tuning range, which contains no
-acceptance world or seed (1000-1019, 2000-2019, 3000-3019; D-023, D-090, D-129)."""
+acceptance world or seed (1000-1019, 2000-2019, 3000-3019; D-023, D-090, D-129) and no reserved
+world of v1.0 (4000-4019, 5000-5019, 10000-10999; D-157)."""
 N_CANDIDATES = 9
 """Candidates j = 0, ..., 8 (spec §13.10)."""
 MISSING_START, MISSING_STEP, MISSING_CAP = 0.03, 0.01, 0.10
@@ -305,8 +314,9 @@ def check_seeds(dgp_seeds: Iterable[int], seeds: Iterable[int]) -> None:
         outside = sorted({value for value in values if value not in ALLOWED_SEEDS})
         if outside:
             raise ValueError(
-                "the level-4 tuning runs on dgp_seed and seed 0-99 only (never the acceptance "
-                "worlds 1000-1019, 2000-2019, 3000-3019 or their seeds), got "
+                "the level-4 tuning runs on dgp_seed and seed 0-99 only (never the reserved "
+                "worlds 1000-1019, 2000-2019, 3000-3019, 4000-4019, 5000-5019, 10000-10999 or "
+                "their seeds), got "
                 f"{name} {outside[:5]}"
             )
 
@@ -327,6 +337,28 @@ def knobs_key(knobs: Mapping[str, Any]) -> str:
     return json.dumps(dict(knobs), sort_keys=True)
 
 
+def check_extra(extra: Mapping[str, Any] | None) -> None:
+    """Refuse ``--override`` knobs that the rule tunes or the twin sets.
+
+    Raises
+    ------
+    ValueError
+        If `extra` names ``missing_rate``, ``error_rate`` or a knob of
+        ``score_table.TWIN_OVERRIDES``.
+    """
+    fixed = sorted(set(extra or {}) & {*TUNED_KNOBS, *score_table.TWIN_OVERRIDES})
+    if fixed:
+        raise ValueError(
+            f"--override cannot set {fixed}: the rule tunes missing_rate and error_rate and the "
+            "twin sets the defect knobs (spec §13.10)"
+        )
+
+
+def task_overrides(base: Mapping[str, Any], extra: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return the overrides of a task: those of the candidate or twin, then ``--override``."""
+    return {**base, **(extra or {})}
+
+
 def twin_knobs(knobs: Mapping[str, Any]) -> dict[str, Any]:
     """Return the resolved knobs of the twin of a task with resolved `knobs`.
 
@@ -345,10 +377,19 @@ def twin_knobs(knobs: Mapping[str, Any]) -> dict[str, Any]:
 # --- screen (step 1) -------------------------------------------------------------------
 
 
-def screen_identity(j: int, dgp_seed: int, seed: int, n_policies: int) -> dict[str, Any]:
-    """Return the fields that identify a screen line, without computing it."""
+def screen_identity(
+    j: int,
+    dgp_seed: int,
+    seed: int,
+    n_policies: int,
+    extra: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return the fields that identify a screen line, without computing it.
+
+    With ``--override`` knobs `extra` the line also has ``overrides``.
+    """
     missing, error = candidate_rates(j)
-    return {
+    line = {
         "stage": "screen",
         "candidate": j,
         "missing_rate": missing,
@@ -356,8 +397,11 @@ def screen_identity(j: int, dgp_seed: int, seed: int, n_policies: int) -> dict[s
         "dgp_seed": dgp_seed,
         "seed": seed,
         "n_policies": n_policies,
-        "knobs": resolve_knobs(LEVEL, candidate_overrides(j)).to_dict(),
+        "knobs": resolve_knobs(LEVEL, task_overrides(candidate_overrides(j), extra)).to_dict(),
     }
+    if extra:
+        line["overrides"] = knobs_key(extra)
+    return line
 
 
 def screen_line(job: tuple[int, int, int, int]) -> dict[str, Any]:
@@ -366,7 +410,8 @@ def screen_line(job: tuple[int, int, int, int]) -> dict[str, Any]:
     Parameters
     ----------
     job : tuple
-        ``(candidate, dgp_seed, seed, n_policies)``.
+        ``(candidate, dgp_seed, seed, n_policies)``, optionally followed by the
+        ``--override`` knobs (a dict).
 
     Returns
     -------
@@ -382,15 +427,16 @@ def screen_line(job: tuple[int, int, int, int]) -> dict[str, Any]:
         one per defect: whether it holds), ``passes`` (all of them),
         ``version``, ``make_task_s``, ``total_s`` and ``peak_rss_mb``.
     """
-    j, dgp_seed, seed, n_policies = job
-    line = screen_identity(j, dgp_seed, seed, n_policies)
+    j, dgp_seed, seed, n_policies, *rest = job
+    extra = rest[0] if rest else None
+    line = screen_identity(j, dgp_seed, seed, n_policies, extra)
     start = time.perf_counter()
     task = make_task(
         LEVEL,
         n_policies=n_policies,
         dgp_seed=dgp_seed,
         seed=seed,
-        overrides=candidate_overrides(j),
+        overrides=task_overrides(candidate_overrides(j), extra),
     )
     line["make_task_s"] = round(time.perf_counter() - start, 3)
     train, test = task.split(RANDOM, test_size=TEST_SIZE)
@@ -451,22 +497,24 @@ def confirm_identity(
     version: str,
     split: str,
     model: str,
+    extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return the fields that identify a confirm line, without computing it.
 
     ``candidate`` is ``None`` for the twin (`CLEAN`), which every candidate
     shares; ``role`` is ``"noise"`` for ``dgp_seed`` `NOISE_DGP_SEED` with a
-    sample seed other than `TUNING_SEED`, ``"world"`` otherwise.
+    sample seed other than `TUNING_SEED`, ``"world"`` otherwise. With
+    ``--override`` knobs `extra` the line also has ``overrides``.
     """
     if version == CLEAN:
-        knobs = resolve_knobs(LEVEL, score_table.TWIN_OVERRIDES).to_dict()
+        knobs = resolve_knobs(LEVEL, task_overrides(score_table.TWIN_OVERRIDES, extra)).to_dict()
         rates: tuple[float | None, float | None] = (None, None)
     else:
         if j is None:
             raise ValueError("an observed line needs a candidate")
-        knobs = resolve_knobs(LEVEL, candidate_overrides(j)).to_dict()
+        knobs = resolve_knobs(LEVEL, task_overrides(candidate_overrides(j), extra)).to_dict()
         rates = candidate_rates(j)
-    return {
+    line = {
         "stage": "confirm",
         "role": "world" if seed == TUNING_SEED else "noise",
         "candidate": None if version == CLEAN else j,
@@ -480,6 +528,9 @@ def confirm_identity(
         "model": model,
         "knobs": knobs,
     }
+    if extra:
+        line["overrides"] = knobs_key(extra)
+    return line
 
 
 def confirm_key(line: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -504,8 +555,8 @@ def confirm_lines(job: dict[str, Any]) -> list[dict[str, Any]]:
     job : dict
         ``candidate`` (None for the twin), ``dgp_seed``, ``seed``,
         ``n_policies``, ``version`` (`OBSERVED` or `CLEAN`), ``split``
-        (`RANDOM` or `OUT_OF_TIME`) and ``models`` (model keys of
-        ``score_table``).
+        (`RANDOM` or `OUT_OF_TIME`), ``models`` (model keys of
+        ``score_table``) and, with ``--override``, ``overrides`` (a dict).
 
     Returns
     -------
@@ -519,7 +570,9 @@ def confirm_lines(job: dict[str, Any]) -> list[dict[str, Any]]:
         ``make_task_s`` (of the job) and ``peak_rss_mb``.
     """
     j, version, split = job["candidate"], job["version"], job["split"]
-    overrides = score_table.TWIN_OVERRIDES if version == CLEAN else candidate_overrides(j)
+    extra = job.get("overrides")
+    base = score_table.TWIN_OVERRIDES if version == CLEAN else candidate_overrides(j)
+    overrides = task_overrides(base, extra)
     start = time.perf_counter()
     task = make_task(
         LEVEL,
@@ -535,7 +588,7 @@ def confirm_lines(job: dict[str, Any]) -> list[dict[str, Any]]:
     lines = []
     for model in job["models"]:
         identity = confirm_identity(
-            j, job["dgp_seed"], job["seed"], job["n_policies"], version, split, model
+            j, job["dgp_seed"], job["seed"], job["n_policies"], version, split, model, extra
         )
         entry = score_table.fit_and_score(model, task, train, test, clean_test=clean_test)
         lines.append(
@@ -559,6 +612,7 @@ def confirm_jobs(
     noise_seeds: Sequence[int],
     n_policies: int,
     done: set[tuple[Any, ...]],
+    extra: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Return the confirm jobs whose lines are not yet in `done`, heaviest first.
 
@@ -585,22 +639,25 @@ def confirm_jobs(
             model
             for model in models
             if confirm_key(
-                confirm_identity(candidate, dgp_seed, seed, n_policies, version, split, model)
+                confirm_identity(
+                    candidate, dgp_seed, seed, n_policies, version, split, model, extra
+                )
             )
             not in done
         ]
         if missing:
-            jobs.append(
-                {
-                    "candidate": candidate,
-                    "dgp_seed": dgp_seed,
-                    "seed": seed,
-                    "n_policies": n_policies,
-                    "version": version,
-                    "split": split,
-                    "models": tuple(missing),
-                }
-            )
+            job: dict[str, Any] = {
+                "candidate": candidate,
+                "dgp_seed": dgp_seed,
+                "seed": seed,
+                "n_policies": n_policies,
+                "version": version,
+                "split": split,
+                "models": tuple(missing),
+            }
+            if extra:
+                job["overrides"] = dict(extra)
+            jobs.append(job)
     return sorted(jobs, key=lambda job: -len(job["models"]))  # stable: plan order on ties
 
 
@@ -658,6 +715,7 @@ def screen(
     *,
     n_policies: int = N_POLICIES,
     workers: int = 1,
+    overrides: Mapping[str, Any] | None = None,
 ) -> int:
     """Compute every missing screen line and append it to `path`.
 
@@ -674,6 +732,8 @@ def screen(
         Policies per task; another size is a smoke test (no verdict).
     workers : int, default 1
         Worker processes.
+    overrides : mapping, optional
+        The ``--override`` knobs, on top of every candidate's.
 
     Returns
     -------
@@ -683,19 +743,22 @@ def screen(
     Raises
     ------
     ValueError
-        If a candidate, a world or the preset is invalid (`candidate_rates`,
-        `check_seeds`, `check_preset`), before anything is computed.
+        If a candidate, a world, the preset or an override is invalid
+        (`candidate_rates`, `check_seeds`, `check_preset`, `check_extra`),
+        before anything is computed.
     """
     check_preset()
     check_seeds(worlds, [TUNING_SEED])
+    check_extra(overrides)
     for j in candidates:
         candidate_rates(j)
+    extra = dict(overrides) if overrides else None
     done = {_key(line) for line in read_lines(path)}
-    jobs = [
-        (j, dgp_seed, TUNING_SEED, n_policies)
+    jobs: list[tuple[Any, ...]] = [
+        (j, dgp_seed, TUNING_SEED, n_policies, *([extra] if extra else []))
         for j in dict.fromkeys(candidates)
         for dgp_seed in dict.fromkeys(worlds)
-        if screen_key(screen_identity(j, dgp_seed, TUNING_SEED, n_policies)) not in done
+        if screen_key(screen_identity(j, dgp_seed, TUNING_SEED, n_policies, extra)) not in done
     ]
     return _write(path, jobs, workers, screen_line)
 
@@ -708,6 +771,7 @@ def confirm(
     *,
     n_policies: int = N_POLICIES,
     workers: int = 1,
+    overrides: Mapping[str, Any] | None = None,
 ) -> int:
     """Compute every missing confirm line and append it to `path`.
 
@@ -727,6 +791,8 @@ def confirm(
         Policies per task; another size is a smoke test (no verdict).
     workers : int, default 1
         Worker processes.
+    overrides : mapping, optional
+        The ``--override`` knobs, on top of every candidate's and the twin's.
 
     Returns
     -------
@@ -741,6 +807,7 @@ def confirm(
     """
     check_preset()
     check_seeds([*worlds, NOISE_DGP_SEED], [TUNING_SEED, *noise_seeds])
+    check_extra(overrides)
     if TUNING_SEED in noise_seeds:
         raise ValueError(f"noise seeds must differ from the tuning seed {TUNING_SEED}")
     for j in candidates:
@@ -752,6 +819,7 @@ def confirm(
         list(dict.fromkeys(noise_seeds)),
         n_policies,
         done,
+        dict(overrides) if overrides else None,
     )
     return _write(path, jobs, workers, confirm_lines)
 
@@ -1100,16 +1168,23 @@ def summary(paths: Sequence[str]) -> str:
             observed[line["candidate"], knobs_key(line["knobs"]), line["n_policies"]].append(line)
     groups = sorted(set(screens) | set(observed), key=lambda key: (key[0], key[2], key[1]))
     sections: list[str] = []
-    verdicts: dict[int, dict[str, bool | None]] = defaultdict(dict)
+    verdicts_by: dict[str, dict[int, dict[str, bool | None]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
     for key in groups:
         j, knobs, n_policies = key
+        extra_text = (screens.get(key) or observed[key])[0].get("overrides", "{}")
+        verdicts = verdicts_by[extra_text]
         missing, error = candidate_rates(j)
-        text = [
-            f"### Candidate {j}: missing_rate {missing:g}, error_rate {error:g} "
-            f"({n_policies:,} policies)",
-            "",
-        ]
-        current = knobs_key(resolve_knobs(LEVEL, candidate_overrides(j)).to_dict())
+        heading = f"### Candidate {j}: missing_rate {missing:g}, error_rate {error:g} "
+        if extra_text != "{}":
+            heading += f"with --override {extra_text} "
+        text = [f"{heading}({n_policies:,} policies)", ""]
+        current = knobs_key(
+            resolve_knobs(
+                LEVEL, task_overrides(candidate_overrides(j), json.loads(extra_text))
+            ).to_dict()
+        )
         if knobs != current:
             text += ["- **knobs differ from the current preset with this candidate**", ""]
         if key in screens:
@@ -1124,7 +1199,13 @@ def summary(paths: Sequence[str]) -> str:
             if knobs == current:
                 verdicts[j]["confirm"] = verdict
         sections.append("\n".join(text).rstrip())
-    sections.append(result_text(verdicts))
+    for extra_text in sorted(verdicts_by, key=lambda text: (text != "{}", text)):
+        result = result_text(verdicts_by[extra_text])
+        if extra_text != "{}":
+            result = f"With --override {extra_text}: {result}"
+        sections.append(result)
+    if not verdicts_by:
+        sections.append(result_text({}))
     return "\n\n".join(sections)
 
 
@@ -1241,6 +1322,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             help=f"policies per task (default {N_POLICIES:,}; another size gives no verdict)",
         )
         sub.add_argument("--workers", type=int, default=1, help="worker processes")
+        sub.add_argument(
+            "--override",
+            type=score_table.parse_override,
+            action="append",
+            default=None,
+            metavar="KEY=VALUE",
+            help="one knob override on top of the candidate's, repeatable; VALUE as JSON, else "
+            "a string (e.g. severity_family=lognormal)",
+        )
         if name == "confirm":
             sub.add_argument(
                 "--noise-seeds",
@@ -1260,6 +1350,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error("--last must not be smaller than --first")
         if args.n_policies < 1:
             parser.error("--n-policies must be at least 1")
+        try:
+            args.overrides = score_table.merge_overrides(None, args.override)
+        except ValueError as error:
+            parser.error(str(error))
     return args
 
 
@@ -1294,6 +1388,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 worlds,
                 n_policies=args.n_policies,
                 workers=args.workers,
+                overrides=args.overrides,
             )
         else:
             count = confirm(
@@ -1303,6 +1398,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.noise_seeds,
                 n_policies=args.n_policies,
                 workers=args.workers,
+                overrides=args.overrides,
             )
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)

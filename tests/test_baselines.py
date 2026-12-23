@@ -12,7 +12,7 @@ import sys
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import pandas as pd
@@ -32,7 +32,7 @@ from insbench.baselines import (
     gam,
     lgbm,
 )
-from insbench.baselines._base import INSTALL_HINT, rate_from_log
+from insbench.baselines._base import INSTALL_HINT, quiet_matmul, rate_from_log
 from insbench.metrics import score
 from insbench.portfolio import (
     CATEGORIES,
@@ -402,16 +402,60 @@ def test_rate_from_log_is_always_finite_and_positive() -> None:
     np.testing.assert_array_equal(rate_from_log(np.array([-2.0, 3.0])), np.exp([-2.0, 3.0]))
 
 
+class _RecordingArray(np.ndarray):
+    """An array that records the floating-point error state of every ufunc call on it."""
+
+    states: ClassVar[list[dict[str, str]]] = []
+
+    def __array_ufunc__(self, ufunc: Any, method: str, *inputs: Any, **kwargs: Any) -> Any:
+        _RecordingArray.states.append(dict(np.geterr()))
+        plain = tuple(np.asarray(x) if isinstance(x, _RecordingArray) else x for x in inputs)
+        return getattr(ufunc, method)(*plain, **kwargs)
+
+
+def test_quiet_matmul_hides_only_the_flags_of_a_finite_product() -> None:
+    # D-194: the product is that of a @ b; the three flags are ignored only while the result is
+    # finite, and a non-finite product is computed again under the caller's error state, so a
+    # real overflow or invalid value warns exactly as a plain product would.
+    rng = np.random.default_rng(0)
+    a, b = rng.normal(size=(40, 6)), rng.normal(size=(6, 3))
+    np.testing.assert_array_equal(quiet_matmul(a, b), a @ b)
+    np.testing.assert_array_equal(quiet_matmul(a.T, a[:, 0]), a.T @ a[:, 0])
+    flags = ("divide", "over", "invalid")
+    big = np.array([[1e200, 1e200]])
+    _RecordingArray.states = []
+    with warnings.catch_warnings(), np.errstate(all="warn"):
+        warnings.simplefilter("ignore")  # whether a plain product warns depends on the BLAS
+        finite = quiet_matmul(a.view(_RecordingArray), b)
+        infinite = quiet_matmul(big.view(_RecordingArray), big.T)
+    np.testing.assert_array_equal(finite, a @ b)
+    assert np.isposinf(infinite).all()
+    assert [[state[flag] for flag in flags] for state in _RecordingArray.states] == [
+        ["ignore"] * 3,  # the finite product: computed once, quietly
+        ["ignore"] * 3,  # the infinite one: quietly, then again under the caller's state
+        ["warn"] * 3,
+    ]
+    with warnings.catch_warnings(record=True) as plain:
+        warnings.simplefilter("always")
+        expected = big @ big.T
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        np.testing.assert_array_equal(quiet_matmul(big, big.T), expected)
+    assert [str(w.message) for w in caught] == [str(w.message) for w in plain]
+
+
 # --- Null -----------------------------------------------------------------------------
 
 
 def test_null_predicts_the_observed_frequency(small: Dataset) -> None:
     model = Null().fit(small)
-    assert model.rate == float(small.claim_count.sum()) / float(small.exposure.sum())
-    np.testing.assert_array_equal(model.predict(small), np.full(len(small), model.rate))
+    assert small.claim_count is not None
+    assert model.constant == float(small.claim_count.sum()) / float(small.exposure.sum())
+    np.testing.assert_array_equal(model.predict(small), np.full(len(small), model.constant))
     assert repr(model) == "Null()"
     with pytest.raises(RuntimeError, match="not fitted"):
-        _ = Null().rate
+        _ = Null().constant
+    assert not hasattr(Null, "rate")  # removed at 1.0 (D-175): use Null.constant
 
 
 def test_null_scores_about_zero(loglinear: Scenario) -> None:
@@ -671,6 +715,27 @@ def test_glm_with_a_rank_deficient_design_predicts_but_reports_no_covariance(
     assert np.isfinite(model.params.to_numpy()).all()
     # The fitted frequencies are still those of the identified model.
     np.testing.assert_allclose(model.predict(data), fitted(PoissonGLM).predict(small), rtol=1e-6)
+
+
+@needs_glm
+def test_a_singular_information_matrix_is_fatal_only_with_an_identified_design(
+    small: Dataset, fitted: Fitted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With OpenBLAS on Linux the inversion for a rank-deficient design raises (D-238).
+    sandwich = pytest.importorskip("statsmodels.stats.sandwich_covariance")
+
+    def singular(*args: object, **kwargs: object) -> None:
+        raise np.linalg.LinAlgError("Singular matrix")
+
+    expected = fitted(PoissonGLM).predict(small)
+    monkeypatch.setattr(sandwich, "cov_white_simple", singular)
+    X = small.X.assign(aux_constant=1.0)  # noqa: N806
+    data = Dataset(small.policy_id, X, small.exposure, small.claim_count)
+    model = PoissonGLM().fit(data)
+    assert model.covariance.isna().all(axis=None)
+    np.testing.assert_allclose(model.predict(data), expected, rtol=1e-6)
+    with pytest.raises(RuntimeError, match=r"could not be fitted.*Singular matrix"):
+        PoissonGLM().fit(small)
 
 
 @pytest.mark.parametrize(
@@ -1131,11 +1196,18 @@ def test_lightgbm_handles_string_columns_and_unseen_labels(small: Dataset) -> No
 @needs_lgbm
 def test_lightgbm_validates_its_hyperparameters() -> None:
     model = LightGBMPoisson(num_boost_round=50.0, learning_rate=1, seed=np.int64(3))
-    assert model.params["num_boost_round"] == 50
-    assert type(model.params["num_boost_round"]) is int
-    assert type(model.params["learning_rate"]) is float
+    hyperparameters = model.hyperparameters
+    assert hyperparameters["num_boost_round"] == 50
+    assert type(hyperparameters["num_boost_round"]) is int
+    assert type(hyperparameters["learning_rate"]) is float
     assert repr(model) == "LightGBMPoisson(num_boost_round=50, learning_rate=1.0, seed=3)"
-    assert dict(lgbm.DEFAULT_PARAMS) == LightGBMPoisson().params
+    assert dict(lgbm.DEFAULT_PARAMS) == LightGBMPoisson().hyperparameters
+    # D-175: a read-only property that returns a copy; the attribute params is gone
+    hyperparameters["num_boost_round"] = 7
+    assert model.hyperparameters["num_boost_round"] == 50
+    with pytest.raises(AttributeError):
+        model.hyperparameters = {}  # type: ignore[misc]
+    assert not hasattr(model, "params")
     with pytest.raises(ValueError, match=r"unknown hyperparameter 'num_leaf' \(did you mean"):
         LightGBMPoisson(num_leaf=8)
     with pytest.raises(ValueError, match=r"unknown hyperparameter 'objective'"):
@@ -1175,7 +1247,7 @@ from insbench.task import Dataset
 assert not {"statsmodels", "patsy", "lightgbm"} & {m.partition(".")[0] for m in sys.modules}
 import pandas as pd
 data = Dataset(np.arange(1, 3), pd.DataFrame({"x": [1, 2]}), np.ones(2), np.array([0, 1]))
-print(baselines.Null().fit(data).rate)
+print(baselines.Null().fit(data).constant)
 for name in ("PoissonGLM", "PoissonGAM", "LightGBMPoisson", "GammaGLM", "LightGBMTweedie"):
     try:
         getattr(baselines, name)()

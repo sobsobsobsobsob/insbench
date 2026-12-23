@@ -1,0 +1,32 @@
+name: Leaderboard dispute
+description: Dispute a leaderboard result, a withdrawal, or a decision of the scoring bot.
+labels: ["leaderboard-dispute"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Disputes are public: the maintainers answer in this issue and the outcome is an
+        amendment with a public note; the owner decides appeals (leaderboard rules). A weakness
+        of the scorer or a leak of hidden truth is not a dispute: report it privately through
+        the Security tab (SECURITY.md) and do not describe it here.
+  - type: input
+    id: suite
+    attributes:
+      label: Suite
+      placeholder: suite-2027.1
+    validations:
+      required: true
+  - type: input
+    id: pull-request
+    attributes:
+      label: Submission pull request
+      description: The number or link of the submission pull request concerned.
+    validations:
+      required: true
+  - type: textarea
+    id: dispute
+    attributes:
+      label: What you dispute and why
+      description: The result, error code or decision, and what you believe is right, with evidence.
+    validations:
+      required: true

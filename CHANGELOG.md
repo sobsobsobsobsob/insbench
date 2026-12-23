@@ -1,16 +1,360 @@
 # Changelog
 
 All notable changes to insbench are documented here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). From 1.0.0 the
+project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
+with the data clause of [docs/stability.md](docs/stability.md). Headings
+used: Added, Changed, Deprecated, Removed, Fixed, Data changes, Baseline
+results.
 
 **Data changes.** Before 1.0, any change that alters generated data for the
-same insbench inputs (parameters and seeds) is listed under "Data changes" in
-the release where it happens (invariant 8). After 1.0, generated data does not
-change within a major version.
+same insbench inputs (parameters and seeds) was listed under "Data changes"
+in the version where it happened (invariant 8). From 1.0, generated data do
+not change within a major version, so "Data changes" stays empty in every
+1.x release (D-177).
 
 ## [Unreleased]
 
+Changes of the stage v1.0 "Frozen benchmark" against the v0.4 merge
+(9b877de).
+
+A wider family of worlds, behind a knob `world_structure` with card schema 5,
+was tried in this stage and not adopted (D-217); spec §14.2 has the numbers
+and commit ff91df2 the code.
+
 ### Added
+
+- V1.0 stage "Frozen benchmark" opens (D-157): spec §14 and the
+  decisions from D-157 on; the overview revised with the owner's decisions of
+  2026-12-17.
+- `insbench._digest` (internal): column digests for manifests. Exact columns
+  use SHA-256 of a canonical byte form, `datetime64` included; float columns
+  a NaN mask plus correctly rounded moments and a row-weighted sum, compared
+  at rtol 1e-10; JSON documents are digested too (D-161, D-187).
+- `tests/golden/frozen_major_1.json`, written by `tools/frozen_manifest.py`,
+  and `tests/test_frozen.py`: the column digests of the 27 tasks of the golden
+  tests, from the v0.4 data (9b877de). Within major 1 the data must stay
+  equal (D-177, D-188).
+- Hygiene tests (D-165, D-176, D-183, D-189): import rules for `hmac`,
+  `hashlib`, `secrets` and `os.urandom`; no pytest warning filter by an
+  insbench class; knob names distinct from the fixed columns of
+  `list_levels()`; workflows parse, declare permissions and pin actions by
+  SHA; workflows of key environments use no cache, no `pull_request_target`
+  and no pull-request checkout. The randomness bans also cover `tools/` and
+  `benchmarks/`.
+- The warning filter `default:numpy .* is not a verified
+  numpy:UserWarning`; the `docs` extra (mkdocs-material, mkdocstrings);
+  pyyaml in the `dev` extra (D-192).
+- `.gitignore`: key files (except `leaderboard/practice.key`),
+  `*.truth.npz`, `/suite-out/`.
+- Acceptance (D-179, the owner's decision on D-071): the level-0 severity
+  coefficient criterion of spec §10.10 also runs in 20 fresh pre-registered
+  worlds `dgp_seed` 5000-5019
+  (`test_level_0_severity_wald_p_value_at_least_0001_in_every_fresh_world`).
+- `insbench.evaluate`, `insbench.evaluate_severity`,
+  `insbench.evaluate_pure_premium`: task-free scorers; the prediction is
+  positional-only, and the truth, the exposure and the claim data are required
+  keywords (D-175).
+- `insbench.Calibration` and `insbench.WorldError` (re-exports), and
+  `insbench.ReproducibilityWarning`: `make_task` warns once per process on a
+  numpy outside `VERIFIED_NUMPY` (2.1-2.5, macOS arm64 only, CI pending)
+  (D-176).
+- `Dataset.from_frame(frame, *, claims=None, feature_dag=None)`, the inverse
+  of `to_frame` (D-175).
+- `LightGBMPoisson.hyperparameters` and `LightGBMTweedie.hyperparameters`
+  (read-only, return a copy).
+- `insbench/_deprecation.py` (internal), the deprecation helpers of spec
+  §14.11.5; nothing is deprecated at 1.0.0.
+- `tests/api/public_api.json`, the snapshot of the public interface, and
+  `tests/test_public_api.py` with the 1.0.0 compatibility rule (`python -m
+  tests.test_public_api --write`); `tests/test_reproducibility.py`,
+  `tests/test_deprecation.py`, `tests/test_baselines_unlabelled.py`.
+- (internal) keyed sample streams for the hidden tasks of a suite.
+  `insbench.rng.KeyedSeed`, a final `int` subclass. A sample stream of a
+  `KeyedSeed` takes its entropy from `keyed_entropy(seed, key)`, the first 128
+  bits of HMAC-SHA-256 keyed by the seed over `b"insbench.keyed-stream.v1"`
+  and the stream's spawn key. `check_seed` returns a `KeyedSeed` unchanged.
+  `world_stream` refuses it with `TypeError("dgp_seed must not be a KeyedSeed:
+  world streams are never keyed")`. Plain integer seeds run the code of v0.4.
+- Tests: the E vectors of spec §14.5.6, recomputed with hmac and hashlib. A
+  stream spy on levels 0-4 checks 17/17/27/29/47 sample streams, every one
+  keyed, with the world unchanged (`tests/suite/test_keyed.py`). Also:
+  pickling and copying keep the class, and a static scan keeps insbench free
+  of caches and mappings keyed by a seed.
+- `.github/workflows/release.yml` (spec §14.13.4, D-181). A dispatch builds
+  and checks only (`dry_run`, default true; `dry_run=false` is refused). From
+  a pushed tag `vX.Y.Z` it runs `release_check source --tag`, builds, runs
+  twine check, `release_check dist` and the wheel smoke test, publishes to
+  PyPI by trusted publishing in the environment `pypi` (owner approval), and
+  creates a draft GitHub release with the CHANGELOG section as its notes. No
+  rc tags.
+- `tools/release_check.py` (spec §14.13.6), with five modes: `source
+  --dry-run` (S1-S8: version, `CITATION.cff`, classifier, CHANGELOG, frozen
+  manifest and API snapshot, verified numpy, complete suite manifests),
+  `source --tag` (T1-T4: final version, on `origin/main`, the release record,
+  nothing else merged after the tag), `dist` (D1-D5: the wheel and sdist
+  contents), `manifest-commit` (M1-M4: the rule X..X+1 of D-164) and `notes`
+  (N1).
+- `ci.yml` jobs `docs` (`mkdocs build --strict`, with the leaderboard page
+  built from an empty results directory) and `package` (`uv build`, `twine
+  check --strict`, `release_check dist` and `source --dry-run`, a smoke test
+  of the wheel in a clean environment).
+- `SECURITY.md` (software vulnerabilities and benchmark integrity, reported
+  through GitHub's private vulnerability reporting), `CODE_OF_CONDUCT.md`,
+  `CITATION.cff`, issue forms (bug, reproducibility, leaderboard dispute), a
+  pull-request template, `CODEOWNERS` and a Dependabot configuration for the
+  pinned actions.
+- `docs/release.md`, the owner's release runbook (steps 1-26 as cited by the
+  specification; steps 5, 6 and 16 void), and
+  `docs/release-records/README.md`, the format of the release record of each
+  tagged version.
+- `tests/test_release_files.py` (static rules of `ci.yml`, `nightly.yml` and
+  `release.yml`; `release_check` on temporary git repositories and minimal
+  distributions; community files; the runbook's step numbers).
+- The documentation site (mkdocs-material with mkdocstrings, extra `docs`;
+  D-180): `mkdocs.yml` and the pages index, quickstart, stability (the
+  stability contract of spec §14.11), limitations (scope and known
+  limitations, one disposition per frozen, deferred or post-1.0 item of spec
+  §14.12), suite, acceptance, results/, leaderboard/{index,submit,rules} and
+  the API reference api/.
+- `.github/workflows/pages.yml` ("Site"). It builds the site with the
+  leaderboard table from the ledger branch and deploys it to GitHub Pages from
+  `main`, once the repository is public (D-169). It is not enabled.
+- `tests/test_docs.py`. It covers the strict site build (skipped without the
+  extra `docs`), the `pycon` examples of the pages, README links inside the
+  repository, an Examples section for every stable public object, no reference
+  from a public docstring into an internal module, the dispositions on the
+  limitations page, the calibration statuses, API reference coverage, and the
+  pages workflow.
+- The definition of the frozen suite `suite-2027.1` (six cells, 48 open and 72
+  hidden tasks, 200,000 policies each) and the open half of its manifest.
+  `insbench suite list`, `get_suite()`, `open_task("L0-O01")` and `insbench suite
+  verify --suite suite-2027.1 --regenerate --open` work with it. The hidden half
+  and the published files follow with the release of 1.0.0 (D-231).
+- Results of the seven reference entries on the 48 open tasks of `suite-2027.1`
+  (`docs/results/suite-2027.1-open.md`), and the marks `family-informative` in
+  `leaderboard/rules/suite-2027.1.json`: all six cells carry the mark (D-234).
+- Documentation of the task suite: the cells, the files and what hidden tasks
+  show and hide, every command of `insbench suite` with real output, the
+  reference of `insbench.suite`, and a complete walk to a submission (D-233).
+- An example in the docstring of every stable public object of `insbench` and
+  `insbench.baselines` (41 were missing). The examples use only the public API
+  and run in the fast suite (D-230).
+- Corrections of the README, the notebook and the public pages after an audit
+  (D-236); a test runs the code of the notebook; an issue form "Contact the
+  maintainers".
+- `benchmarks/probing.py` measures what choosing among many submissions and
+  probing can gain from the published hidden numbers. The residual stated on the
+  rules page rests on it (D-237).
+- Release checks S9, S10 and T5 of `tools/release_check.py`, a separate job for
+  code without pinned hashes in `release.yml`, and a runbook that says what to do
+  when a gate is red (D-235).
+- Draft preprint in docs/paper (D-180), not published. It has a working title,
+  an authors placeholder, an abstract and all sections up to availability.
+  `docs/paper/make_tables.py` writes four of its tables from the specification
+  and the results page; the tables of the hidden cells and of the platforms wait
+  for the leaderboard and for CI. It cites 37 references, each checked against
+  its record on 2026-12-17. Build with pandoc (docs/paper/README.md).
+- `tests/test_paper.py`, which needs no pandoc. It checks that every citation
+  resolves to an entry with a `verified` record, that every number in the
+  prose carries a source span found verbatim in docs/spec.md or
+  docs/decisions.md, that the generated-table blocks name their producer, the
+  must-not-claim list (19 patterns, each with its own self-test), the authors
+  placeholder and the absence of e-mail addresses, and that the draft is
+  excluded from the documentation site and the sdist.
+- `insbench.card.MIN_READABLE_SCHEMA` is 4, the current card schema. Cards of
+  insbench 0.4 are read as they are, and a later schema brings an upgrader for
+  the older ones (D-178, D-209, D-217).
+- `benchmarks/family_risk.py`: the family-risk statistics FR1 and FR2 with
+  the global-PCA second line, `S_ref(L)` with the out-of-time cell L4T, the
+  confirmation run and the mark `family-informative`. The last two refuse to
+  run without a registration entry that names D-174 (D-173, D-211, D-217; not
+  in the wheel).
+- `--override KEY=VALUE` (repeatable) in `score_table.py`, `drift_table.py`,
+  `level4_tuning.py`, `learning_curves.py` and `realism.py`. With it the
+  acceptance worlds 1000-1019, 2000-2019 and 3000-3019 are refused; without it
+  the tools are unchanged.
+- `insbench.suite` (provisional, spec §14.4-§14.6): `list_suites`,
+  `get_suite`, `TaskSpec`, `SuiteDefinition`, `open_task`, `load_part` and
+  `verify`: frozen task lists, reading a published part as a `Dataset` (the
+  test part of a hidden task is unlabelled), and checking suite files against
+  their manifest (D-212, D-213).
+- The practice suites `suite-tiny` (12 tasks of 2,000 policies) and
+  `suite-practice` (12 tasks of 200,000 policies) as package data, with
+  definitions and complete manifests. They use the public practice key.
+- (internal) the derivation of hidden seeds with HMAC-SHA-256, the descriptor
+  check, relabelling, key handling, suite building with stored archives,
+  column-digest manifests and the truth gate. Vectors in
+  `tests/suite/vectors.json`.
+- (internal) `insbench.suite._submission` and `insbench.suite._scoring`: the
+  submission format of spec §14.7 (byte-exact header, every message E101 to
+  E309, no numpy.load or pickle) and the scoring of rules 2027.1-r1 (D-214).
+- The command group `insbench suite` (provisional) with `list`, `build`,
+  `verify`, `fetch`, `keygen`, `truth`, `reveal`, `pack`, `finalize`,
+  `check-submission` and `score`. A key is given only as a file
+  (`--key-file`) or as the name of a variable (`--key-env`), and no command
+  prints a key or a seed (D-218).
+- `insbench.suite` (provisional) exports `write_predictions`,
+  `finalize_submission`, `read_submission` and `score_submission`.
+- `insbench.suite.verify` (provisional) also compares a `manifest.json` found
+  beside the files with the complete manifest of the installed insbench, and
+  the content of every file whose SHA-256 that manifest does not record. A
+  manifest passed explicitly is taken as it is (D-213, D-218).
+- Leaderboard tooling in `leaderboard/`, not part of the package. The
+  leaderboard stays switched off.
+  - The ledger (schemas of events, results, rules and amendments,
+    append-only commits, the MAC of the results, copy detection), the quotas
+    E501 to E504, the comments of the bot, the rules files of
+    `suite-2027.1` and `suite-practice`, and the public practice key (D-219).
+  - `forge.py`, the only access to GitHub, with an offline form that keeps
+    everything in a directory; `sweep.py` and `record.py`, the steps of a
+    scoring run: choose and check the candidates, reserve their slots before
+    any Score exists, score them against the hidden tasks, and write the
+    outcome to the ledger before any comment. A pull request that the bot
+    closes is reserved or opened again (a failure to do so is named in the job
+    summary), an open reservation is completed and never decided twice, and
+    the requests and the transfer that one pull request can cause are bounded
+    (D-168, D-220).
+  - The queue: the place of a pull request is the time of the first check run
+    of its present head commit, the accounts take turns, and a head commit
+    whose scoring ended void comes after the others. An account at the limit
+    of rejections (E503) waits before its files are listed (D-223).
+  - Two prediction files agree when 48 of 64 kept predictions are equal within
+    0.1 %; constant files are not compared. The site and the comment say "n of
+    m files agree with" the earlier entry (badge `similar`); `derived` stands
+    only for what the submitter declared (D-223).
+  - A withdrawn result is shown with the number of its pull request, the date
+    and one of five fixed reasons only. No later entry is compared with it, and
+    mode `rescore` leaves it out, as it does the entries named in `LB_SKIP`
+    (D-223).
+  - `build_site.py`: the leaderboard page of the documentation site and the
+    same rows as CSV and JSON, from the ledger, the amendments and the rules
+    file. Text of participants is escaped, and only allowed hosts are linked
+    (D-169, D-221).
+  - `python -m leaderboard.rehearsal` rehearses a scoring round (suite build,
+    submissions, hostile cases, scoring run, site) on one machine with the
+    public practice key and checks Scores, decisions, ledger, comments, site
+    and the absence of secrets (D-222).
+  - `leaderboard/baselines/`: `python -m leaderboard.baselines.run` with `fit`,
+    `finalize`, `score` and `table` fits the seven reference rows from the
+    published files of a suite, writes and checks their submissions, scores the
+    open tasks and writes the page of these Scores (D-182, D-225).
+- The workflows `suite-open.yml`, `suite-hidden.yml`, `submission-check.yml`
+  and `leaderboard-score.yml`, and the action
+  `.github/actions/scoring-env`, which installs the scoring environment from
+  the lock files `leaderboard/env/suite-2027.1.txt` and `suite-practice.txt`.
+  The build back end of the wheel that runs beside the key is pinned by hash
+  in `leaderboard/env/build.txt`. None of them has run on GitHub yet (D-163,
+  D-168, D-224).
+- Tests: `tests/suite/`, `tests/leaderboard/`, `tests/test_workflows.py`
+  (22 rules for the workflows, each with a broken copy that it must notice) and
+  `tests/test_baseline_runner.py`; the rebuild of `suite-practice`, its
+  rehearsal and the fit of all reference rows on it are marked slow.
+  `tests/api/public_api.json` gains the provisional `insbench.suite` entries.
+
+### Changed
+
+- Version 1.0.0rc1, the first release candidate. No release candidate is tagged
+  or uploaded (D-181).
+- Acceptance (D-179): the level-0 severity coefficient criterion (GammaGLM,
+  robust clustered joint Wald p ≥ 0.001, threshold unchanged) runs on
+  1,000,000 policies instead of 200,000 in the worlds 1000-1019; the other
+  criteria of §9 and §10.10 keep 200,000 policies. The owner decided this on
+  2026-12-17 after world 1015 failed at 200,000 policies (p = 1.06e-4), on
+  the size measured on the tuning worlds alone (D-071). The threshold, the
+  size and the world lists do not change again. Its one run (2026-12-17)
+  passed in all 40 worlds: the smallest p is 0.045 in 1000-1019 and 0.064 in
+  5000-5019, and world 1015 has p = 0.331 (spec §10.10).
+- `tests/golden/_golden.py` takes the canonical byte form of exact columns
+  from `insbench._digest`; the bytes are identical and no golden file
+  changes.
+- The tools in `benchmarks/` refuse the reserved worlds of v1.0
+  (`dgp_seed` 4000-4019, 5000-5019, 10000-10999) as worlds and as sample
+  seeds, like the earlier acceptance worlds; the property tests never draw
+  them (`tests/_seeds.py`, D-191).
+- CI (D-185, D-190): every action pinned to a commit SHA; fixed runner labels
+  (ubuntu-24.04, macos-15, windows-2025); a timeout on every job; a reduced
+  matrix while the repository is private (Linux test cells, the golden
+  snapshots and the frozen manifest on three systems, golden checks at numpy
+  2.2-2.4, the full macOS and Windows suites outside pull requests). The
+  nightly workflow runs weekly. The sdist ships `tools/`.
+- `Dataset.claim_count` is `NDArray[np.int64] | None`. An unlabelled dataset
+  has no claims, can be predicted by every baseline, and makes every `fit`,
+  `Task.evaluate*`, `Task.ceilings` and `coefficient_recovery` raise
+  `ValueError` ('... needs claim counts; this dataset has none (an unlabelled
+  part)'). `to_frame()` omits `claim_count`, and two unlabelled datasets
+  compare by their other fields (D-175).
+- In `Task.evaluate`, `Task.evaluate_severity` and
+  `Task.evaluate_pure_premium` the prediction is positional-only;
+  `pred_rate=`, `pred_severity=` and `pred_premium=` given by keyword raise
+  `TypeError` (D-175).
+- `LightGBMPoisson(**hyperparameters)` and
+  `LightGBMTweedie(**hyperparameters)`: the mutable attribute `params` is
+  replaced by the read-only property `hyperparameters` (D-175).
+- Every module other than `insbench` and `insbench.baselines` is declared
+  internal (package docstring) (D-175).
+- `ci.yml` triggers. Pull requests ignore only `leaderboard/submissions/**`. A
+  weekly schedule (Mondays 04:37 UTC) runs every job, also `test-os`, which a
+  private repository skips on pull requests (D-185).
+- `nightly.yml` is the weekly workflow `Weekly` (Mondays 03:17 UTC) with jobs
+  `slow` (including the D-071 criterion), `v03` (the drift criterion included;
+  the job `drift` is folded into it), `v04` and `prerelease`.
+- `CONTRIBUTING.md` now names the CI jobs and the weekly jobs, the frozen data
+  of major 1, the public-API snapshot, the release process, the code of
+  conduct and the security policy.
+- The sdist leaves out `docs/paper` (check D5).
+- `docs/calibration.md`. Every constant without a source has the status
+  `frozen, no source` (74 rows); the status values are now `sourced`, `frozen,
+  no source` and `not calibrated` (D-177, O6). No number or source changed.
+- `Task.__repr__` prints `seed=<keyed>` for a keyed sample seed and never its
+  digits (spec §14.5.5).
+- The package classifier is `Development Status :: 4 - Beta` (spec §14.11.1).
+- This file: the record of the development versions 0.1.0.dev0 to 0.4.0.dev0
+  moved, unchanged, into the section "Development history before 1.0" at the
+  end; `tools/release_check.py` (check S4) pins its text by SHA-256.
+- `Card` refuses a `dgp_seed` or `seed` whose type is not exactly `int`
+  (bool, numpy integers, int subclasses such as the keyed seed of a hidden
+  task), and knobs whose names are not exactly the 29 knobs (D-209, D-217).
+
+### Removed
+
+- `Null.rate` (use `Null.constant`) (D-175).
+
+### Fixed
+
+- `insbench suite` no longer passes the option `float_precision`, deprecated in pandas
+  3.1, to `pandas.read_csv` when pandas is 3.1 or newer (D-238).
+- `PoissonGLM` and `PoissonGAM` fit a rank-deficient design on every platform, with a
+  covariance of NaN. With some linear-algebra libraries `fit` raised `RuntimeError`
+  (D-238).
+- `insbench suite fetch` closes the connection when it refuses a redirect (D-238).
+- On macOS with numpy 2.1 or 2.2 (Accelerate), the gamma GLM and the sparse
+  Poisson fits no longer trigger the spurious 'divide by zero / overflow /
+  invalid value encountered in matmul' warnings, and the test suite ignores
+  these three messages only there. The minimum-versions check passes again;
+  the numpy floor is unchanged (D-194).
+- Statements in public docstrings that were wrong or out of date (D-230): the
+  drift knobs are off at levels 0 to 3, not at every preset; equal data is
+  promised on verified numpy releases, not on every supported one; class
+  ceilings exist for the frequency only; the severity recovery protocol uses
+  1,000,000 policies; the "Raises" sections of `fit`, `predict` and
+  `Task.evaluate_severity` name all their cases.
+- `tools/release_check.py manifest-commit` compares the data of the open tasks
+  and not the compressed bytes, which differ between machines; the source
+  distribution no longer contains the README files of `leaderboard/`; tests of
+  the suite no longer depend on the machine or on the development version
+  (D-232).
+- The tables of `Report`, `Model` and `Null` and one list of `make_task` render
+  correctly on the documentation site (D-230).
+
+### Data changes
+
+- 1.0.0 changes no generated value: every level-0-4 value equals that
+  of 0.4.0.dev0 (the golden tests and the frozen manifest check it).
+
+## Development history before 1.0 (versions 0.1.0.dev0 to 0.4.0.dev0, never released)
+
+#### Added
 
 - Project foundation (v0.0): packaging with hatchling, MIT code license, CC0
   data license, README, CONTRIBUTING, AGENTS.md.
@@ -385,7 +729,7 @@ change within a major version.
     `benchmarks/level4_tuning.py` (`candidates`, `screen`, `confirm`,
     `summary`), the tuning rule of the level-4 preset (D-140).
 
-### Changed
+#### Changed
 
 - Project overview amended with the owner's approval: stream keys include the
   domain, seeds stop below 2**128, invariant 1 accounts for the numpy version,
@@ -497,7 +841,7 @@ change within a major version.
   marker `v04_acceptance`; the nightly workflow has a job `v04` for the v0.4
   acceptance tests.
 
-### Fixed
+#### Fixed
 
 - Class ceilings: Newton's method stops when the step changes log μ by less
   than 1e-10 on every policy, not when every coefficient of the step is
@@ -509,7 +853,7 @@ change within a major version.
   random and 0.683 out of time under drift); the text showed 0.944 and
   0.867, which neither the v0.3 nor the v0.4 code reproduces.
 
-### Data changes
+#### Data changes
 
 - First release that generates data: features, noise features, exposure,
   true frequencies and claim counts for levels 0–2.

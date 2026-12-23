@@ -9,11 +9,12 @@ from insbench.baselines._base import (
     capped_exposure,
     check_dataset,
     check_target,
+    check_training_data,
     claim_totals,
     not_fitted,
     training_arrays,
 )
-from insbench.task import Dataset
+from insbench.task import Dataset, claim_counts
 
 __all__ = ["Null"]
 
@@ -24,18 +25,16 @@ class Null:
     The constant depends on the `target` (spec §8.6, §10.8); each is the
     maximum-likelihood estimate of an intercept-only model of that target:
 
-    =================  ==========================  =======================================
-    target             constant                    intercept-only model
-    =================  ==========================  =======================================
-    ``frequency``      ``sum(N) / sum(exposure)``  Poisson, offset ``log(exposure)``
-    ``severity``       ``sum(S) / sum(N)``         gamma, on the individual claims
-    ``pure_premium``   ``sum(S) / sum(exposure)``  Tweedie, ``S / exposure``, weight exposure
-    =================  ==========================  =======================================
+    | target           | constant                   | intercept-only model                       |
+    | ---------------- | -------------------------- | ------------------------------------------ |
+    | ``frequency``    | ``sum(N) / sum(exposure)`` | Poisson, offset ``log(exposure)``          |
+    | ``severity``     | ``sum(S) / sum(N)``        | gamma, on the individual claims            |
+    | ``pure_premium`` | ``sum(S) / sum(exposure)`` | Tweedie, ``S / exposure``, weight exposure |
 
     with ``N`` the claim counts and ``S`` the total claim amounts of the
     training policies. It is the reference every other model should beat. Its
     Score is at most 0: the Score is 0 for the best constant on the evaluated
-    policies, which this model can only estimate (D-017).
+    policies, which this model can only estimate.
 
     The exposure is read capped at one year, ``min(exposure, 1)`` (spec
     §13.9, rule 5): a recorded exposure above 1 is an artefact of the
@@ -67,8 +66,8 @@ class Null:
     --------
     >>> import numpy as np
     >>> import pandas as pd
+    >>> from insbench import Dataset
     >>> from insbench.baselines import Null
-    >>> from insbench.task import Dataset
     >>> train = Dataset(
     ...     policy_id=np.array([1, 2, 3, 4]),
     ...     X=pd.DataFrame({"driver_age": [23, 41, 67, 35]}),
@@ -76,8 +75,8 @@ class Null:
     ...     claim_count=np.array([0, 1, 0, 0]),
     ... )
     >>> model = Null().fit(train)
-    >>> model.rate
-    0.5
+    >>> model.target, model.constant  # 1 claim in 2 years of exposure
+    ('frequency', 0.5)
     >>> model.predict(train)
     array([0.5, 0.5, 0.5, 0.5])
 
@@ -132,12 +131,32 @@ class Null:
         TypeError
             If `data` is not a `Dataset`.
         ValueError
-            If the dataset is empty or has no claims (the constant would be 0
-            or undefined, neither of which is a valid prediction), or if the
-            target is the severity or the pure premium and the dataset
-            carries no claims table (``claims=None``).
+            If the dataset has no claim counts (an unlabelled part), is empty
+            or has no claims (the constant would be 0 or undefined, neither
+            of which is a valid prediction), or if the target is the severity
+            or the pure premium and the dataset carries no claims table
+            (``claims=None``).
+
+        Examples
+        --------
+        A frequency is a number of claims per year of exposure, not per
+        policy. These four policies are at risk for two years in all, with one
+        claim:
+
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> from insbench import Dataset
+        >>> from insbench.baselines import Null
+        >>> train = Dataset(
+        ...     policy_id=np.array([1, 2, 3, 4]),
+        ...     X=pd.DataFrame({"driver_age": [23, 41, 67, 35]}),
+        ...     exposure=np.array([0.5, 0.5, 0.25, 0.75]),
+        ...     claim_count=np.array([0, 1, 0, 0]),
+        ... )
+        >>> Null().fit(train).constant
+        0.5
         """
-        dataset = check_dataset(data, "Null.fit")
+        dataset = check_training_data(data, "Null.fit")
         if self._target == "frequency":
             counts, exposure = training_arrays(dataset, "Null")
             self._rate = float(counts.sum() / exposure.sum())
@@ -145,7 +164,7 @@ class Null:
         if len(dataset) == 0:
             raise ValueError("Null.fit needs at least one policy, but the dataset is empty")
         total = float(claim_totals(dataset, "Null").sum())
-        n_claims = int(dataset.claim_count.sum())
+        n_claims = int(claim_counts(dataset, "Null.fit").sum())
         if n_claims == 0:
             what = (
                 "the mean claim amount is undefined"
@@ -182,10 +201,25 @@ class Null:
             If the model is not fitted.
         TypeError
             If `data` is not a `Dataset`.
+
+        Examples
+        --------
+        New policies need no claim counts (``claim_count=None``):
+
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> from insbench import Dataset
+        >>> from insbench.baselines import Null
+        >>> features = pd.DataFrame({"driver_age": [23, 41, 67]})
+        >>> train = Dataset(np.array([1, 2, 3]), features, np.ones(3), np.array([0, 1, 2]))
+        >>> model = Null().fit(train)
+        >>> new = Dataset(np.array([4, 5]), features.iloc[:2], np.array([0.5, 1.0]), None)
+        >>> model.predict(new)  # claims per year: the exposure is not multiplied in
+        array([1., 1.])
         """
-        rate = self.rate
+        constant = self.constant
         dataset = check_dataset(data, "Null.predict")
-        return np.full(len(dataset), rate, dtype=np.float64)
+        return np.full(len(dataset), constant, dtype=np.float64)
 
     @property
     def constant(self) -> float:
@@ -198,12 +232,3 @@ class Null:
         if self._rate is None:
             raise not_fitted("Null")
         return self._rate
-
-    @property
-    def rate(self) -> float:
-        """The fitted constant, the same number as `constant`.
-
-        The name is that of insbench 0.1, where `Null` predicted only the
-        annual claim frequency, ``sum(claim_count) / sum(exposure)``.
-        """
-        return self.constant

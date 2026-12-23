@@ -1,0 +1,427 @@
+% References of the draft preprint (docs/paper/paper.md).
+%
+% Rule (D-180, checked by tests/test_paper.py): an entry enters only after its source was
+% opened and checked, and it records what was checked in the field `verified`:
+%   verified = {YYYY-MM-DD: <the record or page that was read, and what it confirmed>}
+% A custom field is used instead of `note` so that the record of the check is never printed in
+% the rendered bibliography: BibTeX styles such as plain print `note`, and so do CSL styles that
+% render the note variable, while every style ignores an unknown field.
+% Every entry below is cited in paper.md, and every citation of paper.md is an entry here.
+% Records were read on 2026-12-17 from Crossref (api.crossref.org/works/<doi>), the arXiv API
+% (export.arxiv.org), the publisher's or proceedings page, PyPI (pypi.org/pypi/<name>/json)
+% and the OpenML API, as each `verified` field says.
+
+% --- Benchmarks with simulated, hidden truth -----------------------------------------------
+
+@article{dorie2019automated,
+  author   = {Dorie, Vincent and Hill, Jennifer and Shalit, Uri and Scott, Marc and Cervone, Dan},
+  title    = {Automated versus Do-It-Yourself Methods for Causal Inference: Lessons Learned from a Data Analysis Competition},
+  journal  = {Statistical Science},
+  year     = {2019},
+  volume   = {34},
+  number   = {1},
+  pages    = {43--68},
+  doi      = {10.1214/18-STS667},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, issue, pages, year); its abstract states that the researchers who created the data were distinct from those who submitted methods}
+}
+
+@misc{hahn2019acic,
+  author        = {Hahn, P. Richard and Dorie, Vincent and Murray, Jared S.},
+  title         = {Atlantic Causal Inference Conference ({ACIC}) Data Analysis Challenge 2017},
+  year          = {2019},
+  eprint        = {1905.09515},
+  archiveprefix = {arXiv},
+  url           = {https://arxiv.org/abs/1905.09515},
+  verified      = {2026-12-17: arXiv API record 1905.09515v1 (authors, title, date 2019-05-23); the abstract says the note documents the data generating processes of the challenge}
+}
+
+@article{thal2023causal,
+  author   = {Thal, Dan R. C. and Finucane, Mariel M.},
+  title    = {Causal Methods Madness: Lessons Learned from the 2022 {ACIC} Competition to Estimate Health Policy Impacts},
+  journal  = {Observational Studies},
+  year     = {2023},
+  volume   = {9},
+  number   = {3},
+  pages    = {3--27},
+  doi      = {10.1353/obs.2023.0023},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, issue, pages, year)}
+}
+
+@misc{shimoni2018benchmarking,
+  author        = {Shimoni, Yishai and Yanover, Chen and Karavani, Ehud and Goldschmnidt, Yaara},
+  title         = {Benchmarking Framework for Performance-Evaluation of Causal Inference Analysis},
+  year          = {2018},
+  eprint        = {1802.05046},
+  archiveprefix = {arXiv},
+  url           = {https://arxiv.org/abs/1802.05046},
+  verified      = {2026-12-17: arXiv API record 1802.05046v2 (authors as listed there, title, date 2018-02-14); the abstract describes simulated treatments and outcomes on real covariates and code for automatic evaluation}
+}
+
+@misc{curth2021doing,
+  author        = {Curth, Alicia and van der Schaar, Mihaela},
+  title         = {Doing Great at Estimating {CATE}? On the Neglected Assumptions in Benchmark Comparisons of Treatment Effect Estimators},
+  year          = {2021},
+  eprint        = {2107.13346},
+  archiveprefix = {arXiv},
+  howpublished  = {arXiv:2107.13346; Workshop on the Neglected Assumptions in Causal Inference, ICML 2021},
+  url           = {https://arxiv.org/abs/2107.13346},
+  verified      = {2026-12-17: arXiv API record 2107.13346v1 (authors, title, date 2021-07-28, the workshop named in the comment); the abstract states that the characteristics of benchmark datasets favour some algorithms over others}
+}
+
+% --- Competitions with withheld truth ----------------------------------------------------------
+
+@article{makridakis2018objectivity,
+  author   = {Makridakis, Spyros and Assimakopoulos, Vassilios and Spiliotis, Evangelos},
+  title    = {Objectivity, reproducibility and replicability in forecasting research},
+  journal  = {International Journal of Forecasting},
+  year     = {2018},
+  volume   = {34},
+  number   = {4},
+  pages    = {835--838},
+  doi      = {10.1016/j.ijforecast.2018.05.001},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, issue, pages, year)}
+}
+
+@article{makridakis2020m4,
+  author   = {Makridakis, Spyros and Spiliotis, Evangelos and Assimakopoulos, Vassilios},
+  title    = {The {M4} Competition: 100,000 time series and 61 forecasting methods},
+  journal  = {International Journal of Forecasting},
+  year     = {2020},
+  volume   = {36},
+  number   = {1},
+  pages    = {54--74},
+  doi      = {10.1016/j.ijforecast.2019.04.014},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, issue, pages, year)}
+}
+
+@article{makridakis2022m5,
+  author   = {Makridakis, Spyros and Spiliotis, Evangelos and Assimakopoulos, Vassilios},
+  title    = {{M5} accuracy competition: Results, findings, and conclusions},
+  journal  = {International Journal of Forecasting},
+  year     = {2022},
+  volume   = {38},
+  number   = {4},
+  pages    = {1346--1364},
+  doi      = {10.1016/j.ijforecast.2021.11.013},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, issue, pages, year)}
+}
+
+% --- Adaptive overfitting -------------------------------------------------------------------------
+
+@inproceedings{blum2015ladder,
+  author        = {Blum, Avrim and Hardt, Moritz},
+  title         = {The Ladder: A Reliable Leaderboard for Machine Learning Competitions},
+  booktitle     = {Proceedings of the 32nd International Conference on Machine Learning},
+  series        = {Proceedings of Machine Learning Research},
+  volume        = {37},
+  pages         = {1006--1014},
+  publisher     = {PMLR},
+  year          = {2015},
+  eprint        = {1502.04585},
+  archiveprefix = {arXiv},
+  url           = {https://proceedings.mlr.press/v37/blum15.html},
+  verified      = {2026-12-17: PMLR page v37/blum15 (citation metadata: authors, title, conference number 32, pages 1006-1014, date 2015-06) and arXiv API record 1502.04585v1, whose abstract names limiting the bit precision of answers and the rate of re-submission as the heuristics in use}
+}
+
+@article{dwork2015reusable,
+  author   = {Dwork, Cynthia and Feldman, Vitaly and Hardt, Moritz and Pitassi, Toniann and Reingold, Omer and Roth, Aaron},
+  title    = {The reusable holdout: Preserving validity in adaptive data analysis},
+  journal  = {Science},
+  year     = {2015},
+  volume   = {349},
+  number   = {6248},
+  pages    = {636--638},
+  doi      = {10.1126/science.aaa9375},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, issue, pages, date 2015-08-07)}
+}
+
+@misc{dwork2015generalization,
+  author        = {Dwork, Cynthia and Feldman, Vitaly and Hardt, Moritz and Pitassi, Toniann and Reingold, Omer and Roth, Aaron},
+  title         = {Generalization in Adaptive Data Analysis and Holdout Reuse},
+  year          = {2015},
+  eprint        = {1506.02629},
+  archiveprefix = {arXiv},
+  url           = {https://arxiv.org/abs/1506.02629},
+  verified      = {2026-12-17: arXiv API record 1506.02629v2 (authors, title, dates 2015-06-08 and 2015-09-25); the abstract gives a method for reusing a holdout set to validate hypotheses produced adaptively}
+}
+
+@inproceedings{roelofs2019metaanalysis,
+  author    = {Roelofs, Rebecca and Shankar, Vaishaal and Recht, Benjamin and Fridovich-Keil, Sara and Hardt, Moritz and Miller, John and Schmidt, Ludwig},
+  title     = {A Meta-Analysis of Overfitting in Machine Learning},
+  booktitle = {Advances in Neural Information Processing Systems},
+  volume    = {32},
+  year      = {2019},
+  url       = {https://papers.nips.cc/paper/9117-a-meta-analysis-of-overfitting-in-machine-learning},
+  verified  = {2026-12-17: proceedings page (citation metadata: authors, title, volume 32, year 2019); the abstract reports little evidence of substantial overfitting in over one hundred Kaggle competitions}
+}
+
+% --- Tabular benchmarks and synthetic priors -----------------------------------------------------
+
+@misc{grinsztajn2022tree,
+  author        = {Grinsztajn, L{\'e}o and Oyallon, Edouard and Varoquaux, Ga{\"e}l},
+  title         = {Why do tree-based models still outperform deep learning on tabular data?},
+  year          = {2022},
+  eprint        = {2207.08815},
+  archiveprefix = {arXiv},
+  url           = {https://arxiv.org/abs/2207.08815},
+  verified      = {2026-12-17: arXiv API record 2207.08815v1 (authors, title, date 2022-07-18); the abstract describes a benchmark of 45 real tabular datasets}
+}
+
+@misc{mcelfresh2023neural,
+  author        = {McElfresh, Duncan and Khandagale, Sujay and Valverde, Jonathan and Prasad C, Vishak and Feuer, Benjamin and Hegde, Chinmay and Ramakrishnan, Ganesh and Goldblum, Micah and White, Colin},
+  title         = {When Do Neural Nets Outperform Boosted Trees on Tabular Data?},
+  year          = {2023},
+  eprint        = {2305.02997},
+  archiveprefix = {arXiv},
+  howpublished  = {arXiv:2305.02997; NeurIPS Datasets and Benchmarks Track 2023},
+  url           = {https://arxiv.org/abs/2305.02997},
+  verified      = {2026-12-17: arXiv API record 2305.02997v4 (authors, title, the venue in the comment); the abstract compares 19 algorithms across 176 datasets}
+}
+
+@misc{erickson2025tabarena,
+  author        = {Erickson, Nick and Purucker, Lennart and Tschalzev, Andrej and Holzm{\"u}ller, David and Mutalik Desai, Prateek and Salinas, David and Hutter, Frank},
+  title         = {{TabArena}: A Living Benchmark for Machine Learning on Tabular Data},
+  year          = {2025},
+  eprint        = {2506.16791},
+  archiveprefix = {arXiv},
+  howpublished  = {arXiv:2506.16791; NeurIPS 2025 Datasets and Benchmarks Track},
+  url           = {https://arxiv.org/abs/2506.16791},
+  verified      = {2026-12-17: arXiv API record 2506.16791v4 (authors, title, the venue in the comment); the abstract describes a continuously maintained living benchmark with a public leaderboard, as opposed to static benchmarks}
+}
+
+@article{hollmann2025tabpfn,
+  author   = {Hollmann, Noah and M{\"u}ller, Samuel and Purucker, Lennart and Krishnakumar, Arjun and K{\"o}rfer, Max and Hoo, Shi Bin and Schirrmeister, Robin Tibor and Hutter, Frank},
+  title    = {Accurate predictions on small data with a tabular foundation model},
+  journal  = {Nature},
+  year     = {2025},
+  volume   = {637},
+  number   = {8045},
+  pages    = {319--326},
+  doi      = {10.1038/s41586-024-08328-6},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, issue, pages, year); the abstract describes TabPFN as a learning algorithm learned across millions of synthetic datasets}
+}
+
+% --- Actuarial case studies, benchmark studies, metrics --------------------------------------------
+
+@misc{noll2018case,
+  author       = {Noll, Alexander and Salzmann, Robert and W{\"u}thrich, Mario V.},
+  title        = {Case Study: {French} Motor Third-Party Liability Claims},
+  year         = {2018},
+  howpublished = {SSRN working paper 3164764},
+  doi          = {10.2139/ssrn.3164764},
+  verified     = {2026-12-17: Crossref record of the DOI (authors, title, SSRN Electronic Journal, year 2018; Crossref spells the third author Wuthrich)}
+}
+
+@misc{schelldorfer2019nesting,
+  author       = {Schelldorfer, J{\"u}rg and W{\"u}thrich, Mario V.},
+  title        = {Nesting Classical Actuarial Models into Neural Networks},
+  year         = {2019},
+  howpublished = {SSRN working paper 3320525},
+  doi          = {10.2139/ssrn.3320525},
+  verified     = {2026-12-17: Crossref record of the DOI (authors, title, SSRN Electronic Journal, year 2019)}
+}
+
+@book{wuthrich2023statistical,
+  author    = {W{\"u}thrich, Mario V. and Merz, Michael},
+  title     = {Statistical Foundations of Actuarial Learning and its Applications},
+  series    = {Springer Actuarial},
+  publisher = {Springer},
+  year      = {2023},
+  doi       = {10.1007/978-3-031-12409-9},
+  verified  = {2026-12-17: Crossref record of the DOI (type book, authors, title, series, year) and the publisher's page, whose table of contents has the chapters Exponential Dispersion Family, Generalized Linear Models, and Predictive Modeling and Forecast Evaluation}
+}
+
+@article{henckaerts2021boosting,
+  author   = {Henckaerts, Roel and C{\^o}t{\'e}, Marie-Pier and Antonio, Katrien and Verbelen, Roel},
+  title    = {Boosting Insights in Insurance Tariff Plans with Tree-Based Machine Learning Methods},
+  journal  = {North American Actuarial Journal},
+  year     = {2021},
+  volume   = {25},
+  number   = {2},
+  pages    = {255--285},
+  doi      = {10.1080/10920277.2020.1745656},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, issue, pages, year)}
+}
+
+@article{holvoet2025neural,
+  author   = {Holvoet, Freek and Antonio, Katrien and Henckaerts, Roel},
+  title    = {Neural Networks for Insurance Pricing with Frequency and Severity Data: A Benchmark Study from Data Preprocessing to Technical Tariff},
+  journal  = {North American Actuarial Journal},
+  year     = {2025},
+  volume   = {29},
+  number   = {3},
+  pages    = {519--562},
+  doi      = {10.1080/10920277.2025.2451860},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, issue, pages, year) and arXiv API record 2310.12671v4, which carries this DOI; the abstract describes a benchmark study on four insurance data sets comparing a GLM, a gradient-boosted tree model and neural networks}
+}
+
+@misc{deprez2026tabpfn,
+  author        = {Deprez, Bruno and Verbeke, Wouter and Verdonck, Tim},
+  title         = {Is {TabPFN} the Silver Bullet for Insurance Pricing?},
+  year          = {2026},
+  eprint        = {2605.22892},
+  archiveprefix = {arXiv},
+  url           = {https://arxiv.org/abs/2605.22892},
+  verified      = {2026-12-17: arXiv API record 2605.22892v3 (authors, title, dates 2026-05-21 and 2026-10-09); the abstract describes TabPFN benchmarked against a GLM and XGBoost on two public motor third-party liability datasets}
+}
+
+@misc{padayachy2026tabtrm,
+  author        = {Padayachy, Kishan and Richman, Ronald and W{\"u}thrich, Mario V.},
+  title         = {{Tab-TRM}: Tiny Recursive Model for Insurance Pricing on Tabular Data},
+  year          = {2026},
+  eprint        = {2601.07675},
+  archiveprefix = {arXiv},
+  url           = {https://arxiv.org/abs/2601.07675},
+  verified      = {2026-12-17: arXiv API record 2601.07675v1 (authors, title, date 2026-01-12); the abstract introduces a recursive network architecture for insurance pricing on tabular data}
+}
+
+@article{wuthrich2023gini,
+  author   = {W{\"u}thrich, Mario V.},
+  title    = {Model selection with {Gini} indices under auto-calibration},
+  journal  = {European Actuarial Journal},
+  year     = {2023},
+  volume   = {13},
+  number   = {1},
+  pages    = {469--477},
+  doi      = {10.1007/s13385-022-00339-9},
+  verified = {2026-12-17: Crossref record of the DOI (author, title, journal, volume, issue, pages, year)}
+}
+
+@article{denuit2021autocalibration,
+  author   = {Denuit, Michel and Charpentier, Arthur and Trufin, Julien},
+  title    = {Autocalibration and {Tweedie}-dominance for insurance pricing with machine learning},
+  journal  = {Insurance: Mathematics and Economics},
+  year     = {2021},
+  volume   = {101},
+  pages    = {485--497},
+  doi      = {10.1016/j.insmatheco.2021.09.001},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, pages, year)}
+}
+
+@article{gneiting2011making,
+  author        = {Gneiting, Tilmann},
+  title         = {Making and Evaluating Point Forecasts},
+  journal       = {Journal of the American Statistical Association},
+  year          = {2011},
+  volume        = {106},
+  number        = {494},
+  pages         = {746--762},
+  doi           = {10.1198/jasa.2011.r10138},
+  eprint        = {0912.0902},
+  archiveprefix = {arXiv},
+  verified      = {2026-12-17: Crossref record of the DOI (author, title, journal, volume, issue, pages, year) and arXiv API record 0912.0902v2, whose abstract states that a scoring function is consistent for the mean functional if and only if it is a Bregman function}
+}
+
+% --- Simulators and synthetic insurance data --------------------------------------------------------
+
+@article{gabrielli2018simulation,
+  author   = {Gabrielli, Andrea and W{\"u}thrich, Mario V.},
+  title    = {An Individual Claims History Simulation Machine},
+  journal  = {Risks},
+  year     = {2018},
+  volume   = {6},
+  number   = {2},
+  pages    = {29},
+  doi      = {10.3390/risks6020029},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, issue, article 29, year); the abstract describes a simulation machine for individual claims histories to back-test claims reserving methods}
+}
+
+@article{avanzi2021synthetic,
+  author   = {Avanzi, Benjamin and Taylor, Greg and Wang, Melantha and Wong, Bernard},
+  title    = {{SynthETIC}: An individual insurance claim simulator with feature control},
+  journal  = {Insurance: Mathematics and Economics},
+  year     = {2021},
+  volume   = {100},
+  pages    = {296--308},
+  doi      = {10.1016/j.insmatheco.2021.06.004},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, pages, year)}
+}
+
+@misc{kuo2019generative,
+  author        = {Kuo, Kevin},
+  title         = {Generative Synthesis of Insurance Datasets},
+  year          = {2019},
+  eprint        = {1912.02423},
+  archiveprefix = {arXiv},
+  url           = {https://arxiv.org/abs/1912.02423},
+  verified      = {2026-12-17: arXiv API record 1912.02423v2 (author, title, dates 2019-12-05 and 2020-08-06); the abstract describes synthesising insurance datasets from public data with CTGAN}
+}
+
+@misc{cote2020synthesizing,
+  author        = {Cote, Marie-Pier and Hartman, Brian and Mercier, Olivier and Meyers, Joshua and Cummings, Jared and Harmon, Elijah},
+  title         = {Synthesizing Property \& Casualty Ratemaking Datasets using Generative Adversarial Networks},
+  year          = {2020},
+  eprint        = {2008.06110},
+  archiveprefix = {arXiv},
+  url           = {https://arxiv.org/abs/2008.06110},
+  verified      = {2026-12-17: arXiv API record 2008.06110v1 (authors as spelled there, title, date 2020-08-13); the abstract describes generative adversarial networks that build a synthetic insurance dataset from a confidential original}
+}
+
+@article{so2021telematics,
+  author   = {So, Banghee and Boucher, Jean-Philippe and Valdez, Emiliano A.},
+  title    = {Synthetic Dataset Generation of Driver Telematics},
+  journal  = {Risks},
+  year     = {2021},
+  volume   = {9},
+  number   = {4},
+  pages    = {58},
+  doi      = {10.3390/risks9040058},
+  verified = {2026-12-17: Crossref record of the DOI (authors, title, journal, volume, issue, article 58, year)}
+}
+
+@misc{insurancedatasets2026,
+  author       = {{burning-cost}},
+  title        = {insurance-datasets: Synthetic {UK} insurance datasets with known data generating processes},
+  year         = {2026},
+  howpublished = {Python package, version 0.1.4},
+  url          = {https://pypi.org/project/insurance-datasets/},
+  verified     = {2026-12-17: PyPI JSON record (summary as the title, latest version 0.1.4 uploaded 2026-03-25, project URLs under github.com/burning-cost); the description offers load_motor and load_home, with motor frequency and severity from a known Poisson-Gamma DGP}
+}
+
+@misc{insurancesynthetic2026,
+  author       = {{burning-cost}},
+  title        = {insurance-synthetic: Vine copula synthetic insurance portfolio data generator},
+  year         = {2026},
+  howpublished = {Python package, version 0.1.7},
+  url          = {https://pypi.org/project/insurance-synthetic/},
+  verified     = {2026-12-17: PyPI JSON record (summary as the title, latest version 0.1.7 uploaded 2026-04-01, project URLs under github.com/burning-cost); the description fits marginals and a vine copula to a portfolio and samples from them}
+}
+
+@misc{dutang2018casdatasets,
+  author       = {Dutang, Christophe and Charpentier, Arthur},
+  title        = {{CASdatasets}: Insurance Datasets},
+  year         = {2018},
+  howpublished = {R package; the data set freMTPL2freq is OpenML data set 41214},
+  url          = {https://www.openml.org/d/41214},
+  verified     = {2026-12-17: OpenML API record of data set 41214 (name freMTPL2freq, version 1, uploaded 2018-11-05, status active, citation C. Dutang and A. Charpentier (2018), CASdatasets: Insurance datasets) and the DESCRIPTION file of the package repository (title Insurance Datasets, authors Christophe Dutang and Arthur Charpentier)}
+}
+
+% --- Primitives and versioning ----------------------------------------------------------------------
+
+@techreport{krawczyk1997hmac,
+  author      = {Krawczyk, H. and Bellare, M. and Canetti, R.},
+  title       = {{HMAC}: Keyed-Hashing for Message Authentication},
+  institution = {RFC Editor},
+  type        = {RFC},
+  number      = {2104},
+  year        = {1997},
+  doi         = {10.17487/RFC2104},
+  verified    = {2026-12-17: Crossref record of the DOI (type report, authors with initials, title, publisher RFC Editor, date 1997-02)}
+}
+
+@misc{semver,
+  author       = {Preston-Werner, Tom},
+  title        = {Semantic Versioning 2.0.0},
+  howpublished = {Specification},
+  url          = {https://semver.org/spec/v2.0.0.html},
+  verified     = {2026-12-17: the specification page (title, author, and the rule that software using Semantic Versioning must declare a public API)}
+}
+
+@misc{kern2018nep19,
+  author       = {Kern, Robert},
+  title        = {{NEP} 19: Random number generator policy},
+  year         = {2018},
+  howpublished = {NumPy Enhancement Proposal, status Final},
+  url          = {https://numpy.org/neps/nep-0019-rng-policy.html},
+  verified     = {2026-12-17: the NEP page (author, status Final, created 2018-05-24); it allows stream-compatibility breaks for features on X.Y releases only and correctness fixes that break streams on bugfix releases}
+}

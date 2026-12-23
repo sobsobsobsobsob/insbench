@@ -1,0 +1,57 @@
+name: Reproducibility
+description: The same call gives different data in two environments or two releases of major 1.
+labels: ["reproducibility"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Within a major version the same call with integer seeds returns the same data in a
+        verified environment: exact columns bit for bit, floating-point columns within a
+        relative tolerance of 1e-10 (docs/stability.md). A difference beyond that is a defect
+        we want to know about. Please give both environments.
+  - type: textarea
+    id: call
+    attributes:
+      label: The call or the card
+      description: >-
+        The `make_task` call (level, `n_policies`, `dgp_seed`, `seed`, overrides), the
+        `insbench generate` command, or the `card.json` of the task.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: difference
+    attributes:
+      label: What differs
+      description: >-
+        The table and column that differ (for example `task.data`, column `exposure`, or
+        `task.truth(test)`, column `lambda_true`), the first differing rows and the size of
+        the difference.
+    validations:
+      required: true
+  - type: textarea
+    id: environment-a
+    attributes:
+      label: Environment A
+      description: >-
+        insbench, numpy, scipy and pandas versions, the operating system, the CPU
+        (`platform.machine()`), and the Python version and build.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: environment-b
+    attributes:
+      label: Environment B
+      description: The same for the second environment.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: warning
+    attributes:
+      label: Verified numpy
+      options:
+        - label: >-
+            insbench emitted "is not a verified numpy version" (ReproducibilityWarning) in at
+            least one of the two environments.

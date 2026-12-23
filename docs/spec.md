@@ -1,18 +1,26 @@
 # insbench specification: data generating process and evaluation
 
-Status: **the specification of v0.1, v0.2, v0.3 and v0.4**. §1–§10 agree with
-the code of v0.1 and v0.2 (v0.2, severity and pure premium: §10, which extends
-and overrides the earlier sections where they disagree). v0.3, complex
-features and time, is §12, which extends and overrides the earlier sections
-where they disagree; it was written ahead of its implementation. v0.4, real
-life (data defects, the clean truth kept separately, level 4), is §13, which
-extends and overrides §1–§12 where they disagree; it was written ahead of its
-implementation, and the earlier sections carry one-line pointers to it where
-it makes an exception. Requirements come from [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md);
+Status: **the specification of v0.1, v0.2, v0.3, v0.4 and v1.0**. §1–§10
+agree with the code of v0.1 and v0.2 (v0.2, severity and pure premium: §10,
+which extends and overrides the earlier sections where they disagree). v0.3,
+complex features and time, is §12, which extends and overrides the earlier
+sections where they disagree; it was written ahead of its implementation.
+v0.4, real life (data defects, the clean truth kept separately, level 4), is
+§13, which extends and overrides §1–§12 where they disagree; it was written
+ahead of its implementation, and the earlier sections carry one-line
+pointers to it where it makes an exception. v1.0, the frozen benchmark (the
+data freeze, the family-risk statistics, the task suite with hidden worlds,
+the leaderboard, the public interface and semantic versioning), is §14,
+which extends and overrides §1–§13 where they disagree; it was written ahead
+of its implementation, its table "Where §14 overrides earlier sections"
+lists the places, and §14.12 gives the status of every item of §11.
+Requirements come from [PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md);
 deviations and their reasons are in [decisions.md](decisions.md) (cited as
 D-0xx). Numbers marked *(prov.)* are provisional: the feature-distribution
 parameters have no calibration source yet (see
-[calibration.md](calibration.md)). The level presets of §7 were tuned on
+[calibration.md](calibration.md)); from v1.0 such a number in §1–§13 has the
+status "frozen, no source", and in §14 it is a number fixed later by the run
+named with it (§14.12.6). The level presets of §7 were tuned on
 `dgp_seed` 0–99 against the class-ceiling criteria of §9 (D-023, D-053). This
 text includes the revision of 2026-12-12, whose design the owner approved
 after the review of v0.1: shape-constrained `nonlin` without
@@ -25,11 +33,11 @@ which for splines now acts on the coefficients (D-052). D-028 (level 1 at
 `signal_strength` 0.45) is reverted (D-053). After the review of the
 revision, `inter` is residualised only on additive functions of the features
 of its own terms (§5.4; D-063, which revises D-016 for `inter`; approved by
-the owner on 2026-12-12). The owner decisions still open for this text are
-the calibration of §4, of the level presets and of the provisional priors,
-and for v0.2 the acceptance criterion "Severity coefficients" of §10.10,
-which fails in acceptance world 1015 (D-071), and the severity priors
-(§11).
+the owner on 2026-12-12). The owner decisions that were open for this text
+(the calibration of §4, of the level presets and of the provisional priors,
+the acceptance criterion "Severity coefficients" of §10.10, which failed in
+acceptance world 1015 at 200 000 policies, and the severity priors) were
+taken on 2026-12-17 (D-177, D-179; §14.12).
 
 Owner decisions of 2026-12-15 for v0.3 (§12): two nominal weight knobs for
 the vehicle-model and postcode effects, and the high-cardinality columns that
@@ -56,6 +64,21 @@ with offset ids (D-130); a knob `exposure_error_rate` and recorded exposure
 above 1 (D-131); freMTPL2 aggregates as calibration sources, every other new
 constant provisional (D-132). The level-4 preset is tuned on `dgp_seed` 0–99
 (D-139, D-140) and stays provisional.
+
+Owner decisions of 2026-12-17 for v1.0 (§14, where they are cited as O1–O8): an
+off-by-default knob `world_structure` plus declared tracks and the mark
+`family-informative`, with the no-go rule of D-174 (D-171 to D-174 as to
+the route; the rule applied on 2026-12-22 and the knob was removed, D-217); the public interface at 1.0 with its breaking items and the
+declaration of internal modules (D-175); CI during the stage, the
+repository private until `1.0.0rc1` (D-185; public since 2026-12-22, D-238); the master key and the
+leaderboard in this repository (D-186); keyed sample streams for hidden
+suite tasks and the start date in the published test part, two amendments
+of owner text (D-160, D-161); the data freeze as is, every constant without
+a source "frozen, no source" (D-177); the leaderboard rules `2027.1-r1`,
+submissions under CC0-1.0 and unattended scoring (D-167); D-071 decided:
+the severity criterion of §10.10 on 1 000 000 policies plus the fresh
+worlds 5000–5019 (D-179). The provisional constants of v0.1–v0.4 are frozen
+by D-177.
 
 ## 1. Notation
 
@@ -1305,8 +1328,8 @@ features belong to neither):
   features, so a pairwise class would have ceiling 1 by construction; it is
   not computed.
 
-In v0.3 both classes stay on the ten base features: `vehicle_model` and
-`postcode` belong to neither (§12.6, D-097).
+In v0.3 both classes stay on the nine base features of the truth:
+`vehicle_model` and `postcode` belong to neither (§12.6, D-097).
 
 **Meaning.** additive − linear is the share of the attainable Score (the
 oracle's 1) that needs non-linear main effects. 1 − additive is the share
@@ -1957,10 +1980,26 @@ columns, `postcodes.<ext>`) are in §12.11, those of v0.4 (observed records,
   (body and tail at most 2.07, §10.4, with the spread of `mu_true` and of
   $g$), so the relative sd of the mean is at most about 1 % and ±5 % is a
   band of about 5 sd (D-047 style argument in D-071).
-- **Severity coefficients.** Level 0, in each of the 20 acceptance worlds
-  (`dgp_seed` 1000–1019, `seed` = `dgp_seed`, 200 000 policies, training part
-  of `split("random", 0.2)`): `coefficient_recovery(task,
-  target="severity")` gives a robust joint Wald p ≥ 0.001.
+- **Severity coefficients** (D-179, owner-approved; decided on 2026-12-17).
+  Level 0, in each of the 20 acceptance worlds (`dgp_seed` 1000–1019) and in
+  each of 20 fresh worlds (`dgp_seed` 5000–5019), with `seed` = `dgp_seed`,
+  1 000 000 policies and the training part of `split("random", 0.2)` (about
+  45 000 training claims): `coefficient_recovery(task, target="severity")`
+  gives a robust joint Wald p ≥ 0.001. The threshold is that of v0.2; the
+  size was 200 000 policies until 2026-12-17. The size was changed after
+  world 1015 failed at 200 000 policies (p = 1.06e-4), and the change is
+  argued from the tuning worlds alone: on `dgp_seed` 0–199 the test rejects
+  0.33 % of correct worlds at the 0.001 level at 200 000 policies (about
+  9 000 training claims), so at least one of 20 correct worlds fails with
+  probability about 6.5 %, and it has its nominal size at 1 000 000
+  policies (0 of 200 worlds below 0.001; 0.10 % in 3 000 redraws of the
+  amounts; D-071). The 1 000 000-policy portfolio of world 1015 contains its
+  200 000 policies, so its result at the new size is accepted whatever it
+  is; the worlds 5000–5019, registered by D-179 before any of them was
+  generated and before world 1015 was run at the new size, are the
+  independent check. The threshold, the size and both world lists do not
+  change again (invariant 9): a failure at this size is reported as a failed
+  criterion and investigated in the generator or the estimator.
 - **Frequency unchanged.** The golden snapshots of v0.1 (`world_l*_d*.json`:
   features, exposure, claim counts, λ and the split) are byte-identical, and
   for each of the six new knobs a non-default value leaves the policies
@@ -1972,11 +2011,62 @@ Scores of the baselines for severity and pure premium are reported results
 The criteria are implemented in `tests/test_acceptance.py` with those of §9
 (marked slow); besides `PoissonGLM` it fits `GammaGLM` at level 0 and scores
 `Null` and `Oracle` for all three targets at every level; about 75 s and
-1.2 GB peak memory. Result: every criterion holds except "Severity
-coefficients", which holds in 19 of 20 worlds; `dgp_seed` 1015 has p =
-1.06e-4 (open owner decision, §11, D-071).
+1.2 GB peak memory in v0.2. Result of v0.2: every criterion holds except
+"Severity coefficients" at 200 000 policies, which holds in 19 of 20
+worlds; `dgp_seed` 1015 has p = 1.06e-4 (D-071).
+
+Since D-179 the criterion "Severity coefficients" has its own table at
+1 000 000 policies (`SEVERITY_RECOVERY_N_POLICIES`; worlds
+`ACCEPTANCE_WORLDS` and `FRESH_SEVERITY_WORLDS`) and two tests,
+`test_level_0_severity_wald_p_value_at_least_0001_in_every_world`
+(1000–1019) and
+`test_level_0_severity_wald_p_value_at_least_0001_in_every_fresh_world`
+(5000–5019); the threshold is `LEVEL_0_MIN_SEVERITY_WALD_P` = 0.001. The
+200 000-policy table still reports the severity Wald p-value
+(`sev wald_p`), as a number, not a criterion. One world at 1 000 000
+policies takes about 1.2 s and 0.97 GiB peak resident memory (tuning worlds
+0 and 1, measured in the design review of 2026-12-17). The benchmark tools refuse the reserved worlds 4000–4019,
+5000–5019 and 10000–10999 as worlds and as sample seeds (D-157).
+
+Result at 1 000 000 policies (D-179), the one run of 2026-12-17 at commit
+`895f76a` (`pytest --runslow tests/test_acceptance.py -k severity_wald`, macOS
+arm64, Python 3.12.15, numpy 2.5.3; 38 s and 1.36 GB peak resident memory
+for both tests): both tests pass. In the acceptance worlds 1000–1019,
+p ≥ 0.001 in 20 of 20; the smallest p is 0.0453 (world 1001); world 1015
+has p = 0.331 (W = 42.29 on 39 df, 44 487 training claims). In the fresh
+worlds 5000–5019, p ≥ 0.001 in 20 of 20; the smallest p is 0.0645 (world
+5003). One p of the 40 is below 0.05, as expected under the null (about 2
+of 40). Each world has 800 000 training policies and 43 987 to 45 049
+claims; 0.9–1.0 s per world. W is on 39 degrees of freedom:
+
+| World | Claims | W | p | World | Claims | W | p |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1000 | 44806 | 50.65 | 0.1002 | 5000 | 44650 | 38.57 | 0.4893 |
+| 1001 | 44738 | 55.10 | 0.0453 | 5001 | 45049 | 34.56 | 0.6726 |
+| 1002 | 44480 | 35.96 | 0.6095 | 5002 | 44419 | 49.82 | 0.1148 |
+| 1003 | 44363 | 38.77 | 0.4804 | 5003 | 44468 | 53.19 | 0.0644 |
+| 1004 | 44054 | 47.66 | 0.1609 | 5004 | 44480 | 30.13 | 0.8450 |
+| 1005 | 44094 | 47.00 | 0.1775 | 5005 | 44460 | 36.68 | 0.5760 |
+| 1006 | 44646 | 44.08 | 0.2653 | 5006 | 44770 | 30.45 | 0.8346 |
+| 1007 | 44506 | 32.75 | 0.7496 | 5007 | 44197 | 37.60 | 0.5337 |
+| 1008 | 44379 | 32.61 | 0.7549 | 5008 | 44540 | 40.59 | 0.4001 |
+| 1009 | 44644 | 37.99 | 0.5158 | 5009 | 44891 | 44.83 | 0.2406 |
+| 1010 | 44761 | 39.65 | 0.4411 | 5010 | 44767 | 27.43 | 0.9177 |
+| 1011 | 44515 | 35.18 | 0.6449 | 5011 | 44950 | 37.82 | 0.5237 |
+| 1012 | 44791 | 53.34 | 0.0627 | 5012 | 44551 | 28.27 | 0.8981 |
+| 1013 | 44764 | 53.24 | 0.0639 | 5013 | 44594 | 30.58 | 0.8304 |
+| 1014 | 44698 | 31.15 | 0.8106 | 5014 | 44549 | 21.95 | 0.9874 |
+| 1015 | 44487 | 42.29 | 0.3309 | 5015 | 44713 | 31.88 | 0.7837 |
+| 1016 | 44694 | 36.68 | 0.5761 | 5016 | 44698 | 45.25 | 0.2274 |
+| 1017 | 44647 | 46.91 | 0.1800 | 5017 | 44324 | 37.93 | 0.5185 |
+| 1018 | 44544 | 29.49 | 0.8648 | 5018 | 43987 | 40.21 | 0.4165 |
+| 1019 | 44182 | 33.33 | 0.7256 | 5019 | 44368 | 40.56 | 0.4016 |
 
 ## 11. Open items
+
+From v1.0 the status of every item below (answered, frozen, deferred to
+1.x, post-1.0 or stale) is given in §14.12, one row per item in this order;
+the items are kept as written, as the record of their stages.
 
 - Calibration targets and sources for §4, the anchors of §5.3 and the level
   presets (owner; see calibration.md). Two modelling choices have no source
@@ -2018,12 +2108,10 @@ coefficients", which holds in 19 of 20 worlds; `dgp_seed` 1015 has p =
   there are few claims, and whether such a fit should report a NaN covariance
   so that coefficient recovery refuses it.
 - Whether to add Python 3.15 to CI.
-- v0.2: the acceptance criterion "Severity coefficients" (§10.10) is
-  anti-conservative at 200 000 policies (about 9 000 training claims):
-  measured size 0.33 % per world at the 0.001 level on tuning worlds, about
-  6.5 % that at least one of 20 correct worlds fails. It fails in
-  acceptance world 1015 (p = 1.06e-4). Owner decision: keep it, or run it on
-  1 000 000 policies, where the measured size is nominal (D-071).
+- v0.2: the acceptance criterion "Severity coefficients" (§10.10) failed in
+  acceptance world 1015 at 200 000 policies (p = 1.06e-4, D-071). Decided
+  on 2026-12-17 (D-179, owner-approved): it runs on 1 000 000 policies, in
+  the worlds 1000–1019 and in the fresh worlds 5000–5019 (§10.10, §14.12).
 - v0.2: the default `target_sev` (2 000) and the severity anchors have no
   source (calibration.md lists candidate sources). The body shapes are fixed
   at coefficient of variation 1 (gamma κ = 1, lognormal σ = √log 2, D-066);
@@ -5037,7 +5125,22 @@ process, two BLAS threads; the measurements on tuning worlds follow them).
   the noise estimate a second one on `seed` 1–20 of `dgp_seed` 0 (about
   45 min each per confirmed candidate).
 
-**Results:** to be filled in after the acceptance run.
+**Results** (the one run of 2026-12-16 at commit 69250f5, version 0.3.0.dev0,
+macOS arm64; computed again from its raw records on 2026-12-22, when they were
+entered here). Worlds 2000–2019, 200 000 policies, `seed = dgp_seed`:
+
+| Criterion | Worlds in which it holds | Median | Smallest (world) |
+| --- | --- | --- | --- |
+| L3.1: `PoissonGLMM` − flat `PoissonGLM` | 20 of 20 | 0.5535 | 0.4254 (2003) |
+| L3.2: `PoissonGLMM` − `PoissonGLM` without the hc columns | 20 of 20 | 0.0763 | 0.0613 (2005) |
+| L3.3: share of `vehicle_model` + `postcode`, at least 0.08 | 20 of 20 | 0.1759 | 0.1679 (2018) |
+| Drift F: Score at random − out of time, over all fitted models and levels | 20 of 20 at each level | — | 0.1280 (`PoissonGAM`, level 1, 2014) |
+| Drift S: the same | 20 of 20 at each level | — | 0.2493 (`GammaGLM`, level 1, 2007) |
+| Drift P: the same | 20 of 20 at each level | — | 0.1876 (`LightGBMTweedie`, level 1, 2010) |
+
+The frequency of 1 000 000 policies at level 3 was within ±2 % and the 24 cases
+of unchanged data passed. The run took 4.5 min and 2.2 GB without drift, 30 min
+and 4.8 GB for the 12 drift tests. All criteria hold.
 
 ## 13. Real life (v0.4)
 
@@ -7007,3 +7110,5857 @@ The criteria of v0.1–v0.3 were re-run on the same commit: `pytest --runslow
 in world 1015 (D-071, unchanged from v0.2 and not relaxed); the drift
 criterion (`--rundrift -m drift`) gives 12 of 12 in 25.6 min with a peak of
 5.2 GB.
+
+## 14. Frozen benchmark (v1.0)
+
+This section is the specification of v1.0. It extends §1–§13 and overrides
+them where they disagree; §14.14 is its acceptance protocol, and §14.12 is
+the status table that replaces the open list of §11. v1.0 adds no level and
+changes no data of levels 0–4: the generator of v0.4 is frozen for major
+version 1 (hard invariant 8), and the stage builds around it:
+
+1. the **data freeze**: a manifest of the v0.4 data,
+   `tests/golden/frozen_major_1.json`, written in the first commit of the
+   stage and checked from then on (D-177, W1 of §14.14);
+2. the **family-risk statistics** FR1 and FR2 and the mark
+   `family-informative` (§14.3): hidden seeds hide a world, not the family,
+   and these numbers say what knowing the family is worth. A wider family of
+   worlds was tried and not adopted (§14.2, D-217);
+3. the **task suite** `suite-2027.1`: six cells × 20 worlds, 48 open and 72
+   hidden tasks of 200 000 policies, and two practice suites (§14.4);
+4. **hidden worlds**: every hidden seed derives from one 256-bit master key
+   by HMAC-SHA-256, bound to a recorded task descriptor; the sample streams
+   of every hidden task are keyed; the test part of a hidden task publishes
+   the features, the recorded exposure and the start date only; the truth
+   of a hidden task is never stored, and the scoring job regenerates it
+   from the key in a hash-pinned environment and refuses to score unless
+   world-dependent digests of the regenerated training files equal the
+   committed manifest (§14.5, §14.6);
+5. the **leaderboard**: float32 `.npy` predictions in a pull request that
+   is never merged, validated by a workflow without secrets, scored
+   unattended in GitHub Actions by a job in which one step sees the key,
+   recorded in an HMAC-authenticated ledger on the branch
+   `leaderboard-data` and shown on GitHub Pages; tracks `blind`, `open` and
+   `reference` by declaration (§14.7–§14.9);
+6. the **public interface at 1.0** (§14.10): 15 entries in
+   `insbench.__all__` (14 names and `__version__`), 12 names in
+   `insbench.baselines.__all__`, the provisional
+   package `insbench.suite`; the card keeps schema 4; and **semantic versioning
+   with a data clause** (§14.11);
+7. **published baseline results** on the open tasks of the suite (D-182)
+   and a **draft preprint** (D-180);
+8. **CI, the release order and the gates** (§14.13): "Release 1.0.0" is
+   merged untagged, the hidden half of the suite is built from that commit,
+   the complete manifest is committed, both halves are verified in CI, and
+   only then is `v1.0.0` tagged, so the 1.0.0 wheel contains the complete
+   manifest (D-164).
+
+The stage ends at version `1.0.0rc1`; the key, the hidden build, the tag,
+the PyPI upload and the switch that opens the leaderboard are the owner's
+(§14.1). Owner decisions of 2026-12-17, cited as O1–O8 (the owner chose
+the recommended option on each of the eight questions of the stage; each
+entry is marked owner-approved in `docs/decisions.md`):
+
+- **O1.** Widening is an off-by-default knob plus tracks:
+  `world_structure`, with `"narrow"` the default at every level and
+  `"wide"`; levels 0–4 stay
+  bit-identical; a suite cell uses `"wide"` only at a level that passes its
+  level criteria on the fresh worlds `dgp_seed` 4000–4019; FR1 is
+  confirmed on the family worlds 10000–10999; blind and open tracks by
+  declaration and the mark `family-informative`; if levels 0 and 2 do not
+  both qualify, the knob and card schema 5 are removed before `1.0.0rc1`
+  and the outcome is "tracks only". The two ranges are registered by the
+  lead in a decision entry before any of their worlds is generated
+  (D-171 to D-174, approved as to the route; D-170; §14.2, §14.3, §14.14).
+  **Outcome** (2026-12-22, D-217): level 0 did not pass its criteria on the
+  tuning worlds, so the no-go rule applied. The knob and card schema 5 are
+  removed, every cell is narrow, no world of 4000–4019 was built, and FR1 is
+  confirmed on 10000–10999 for the one family that is left.
+- **O2.** The public interface at 1.0 (D-175, §14.10). Added: `evaluate`,
+  `evaluate_severity`, `evaluate_pure_premium`, `Calibration`, `WorldError`
+  and `ReproducibilityWarning` at the top level (15 entries: 14 names and
+  `__version__`); `Dataset.from_frame(frame, *, claims=None,
+  feature_dag=None)`; the knob `world_structure` (removed again, see O1); the
+  provisional package `insbench.suite` and the command `insbench suite`. Breaking:
+  `Dataset.claim_count` may be `None` (an unlabelled part); the prediction
+  is positional-only in `Task.evaluate`, `Task.evaluate_severity` and
+  `Task.evaluate_pure_premium`; `Null.rate` is removed; the constructor
+  argument and attribute `params` of the LightGBM baselines become
+  `hyperparameters`. Every module other than `insbench` and
+  `insbench.baselines` is internal. There is no separate type for an
+  unlabelled part: `insbench.suite.load_part` returns a `Dataset`.
+- **O3.** CI during the stage (D-185): the owner repairs billing; the repository
+  stays private, with the reduced private matrix of `ci.yml`, until
+  `1.0.0rc1` and becomes public at rc1; until Actions runs, the lead
+  verifies locally (checks L1–L5 of §14.13) and says so in every report.
+  State: public, and Actions runs, since 2026-12-22 (D-238).
+- **O4.** Key custody and the home of the leaderboard (D-186, D-165): this
+  repository. The master key is an environment secret of GitHub Actions
+  plus one offline copy held by the owner; scoring is unattended in
+  Actions; the ledger is on the branch `leaderboard-data` and the site on
+  GitHub Pages. No key exists until the owner creates one; the lead never
+  creates, sees or stores a real key. This answers the overview's open
+  question "where to keep the hidden seeds and host the leaderboard"
+  (§14.5, §14.9).
+- **O5.** Two amendments of owner text (D-160; D-161 as far as the start date
+  goes). Hard invariant 2 gains one sentence: for hidden suite tasks a
+  sample stream may take its entropy from HMAC-SHA-256 of the seed and the
+  stream key instead of the seed itself; the default path is unchanged and
+  world streams refuse a keyed seed. The overview's "only the features and
+  the exposure of the test part are published" gains "and the start date".
+  Every hidden task of `suite-2027.1`, `suite-practice` and `suite-tiny`
+  has `sample_streams` `"hmac-sha256-v1"`, every open task `"plain"`
+  (§14.5, §14.6).
+- **O6.** The data freeze as is (D-177): no data change on the default path and no
+  new acceptance run of levels 0–4; every constant without a source gets
+  the status "frozen, no source" in `docs/calibration.md` and a line in
+  `docs/limitations.md`; the readings of D-095 and D-107 are confirmed by
+  this decision (§14.12).
+- **O7.** The leaderboard rules `2027.1-r1` as drafted, the prediction files
+  licensed by the submitter under CC0-1.0, unattended scoring; the
+  leaderboard of `suite-2027.1` stays switched off (`LEADERBOARD_ENABLED`
+  unset) until the owner opens it, and the owner's practice round on
+  `suite-practice` (runbook steps 13 and 14) is the owner's own switch-on (D-202;
+  D-167; the licence field of D-166 and the pipeline of
+  D-168; §14.7–§14.9).
+- **O8.** D-071 (D-179). The criterion "Severity coefficients" of §10.10 runs on
+  1 000 000 policies. The decision was taken after the failure of world
+  1015 at 200 000 policies (p = 1.06e-4) and is argued from the tuning
+  worlds alone (the measured size of D-071); the result of world 1015 at
+  the new size is accepted whatever it is. The same criterion at the same
+  size also runs on twenty fresh pre-registered level-0 worlds `dgp_seed`
+  5000–5019 with `seed` = `dgp_seed` (§10.10, §14.14).
+
+The overview carries these decisions in its note "Revisions of 2026-12-17
+(owner decisions for v1.0)". The other decisions of the stage are D-157 to
+D-159, D-161 (except the start date), D-162 to D-164, D-166, D-168 to D-170,
+D-176, D-178 and D-180 to D-184; numbers from D-187 on belong to the
+implementation.
+
+**Not in v1.0** (D-128, D-170, D-182; §14.12): renewals and cancellations
+(renewals go to a post-1.0 experience-rating track; §11 holds their
+recorded designs); a review by practising actuaries; co-maintainers;
+learning curves on suite cells; baseline results on hidden cells before the
+leaderboard opens; a live leaderboard before the owner opens it; an outside
+participant on the real suite (the acceptance clause is met on the practice
+leaderboard, X10 of §14.14); enforcement of the blind track (tracks are
+declared, D-170); a wider family of worlds (tried and not adopted, D-217,
+§14.2); the publication of the preprint, which is the owner's.
+
+**Defaults** (D-177, D-217). No knob is added: the 29 knobs of v0.4 and their
+presets stay as they are. A seed of type `int` is the default path (a
+`KeyedSeed`, §14.5, is used by the hidden tasks of a suite). On this path
+every output of v0.4 is unchanged bit for bit: `X` (values and dtypes),
+exposure, start dates, `lambda_true`, `mu_true`, `pp_true`, the counts, the
+claims table, both splits, the observed data and `clean_data` of defect
+tasks, the truth table, the ceilings, every baseline prediction, the files
+of `insbench generate`, and every golden file, `rng_raw_streams.json`
+included: no stream is added. The proof is the frozen manifest
+`tests/golden/frozen_major_1.json` (per golden cell the column digests of
+the data and the truth, and the card without its version fields), written
+by `tools/frozen_manifest.py` from the v0.4 state and checked by
+`tests/test_frozen.py` (D-177). What changes on the default path is the
+version (`__version__`, `insbench_version` of a card) and the public names of
+§14.10, none of which changes a value. The card keeps schema 4 and
+`list_levels()` its columns.
+
+Where §14 overrides earlier sections:
+
+| Earlier text | Overridden by |
+| --- | --- |
+| the overview's "Public API" block and its prose (nine names; `claim_count: np.ndarray`; `evaluate(pred_rate, *, on)`) | §14.10 (D-175); the overview is revised to match in its note of 2026-12-17 |
+| hard invariant 2 (the entropy of a stream is the seed) | §14.5: the sample streams of a hidden suite task take their entropy from $E$ (D-160, owner-approved amendment); world streams refuse a `KeyedSeed` |
+| the overview's roadmap item "only the features and the exposure of the test part are published" | §14.6: and the start date (D-161, owner-approved) |
+| §6.1, §10.6, §12.11, §13.11, card (schema 4) | §14.10.6 (schema 4 stays; the constructor also checks the set of knob names and the type of the seeds, D-178, D-209) |
+| §2, §10.2, §12.2, §13.2, streams | §14.5 (keyed sample streams, D-160) |
+| §6, §10.5, §12.9, §13.8, `Dataset` | §14.10 (`claim_count` may be `None`; `Dataset.from_frame`) |
+| §8, §10.7, evaluation entry points (`Task.evaluate*`, `insbench.metrics.evaluate*`) | §14.10 (prediction positional-only; top-level `insbench.evaluate`, `evaluate_severity`, `evaluate_pure_premium` with required keywords, D-175) |
+| §8.6, §10.8, baselines (`Null.rate`; the LightGBM `params`) | §14.10 (removed; renamed `hyperparameters`) |
+| §10.10, criterion "Severity coefficients" (200 000 policies, worlds 1000–1019) | D-179 as amended in §10.10 (1 000 000 policies; in addition the fresh worlds 5000–5019) |
+| §11, open items | §14.12 (status table) |
+| §9, §10.10, §12.12, §13.12, acceptance | §14.14 (the earlier criteria still hold and are re-run by gate G4) |
+| the overview's roadmap items of v1.0 | §14.1 |
+
+**Notation.** The symbols of §1, §12 and §13 keep their meaning. New
+symbols (local ones are defined where they are used):
+
+| Symbol | Meaning |
+| --- | --- |
+| $K$ | the master key of a suite: 32 bytes, stored as 64 hexadecimal characters (§14.5, D-165) |
+| $F(\text{key}, f_1, \dots, f_k)$ | $\text{HMAC-SHA-256}(\text{key}, f_1 \,\Vert\, \texttt{0x1F} \,\Vert\, \cdots \,\Vert\, \texttt{0x1F} \,\Vert\, f_k)$, fields in ASCII 0x21–0x7E (§14.5, D-159) |
+| $\operatorname{u128}(d)$ | `int.from_bytes(d[:16], "big")`: the first 16 bytes of a digest $d$ as an integer in $[0, 2^{128})$ (§14.5) |
+| $T$ | the task key of a hidden task, $F(K, \texttt{insbench.suite.v1}, \texttt{task}, \text{suite}, \text{task}, \texttt{descriptor\_sha256})$ (§14.5, D-159) |
+| $a$ | `world_attempt`: the smallest $a \in 0..15$ whose `dgp_seed` builds without `WorldError` (§14.5) |
+| $K_\text{mac}$ | the ledger key $F(K, \texttt{insbench.suite.v1}, \texttt{ledger-mac}, \text{suite})$ (§14.9, D-169) |
+| $E(\text{seed}, \mathbf k)$ | the entropy of the sample stream with spawn key $\mathbf k = (k_0, k_1, \dots)$ under a `KeyedSeed` (§14.5, D-160) |
+| $\operatorname{dig}(v)$ | the column digest of a column $v$, kind `exact` or `float`; of a JSON document, the SHA-256 of its skeleton and the float digest of its floats (`insbench/_digest.py`; §14.6, D-161) |
+| $\vartheta_i$ | the row weight $((i \cdot 2654435761) \bmod 2^{32}) / 2^{32}$ of row $i$ in the `wsum` of a float digest (§14.6) |
+| $L$ | a level, 0–4 |
+| $\text{FR1}_L$, $\text{FR2}$ | the family-risk statistics: of level $L$, the mean over worlds of $\max(\text{Score}, 0)$ of the zero-data family prior; of a set of tasks, that of the pair-conditional dictionary model minus $S_\text{ref}$ of the same tasks (§14.3, D-173) |
+| $S_\text{ref}(L)$ | the highest mean of $\max(\text{Score}, 0)$ among the fitted baselines of §14.3.4 (three at levels 0–2, four at levels 3–4) on the tuning worlds 0–19 of level $L$ at 200 000 policies (§14.3.4, D-173) |
+| $N_\text{w}$, $m_{-i}$, $c_i$ | the number of worlds of a leave-one-out family sample; the mean of $\log\lambda_{w_k}$ over its other $N_\text{w} - 1$ worlds, on the common sample; the exposure-weighted scale of the family prior of world $w_i$ (§14.3.2) |
+| $k_\text{dir}$ | the number of leading directions per pair of the dictionary model, 10 *(prov.)* (§14.3.3) |
+| $c$ | a cell: its index 0–5 in the order `L0`, `L1`, `L2`, `L3`, `L4`, `L4T` in seed formulas (D-157), otherwise its label (D-167) |
+| $w$ | a world of a cell: 1..8 for the open tasks of `suite-2027.1` in seed formulas (D-157); in cell aggregates, any world of the cell |
+| $S_w$ | the Score (§8.2, §10.7) of an entry, for one target, on the task of world $w$ of a cell |
+| $m_c$, $s_c$ | the mean and the standard deviation (divisor $n - 1$) over the worlds of cell $c$ of $\max(S_w, 0)$ (§14.8, D-167) |
+| $n_\text{test}$ | the number of test policies of a task, 40 000 in `suite-2027.1` (D-158) |
+
+Labels: gates G1–G7 and local checks L1–L5 (§14.13); realism checks R1–R3
+(§14.2, not adopted); rules R-FR1 and R-FR2 (§14.3); criteria W1, W3 and W4
+(W2 and W5 lapsed) and the checklist X1–X14 (§14.14); error codes E101–E900 (§14.7); steps 1–26 of the owner
+runbook in `docs/release.md`. A local check L1–L5 is not a level, and cell
+labels are always in code font (`L0` … `L4T`). The upper-case names API,
+CARD5, CLI, CLOSE, DATA, DOCS, KEYED, LB, OPEN, REL, SUBMIT, SUITE-A, WF
+and WIDE-T name the implementation packages of the stage, which own the
+files named with them; C1–C3 are the three interfaces of §14.6 fixed before the
+implementation.
+
+Letters with another meaning elsewhere: $K$ alone is the master key, not
+the number of start days of §12.8 (1 826), and the number of dictionary
+directions is $k_\text{dir}$; $T$ is the task key, not the horizon of §12.8
+(6 years); $F$ without a subscript is the derivation function, while $F_V$
+of §13.6 stays a CDF and the roman F, S, P stay the drift settings of
+§12.12; $E$ with two arguments is the keyed entropy, not the exponential
+draw $E$ of §4; $a$ without a subscript is `world_attempt`, while $a_i$
+stays the intercept of §12.8; $L$ is a level here, not the licence years
+$L$ of §4; $c$ is a cell, while $c_j$ (§1) and $c^*$ (§8) keep their
+meaning and $c_i$, with a world index, is the scale of FR1; $w$ alone is a
+world, while $w$ with a component subscript stays a nominal weight (§1,
+§12); $S_w$ with a world subscript is a Score, like $S_s$ of §13.12, while
+$S_i$ with a policy subscript stays the total amount of §10.7 and $S$ alone
+the additive basis of §5.4; $m_c$ and $s_c$ carry a cell subscript, while
+$m_r$ (§4.3), $m_b$ (§12.4) and $s$ (`signal_strength`) keep their meaning;
+$N_\text{w}$ is a number of worlds, not a
+claim count; $\mathbf k$ is a spawn key, not the start day $k_i$ of §12.8.
+Local letters keep the meaning given where they are used: in the tables of
+§14.2 $c$ is a structure candidate; in
+§14.3.3–§14.3.4 $T$ is a set of tasks, $T_p$ a score statistic and
+$k_\text{pca}$ the number of components of the second line; in §14.8.1 $t$
+is the truth, $w$ the weight and $p$ the Tweedie power of a target.
+
+### 14.1 Stage overview, deliverables and reserved seeds
+
+Decisions: D-157, D-164, D-181, D-185 (owner), D-186 (owner). The stage is
+worked on the branch `stage/v1.0`, cut from `main` at 9b877de; a draft
+pull request `stage/v1.0` → `main` stays open so that CI runs from the
+moment Actions does (D-185). The stage creates no tag, no release, no
+secret, no key other than the public practice key
+`000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`, no
+PyPI upload and nothing public.
+
+**Deliverables.** The roadmap items of v1.0 in the overview, against what
+the stage delivers at `1.0.0rc1` and what only the owner does (step $n$ =
+step of the owner runbook in `docs/release.md`):
+
+| Roadmap item (overview, v1.0) | Delivered by the stage | Only the owner |
+| --- | --- | --- |
+| Task suite `suite-2027.1`: levels × worlds, part of the worlds hidden | the definition of `suite-2027.1`: six cells × 20 worlds, 48 open and 72 hidden tasks (D-158, §14.4); its open half built and its manifest committed with `status` `"open-only"` (D-164, §14.6); the practice suites `suite-practice` and `suite-tiny` (§14.4); `insbench.suite` and `insbench suite`, provisional (§14.10) | creating the key (step 17); the hidden build (step 19); merging the manifest pull request (step 20); publishing the release `suite-2027.1` (step 22) |
+| Hidden worlds: unpublished random 128-bit seeds kept in CI secrets; only the features, the exposure and the start date of the test part published; the sample seed of a hidden world secret | the derivation of every hidden seed from $K$ (D-159, §14.5); keyed sample streams `"hmac-sha256-v1"` for every hidden task, the secret relabelling and the renumbering of claims (D-160, §14.5); the published files and the manifest (D-161, §14.6); no stored truth and the truth gate (D-162, §14.6); the pinned scoring environment (D-163, §14.9) | creating $K$ in the owner's own terminal and storing it as the secret `INSBENCH_SUITE_KEY` of the environments `suite-2027-1` and `suite-2027-1-build`, with one offline copy (step 17; D-186) |
+| Widening of the structural randomisation, or separate open and blind tracks | the tracks `blind`, `open` and `reference` by declaration (D-170, §14.8); the family-risk statistics and the mark `family-informative` (D-173, §14.3). Widening was tried in two tuning passes and not adopted (D-171 to D-174, D-217, §14.2) | nothing further (the route and its no-go rule are owner-approved) |
+| Leaderboard: predictions by pull request, scored in GitHub Actions, a table on GitHub Pages | the submission format (D-166, §14.7); the rules `2027.1-r1` (D-167, §14.8); the workflows, the ledger and the site (D-168, D-169, §14.9); the rehearsal with `LocalForge` and the practice key (X5 of §14.14) | Actions billing (step 1) and the public repository (step 8), both done on 2026-12-22 (D-238); action pinning and token settings (steps 2–3); rulesets, vulnerability reporting, Pages, environments, variables and labels (steps 9–13); opening the leaderboard (step 25) |
+| Published results of the baseline models | the seven reference rows of D-170 on the 48 open tasks, with the class ceilings and the standard deviations of paired differences, in `docs/results/suite-2027.1-open.md` (D-182) | none: the reference entries on the hidden cells are scored by the leaderboard when it opens (step 25) |
+| Draft preprint with the methodology; the human publishes it | the draft in `docs/paper/` (D-180) | authors, whether and where to publish, any announcement (step 26) |
+| API stabilisation and the switch to semantic versioning | the public interface and the card, still schema 4 (D-175, D-178, D-217, §14.10); the stability contract and `VERIFIED_NUMPY` (D-176, §14.11); `release.yml` and `tools/release_check.py` (D-181, §14.13) | the PyPI pending publisher (step 15); merging "Release 1.0.0" (step 18); the tag `v1.0.0` and the approval of the PyPI run (step 23); merging "Start 1.0.1.dev0" (step 24) |
+| Acceptance: an external participant submits a result without help from a maintainer | the practice suites, the documentation site and the practice leaderboard | finding one outside person and the practice round in public (step 14; X10) |
+| Acceptance: generation of the whole suite is reproduced in CI | `suite-open.yml` and the verify mode of `suite-hidden.yml` (§14.9, §14.13) | starting gate G5 on the release commit (step 21; X11) |
+
+**Version line** (D-157, D-164, D-181). PEP 440 versions in
+`pyproject.toml` and `insbench/__init__.py`:
+
+| Version | Commit | Made by |
+| --- | --- | --- |
+| `1.0.0.dev0` | the first commit of the stage | lead |
+| `1.0.0rc1` | the last commit of the stage; the stage pull request is merged into `main` (step 7); the repository is public since 2026-12-22 (step 8, D-238) | lead; the owner merges |
+| `1.0.0rc2`, `1.0.0rc3`, … | repairs of findings of the gates on runners or of the practice round (X9, X10) | lead; the owner merges |
+| `1.0.0` | "Release 1.0.0", merged untagged (commit X, step 18); the manifest commit X+1 (step 20); the tag `v1.0.0` at X+1 after gates G1–G7 (§14.13), by the owner only (step 23) | owner |
+| `1.0.1.dev0` | "Start 1.0.1.dev0" (step 24) | lead; the owner merges |
+
+No rc version is tagged or uploaded: `release.yml` reacts to tags matching
+`v[0-9]+.[0-9]+.[0-9]+` only (D-181).
+
+**Reserved seeds** (D-157). One list for every range of `dgp_seed` that has
+a use of its own:
+
+| `dgp_seed` | Use | Registered by |
+| --- | --- | --- |
+| 0–99 | tuning and probes | D-023 |
+| 100–199 | the margin test of the candidate rule of the wide family (§14.2, run with D-195, D-215 and D-216), nothing else | D-157 |
+| 1000–1019 | acceptance of v0.1 and v0.2 (§9, §10.10), including the D-071 criterion at 1 000 000 policies | D-023; D-179 |
+| 2000–2019 | acceptance of v0.3 (§12.12) | D-090 |
+| 3000–3019 | acceptance of v0.4 (§13.12) | D-129 |
+| 4000–4019 | was meant for the acceptance of the wide family (W2, lapsed, §14.14.2); never built, and stays reserved (D-217) | — |
+| 5000–5019 | fresh worlds of the D-071 criterion (D-179, §10.10) | D-179 |
+| 10000–10999 | family worlds: the FR1 confirmation (W3) (§14.3, §14.14); the reference row `family-dictionary` learns its dictionary from the tuning worlds 20–99, not from this range (§14.3.5) | the registration entry of W3, which names D-174 (§14.14.1) |
+| 27 100 000–27 199 999 | open tasks of `suite-2027.1`: `dgp_seed` $= 27\,100\,000 + 1000c + w$, `seed` = `dgp_seed` + 500, $c = 0..5$, $w = 1..8$ (§14.4) | D-157 |
+| 27 900 000–27 949 999 | open tasks of `suite-practice`: `dgp_seed` $= 27\,900\,000 + 1000c + 1$, `seed` = `dgp_seed` + 500, one open task per cell (§14.4) | D-157 |
+| 27 950 000–27 999 999 | open tasks of `suite-tiny`: `dgp_seed` $= 27\,950\,000 + 1000c + 1$, `seed` = `dgp_seed` + 500, one open task per cell (§14.4) | D-157 |
+
+- No range of this table from 1000 on is used for tuning or probes (the
+  sense of D-023); tuning and probes use `dgp_seed` 0–99. Only the margin test
+  of §14.2 used 100–199.
+- No world of 5000–5019 or 10000–10999 is generated, loaded or
+  scored before its registration entry is committed:
+  10000–10999 by the registration entry of W3, which names D-174 (§14.14.1); 5000–5019
+  by D-179 itself, committed with its test before any world of the range
+  exists and before world 1015 is run at 1 000 000 policies. After
+  registration they are generated only by the tests and the tool named in
+  §14.14.1. No world of 4000–4019 is generated at all.
+- The worlds of hidden tasks are not in this table: their `dgp_seed` and
+  `seed` are 128-bit values derived from $K$, or from the practice key for
+  the practice suites (§14.5).
+
+Levels 0–4 are those of v0.4, and §14 adds no criterion to them, except
+that the D-071 criterion of §10.10 runs on 1 000 000 policies and, in
+addition, on the worlds 5000–5019 (D-179).
+
+### 14.2 The wide family (not adopted)
+
+Decisions: D-171 to D-174 (the design and its no-go rule; owner-approved as to
+the route), D-195, D-211, D-215, D-216 (the implementation, the reading of the
+criteria, the repair between the passes), D-217 (the outcome). Stage v1.0
+tried a second, wider family of worlds and did not adopt it. insbench 1.0 has
+one family, that of v0.1–v0.4, and nothing described in this section is part
+of the package. This section is the record of the experiment. In its tables
+and in §14.3 the family of v0.1–v0.4 is called *narrow*.
+
+**Where the full text and the code are.** At commit ff91df2: the design in
+this file (§14.2.1–§14.2.13 there), the code, its tests and the tool
+`benchmarks/wide_tuning.py`. A number between §14.2.1 and §14.2.13 in
+`docs/decisions.md` means the text at that commit. The raw records of the two
+passes are kept with the working notes of the stage, not in the repository.
+
+**Why it was tried.** Hidden seeds hide a world, not the family it is drawn
+from. A reader of the generator code can build other worlds of a level and
+learn from them (§14.3). A family whose worlds differ more in structure gives
+such a reader less. The data of levels 0–4 are frozen, so the wider family
+came as a knob, `world_structure`, with the values `"narrow"` (the default,
+bit-identical to v0.4) and `"wide"`. A suite cell would have used `"wide"`
+only at a level that passed every check below.
+
+**What a wide world drew.** In the narrow family every rating feature acts in
+every world, each smooth effect is built around one fixed anchor shape
+(§5.3), and the interaction pairs come from a list of eight (§5.4). A wide
+world drew this structure as well, from new sub-streams of `dgp_seed`:
+
+- *which effects are active*: every linear effect outside `driver_age` and
+  `bonus_malus`, and every monotone smooth shape, was on with a fixed
+  probability, the activity;
+- *the size of the linear effects*: coefficients log-uniform on a range, and
+  one random scale per categorical feature;
+- *the shape of the monotone smooth effects*: one of six families (the v0.4
+  anchor, convex, concave, sigmoid, hinge, cap) with random parameters; and a
+  driver-age valley with a random position, depth and steepness;
+- *the interacting pairs*: from 35 of the 36 pairs of the nine truth
+  features, all but `driver_age` × `licence_years`;
+- *step B*, an option with a rule of its own: threshold and hump forms of the
+  numeric factors, and the minimum of two factors next to their product.
+
+A floor on the non-linear share of the smooth part kept level 1 non-linear:
+a world took the first of up to 50 structure candidates that reached it, and
+none meant `WorldError`. The severity drew its own structure, and a drift
+world shared that of its base world. The scalar knobs, the high-cardinality
+effects, the step functions, order-3 interactions, the features and the
+exposure were not widened.
+
+**The protocol** (D-174, fixed before the first run; the reading of every
+criterion in D-211, before pass 1). Tuning worlds `dgp_seed` 0–99 only, 0–199
+for the margin of the candidate rule; `seed` 0; 200 000 policies, and
+1 000 000 where a criterion asks for them. A *pass* is all measurements with
+one set of constants, and there were at most two. Between them only the
+constants of the wide family could change, and only to repair a failed check,
+never to move FR1 or FR2. After the last pass a level was a candidate if it
+met two conditions:
+
+1. *Realism*, each check in at least 95 % of the wide worlds 0–99. R1: for
+   each of the nine truth features, the ratio of its largest to its smallest
+   relativity is at most the largest ratio in the narrow worlds 0–99 of the
+   level. R2: the same for the largest $\lambda$ on the reference sample. R3:
+   `driver_age` and `bonus_malus` each keep an effective relativity range
+   (95th over 5th percentile) of at least 1.25.
+2. *Level criteria*: every criterion of the level (§9, §10.10, §12.12,
+   §13.12), judged as its tuning rule measures it. For drift and for level 4
+   that means a margin of at least 4 sd of the sample noise, not only the
+   right sign.
+
+A candidate would then have been tested once on the fresh worlds 4000–4019
+(W2), and the family worlds 10000–10999 would have been scanned for
+`WorldError` (W5). **No-go rule** (approved by the owner before the run): if
+levels 0 and 2 are not both candidates after the last pass, the knob is
+removed and the suite uses the narrow family with the tracks of §14.8.4.
+
+**The constants of the two passes.** Everything else stayed as designed.
+
+| Constant | Pass 1 (commit 5556d15, digest `119f71526ad2`) | Pass 2 (commit ff91df2, digest `a83a20209428`) | Reason (D-216) |
+| --- | --- | --- | --- |
+| activity | 0.7 | 0.9 | R1 at every level, R2 at level 0 |
+| range of the linear coefficients (log-uniform) | (0.15, 1.5) | (0.5, 1.0) | R1 at every level, R2 and R3 at level 0 |
+| range of the scale per categorical feature (log-uniform) | (0.5, 2.0) | (0.5, 1.25) | R1 for `vehicle_brand`, `fuel` and `region` |
+| floor on the non-linear share | 0.25 | 0.15 | worlds stay buildable at activity 0.9 |
+
+The constants of pass 2 were chosen with a simulation of R1–R3 on random
+streams that belong to no `dgp_seed`, before FR1 and FR2 of pass 1 were read
+(D-215, D-216). They were not chosen to repair level 1: its ceiling criterion
+needs a floor of about 0.2 or more, and worlds stay buildable only near 0.15.
+Level 1 was expected to fail pass 2, which D-216 says before the run.
+
+**Measurements.** Worlds 0–99 at every level; frequency, severity and drift
+world. The narrow worlds gave the same values in both passes, except the build
+times.
+
+| Level | Family | Pass | Largest condition number (freq / sev / drift; all fits) | `WorldError` (of 100) | Candidate: share $c = 0$ / largest $c$ | Smallest margin of the candidate rule (worlds 0–199) | `corr_log_lambda_log_mu` P5 / median / P95 | Build time median (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | narrow | 1, 2 | — / — / —; 11.5 | 0 | n/a | n/a | 0.469 / 0.715 / 0.846 | 0.28, 0.29 |
+| 0 | wide | 1 | — / — / —; 11.5 | 0 | n/a | n/a | 0.114 / 0.636 / 0.893 | 0.29 |
+| 0 | wide | 2 | — / — / —; 11.5 | 0 | n/a | n/a | 0.535 / 0.747 / 0.903 | 0.30 |
+| 1 | narrow | 1, 2 | 12.8 / 12.7 / 13.7; 13.7 | 0 | n/a | n/a | 0.594 / 0.727 / 0.839 | 0.44, 0.44 |
+| 1 | wide | 1 | 12.8 / 12.7 / 13.7; 13.7 | 0 | 0.81 / 5 | 0.000519 | 0.551 / 0.774 / 0.914 | 0.84 |
+| 1 | wide | 2 | 12.8 / 12.7 / 13.7; 13.7 | 0 | 0.98 / 1 | 0.001686 | 0.547 / 0.767 / 0.892 | 0.59 |
+| 2 | narrow | 1, 2 | 22.7 / 22.5 / 22.7; 22.7 | 0 | n/a | n/a | 0.391 / 0.568 / 0.716 | 1.16, 1.06 |
+| 2 | wide | 1 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.81 / 5 | 0.000519 (as level 1) | 0.347 / 0.567 / 0.701 | 1.07 |
+| 2 | wide | 2 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.98 / 1 | 0.001686 (as level 1) | 0.469 / 0.583 / 0.691 | 1.13 |
+| 3 | narrow | 1, 2 | 22.7 / 22.5 / 22.7; 22.7 | 0 | n/a | n/a | 0.322 / 0.467 / 0.591 | 1.07, 1.08 |
+| 3 | wide | 1 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.81 / 5 | 0.000519 (as level 1) | 0.261 / 0.464 / 0.569 | 1.23 |
+| 3 | wide | 2 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.98 / 1 | 0.001686 (as level 1) | 0.387 / 0.469 / 0.566 | 1.21 |
+| 4 | narrow | 1, 2 | 22.7 / 22.5 / 22.7; 22.7 | 0 | n/a | n/a | 0.322 / 0.467 / 0.591 | 1.42, 1.50 |
+| 4 | wide | 1 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.81 / 5 | 0.000519 (as level 1) | 0.261 / 0.464 / 0.569 | 1.72 |
+| 4 | wide | 2 | 22.4 / 22.5 / 22.4; 22.5 | 0 | 0.98 / 1 | 0.001686 (as level 1) | 0.387 / 0.469 / 0.566 | 1.65 |
+
+The largest condition number of all fits is 22.7, in the narrow family and in
+both passes, far below `MAX_CONDITION` = $10^4$ (§5.4). No world of either
+family raised `WorldError`. The margin of the candidate rule stayed above the
+limit $10^{-6}$. The first three condition numbers are those of the smooth
+shapes and interactions of the three truths; level 0 has neither ("—"). The
+last one covers every least-squares fit of the builders. Two build times in
+one cell are those of pass 1 and pass 2.
+
+| Level | Pass | R1: features failing (share within) | R2: share within | R3: `driver_age` / `bonus_malus` share | Level criteria | Candidate level |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 1 | `driver_age` (0.82), `licence_years` (0.91), `bonus_malus` (0.89), `vehicle_age` (0.88), `vehicle_power` (0.84), `density` (0.93), `vehicle_brand` (0.93), `fuel` (0.91), `region` (0.87) | 0.85 | 0.94 / 0.88 | fail: drift F | no |
+| 0 | 2 | none | 0.99 | 1.00 / 1.00 | fail: drift F | no |
+| 1 | 1 | `driver_age` (0.92), `licence_years` (0.94), `vehicle_power` (0.84), `vehicle_brand` (0.93), `fuel` (0.89), `region` (0.86) | 0.98 | 1.00 / 0.71 | fail: drift F | no |
+| 1 | 2 | none | 0.97 | 1.00 / 0.90 | fail: additive − linear | no |
+| 2 | 1 | `driver_age` (0.86), `licence_years` (0.93), `vehicle_age` (0.92), `vehicle_power` (0.84), `density` (0.94), `vehicle_brand` (0.93), `fuel` (0.90), `region` (0.87) | 1.00 | 1.00 / 1.00 | hold (15 of 15) | no |
+| 2 | 2 | none | 1.00 | 1.00 / 1.00 | hold (15 of 15) | yes |
+| 3 | 1 | `driver_age` (0.86), `licence_years` (0.92), `vehicle_age` (0.92), `vehicle_power` (0.84), `vehicle_brand` (0.93), `fuel` (0.90), `region` (0.87) | 0.99 | 1.00 / 1.00 | hold (15 of 15) | no |
+| 3 | 2 | none | 0.99 | 1.00 / 1.00 | 12 of 15 hold, 3 not measured | no verdict |
+| 4 | 1 | `driver_age` (0.86), `licence_years` (0.92), `vehicle_age` (0.92), `vehicle_power` (0.84), `vehicle_brand` (0.93), `fuel` (0.90), `region` (0.87) | 0.99 | 1.00 / 1.00 | hold (4 of 4) | no |
+| 4 | 2 | none | 0.99 | 1.00 / 1.00 | fail: L4.2 (2 of 4 hold, L4.3 not measured) | no |
+
+| Pass | Level | Criterion that failed or was not measured | Result |
+| --- | --- | --- | --- |
+| 1 | 0 | drift setting F (§12.12): margin at least 4 noise sd for every model | fails: 17 of 20 worlds pass; failing worlds 2, 9, 16; margin / sd from 3.1 to 11.3 |
+| 1 | 1 | drift setting F (§12.12): margin at least 4 noise sd for every model | fails: 19 of 20 worlds pass; failing world 13; margin / sd from 3.65 to 11.8 |
+| 2 | 0 | drift setting F (§12.12): margin at least 4 noise sd for every model | fails: 19 of 20 worlds pass; failing world 15; margin / sd from 3.82 to 7.44 |
+| 2 | 1 | additive − linear ≥ 0.08 (§9) | fails: 98 of 100 worlds pass; failing worlds 48, 76; values from 0.07545 to 0.3367 |
+| 2 | 3 | drift setting F (§12.12): margin at least 4 noise sd for every model | not measured |
+| 2 | 3 | drift setting S (§12.12): margin at least 4 noise sd for every model | not measured |
+| 2 | 3 | drift setting P (§12.12): margin at least 4 noise sd for every model | not measured |
+| 2 | 4 | L4.3 (a)–(d) and the realised defect shares (§13.10) | not measured |
+| 2 | 4 | L4.2: every drop at least 4 noise sd (§13.10) | fails: `GammaGLM` (severity) passes in 3 of 20 worlds; smallest ratio 1.41 (world 2) |
+
+A row "not measured" says that the runs were stopped, because level 0 had
+failed and they could no longer change the outcome (D-217). Level 3 therefore
+has no verdict. At level 4 the other five models of L4.2 keep 4 sd in 20 of 20
+worlds (smallest ratio 5.74, `LightGBMTweedie`).
+
+| Step B (level 2, worlds 0–9) | $A(\text{step A})$ | $A(\text{step A + B})$ | Difference | Adopted |
+| --- | --- | --- | --- | --- |
+| pass 1 | −0.0056 | −0.0138 | 0.0082 | no |
+| pass 2 | −0.0077 | −0.0120 | 0.0043 | no |
+
+$A$ is the mean advantage, in Score, of the dictionary model of §14.3.3 over
+`LightGBMPoisson`. Step B was to be added if it lowered $A$ by at least 0.010.
+
+FR1 and FR2 of the wide family are in §14.3.7. They had no part in the
+verdict.
+
+**Outcome** (D-217, 2026-12-22). After pass 2, level 2 was a candidate and
+level 0 was not. The no-go rule applied: the knob, the code of the wide
+family and card schema 5 were removed before `1.0.0rc1`, and every cell of
+`suite-2027.1` uses the one family (§14.4). It was close at level 0: one world
+of twenty misses the limit of 4 sd, with 3.82. The runs were not repeated,
+because a second try after a failure would have been a third pass (invariant
+9). The worlds 4000–4019 were never built.
+
+By FR1 little is lost by it. By FR2 more is lost at levels 2 to 4 (D-229,
+§14.3.7). The constants of pass 2, which pass every realism check
+except R3 at level 1, change FR1 little: at levels 0–4 it is 0.9357, 0.9210,
+0.7049, 0.6041 and 0.6214 in the wide family, against 0.9144, 0.9541, 0.7329,
+0.6202 and 0.6380 in the narrow one. The constants of pass 1 lowered it more
+(0.7148 at level 0) and failed the realism checks at every level. A wider
+family remains possible after 1.0, as a new knob that is off by default, with
+a new design, new tuning worlds and its own registration (§14.11.2).
+
+### 14.3 Family-risk statistics and the mark
+
+Decisions: D-173 (FR1, FR2, the rules R-FR1 and R-FR2), D-170 (reference rows
+and the mark), D-174 (when they are measured), D-217 (one family). A reader of
+the generator code can build any number of worlds of a level and learn from
+them. FR1 and FR2 measure what that buys on a cell; they decide the mark
+`family-informative` of the cell (key `family_informative`, §14.3.6) and
+nothing else. They are no acceptance gate, and no constant of the generator is
+tuned to them. Their definitions had a second index, the family of the worlds,
+while the wide family of §14.2 was tried; that index is gone.
+
+#### 14.3.1 Notation
+
+- $\mathcal K_L$ = `resolve_knobs(L)`, the preset of level $L$. The cells of
+  `suite-2027.1` have no overrides (§14.4), so these are their knobs too.
+- $t(L, w)$ = `make_task(L, n_policies=200_000, dgp_seed=w, seed=0)`, with
+  `(train, test) = task.split("random", test_size=0.2)`.
+- The truth of world $w$ on rows with features $X$, start dates and
+  exposures $e$: $\lambda_w$ = `build_world(knobs, w).lambda_period(X,
+  start_date, e)` with `knobs` $= \mathcal K_L$, the value `Task` reports as `lambda_true` (§12.8); at
+  levels 3–4 it includes the hc effects of world $w$ on the rows' codes.
+- $\operatorname{Score}(\hat\lambda; \lambda, e)$ =
+  `insbench.metrics.score(pred_rate, lambda_true, exposure)` (§8.2).
+- Reserved worlds (§14.1, D-157): 1000–1019, 2000–2019, 3000–3019, 4000–4019,
+  5000–5019, 10000–10999. Tuning worlds: 0–99.
+
+#### 14.3.2 FR1, the zero-data family prior
+
+**Common sample** of level $L$: the rows of the test part of
+$t(L, 0)$ (40,000 policies); at level 4 their clean features
+(`task.clean_data(test)`, §13.8). Worlds $w_1, \dots, w_{N_\text{w}}$:
+tuning $N_\text{w} = 100$ (0–99); confirmation
+$N_\text{w} = 1000$ (10000–10999, W3 of §14.14, after registration). With $\ell_k = \log \lambda_{w_k}$ on the common
+sample and $\Sigma = \sum_k \ell_k$ (summed in the order of $k$, float64):
+
+$$
+m_{-i} = \frac{\Sigma - \ell_i}{N_\text{w} - 1},
+\qquad
+c_i = \frac{\sum e\, \lambda_{w_i}}{\sum e\, \exp(m_{-i})},
+\qquad
+\hat\lambda_i = c_i \exp(m_{-i}),
+\qquad
+S_i = \operatorname{Score}(\hat\lambda_i; \lambda_{w_i}, e),
+$$
+
+$$
+\mathrm{FR1}_L = \frac{1}{N_\text{w}} \sum_{i=1}^{N_\text{w}} \max(S_i, 0),
+\qquad
+\operatorname{median}_L = \operatorname{median}_i S_i,
+\qquad
+\operatorname{above}_L = \frac{1}{N_\text{w}} \#\{i : S_i > \operatorname{cap}(L)\},
+$$
+
+with $\operatorname{cap}(L) = S_\text{ref}(L) - 0.08$ (§14.3.4). $c_i$
+balances the prior on the truth of world $w_i$, not on claims: FR1 has zero
+data and the oracle level. The standard error of $\mathrm{FR1}$ at $N_\text{w} = 1000$
+is about 0.0025 by the design estimate (D-174). The spread over the tuning
+worlds (sd of $\max(S_i, 0)$ from 0.026 at level 1 to 0.051 at level 2, in the
+runs of §14.3.7) gives less: about 0.001 to 0.002, and 0.003 to 0.005 at
+$N_\text{w} = 100$.
+
+A world that raises `WorldError` is left out of the sums, $N_\text{w}$ counts
+the worlds that were built, and the output names the others (`world_errors`).
+This holds for W3 too; no tuning world raised one (§14.12.7).
+
+#### 14.3.3 FR2, the pair-conditional dictionary model
+
+**Rows.** The published rows of one task, training part then test part: $X$,
+exposure $e$, and on the training part the claim counts $y$. At level 4 the
+rows are prepared by `insbench.baselines._defects` exactly as for
+`PoissonGLM` (§13.9). $\tilde A$ = the columns of `additive_class_design(X)`
+(§8.7) except `intercept`, on all rows.
+
+**Pair list.** $P_0$ = `PAIRS`, the eight pairs of §5.4.
+
+**Dictionary** (`build_dictionary`). Dictionary worlds $D$ = 20–99
+*(prov.)*, term numbers `01` and `02` *(prov.)*, so $J = 2\lvert D\rvert = 160$ columns
+per pair. For pair $p$, world $d \in D$ and term number $kk$: the term that
+`build_inter` draws for $p$ at term number $kk$ in world $d$ (frequency,
+`_draw_term` on $R_d$ = `Reference(*reference_sample(d, n_ref=50_000))`
+*(prov.)*),
+and its unsigned, unweighted value $\tilde p = \operatorname{sat}((\text{product}
+- \text{mean})/\text{sd})$ on the rows. With $V_p$ the $n \times J$ matrix
+of these values on all $n$ rows:
+
+$$
+V_p \leftarrow (I - B B^{+}) V_p,\quad B = [\mathbf 1, \tilde A],
+\qquad
+V_p^\top V_p = \sum_k \theta_k q_k q_k^\top\ (\theta_1 \ge \theta_2 \ge \dots),
+\qquad
+D_p = \big[V_p q_k \sqrt{n/\theta_k}\big]_{k = 1, \dots, k_\text{dir}},
+$$
+
+with $B^{+}$ from `numpy.linalg.pinv(B.T @ B, rcond=1e-10, hermitian=True) @
+B.T`, the eigenpairs from `numpy.linalg.eigh`, $k_\text{dir} = 10$ *(prov.)*
+(D-173),
+and the columns with $\theta_k \le 10^{-10} \theta_1$ *(prov.)* dropped.
+Each column of $D_p$ has unit root mean square over the rows and is
+orthogonal to $B$.
+
+**Fit** (`family_dictionary`) on the training rows, with $\tilde A$ and
+$D_p$ restricted to them:
+
+$$
+\eta = \log e + \beta_0 + \tilde A \beta + \sum_{p \in P} D_p \gamma_p,
+\qquad
+\beta_0 = \log\frac{\sum y}{\sum e}\ \text{(fixed)},
+\qquad
+(\hat\beta, \hat\gamma) = \arg\min\ -\ell(\beta, \gamma) + \tfrac{1}{2} \lVert \beta \rVert^2,
+$$
+
+$\ell$ the Poisson log-likelihood; ridge 1.0 *(prov.)* on $\beta$, none on
+$\gamma$. Newton from zero with the Hessian plus $\operatorname{diag}(\text{penalty}
++ 10^{-9})$, at most 60 iterations, stop when $\max \lvert \text{step}
+\rvert < 10^{-8}$; otherwise `RuntimeError("family dictionary: Newton did not
+converge in 60 iterations")`. A step that increases the penalised objective
+is halved, at most 30 times. At level 4 the missing indicators that the
+defect rules of the baselines keep join $\tilde A$ in the fit, but not the
+design $B$ on which the dictionary is residualised (D-211). **Pair selection**: $P = \emptyset$; repeated
+`knobs.n_interactions` times (0 at levels 0–1, where the model is the ridge
+additive GLM): fit; for every $p \in P_0 \setminus P$, $u_p = D_p^\top (y -
+\hat\mu)$ and $T_p = u_p^\top (D_p^\top \operatorname{diag}(\hat\mu) D_p)^{+}
+u_p$; add the $p$ with the largest $T_p$ (ties: first in $P_0$); after the
+last addition, fit again. **Prediction** on the test rows: $\hat\lambda =
+\exp(\beta_0 + \tilde A \hat\beta + \sum_{p \in P} D_p \hat\gamma_p)$;
+$S_\text{dict} = \operatorname{Score}(\hat\lambda; \lambda_\text{true}, e)$.
+
+For a set $T$ of tasks:
+
+$$
+\mathrm{FR2}(T) = \frac{1}{\lvert T \rvert} \sum_{t \in T} \max\big(S_\text{dict}(t), 0\big) - S_\text{ref}(T).
+$$
+
+**Second line** (reported, decides nothing; a global PCA). On the FR1
+common sample with worlds 0–99, $B$ the design of `additive_class_design`
+($p_B$ columns): $r_k = \ell_k - P_B \ell_k$ (least squares weighted by $e$);
+for world $i$, $U$ = the $k_\text{pca}$ leading right singular vectors of
+the matrix of $r_k$, $k \ne i$; $C_{k_\text{pca}}(i)$ = the class ceiling
+(§8.7, `kl_projection`) of $\lambda_{w_i}$ on the design $[B, U]$;
+
+$$
+\mathrm{FR2}^\text{PCA}_L = \max_{k_\text{pca} \in \{10, 20, 40, 80\}} \Big[\frac{1}{N_\text{w}} \sum_i C_{k_\text{pca}}(i) - (p_B + k_\text{pca}) \cdot 0.00025\Big]
+$$
+
+with 0.00025 *(prov.)* the cost per parameter; the best $k_\text{pca}$ is reported.
+
+#### 14.3.4 `S_ref` and the rules
+
+$$
+S_\text{ref}(T) = \max_{b} \frac{1}{\lvert T \rvert} \sum_{t \in T} \max\big(S_b(t), 0\big),
+$$
+
+$b$ over the baselines of `score_table.COMPETITORS` that `score_table.py`
+fits at level $L$ (`PoissonGLM`, `PoissonGAM`, `LightGBMPoisson`; also
+`PoissonGLMM` at levels 3–4), fitted on the training part and scored on the
+test part; at level 4 the entry `observed` (the published data, §13.9).
+$S_\text{ref}(L) = S_\text{ref}(T_L)$ with $T_L$ the tasks $t(L, w)$,
+$w$ = 0–19 (D-173). It is measured (§14.3.7) and is fixed by the registration
+entry of W3 (§14.14.1) before any world of 10000–10999 is built. For `L4T` it
+is the same maximum over the out-of-time Scores of the fits of L4.1; that value
+is reported and enters no rule, because R-FR1 is judged per level. A failed
+fit counts as Score 0. A missing world or baseline is a gap, and then R-FR1
+and R-FR2 are not judged (D-211).
+
+| Rule | Unit | Holds when | Decides |
+| --- | --- | --- | --- |
+| R-FR1 | level $L$ | $\mathrm{FR1}_L \le S_\text{ref}(L) - 0.08$ (margin fixed by D-173), FR1 of the confirmation ($N_\text{w} = 1000$) | the mark |
+| R-FR2 | cell | $\mathrm{FR2}(T_\text{cell}) \le -0.02$ (D-173) | the mark |
+
+$T_\text{cell}$ is the set of the 8 open tasks of the cell (§14.4); $S_\text{dict}$
+there is the Score of the reference row `family-dictionary`, and
+$S_\text{ref}(T_\text{cell})$ comes from the rows `baseline-glm`,
+`baseline-gam`, `baseline-lightgbm` and, at levels 3–4, `baseline-glmm`
+(D-170). The tuning values are reported in §14.3.7. The margins 0.08 and 0.02
+were fixed before any measurement and have no source (D-173).
+
+D-173 expected that no constant of a wide family could meet R-FR2, because a
+dictionary learned from other worlds recovers whatever pair structure the
+family draws. The tuning runs on the wide family did not bear this out in
+full: R-FR2 failed at levels 2 and 3 and held at levels 0, 1 and 4, in both
+passes (§14.3.7). At levels 0 and 1 this says nothing about the family: they
+have no interactions, so the model learns nothing from other worlds and is a
+ridge additive GLM (§14.3.3). There only R-FR1 measures what reading the
+generator gains. On the family of insbench R-FR2 fails at levels 2 and 3 too on
+the tuning tasks (§14.3.7).
+
+#### 14.3.5 Reference rows `family-prior` and `family-dictionary`
+
+`leaderboard/baselines/run.py` (D-182) loads `benchmarks/family_risk.py` with
+`importlib.util.spec_from_file_location` (`benchmarks` is not a package) and
+calls, with `knobs = resolve_knobs(level, overrides)` and the overrides of the
+cell (§14.4; none in `suite-2027.1`):
+
+| Function | Signature | Returns |
+| --- | --- | --- |
+| `family_prior` | `family_prior(train: Dataset, test: Dataset, knobs: Knobs, worlds: Sequence[int] = range(0, 100)) -> FloatArray` | $\hat\lambda = c \exp(m)$ on the test rows, $m$ the mean over `worlds` of $\log \lambda_w$, $c = \sum_\text{train} y / \sum_\text{train} e \exp(m)$ (balanced on the training claims) |
+| `build_dictionary` | `build_dictionary(X: pd.DataFrame, knobs: Knobs, worlds: Sequence[int] = range(20, 100), *, k: int = 10) -> Dictionary` | the $D_p$ of every pair of $P_0$ on the rows `X` (training then test) |
+| `family_dictionary` | `family_dictionary(train: Dataset, test: Dataset, knobs: Knobs, dictionary: Dictionary) -> FloatArray` | $\hat\lambda$ of §14.3.3 on the test rows |
+
+At level 4 both rows read the rows prepared as in §14.3.3. The runner takes
+the dictionary from `cached_dictionary(rows, knobs, worlds)`, which calls
+`build_dictionary` for the pairs of the level and gives an empty one at levels
+without interactions. The dictionary depends on the rows of the task and is
+computed per task; the log frequencies of the worlds of `family-prior` do not
+depend on the claims and are kept once per level and overrides in the output
+directory (D-225). The default `worlds` are *(prov.)*; a world of `RESERVED_WORLDS` raises the `ValueError`
+of the guard of `score_table.py` (`"<worlds>: reserved worlds of v1.0
+(4000-4019, 5000-5019, 10000-10999; D-157), used only by their registered
+acceptance tests; tune on dgp_seed 0-99"`).
+
+#### 14.3.6 The mark `family-informative`
+
+| Field | Where | Type | Value |
+| --- | --- | --- | --- |
+| `cells.<label>.family_informative` | `leaderboard/rules/suite-2027.1.json` (D-170) | bool, `null` until set (shown as "mark pending", §14.8.4) | true iff R-FR1 fails for the level of the cell, or R-FR2 fails for the cell |
+
+- The cells `L4` and `L4T` both use the FR1 and the $S_\text{ref}$ of level 4,
+  that is of the random split (§14.4). They can differ in R-FR2 only.
+- **When and by whom.** Set once by the lead with `family_risk.py mark
+  --write` (§14.3.8), after W3 (§14.14) and after the reference rows of
+  D-170 are scored on the open tasks (X6 of §14.14.3, after package BASE),
+  before the leaderboard opens; never changed afterwards. Setting a value
+  from `null` is not a change of the rules and takes no new rules version
+  (§14.8.6): the mark changes no Score, ranking or quota.
+- **Effect.** The site shows it next to the cell. It changes no ranking,
+  track, eligibility, acceptance result or constant.
+- **What to expect.** D-170 expected marks at levels 1–4 and none at level 0,
+  before anything was measured. On the tuning worlds R-FR1 fails at levels 0, 1
+  and 4 and holds at levels 2 and 3, and W3 gave the same verdicts (D-228,
+  §14.3.7), so `L0`, `L1`, `L4` and `L4T` carry the mark. R-FR2 fails on the
+  open tasks of `L2` and `L3` (W4, D-234). All six cells of `suite-2027.1` are
+  marked.
+
+#### 14.3.7 Results
+
+**Measured on the tuning worlds** (D-217; `family_risk.py` and
+`score_table.py`, 2026-12-22). FR1 was computed in both passes of §14.2, with
+equal results. The baselines were fitted in pass 1; pass 2 reused these fits
+and refitted two of the tasks, which agree (D-216, D-217). These values decide
+no mark: the final FR1 comes from W3 and the final FR2 from W4 (§14.14.2).
+
+$S_\text{ref}(L)$ on worlds 0–19: the mean of $\max(\text{Score}, 0)$ of each
+baseline. n/a: `PoissonGLMM` enters at levels 3–4 only.
+
+| Level or cell | Tasks | `PoissonGLM` | `PoissonGAM` | `LightGBMPoisson` | `PoissonGLMM` | $S_\text{ref}$ | Cap ($S_\text{ref} - 0.08$) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 20 | 0.9886 | 0.9739 | 0.9292 | n/a | 0.9886 (`PoissonGLM`) | 0.9086 |
+| 1 | 20 | 0.8091 | 0.9786 | 0.9491 | n/a | 0.9786 (`PoissonGAM`) | 0.8986 |
+| 2 | 20 | 0.6989 | 0.7245 | 0.8907 | n/a | 0.8907 (`LightGBMPoisson`) | 0.8107 |
+| 3 | 20 | 0.1216 | 0.1362 | 0.7555 | 0.6613 | 0.7555 (`LightGBMPoisson`) | 0.6755 |
+| 4 | 20 | 0.0213 | 0.0513 | 0.6597 | 0.5553 | 0.6597 (`LightGBMPoisson`) | 0.5797 |
+| `L4T` | 20 | 0.0107 | 0.0312 | 0.6532 | 0.5524 | 0.6532 (`LightGBMPoisson`) | 0.5732 |
+
+FR1:
+
+| Level | Worlds | $N_\text{w}$ | FR1 | Median | Above cap | $S_\text{ref}$ | Cap | R-FR1 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0–99 | 100 | 0.9144 | 0.9248 | 0.660 | 0.9886 (`PoissonGLM`) | 0.9086 | fails on the tuning worlds |
+| 1 | 0–99 | 100 | 0.9541 | 0.9593 | 0.940 | 0.9786 (`PoissonGAM`) | 0.8986 | fails on the tuning worlds |
+| 2 | 0–99 | 100 | 0.7329 | 0.7388 | 0.040 | 0.8907 (`LightGBMPoisson`) | 0.8107 | holds on the tuning worlds |
+| 3 | 0–99 | 100 | 0.6202 | 0.6206 | 0.140 | 0.7555 (`LightGBMPoisson`) | 0.6755 | holds on the tuning worlds |
+| 4 | 0–99 | 100 | 0.6380 | 0.6370 | 0.880 | 0.6597 (`LightGBMPoisson`) | 0.5797 | fails on the tuning worlds |
+
+A prediction that uses the generator code and the features of the task but
+none of its claims, with only its total set to the true one ($c_i$, §14.3.2),
+is thus above the cap at levels 0, 1 and 4: it scores 0.9144 at level 0, 0.9541 at
+level 1 and 0.6380 at level 4, against 0.9886, 0.9786 and 0.6597 for the best
+fitted baseline.
+
+FR2 (D-229; tasks 0–19, dictionary from worlds 20–99, global-PCA line on worlds
+0–99; commit 3e37b7c):
+
+| Level | Tasks | Mean $\max(S_\text{dict}, 0)$ | $S_\text{ref}$ | FR2 | Tasks with $S_\text{dict}$ above the baseline | R-FR2 | $\mathrm{FR2}^\text{PCA}$ (best $k_\text{pca}$) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0–19 | 0.9267 | 0.9886 (`PoissonGLM`) | −0.0620 | 0 of 20 | holds on the tuning tasks | 0.9287 (10) |
+| 1 | 0–19 | 0.9439 | 0.9786 (`PoissonGAM`) | −0.0347 | 0 of 20 | holds on the tuning tasks | 0.9287 (10) |
+| 2 | 0–19 | 0.9130 | 0.8907 (`LightGBMPoisson`) | 0.0223 | 19 of 20 | fails on the tuning tasks | 0.9209 (40) |
+| 3 | 0–19 | 0.7572 | 0.7555 (`LightGBMPoisson`) | 0.0017 | 11 of 20 | fails on the tuning tasks | 0.7741 (80) |
+| 4 | 0–19 | 0.6339 | 0.6597 (`LightGBMPoisson`) | −0.0258 | 1 of 20 | holds on the tuning tasks | 0.7666 (80) |
+
+At level 2 the dictionary model is better than every baseline of the package.
+At levels 2, 3 and 4 the global-PCA line, which is a ceiling less an assumed
+cost and no Score of a model, lies above the best baseline.
+
+**W3** (the registered run, D-227 and D-228) **and W4** (D-234):
+
+| Level | Worlds | $N_\text{w}$ | FR1 | Median | Above cap | $S_\text{ref}$ | Cap | R-FR1 (W3) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 10000–10999 | 1000 | 0.9177 | 0.9243 | 0.681 | 0.9886 (`PoissonGLM`) | 0.9086 | fails |
+| 1 | 10000–10999 | 1000 | 0.9508 | 0.9620 | 0.919 | 0.9786 (`PoissonGAM`) | 0.8986 | fails |
+| 2 | 10000–10999 | 1000 | 0.7338 | 0.7366 | 0.048 | 0.8907 (`LightGBMPoisson`) | 0.8107 | holds |
+| 3 | 10000–10999 | 1000 | 0.6225 | 0.6233 | 0.178 | 0.7555 (`LightGBMPoisson`) | 0.6755 | holds |
+| 4 | 10000–10999 | 1000 | 0.6393 | 0.6403 | 0.882 | 0.6597 (`LightGBMPoisson`) | 0.5797 | fails |
+
+| Cell | Level | R-FR1 (W3) | Mean $\max(S_\text{dict}, 0)$ | $S_\text{ref}(T_\text{cell})$ | FR2 | Tasks with $S_\text{dict}$ above the baseline | R-FR2 (W4) | `family_informative` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `L0` | 0 | fails | 0.9358 | 0.9904 (`baseline-glm`) | −0.0546 | 0 of 8 | holds | true |
+| `L1` | 1 | fails | 0.9463 | 0.9817 (`baseline-gam`) | −0.0354 | 0 of 8 | holds | true |
+| `L2` | 2 | holds | 0.9166 | 0.8998 (`baseline-lightgbm`) | 0.0169 | 7 of 8 | fails | true |
+| `L3` | 3 | holds | 0.7727 | 0.7692 (`baseline-lightgbm`) | 0.0034 | 5 of 8 | fails | true |
+| `L4` | 4 | fails | 0.6476 | 0.6734 (`baseline-lightgbm`) | −0.0258 | 0 of 8 | holds | true |
+| `L4T` | 4 | fails | 0.6099 | 0.6439 (`baseline-lightgbm`) | −0.0339 | 0 of 8 | holds | true |
+
+**Record of the wide family** (§14.2, not adopted). Baselines and FR2 on
+worlds 0–19, FR1 and the global-PCA line on worlds 0–99, with the constants of
+each pass. Nothing in insbench or in the suite uses these values.
+
+| Pass | Level or cell | `PoissonGLM` | `PoissonGAM` | `LightGBMPoisson` | `PoissonGLMM` | $S_\text{ref}$ | Cap | FR1 | Median | Above cap | R-FR1 | Mean $\max(S_\text{dict}, 0)$ | FR2 | R-FR2 | $\mathrm{FR2}^\text{PCA}$ (best $k_\text{pca}$) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 | 0.9881 | 0.9735 | 0.9342 | n/a | 0.9881 | 0.9081 | 0.7148 | 0.7786 | 0.020 | holds | 0.9252 | −0.0629 | holds | 0.9287 (10) |
+| 1 | 1 | 0.7574 | 0.9780 | 0.9496 | n/a | 0.9780 | 0.8980 | 0.8904 | 0.9164 | 0.660 | holds | 0.9421 | −0.0360 | holds | 0.9287 (10) |
+| 1 | 2 | 0.6994 | 0.7271 | 0.9027 | n/a | 0.9027 | 0.8227 | 0.6462 | 0.6583 | 0.000 | holds | 0.9073 | 0.0046 | fails | 0.8498 (80) |
+| 1 | 3 | 0.1837 | 0.2005 | 0.7762 | 0.6650 | 0.7762 | 0.6962 | 0.5491 | 0.5678 | 0.000 | holds | 0.7689 | −0.0073 | fails | 0.7080 (80) |
+| 1 | 4 | 0.0685 | 0.1095 | 0.6789 | 0.5660 | 0.6789 | 0.5989 | 0.5670 | 0.5770 | 0.410 | holds | 0.6354 | −0.0435 | holds | 0.7030 (80) |
+| 1 | `L4T` | 0.0408 | 0.0808 | 0.6701 | 0.5645 | 0.6701 | 0.5901 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| 2 | 0 | 0.9891 | 0.9736 | 0.9331 | n/a | 0.9891 | 0.9091 | 0.9357 | 0.9585 | 0.770 | fails | 0.9304 | −0.0587 | holds | 0.9287 (10) |
+| 2 | 1 | 0.8190 | 0.9791 | 0.9487 | n/a | 0.9791 | 0.8991 | 0.9210 | 0.9450 | 0.770 | fails | 0.9441 | −0.0351 | holds | 0.9287 (10) |
+| 2 | 2 | 0.7261 | 0.7454 | 0.9076 | n/a | 0.9076 | 0.8276 | 0.7049 | 0.7107 | 0.000 | holds | 0.9097 | 0.0021 | fails | 0.8530 (80) |
+| 2 | 3 | 0.2177 | 0.2245 | 0.7883 | 0.6879 | 0.7883 | 0.7083 | 0.6041 | 0.6088 | 0.000 | holds | 0.7789 | −0.0095 | fails | 0.7165 (80) |
+| 2 | 4 | 0.0874 | 0.1227 | 0.6949 | 0.5892 | 0.6949 | 0.6149 | 0.6214 | 0.6253 | 0.580 | fails | 0.6460 | −0.0489 | holds | 0.7129 (80) |
+| 2 | `L4T` | 0.0623 | 0.0909 | 0.6838 | 0.5899 | 0.6838 | 0.6038 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+
+#### 14.3.8 Tools
+
+**`benchmarks/family_risk.py`**:
+
+```bash
+python benchmarks/family_risk.py fr1 fr1.jsonl --levels 0 1 2 3 4 --first 0 --last 99 --workers 4
+python benchmarks/family_risk.py fr2 fr2.jsonl --levels 0 1 2 3 4 --first 0 --last 19 --workers 2 [--pca]
+python benchmarks/family_risk.py summary fr1.jsonl fr2.jsonl --scores scores_0_19.jsonl
+python benchmarks/family_risk.py confirm confirm.jsonl --registered D-NNN --workers 4
+python benchmarks/family_risk.py mark --confirm confirm.jsonl --scores scores_0_19.jsonl --rows rows.jsonl \
+    --registered D-NNN --rules leaderboard/rules/suite-2027.1.json [--write]
+```
+
+| Command | Output (one JSON object per line) |
+| --- | --- |
+| `fr1` | per world `{"kind": "world", "level", "dgp_seed", "score", "balance"}`; per level `{"kind": "fr1", "level", "first", "last", "n", "fr1", "median", "world_errors"}` |
+| `fr2` | per task `{"kind": "task", "level", "dgp_seed", "score_dict", "pairs", "k", "dictionary_worlds", "seconds"}`; with `--pca` per level `{"kind": "pca", "level", "k", "mean_ceiling", "fr2_pca"}` |
+| `summary` | prints the tables of §14.3.7 from `fr1`, `fr2` and one or more `score_table.py` files of the same tasks, and the table of $S_\text{ref}(L)$ with `L4T`; writes nothing. With the file of `confirm` in place of the `fr1` file it prints the verdicts of W3; an `fr2` file that does not exist counts as empty |
+| `confirm` | W3 on worlds 10000–10999, the one command allowed on them: for every level 0–4 the `fr1` lines with $N_\text{w} = 1000$ |
+| `mark` | $S_\text{ref}(L)$ from `--scores` (the `score_table.py` file of the tuning tasks 0–19), R-FR1 from `--confirm`, R-FR2 from `--rows` (the scored reference rows of the open tasks, D-170; one line `{"row": "<name>", "task": "<cell>-O<ww>", "score": <frequency Score>}` per row and task); prints `{"<label>": bool}` on stdout and, on stderr, one table row per cell with $N_\text{w}$, FR1, $S_\text{ref}(L)$, the cap, FR2 and the verdicts of both rules (§14.3.7), then every $S_\text{ref}(L)$ in full precision, to be compared with the registration entry; with `--write` sets `cells.<label>.family_informative` in the rules file |
+
+Refusals (`ValueError`, exit status 2): `fr1` and `fr2` with a world outside
+0–99 (reserved worlds with the message of the guard of `score_table.py`) or
+with a task world among the dictionary worlds; `confirm` and `mark` unless
+`docs/decisions.md` has an entry `## D-NNN` for the given number, with
+$NNN \ge 218$, a heading that contains the word "registration" or
+"registered" and a section that mentions D-174 (`f"{command} needs the registration entry {number} in docs/decisions.md
+(spec §14.14.1)"`); `mark` when a level has no confirmation line, when FR1 there
+is not finite or when $N_\text{w}$ and the number of its `world_errors` do not
+add up to 1000, when $S_\text{ref}$ of a level is incomplete, or when a cell
+lacks a Score on one of its 8 open tasks; `mark --write` when a cell already has a value
+other than `null` (`f"family_informative is set once; cell {label!r} already has it"`).
+Exit status 1 means that some jobs failed; the finished lines are kept, and
+the same command computes only what is missing.
+
+The files of the two tuning passes of §14.2 name a `structure` in every line
+and stay readable. Their narrow lines count as lines of this tool; their wide
+lines are left out, and `summary` says how many. The $S_\text{ref}$ of §14.3.7 comes from
+the three narrow score files of pass 1 (`models_narrow_013.jsonl`,
+`models_narrow_2.jsonl`, `models_narrow_4.jsonl`). `mark` takes the same files
+as `--scores`, so that the marks use the registered values. Every line of `fr1`,
+`fr2` and `confirm` also holds `n_policies` and `version`.
+
+**`--override KEY=VALUE`** (repeatable) on `score_table.py`, `drift_table.py`,
+`level4_tuning.py`, `learning_curves.py` and `realism.py`: `KEY` in
+`KNOB_NAMES`, `VALUE` parsed as JSON, else taken as a string; passed to
+`make_task(..., overrides=...)`; every output row gains `"overrides"`. The
+worlds of `score_table.RESERVED_WORLDS` stay refused as worlds and as seeds,
+with or without `--override` (exit status 2); with `--override` the
+acceptance worlds 1000–1019, 2000–2019 and 3000–3019 are refused as well. Without `--override` the tools
+are unchanged.
+
+#### 14.3.9 Tests
+
+| File | Tests |
+| --- | --- |
+| `tests/test_family_risk.py` | FR1 on a hand-made $3 \times n$ matrix of $\lambda$ against the closed form; $\sum e \hat\lambda_i = \sum e \lambda_{w_i}$; $D_p$ columns of unit RMS and orthogonal to $[\mathbf 1, \tilde A]$; the pair selection picks a planted pair; `family_prior` and `family_dictionary` on `make_task(2, n_policies=5_000, dgp_seed=0)` with worlds 1–4 (finite, positive, one value per test row); the marks, the table of `mark` and its two outputs; every refusal of §14.3.8, with the messages |
+
+### 14.4 Suite: composition and definition
+
+Decisions: D-158 (composition), D-157 (seed blocks), D-160 and D-161
+(owner: sample streams and `start_date`), D-217 (no cell overrides), D-175
+(provisional names). A *suite* is a frozen list of tasks. A *cell* is one
+(level preset, cell overrides, split kind) triple; a *task* is one world of
+a cell: one `dgp_seed`, one sample seed, one split of one size. An *open*
+task publishes its seeds, its truth and its test labels; a *hidden* task
+publishes the training part and the unlabelled test part only, and its
+seeds derive from the master key $K$ (§14.5). The *published id* is the
+`policy_id` that a participant sees.
+
+**Cells of `suite-2027.1`** (D-158). Every cell has the test share
+`"0.2"`, 200 000 policies and the three targets `frequency`, `severity`,
+`pure_premium`; $c$ is the cell index used by the open seeds.
+
+| Cell | $c$ | Level | Split kind | Overrides | Open | Hidden |
+| --- | --- | --- | --- | --- | --- | --- |
+| `L0` | 0 | 0 | `"random"` | `{}` | 8 | 12 |
+| `L1` | 1 | 1 | `"random"` | `{}` | 8 | 12 |
+| `L2` | 2 | 2 | `"random"` | `{}` | 8 | 12 |
+| `L3` | 3 | 3 | `"random"` | `{}` | 8 | 12 |
+| `L4` | 4 | 4 | `"random"` | `{}` | 8 | 12 |
+| `L4T` | 5 | 4 | `"out_of_time"` | `{}` | 8 | 12 |
+
+No cell has overrides (D-217): the worlds of a cell are those of its level
+preset. 120 tasks: 48 open, 72 hidden.
+
+- **One task = one world = one sample = one split.** No `dgp_seed` and no
+  sample seed occurs in two tasks of a suite, open or hidden. `L4` and
+  `L4T` are different worlds, not two splits of one task.
+- **Knobs are identical within a cell:** the resolved knobs of a task are
+  `resolve_knobs(level, overrides)` of its cell (D-158); no per-world knob.
+  Every per-world structural choice comes from a world stream (§2).
+- **Sizes.** $n$ = 200 000 policies; the test part has
+  $\lfloor 0.2 n + 1/2 \rfloor$ = 40 000 policies (§3.1), the training part
+  160 000 policies; at level 4 the training part also holds the copies of
+  its policies, about $0.01 \times 160\,000$ = 1 600 (`duplicate_rate` of
+  the preset, §13.7), and the test part holds originals only (D-130).
+- **Splits.** `Task.split(kind, float(test_size))` of §3.1 and §12.9
+  (`test_size` is stored as the decimal string `"0.2"` and converted by
+  `float` only at this call).
+- **Targets.** Every task has claims with amounts, so every task is scored
+  on the three targets (§14.8).
+
+**Task labels.** `<cell>-<O|H><ww>`: the cell label, `O` for open or `H`
+for hidden, and the world number $w$ with two digits, `01`–`08` for open and
+`01`–`12` for hidden tasks; for example `L2-O03`, `L4T-H11`. The world
+label is the part after the hyphen (`O03`, `H11`). Every label matches
+`^[A-Z][A-Z0-9]{0,7}-[OH][0-9]{2}$`, which is inside the file-name rule of
+the submission format (§14.7). The tasks of a definition are listed in cell
+order, open before hidden, by world number.
+
+**Seeds of open tasks** (D-157). For cell index $c$ and world $w = 1, \dots,
+8$:
+
+$$
+\texttt{dgp\_seed} = 27\,100\,000 + 1000\,c + w, \qquad \texttt{seed} = \texttt{dgp\_seed} + 500 .
+$$
+
+| Cell | `dgp_seed` | `seed` |
+| --- | --- | --- |
+| `L0` | 27100001 – 27100008 | 27100501 – 27100508 |
+| `L1` | 27101001 – 27101008 | 27101501 – 27101508 |
+| `L2` | 27102001 – 27102008 | 27102501 – 27102508 |
+| `L3` | 27103001 – 27103008 | 27103501 – 27103508 |
+| `L4` | 27104001 – 27104008 | 27104501 – 27104508 |
+| `L4T` | 27105001 – 27105008 | 27105501 – 27105508 |
+
+- 96 distinct values inside the block 27 100 000–27 199 999 reserved for
+  `suite-2027.1` (D-157); none in another reserved range. The block is
+  never used for tuning or probes (as D-023).
+- An open task is `make_task(level, n_policies=200_000, dgp_seed=...,
+  seed=..., overrides=O)` with plain integer seeds; it has plain sample
+  streams and generator ids, so this one public call reproduces it, for
+  example `make_task(2, n_policies=200_000, dgp_seed=27102003,
+  seed=27102503).split("random", 0.2)`.
+- If the world of an open task had raised `WorldError`, the task would have
+  taken $w = 9, 10, \dots$ (the first that builds) with the same label. The
+  48 worlds were built once on 2026-12-22, before the open manifest was
+  written: none raised, no task has a replacement, and the definition
+  records the seeds of the table. No build, verification or scoring
+  searches: they read the seeds from the definition.
+
+#### 14.4.1 `definition.json` (schema `insbench.suite.definition/1`)
+
+One file per suite, `insbench/suite/data/<suite>/definition.json`, package
+data. Written as `json.dumps(doc, indent=1, sort_keys=True,
+ensure_ascii=True, allow_nan=False) + "\n"`, UTF-8, LF. Example (two tasks
+shown):
+
+```json
+{
+ "build": 1,
+ "cells": [
+  {"cell": "L0", "index": 0, "level": 0, "n_hidden": 12, "n_open": 8,
+   "overrides": {}, "split": "random"}
+ ],
+ "generator": "1.0.0",
+ "key_commitment": "<64 lower-case hex> | null",
+ "knob_names": ["target_freq", "signal_strength", "...", "exposure_error_rate"],
+ "n_policies": 200000,
+ "practice": false,
+ "sample_streams": {"hidden": "hmac-sha256-v1", "open": "plain"},
+ "schema": "insbench.suite.definition/1",
+ "suite": "suite-2027.1",
+ "targets": ["frequency", "severity", "pure_premium"],
+ "tasks": [
+  {"cell": "L0", "dgp_seed": 27100001, "seed": 27100501, "task": "L0-O01",
+   "visibility": "open", "world": "O01"},
+  {"cell": "L0", "descriptor_sha256": "<64 lower-case hex>", "task": "L0-H01",
+   "visibility": "hidden", "world": "H01"}
+ ],
+ "test_size": "0.2"
+}
+```
+
+| Field | Type | Content and rule |
+| --- | --- | --- |
+| `schema` | str | exactly `"insbench.suite.definition/1"`; any other value is refused |
+| `suite` | str | the suite name, `^suite-[a-z0-9][a-z0-9.]*$`, equal to the directory name; it is a field of $F$ (§14.5), so it is printable ASCII |
+| `practice` | bool | `true` for `suite-practice` and `suite-tiny`, `false` otherwise; decides the key rules of §14.5 |
+| `n_policies` | int | policies per task: 200 000 (`suite-2027.1`, `suite-practice`), 2 000 (`suite-tiny`) |
+| `test_size` | str | the test share as a decimal literal, `"0.2"`; enters the descriptor as this string (§14.5) and `Task.split` as `float(test_size)` |
+| `targets` | list of str | `["frequency", "severity", "pure_premium"]` |
+| `knob_names` | list of str | the knobs bound into `knobs_sha256` (§14.5), distinct, in `KNOB_NAMES` order. `suite-2027.1`: `KNOB_NAMES` of insbench 1.0.0, which are the 29 names of insbench 0.4 (§13.1). Practice suites: the same 29 names |
+| `build` | int | 1. A deliberate rebuild of a suite would change it and with it every hidden seed (D-159); in 1.x it is never changed for `suite-2027.1` |
+| `generator` | str | the declared insbench version of the builder, `"1.0.0"` for all three suites; a field of the descriptor (D-159) |
+| `key_commitment` | str or null | $F(K, \texttt{"insbench.suite.v1"}, \texttt{"commitment"}, \text{suite})$ in lower-case hex (§14.5); for the practice suites the commitment of the practice key; for `suite-2027.1` `null` until the pull request "suite-2027.1 key commitment" (D-164) |
+| `sample_streams` | object | exactly `{"hidden": "hmac-sha256-v1", "open": "plain"}` in schema 1 (D-160, owner: O5); a task's value is the one of its visibility |
+| `cells` | list | one object per cell, in index order: `cell` (label, `^[A-Z][A-Z0-9]{0,7}$`), `index` ($c$, 0, 1, …), `level` (int), `split` (`"random"` or `"out_of_time"`), `overrides` (object: knob → value, keys in `knob_names`; values as `make_task` accepts them), `n_open`, `n_hidden` (int ≥ 0) |
+| `tasks` | list | one object per task in the order above: `task`, `cell`, `world`, `visibility` (`"open"` or `"hidden"`); an open task adds `dgp_seed` and `seed` (JSON integers, in $[0, 2^{53})$); a hidden task adds `descriptor_sha256` (64 lower-case hex, the SHA-256 of its descriptor, §14.5) and has no seed field |
+
+Validation (`insbench/suite/_definition.py`, at load time; every failure is
+`ValueError("definition of <suite>: <problem>")`, never a key or a value
+of a hidden task): the schema string; no unknown or missing top-level key;
+the suite name matches its directory; cell labels unique, `index` equal to
+the position; per cell exactly `n_open` open and `n_hidden` hidden tasks
+with worlds `O01`… and `H01`…; task labels unique and equal to
+`<cell>-<world>`; open tasks carry both seeds and no `descriptor_sha256`,
+hidden tasks the reverse; no seed value occurs twice in the suite
+(`dgp_seed` and `seed` values together); every open seed lies in the
+suite's own block of D-157 (`_definition.OPEN_SEED_BLOCKS` =
+`{"suite-2027.1": (27_100_000, 27_199_999), "suite-practice":
+(27_900_000, 27_949_999), "suite-tiny": (27_950_000, 27_999_999)}`, bounds
+included; a suite without an entry has no open task); `overrides` keys are in
+`knob_names`; `knob_names` has no repeated name; `sample_streams` as above;
+`practice` is `true` iff `key_commitment` is the commitment of the practice
+key for this suite name. Whether every name of `knob_names` is a knob of the
+running insbench is checked when a task is built, verified or scored, not
+at load (`SuiteMismatch("descriptor")`, §14.5), so that `list` and `get_suite`
+work on any version.
+
+**Python** (`insbench.suite`, provisional, D-175). Frozen dataclasses with
+read-only mappings; equality by fields.
+
+```python
+@dataclass(frozen=True)
+class TaskSpec:
+    suite: str
+    task: str                            # "L2-H03"
+    cell: str                            # "L2"
+    world: str                           # "H03"
+    visibility: str                      # "open" | "hidden"
+    level: int
+    split_kind: str                      # "random" | "out_of_time"
+    test_size: str                       # "0.2"
+    n_policies: int
+    overrides: Mapping[str, object]      # the cell's overrides, read-only
+    targets: tuple[str, ...]
+    sample_streams: str                  # "plain" | "hmac-sha256-v1"
+    knob_names: tuple[str, ...]
+    build: int
+    generator: str
+    dgp_seed: int | None                 # open tasks only
+    seed: int | None                     # open tasks only
+    descriptor_sha256: str | None        # hidden tasks only: the recorded value
+    def knobs(self) -> dict[str, object]           # resolve_knobs(level, overrides), restricted to knob_names
+    def descriptor(self) -> dict[str, object]      # §14.5, from the running code and the recorded build, generator
+
+@dataclass(frozen=True)
+class SuiteDefinition:
+    suite: str
+    practice: bool
+    n_policies: int
+    test_size: str
+    targets: tuple[str, ...]
+    knob_names: tuple[str, ...]
+    build: int
+    generator: str
+    key_commitment: str | None
+    cells: tuple[str, ...]               # cell labels in index order
+    tasks: tuple[TaskSpec, ...]          # in definition order
+    def task(self, label: str) -> TaskSpec
+    def select(self, *, cell: str | None = None,
+               visibility: str | None = None) -> tuple[TaskSpec, ...]
+
+def list_suites() -> tuple[str, ...]                     # ("suite-2027.1", "suite-practice", "suite-tiny")
+def get_suite(name: str = "suite-2027.1") -> SuiteDefinition
+def open_task(task: str, *, suite: str = "suite-2027.1") -> Task
+```
+
+- `list_suites` returns the names of the directories of
+  `insbench/suite/data/` that hold a `definition.json`, sorted.
+- `get_suite` reads the package data (`importlib.resources`); an unknown
+  name raises `ValueError("unknown suite 'suite-2027'; available:
+  'suite-2027.1', 'suite-practice', 'suite-tiny' (did you mean
+  'suite-2027.1'?)")`, the closest name by
+  `difflib.SequenceMatcher(None, name, candidate).ratio()` as in §13.1.
+- `SuiteDefinition.task` raises `ValueError("unknown task 'L2-H13' in
+  suite-2027.1")`; `select` filters by equality, `None` meaning any value;
+  another `visibility` than `"open"`, `"hidden"` or `None` raises
+  `ValueError`.
+- `TaskSpec.knobs()` raises `SuiteMismatch(task, "descriptor")` (§14.6)
+  when a name of `knob_names` is not in the running `KNOB_NAMES`.
+- `open_task(label, suite=...)` returns `make_task(level,
+  n_policies=n_policies, dgp_seed=dgp_seed, seed=seed,
+  overrides=dict(overrides))` for an open task; a hidden task raises
+  `ValueError("task L2-H03 is hidden: its seeds are not published")`.
+
+**Practice suites** (D-158). Defined like `suite-2027.1` and built by the
+same code, for tests, rehearsals and the practice leaderboard. They use the
+public practice key `000102…1f` (§14.5) and carry `"practice": true`.
+
+| | `suite-practice` | `suite-tiny` |
+| --- | --- | --- |
+| cells | the six cells of the table above, every `overrides` `{}` | the same |
+| tasks per cell | `O01` and `H01` (12 tasks) | the same |
+| `n_policies`, `test_size` | 200 000, `"0.2"` | 2 000, `"0.2"` (400 test policies) |
+| open seeds (D-157) | `dgp_seed` = 27 900 000 + 1000 $c$ + 1, `seed` = `dgp_seed` + 500 | 27 950 000 + 1000 $c$ + 1, + 500 |
+| `knob_names` | the 29 names of §13.1 | the same |
+| `build`, `generator` | 1, `"1.0.0"` | the same |
+| `key_commitment` | `28edc3e966301270f64d663c6cb1890bbdf5977fc72462ee3725b5d90133e154` | `655d74962af6584f160e87ea3ec08dcb1b685a2862253d94caa3bac3dda5c0ef` |
+| used by | the slow suite, `suite-open.yml`, the practice round (§14.9) | the fast suite (9.8 s and 0.70 GB for one build) |
+
+- The practice key is refused for every suite with `"practice": false`, and
+  every other key is refused for a suite with `"practice": true` (§14.5).
+- The version check of `build` (§14.6) does not apply to practice suites:
+  they are built at every version, `1.0.0.dev0` included; their recorded
+  `generator` is a field of the descriptor only.
+- The `"complete"` status of a committed practice manifest does not stop a
+  rebuild of a practice suite (§14.6).
+
+**Resolution** (D-158; measured by the baseline run, D-234). For two
+entries A and B and the $W$ hidden worlds of a cell, $d_w = S_A(w) -
+S_B(w)$; the 95 % half-width of the paired mean difference is
+
+$$
+h = t_{0.975,\,W-1}\,\frac{\operatorname{sd}(d)}{\sqrt W}, \qquad t_{0.975,\,11} = 2.201 \ \ (W = 12).
+$$
+
+| Comparison | $h$ over the 12 hidden worlds of a cell |
+| --- | --- |
+| `baseline-glm` against `baseline-gam`, levels 2–4, paired | 0.003–0.010 |
+| `baseline-lightgbm` against `baseline-glmm`, levels 2–4, paired | 0.012–0.031 |
+| a flat model (`baseline-glm`, `baseline-gam`) against `baseline-lightgbm` or `baseline-glmm`, levels 3–4, paired | 0.032–0.055 |
+| two printed cell means, unpaired | 0.015–0.070 at levels 2–4, 0.002–0.022 at levels 0–1 |
+
+The statement "a per-cell mean resolves about 0.01" holds for the first row
+only. $\operatorname{sd}(d)$ comes from the 8 open worlds of each cell
+(`docs/results/suite-2027.1-open.md` has it for every pair of reference
+entries); the last row takes the printed means, whose Scores are floored at 0.
+The choice 12 + 8 rests on cost and the
+size of the open table, not on resolution (the alternative 16 + 4 gives
+$h$ = 0.0072 at $\operatorname{sd}(d)$ = 0.0135 and 1.75 GB of hidden
+files).
+
+**Tests** (package SUITE-A, `tests/suite/test_definition.py`; package
+DATA, `tests/suite/test_suite_2027_1.py`):
+
+- every definition in package data loads and validates; `list_suites()` is
+  the three names; each validation rule above has a failing example;
+- each of the three committed files is, byte for byte, what
+  `write_definition` of `test_suite_2027_1.py` writes from the rules of this
+  section; only `key_commitment` is read from the file;
+- `suite-2027.1`: 6 cells, 120 tasks, 48 open and 72 hidden, unique labels,
+  open seeds equal to the formula of D-157, no seed in another reserved
+  range, every `overrides` `{}`, `generator` `"1.0.0"`, `build` 1; the 72
+  `descriptor_sha256` computed again without `insbench.suite`; the SHA-256
+  of the file with `key_commitment` `null` is pinned, and so is that of the
+  open-only manifest, float digests included;
+- practice suites: 12 tasks each, the seeds and commitments of the table,
+  every `overrides` `{}`;
+- `open_task` equals `make_task` with the recorded arguments
+  (`Task.data` equal) on `suite-tiny`; a hidden label raises.
+
+### 14.5 Hidden seeds: derivation, sample secrecy and the key
+
+Decisions: D-159 (derivation), D-160 (owner: keyed sample streams and the
+amendment of invariant 2, O5), D-165 (key purposes, rotation, retirement),
+D-186 (owner: key custody, O4), D-164 (build gating). All hidden seeds
+derive from one 256-bit master key $K$ per suite; the truth of a hidden
+task is never stored (D-162, §14.6). Code: `insbench/suite/_keys.py`
+(package SUITE-A) and `KeyedSeed` in `insbench/rng.py` (package KEYED).
+
+#### 14.5.1 Primitives
+
+- $F(\kappa, f_1, \dots, f_k) = \text{HMAC-SHA-256}(\kappa,\ f_1 \,\|\,
+  \texttt{0x1F} \,\|\, f_2 \,\|\, \dots \,\|\, \texttt{0x1F} \,\|\, f_k)$,
+  32 bytes: `hmac.digest(key, b"\x1f".join(f.encode("ascii") for f in
+  fields), "sha256")`. Every field is a non-empty string of characters
+  0x21–0x7E, so 0x1F never occurs inside a field and the encoding is
+  injective; another field raises `ValueError("a derivation field must be
+  non-empty printable ASCII without spaces")` (no value in the text). The
+  first field is always `"insbench.suite.v1"` (`_keys.SUITE_TAG`), the
+  second the purpose. Name in code: `_keys.mac(key, *fields) -> bytes`.
+- $u_{128}(d)$ = `int.from_bytes(d[:16], "big")`, in $[0, 2^{128})$, the
+  seed range of §2 (`rng.MAX_SEED`).
+- $\operatorname{canon}(x)$ = `json.dumps(x, sort_keys=True,
+  separators=(",", ":"), ensure_ascii=True, allow_nan=False)` as ASCII
+  bytes (`_keys.canonical_json`).
+- Hexadecimal output is always lower case.
+
+#### 14.5.2 Descriptor
+
+The *descriptor* of a task binds everything that determines its data
+(D-159):
+
+| Key | Value |
+| --- | --- |
+| `build` | the definition's `build` (int, 1) |
+| `generator` | the definition's `generator` (str, `"1.0.0"`), the recorded value, not the running version |
+| `knobs_sha256` | SHA-256 hex of $\operatorname{canon}$(`TaskSpec.knobs()`): `resolve_knobs(level, overrides).to_dict()` restricted to the names of `knob_names` |
+| `level` | int |
+| `n_policies` | int |
+| `sample_streams` | `"hmac-sha256-v1"` for a hidden task, `"plain"` for an open one |
+| `split` | `{"kind": split kind, "test_size": test_size}` with `test_size` the decimal string |
+| `suite` | the suite name |
+| `task` | the task label |
+
+`descriptor_sha256` = SHA-256 hex of $\operatorname{canon}$(descriptor).
+The definition records it for every hidden task (§14.4); $T$ is derived
+from the **recorded** value, never from one recomputed by the running code,
+so a knob added in 1.x does not move a hidden seed.
+
+**Descriptor check** (`_keys.check_descriptor(spec)`), before $T$ of a
+hidden task is used, at build, verification, `truth` and scoring. It
+raises `SuiteMismatch(task, "descriptor")` (§14.6) unless:
+
+1. every name of `knob_names` is in the running `KNOB_NAMES`;
+2. every knob of the running `KNOB_NAMES` outside `knob_names` has in
+   `resolve_knobs(level, overrides)` its value in `resolve_knobs(level)`
+   (its preset default);
+3. SHA-256 hex of $\operatorname{canon}$(`spec.descriptor()`) equals the
+   recorded `descriptor_sha256`.
+
+#### 14.5.3 Derivation
+
+```text
+T          = F(K, "insbench.suite.v1", "task", suite, task, descriptor_sha256)
+dgp_seed_a = u128(F(T, "insbench.suite.v1", "dgp_seed", str(a)))      a = 0, 1, ..., 15
+seed       = u128(F(T, "insbench.suite.v1", "seed", "0"))
+order_j    = F(T, "insbench.suite.v1", "order", str(j))                j = 0, ..., ceil(n / 4) - 1
+key_commitment  = hex F(K, "insbench.suite.v1", "commitment", suite)
+task_commitment = hex F(T, "insbench.suite.v1", "commitment")
+K_mac      = F(K, "insbench.suite.v1", "ledger-mac", suite)            (D-169, §14.9)
+```
+
+`str(a)` and `str(j)` are decimal without sign or leading zeros.
+
+- **`world_attempt`.** `build` sets `dgp_seed` = $\text{dgp\_seed}_a$ for
+  the smallest $a \in \{0, \dots, 15\}$ for which `make_task(level,
+  n_policies=n, dgp_seed=dgp_seed_a, seed=KeyedSeed(seed),
+  overrides=overrides)` raises no `WorldError`, and writes $a$ to the
+  manifest as `world_attempt` (§14.6). If all 16 raise, the task fails with
+  `RuntimeError("task L2-H03: no world builds in 16 attempts")` (no seed in
+  the text). Verification, `truth` and scoring never search: they read $a$
+  from the manifest; a `WorldError` at the recorded $a$ is
+  `SuiteMismatch(task, "descriptor")`. `world_attempt` says only that the
+  earlier candidates raised.
+- `seed` does not depend on $a$. `seed` and `dgp_seed` are outputs of a PRF
+  under different purposes: no relation between them, across tasks or
+  across cells.
+- **Purposes**, closed lists in `_keys.py` with a test (D-165):
+  `KEY_PURPOSES = ("task", "commitment", "ledger-mac")` for $K$;
+  `TASK_KEY_PURPOSES = ("dgp_seed", "seed", "order", "commitment")` for
+  $T$. Nothing else is derived from either key. The practice key is never
+  an input of a non-practice suite; the key of a suite is never an input of
+  another suite.
+- Functions of `_keys.py`:
+
+```python
+SUITE_TAG: Final = "insbench.suite.v1"
+KEY_PURPOSES: Final = ("task", "commitment", "ledger-mac")
+TASK_KEY_PURPOSES: Final = ("dgp_seed", "seed", "order", "commitment")
+MAX_WORLD_ATTEMPTS: Final = 16
+PRACTICE_KEY: Final = bytes(range(32))           # 000102...1f, public
+
+def mac(key: bytes, *fields: str) -> bytes                                # F
+def u128(digest: bytes) -> int
+def canonical_json(value: object) -> bytes
+def check_descriptor(spec: TaskSpec) -> None                              # raises SuiteMismatch("descriptor")
+def task_key(key: bytes, spec: TaskSpec) -> bytes                         # T, from the recorded descriptor_sha256
+def world_seed(task_key: bytes, attempt: int) -> int                      # dgp_seed_a
+def sample_seed(task_key: bytes) -> int                                   # seed
+def relabelling(task_key: bytes, n: int) -> NDArray[np.int64]             # published_id, below
+def key_commitment(key: bytes, suite: str) -> str
+def task_commitment(task_key: bytes) -> str
+def ledger_key(key: bytes, suite: str) -> bytes                           # K_mac
+def parse_key(text: str) -> bytes
+def read_key(*, key_file: str | os.PathLike[str] | None = None, key_env: str | None = None) -> bytes
+def check_key(key: bytes, definition: SuiteDefinition) -> None
+def generate_key() -> bytes                                               # secrets.token_bytes(32)
+def write_key(path: str | os.PathLike[str], key: bytes) -> None           # O_EXCL, mode 0600
+```
+
+#### 14.5.4 Relabelling and claim renumbering (D-160: always, for hidden tasks)
+
+- Concatenate `order_0`, `order_1`, … and read the bytes as consecutive
+  big-endian unsigned 64-bit integers $k_0, \dots, k_{n-1}$ (four per
+  block; the unused rest of the last block is ignored).
+- The policy with generator id $i + 1$ ($i = 0, \dots, n - 1$) gets the
+  **published id**
+
+  $$
+  \pi(i + 1) = 1 + \#\{\, j : k_j < k_i \ \text{or}\ (k_j = k_i \text{ and } j < i) \,\},
+  $$
+
+  1 + its rank, ties by index (a tie among 200 000 keys has probability
+  about $n^2/2^{65} \approx 10^{-9}$). `relabelling(T, n)` returns
+  `published_id` with `published_id[i]` $= \pi(i + 1)$, a permutation of
+  $1, \dots, n$ as int64; it covers every policy of the task, both parts.
+- **Rows** of every published policy file are in ascending published id;
+  the order is frozen (submissions are aligned by position, §14.7).
+- **Copies** (level 4, training part only, D-130): the copy of policy
+  $i$ has the id `COPY_ID_OFFSET` $+ \pi(i)$ = $10^9 + \pi(i)$ and is the row
+  right after its original.
+- **Claims**: in each published claims file the `policy_id` is the
+  published id; rows are sorted by (published policy id, `claim_date`,
+  original `claim_id`), and `claim_id` is renumbered $1, \dots, m$ in that
+  order, $m$ the number of rows of the file. The training claims file
+  therefore no longer reveals the number of test claims (the generator's
+  `claim_id` is global over the task).
+- Open tasks are not relabelled: generator ids, native order and generator
+  claim ids, so that they equal `make_task` (§14.4).
+
+#### 14.5.5 Keyed sample streams (D-160, owner-approved: O5)
+
+In force for every hidden task of `suite-2027.1`, `suite-practice` and
+`suite-tiny` (`sample_streams` `"hmac-sha256-v1"`); every open task uses
+plain streams. Owner amendment of hard invariant 2 (one sentence, O5): *for
+hidden suite tasks a sample stream may take its entropy from HMAC-SHA-256 of
+the seed and the stream key instead of the seed itself; the default path is
+unchanged and world streams refuse a keyed seed.*
+
+For a sample seed $s \in [0, 2^{128})$ and the spawn key $(k_0, k_1,
+\dots, k_m)$ of a sample stream ($k_0 = 1$ = `Domain.SAMPLE`, $k_1$ =
+`crc32(root)`, then `crc32` of each sub-name, §2):
+
+$$
+E(s, k) = u_{128}\big(\text{HMAC-SHA-256}(\text{key} = s \text{ as 16 bytes big-endian},\ \text{msg} = \texttt{b"insbench.keyed-stream.v1"} \,\|\, \operatorname{be32}(k_0) \,\|\, \dots \,\|\, \operatorname{be32}(k_m))\big),
+$$
+
+and the stream is `Generator(PCG64DXSM(SeedSequence(entropy=E(s, k),
+spawn_key=k)))`. In `insbench/rng.py`:
+
+```python
+class KeyedSeed(int):
+    """A sample seed whose streams take their entropy from HMAC-SHA-256 (D-160; internal)."""
+
+    __slots__ = ()
+
+
+KEYED_STREAM_LABEL: Final = b"insbench.keyed-stream.v1"
+
+
+def keyed_entropy(seed: int, key: tuple[int, ...]) -> int:
+    message = KEYED_STREAM_LABEL + b"".join(word.to_bytes(4, "big") for word in key)
+    return int.from_bytes(hmac.digest(seed.to_bytes(16, "big"), message, "sha256")[:16], "big")
+```
+
+- `check_seed(value, name)`: validation and messages unchanged; it returns
+  `value` itself when `type(value) is KeyedSeed`, otherwise `int(value)`
+  as today.
+- `sample_stream(seed, name, *path)`: `checked = check_seed(seed, "seed")`,
+  then `key = spawn_key(Domain.SAMPLE, name, *path)` (the order of v0.4, so
+  a call with a bad seed and a bad name raises what it raised in v0.4,
+  D-198); the entropy is
+  `keyed_entropy(checked, key)` if `type(checked) is KeyedSeed`, else
+  `checked`; then `_generator(entropy, key)`.
+- `world_stream(dgp_seed, ...)` raises `TypeError("dgp_seed must not be a
+  KeyedSeed: world streams are never keyed")` for a `KeyedSeed`.
+- Children made by `Generator.spawn` (the three children of every
+  `corruption/errors/<column>` and of `corruption/exposure`, §13.2) descend
+  from the keyed parent and need nothing.
+- For a plain `int` the executed code is that of v0.4: every existing
+  world, golden file and stream-spy test is unchanged; no new root, no new
+  knob, no public signature changes. `KeyedSeed` is internal, used only by
+  `insbench.suite._build`, which passes `seed=KeyedSeed(sample_seed(T))` to
+  `make_task` for a hidden task.
+- The type flows through every `seed: int` parameter to `sample_stream`
+  (17, 17, 27, 29 and 47 sample streams at levels 0–4, every one keyed);
+  the world of a keyed task equals the plain task's (`dgp_seed` is a plain
+  `int`). `Task.seed` returns the `KeyedSeed`; pickling keeps the class.
+- `Task.__repr__` of a task with a `KeyedSeed` is one line that ends in
+  `dgp_seed=<hidden>, seed=<keyed>)`, without the lines on data, defects and
+  amounts: the world seed gives the truth of the published test rows, and a
+  total minus that of the published training part gives the total of the test
+  part (D-213). `Card.__post_init__` raises `TypeError` unless `type(dgp_seed) is int
+  and type(seed) is int` (D-178, package CARD5), so `Task.card()` of a
+  hidden task raises; a hidden task's `task.json` is built from the knobs
+  and the published frames (§14.6).
+- `KeyedSeed(s) == s` and their hashes are equal, so no cache or mapping in
+  insbench may be keyed by a seed (none is in v0.4; a test keeps it so).
+
+Security argument: recovering the state of one sample stream gives
+$E(s, k)$ of that stream only; obtaining $s$, or $E$ for another stream,
+from it means inverting HMAC-SHA-256 with a 128-bit key. The secrecy of
+the frailties, the counts, the amounts, the corruption draws and the split
+then rests on HMAC-SHA-256 and on the fact that these streams publish no raw
+output of single draws, not on PCG64DXSM.
+
+#### 14.5.6 Test vectors
+
+Practice key, computed with Python's `hmac` and `hashlib` and numpy 2.5.3
+(a probe of the design; the same code reproduces the vectors of the
+earlier draft of this design under its older descriptor). They are final for the
+definition of `suite-practice` in §14.4 and are pinned in
+`tests/suite/vectors.json` (SUITE-A) and `tests/golden/data/keyed_streams.json`
+(KEYED).
+
+| Quantity | Value |
+| --- | --- |
+| $K$ (practice, public) | `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` |
+| `knobs_sha256`, level 2, the 29 names of §13.1, no override | `438f2dc2541d35dc055d812a2022f0061ee422d380c41abfcd699870fefc4eee` |
+| $\operatorname{canon}$(descriptor), `suite-practice`, `L2-H01` | `{"build":1,"generator":"1.0.0","knobs_sha256":"438f2dc2541d35dc055d812a2022f0061ee422d380c41abfcd699870fefc4eee","level":2,"n_policies":200000,"sample_streams":"hmac-sha256-v1","split":{"kind":"random","test_size":"0.2"},"suite":"suite-practice","task":"L2-H01"}` |
+| `descriptor_sha256` | `fccd038d3b9b805cd1f6597365d28b73a591b482f669bf66d500bbaf32d2b3a6` |
+| $T$ | `f08f2df88bd2f21473fa9d48df613bf529f3e9d101df8f59513b7c1ca9d7b13a` |
+| $\text{dgp\_seed}_0$, $\text{dgp\_seed}_1$ | 117662993960944967260454627359260494990, 298255241250367615877184368964315267369 |
+| `seed` | 137036052288502636482370491255370861971 |
+| `order_0` | `19411c8b9acf7108b0bc8248ac4daed0c5e430b3c707a3d8bc57ae25ab3c7466` |
+| relabelling, $n$ = 8 | generator ids 1, …, 8 → published ids 2, 5, 7, 6, 3, 4, 8, 1 |
+| `task_commitment` | `b15bc47d9cbd753b4de29423d2aded864cec1b7783c159a6f4c3d9e2ae26cb01` |
+| `key_commitment`, `suite-practice` | `28edc3e966301270f64d663c6cb1890bbdf5977fc72462ee3725b5d90133e154` |
+| `key_commitment`, `suite-tiny` | `655d74962af6584f160e87ea3ec08dcb1b685a2862253d94caa3bac3dda5c0ef` |
+| $K_\text{mac}$, `suite-practice` | `5207dc5deb562cf00742fc71dc98c94b85b03de9dd6aaf2f3cbd8273631f48c7` |
+| spawn keys | `features/density` (1, 3217087507, 3232262906); `frailty` (1, 4074482481) |
+| message of $E$, `features/density` | `696e7362656e63682e6b657965642d73747265616d2e763100000001bfc0dc13c0a86afa` |
+| $E(0, \texttt{features/density})$ | 18280096342012274463648316400985504994; first two raw outputs of the stream (`random_raw(2)`): 12636349799748961800, 5888097396091307723 |
+| $E(\texttt{seed}, \texttt{features/density})$, `seed` of `L2-H01` above | 149046670116333885419823486456485798520; raw outputs 4120894166422074530, 7177199756356441878 |
+| $E(\texttt{seed}, \texttt{frailty})$ | 202938701701895548091075359184316194754 |
+
+#### 14.5.7 The key
+
+- **Generation** (D-165). $K$ = `secrets.token_bytes(32)`, by
+  `insbench suite keygen --out PATH --suite NAME` (§14.6), run by the owner
+  in their own terminal, outside any agent session (runbook step 17). The
+  file is created with `os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+  0o600)` and holds 64 lower-case hex characters without a newline; an
+  existing file is refused. The command prints one line, `<suite> key
+  commitment <64 hex>`, and nothing else.
+- **Input.** Every command that needs a key takes exactly one of
+  `--key-file PATH` and `--key-env NAME`, never the value. `parse_key`
+  strips ASCII white space and accepts exactly 64 characters of
+  `[0-9a-fA-F]`; anything else raises `ValueError("the key must be 64
+  hexadecimal characters")`, a fixed text that never echoes the input. An
+  unset variable raises `ValueError("environment variable NAME is not
+  set")`. An argument that looks like a key (32 or more consecutive
+  hexadecimal characters) or is not a valid variable name is never repeated:
+  `ValueError("give the name of a variable or the path of a file, never the
+  key itself")` (D-213).
+- **Practice rules** (`check_key(key, definition)`, before any task is
+  built; each failure is a `ValueError`, exit status 2):
+  - practice suite, key ≠ `PRACTICE_KEY`: `"suite-tiny is a practice
+    suite: only the public practice key is accepted"`;
+  - non-practice suite, key = `PRACTICE_KEY`: `"the practice key is
+    refused for suite-2027.1"`;
+  - non-practice suite with `key_commitment` `null`: `"suite-2027.1 has no
+    key commitment yet"`;
+  - `key_commitment(key, suite)` ≠ the recorded one: `"the key does not
+    match the key commitment of suite-2027.1"` (this also catches an empty
+    or mistyped secret before a build starts).
+- **Custody** (D-186, owner-approved: O4). The key of `suite-2027.1` is
+  the secret `INSBENCH_SUITE_KEY` of the GitHub environments
+  `suite-2027-1` (verification and scoring) and `suite-2027-1-build`
+  (build, owner as required reviewer) of this repository, plus one offline
+  copy held by the owner; scoring runs unattended in Actions (§14.9). No
+  key exists until the owner creates one; the lead never creates, sees or
+  stores a real key. The practice key `000102…1f` is public by design and is
+  the only key in the repository (`leaderboard/practice.key`).
+- **Import rule** (D-165; `tests/test_hygiene.py`): `secrets` and
+  `os.urandom` only in `insbench/suite/_keys.py`; `hmac` only in
+  `insbench/rng.py` and `insbench/suite/`; `hashlib` only there and in
+  `insbench/_digest.py`.
+- **Rotation.** A key belongs to one suite name for ever; keys are never
+  derived from one another and never reused. A new key means a new suite
+  name (for example `suite-2027.2`): a new definition with a new
+  `key_commitment` and descriptors recomputed with the new name, hence
+  unrelated hidden worlds; new environments; the open tasks keep their
+  seeds.
+- **Leak** of $K$ or of a task key (or a well-founded suspicion): the suite
+  is retired with the date of the leak (no hidden result after it is
+  accepted, §14.8); its table stays, marked retired; `suite-2027.2` is cut
+  as under rotation, built once (about 25–30 min of runner time
+  *(prov.)*), and the reference entries are rerun. A leak of the practice
+  key is not an event.
+- **Planned retirement.** `insbench suite reveal` writes the task keys $T$
+  of the chosen hidden tasks (all 72, or one for an audit or a dispute),
+  never $K$; the lead commits the manifest with status `retired` and
+  `task_key` per revealed task (§14.6). Anyone checks
+  `task_commitment(T)` against the manifest and rebuilds the task without
+  $K$: `dgp_seed` = `world_seed(T, world_attempt)`, `seed` =
+  `sample_seed(T)`, the relabelling from $T$. $K$ is never published,
+  because it also keys the ledger MAC (D-169).
+
+#### 14.5.8 What an attacker learns from the published files
+
+Hidden task, keyed streams and relabelling in force (O5), attacker with the
+source code, every published file of the suite, the manifest and unlimited
+computation short of breaking HMAC-SHA-256.
+
+| Published item | What it gives | Bound or reason |
+| --- | --- | --- |
+| features, recorded exposure, `start_date` of all $n$ policies (both parts) | their own values; about 52 raw bits per row of `features/density`, about 55 of each even `aux_*` (levels 2–4), 10.8 of `timeline/start` | inverting one stream needs PCG64DXSM state recovery from partial, unordered outputs, and yields $E$ of that stream only: values already published, except the residuals below |
+| training `claim_count`, `claim_date`, `amount` | likelihood information about the world: the task itself | `dgp_seed` is 128 bits of PRF output; no world stream publishes a raw output |
+| published `policy_id`, row order | nothing about the generator index | a permutation from HMAC under $T$ |
+| `claim_id` (1…$m$ per file) | nothing about test claims | renumbered (§14.5, relabelling) |
+| `world_attempt`, `n_copies`, row counts | that earlier world candidates raised; sizes known by design | — |
+| `task.json` | knobs, feature DAG and observation model (functions of the knobs), statistics of the published training file | every number recomputable from the published files (§14.6) |
+| manifest | digests of published files; `key_commitment`, `task_commitment` | HMAC outputs: nothing about $K$ or $T$ |
+| **residual 1:** ties on the boundary start day of the out-of-time split (`L4T`) | among the $m$ policies of the boundary day, $k$ of them in the test part, the test-side ones have the smaller generator ids (`lexsort((policy_id, -start_day))`, §12.9): at most $\log_2\binom{m}{k}$ bits of generator order; $m \approx n/1826 \approx 110$ at 200 000 policies; 3.8 bits in a design probe ($n$ = 20 000, $m$ = 14, $k$ = 13) | the generator order serves only attacks on consecutive outputs, which keyed streams make useless |
+| **residual 2:** exposure streams at level 4 | the recorded exposure equals the clean one for most rows, so `exposure/full` and `exposure/partial` publish raw output; inverted (PCG64DXSM recovery plus the order), they give the clean exposure, the scoring weight, of test rows whose artefact is not visible (37 of 4 000 test rows in a design probe: 45 differ, 8 exceed one year) | needs a break of PCG64DXSM and the order; accepted |
+| **residual 3:** amount ratios at levels 0–3 | two claims of one policy are consecutive draws of `amounts` and $\mu_0$ cancels in their ratio, a function of two raw 52-bit keys; inverted, `amounts` gives the draws of test claims without their policies | no single draw is published raw; not exploitable as far as known |
+| level-4 clean `density` of a test row with a defective published value | the clean value | needs a break of PCG64DXSM of `features/density` and the order |
+| Scores | what the leaderboard returns | §14.8 (floor, whole cells, grid, quotas) |
+| never derivable | $K$, $T$, `dgp_seed`, `seed`, test counts and claims, $\lambda$, $\mu$, `pp` of any policy, the frailties | — |
+
+The table is about exact values. The family of worlds is public, so the truth of
+a hidden task can be predicted to some extent without any of its data; FR1
+measures how well (§14.3).
+
+`docs/suite.md` (package DOCS) lists the three residuals in these words.
+
+**Tests.** KEYED (`tests/test_rng.py`, `tests/suite/test_keyed.py`,
+`tests/golden/data/keyed_streams.json`): the $E$ vectors above;
+`check_seed` keeps the type; `sample_stream(KeyedSeed(s), ...)` equals the
+direct construction; `world_stream` raises `TypeError`; a spy on
+`_generator` shows that every sample stream of a keyed task at levels 0–4
+(17, 17, 27, 29, 47) gets an entropy other than the seed and the same stream
+names as the plain task, and that the world equals the plain task's; plain
+seeds leave every golden file unchanged; a pickle round trip keeps the type
+and the split. API (`tests/test_api.py`): `repr` of a keyed task shows
+`seed=<keyed>` and no digit of the seed. CARD5 (`tests/test_card.py`): a
+non-`int` seed type is refused. SUITE-A (`tests/suite/test_keys.py`,
+`tests/suite/vectors.json`): every vector of the table; $F$ refuses an
+empty field, 0x1F, a space and non-ASCII; changing any one descriptor field
+changes $T$ and both seeds; a knob added at its default outside
+`knob_names` changes no seed; a changed knob in `knob_names` raises
+`SuiteMismatch("descriptor")`; `relabelling` is a permutation, maps back
+exactly, and its order is uncorrelated with the generator index; claim ids
+are $1, \dots, m$ in the sort order above; `KEY_PURPOSES` and
+`TASK_KEY_PURPOSES` are exactly the lists above; the four practice rules;
+`write_key` refuses an existing file and sets mode 0600 on POSIX; no output
+of a practice build, and no written file after decompression, contains
+$K$, a task key or a hidden seed in decimal or hex; an injected failure
+with a seed in its message prints only the task label and the exception
+class.
+
+### 14.6 Published files, manifest and verification
+
+Decisions: D-161 (files, manifest; owner: `start_date` in the test part,
+O5), D-162 (truth custody and gate), D-163 (pinned environment), D-164
+(build gating, release order), D-175 (provisional names), D-081 (CSV),
+D-165. Three interfaces were fixed by the lead on 2026-12-17 before the
+implementation and are given here verbatim: C1 (`load_part`), C2
+(`TruthTable`) and C3 (`published_frames`).
+
+#### 14.6.1 Files
+
+Layout: `<root>/<task>/<file>` per task, suite-level files in `<root>/`.
+
+| File | Open | Hidden | Rows | Columns, in this order |
+| --- | --- | --- | --- | --- |
+| `task.json` | yes | yes | — | the task file below |
+| `train_policies.csv.gz` | yes | yes | one per training record: 160 000; at level 4 plus the copies | `policy_id`, the columns of `X` in `X` order, `exposure` (recorded), `claim_count`, `start_date` |
+| `train_claims.csv.gz` | yes | yes | one per training claim | `policy_id`, `claim_id`, `amount`, `claim_date` |
+| `test_policies.csv.gz` | yes | yes | 40 000 | `policy_id`, the columns of `X` in `X` order, `exposure` (recorded), `start_date`; never a claim field |
+| `test_labels.csv.gz` | yes | never | 40 000 | `policy_id`, `claim_count` |
+| `test_claims.csv.gz` | yes | never | one per test claim | as `train_claims` |
+| `truth.csv.gz` | yes | never | $n$ = 200 000, ascending `policy_id` | `policy_id`, `part` (`"train"` or `"test"`), `exposure` (clean), `lambda_true`, `mu_true`, `pp_true`: from `task.clean_data(task.data)` and `task.truth(...)` of it |
+| `clean_policies.csv.gz` | `L4`, `L4T` | never | $n$ | `task.clean_data(task.data).to_frame()`: the `policies_clean` table of §13.11 |
+| `card.json` | yes | never | — | `task.card().to_json() + "\n"` |
+| `<root>/manifest.json` | | | — | below |
+| `<root>/postcodes-2000.csv.gz` | | | 2 000 | `postcode_table(2000)`: `postcode`, `region`, `x`, `y`, `col`, `row` (a function of the knob `n_postcodes` only; levels 3–4) |
+| `<root>/README.txt` | | | — | below |
+
+`test_policies` has the same columns in open and hidden tasks, so one
+participant pipeline serves both; the test labels of an open task are a
+separate file. `start_date` is published in every test part (D-161,
+owner-approved: O5, "only the features, the exposure and the start date of
+the test part are published").
+
+| Column | dtype of the published frame | CSV text | Digest |
+| --- | --- | --- | --- |
+| `policy_id`, `claim_id`, `claim_count`, `driver_age`, `col`, `row` | int64 | decimal integer | exact |
+| `licence_years`, `bonus_malus`, `vehicle_age`, `vehicle_power` | int64; float64 holding integers and NaN iff `missing_rate` > 0 (level 4, §13.6) | decimal integer; empty field = missing | exact; float when float64 |
+| `vehicle_brand`, `fuel`, `region`, `area`, `vehicle_model`, `postcode` | `category`, the categories and order of `task.json` | label; empty field = missing | exact |
+| `density`, `aux_01`–`aux_10`, `exposure`, `amount`, `lambda_true`, `mu_true`, `pp_true`, `x`, `y` | float64 | shortest repr; empty field = missing | float |
+| `start_date`, `claim_date` | `datetime64[s]`, every value a midnight | `YYYY-MM-DD` | exact |
+| `part` | str | `train` or `test` | exact |
+
+**`published_frames`** (interface C3, bound verbatim; package SUITE-A):
+
+```python
+def published_frames(train: Dataset, test: Dataset,
+                     published_id: NDArray[np.int64] | None, *, visibility: str
+                     ) -> dict[str, pd.DataFrame]
+```
+
+- It receives the two split parts and the relabelling and nothing else: no
+  `Task`, no world, no truth, no seed. `published_id[i]` is the
+  published id of the policy with generator id `i + 1`; `None` means "keep
+  the generator ids and the native order" (open tasks).
+- Result: file stem -> exactly the frame that is written.
+  `visibility="hidden"`: `train_policies`, `train_claims`, `test_policies`.
+  `visibility="open"`: the same three plus `test_labels` (`policy_id`,
+  `claim_count`) and `test_claims`.
+- `test_policies` has `policy_id`, the feature columns in `X` order,
+  `exposure` (the recorded one) and `start_date`, and never a claim field.
+  With a relabelling, rows are in ascending published id, a copy record
+  (level 4, training part only) keeps the offset rule on the published id
+  (`COPY_ID_OFFSET + published id of its policy`) and follows its original,
+  and claim ids are renumbered 1..n inside each claims file in (published
+  policy id, claim date, original claim id) order.
+- `truth.csv.gz`, `card.json` and `clean_policies.csv.gz` of open tasks,
+  `task.json` and the scoring table are produced by other functions of
+  `_build.py` that do receive the `Task`.
+
+Further rules: without a relabelling the frames are `train.to_frame()`,
+`train.claims`, `test.to_frame()` without `claim_count`,
+`test.to_frame()[["policy_id", "claim_count"]]` and `test.claims`, each with
+a fresh `RangeIndex`. `visibility` must be `"hidden"` with an array or
+`"open"` with `None` (D-160: open tasks are never relabelled); any other
+combination, or a `published_id` that is not a permutation of
+$1, \dots, n$, raises `ValueError`. An AST test checks that
+`published_frames` names none of `truth`, `clean_data`, `card`,
+`lambda_true`, `Task`, and that `task_document` names none of `truth`,
+`clean_data`, `card`, `evaluate`, `data`.
+
+**CSV and gzip** (D-081, §13.11). A frame is written by
+`frame.to_csv(buffer, index=False, lineterminator="\n", encoding="utf-8",
+date_format="%Y-%m-%d")` after the float64 columns of
+`insbench.missingness.INTEGER_COLUMNS` are converted to pandas' nullable
+`Int64` (so integers are written without a decimal point and NaN as an
+empty field, as `insbench generate` does). Floats are written as their
+shortest repr, categoricals as labels, a missing value as an empty field.
+The CSV bytes are compressed as one gzip member by
+`gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9,
+mtime=0)`: level 9, `mtime` 0, no file name. A rewrite on one machine gives
+the same bytes; compressed bytes are not promised across zlib builds, so
+equality across systems is defined by column digests and
+the file `sha256` is checked for downloads and inside the pinned
+environment only (D-161). The reader is `pandas.read_csv(...,
+dtype=<from task.json>, keep_default_na=False, na_values=[""],
+float_precision="round_trip")`, without the last option from pandas 3.1 on
+(deprecated there, D-238), then categories and dates are restored
+from `task.json`; it reads every float exactly. The pandas default parser
+(before pandas 3.1) is off by up to about $10^{-12}$ relative, harmless for
+modelling and stated in `README.txt`. Functions of `_files.py`:
+`csv_gz_bytes(frame) -> bytes`, `read_csv_gz(source, columns,
+categories) -> pd.DataFrame`.
+
+#### 14.6.2 `task.json` (schema `insbench.suite.task/1`)
+
+Written as `json.dumps(doc, indent=1, sort_keys=True, ensure_ascii=True,
+allow_nan=False) + "\n"` by `_build.task_document(spec, task, frames, *,
+world_attempt)`, one of the functions of C3 that receive the `Task`: it
+reads from `task` only `task.knobs`; every other value comes from `spec`,
+the published frames (the names of the feature columns are those between
+`policy_id` and `exposure` of `train_policies`) and the recorded attempt.
+Same keys for open and hidden tasks:
+
+| Key | Open task | Hidden task |
+| --- | --- | --- |
+| `schema` | `"insbench.suite.task/1"` | the same |
+| `suite`, `task`, `cell`, `world`, `visibility` | from the definition | the same |
+| `level`, `n_policies`, `split` (`{"kind", "test_size"}`), `targets` | from the definition | the same |
+| `build`, `generator`, `knob_names` | from the definition | the same |
+| `knobs` | `TaskSpec.knobs()` (resolved, restricted to `knob_names`) | the same |
+| `knobs_sha256` | SHA-256 hex of $\operatorname{canon}$(`knobs`) | the same |
+| `descriptor_sha256` | `null` | the recorded value |
+| `sample_streams` | `"plain"` | `"hmac-sha256-v1"` |
+| `ids` | `"generator"` | `"relabelled"` |
+| `dgp_seed`, `seed` | decimal strings | `null` |
+| `world_attempt` | `null` | int, as in the manifest |
+| `feature_dag` | `insbench.portfolio.feature_dag(knobs)`, as in the card (a function of the knobs, D-020) | the same |
+| `corruption` | `insbench.task._corruption_description(knobs, X columns)`, as `Card.corruption` (§13.11); `null` without defects | the same |
+| `columns` | file stem → list of `[name, dtype]` pairs in column order, for every CSV file of the task; dtype one of `"int64"`, `"float64"`, `"category"`, `"datetime64[s]"`, `"str"` | the same |
+| `categories` | column → `{"labels": [...], "ordered": bool}` for every `category` column of the task's files, labels in category order | the same |
+| `train` | `n_records`, `n_policies`, `n_copies`, `n_claims`, `total_exposure`, `observed_frequency`, `total_amount` | the same |
+| `test` | `n_policies`, `total_exposure` | the same |
+| `insbench_version`, `numpy_version` | of the builder (provenance; left out of the digest) | the same |
+| `data_license`, `disclaimer` | `card.DATA_LICENSE` (`"CC0-1.0"`), `card.DISCLAIMER` | the same |
+
+Statistics, all from the published frames: `n_records` = rows of
+`train_policies`; `n_policies` = its rows with `policy_id` <
+`COPY_ID_OFFSET`; `n_copies` = `n_records − n_policies`; `n_claims` = rows
+of `train_claims` (= the sum of `claim_count`); `total_exposure` =
+`math.fsum` of its `exposure` (recorded, copies included);
+`observed_frequency` = `n_claims / total_exposure`; `total_amount` =
+`math.fsum` of `amount`; `test.n_policies` = rows of `test_policies`;
+`test.total_exposure` = `math.fsum` of its `exposure`.
+
+A hidden `task.json` never holds: a seed, $K$, $T$, an order key, the
+`world` block or the `calibration` and `by_start_year` blocks of a card, a
+statistic that involves a test count, a test claim, a truth value or a clean
+value (the clean exposure included). An open task's full card is
+`card.json`.
+
+#### 14.6.3 Column digest (D-161; `insbench/_digest.py`, package OPEN)
+
+One definition for the frozen manifest (D-177) and the suite manifests.
+
+- **Exact column** (integer, boolean, categorical or string labels,
+  `datetime64`): `exact_digest(values)` = `{"kind": "exact", "n": n,
+  "sha256": SHA-256 hex of canonical_bytes(values)}`. `canonical_bytes` is
+  dtype-independent: labels become `b"str:"` and their compact ASCII JSON
+  list (missing = `null`), so category codes and category order do not
+  count; booleans count as 0 and 1; integers become `b"i64:"` and
+  little-endian int64 (or `b"u64:"` and uint64 above the int64 range);
+  `datetime64` values become `b"M8ns:"` and little-endian int64
+  nanoseconds since 1970-01-01, whatever their unit (NaT as the smallest
+  int64).
+- **Float column**: `float_digest(values)` = `{"kind": "float", "n": n,
+  "nan_sha256", "abssum", "sum", "sumsq", "min", "max", "wsum"}`:
+  `nan_sha256` is the SHA-256 hex of the NaN mask as `uint8` bytes; the other
+  fields are over the non-NaN values $v_i$, $i$ the 0-based row index:
+  $\sum |v_i|$, $\sum v_i$, $\sum v_i^2$, min, max and $\sum_i v_i \vartheta_i$
+  with $\vartheta_i = ((i \cdot 2654435761) \bmod 2^{32})/2^{32}$ (a permutation of the
+  rows changes it); sums by `math.fsum`; `min` and `max` are `null` when
+  every value is NaN.
+- **Equality** (`compare_column_digest`): equal kinds and `n`; exact:
+  equal `sha256`; float: equal `nan_sha256`, $|a - b| \le 10^{-10}
+  \max(|a|, |b|)$ for `min`, `max` and `sumsq`, and $|a - b| \le 10^{-10}
+  \max(\texttt{abssum}_a, \texttt{abssum}_b)$ for `sum` and `wsum`
+  (`RTOL` = 1e-10, the float tolerance of invariant 1).
+- **JSON document** (a card, `task.json`): `json_digest(document)` =
+  `{"skeleton_sha256": SHA-256 hex of the canonical JSON (sorted keys,
+  compact separators, ensure_ascii) with every float replaced by the string
+  "<float>", "floats": float_digest of its floats in the order of that
+  canonical JSON}`; `compare_json_digest` compares both parts.
+- `column_digest(values)` chooses by dtype: float dtypes get the float
+  digest, everything else the exact one. The kind of a column is therefore
+  the one of the table above (the four integer features are float columns
+  at level 4).
+
+#### 14.6.4 `manifest.json` (schema `insbench.suite.manifest/1`)
+
+One per suite. Written as `json.dumps(doc, indent=1, sort_keys=True,
+ensure_ascii=True, allow_nan=False) + "\n"`. Nothing in it is computed from
+unpublished data, so it is public. Example (one task, one file, one column
+of each kind):
+
+```json
+{
+ "archives": [{"bytes": 0, "cell": "L2", "name": "suite-2027.1-L2-hidden.zip",
+               "sha256": "<64 hex>", "tasks": ["L2-H01", "..."], "visibility": "hidden"}],
+ "base_url": "https://github.com/OWNER/REPO/releases/download/suite-2027.1/",
+ "generator": {"commit": "<40 hex>", "insbench_version": "1.0.0", "lock_sha256": "<64 hex>",
+               "numpy_version": "2.5.3", "platform": "Linux-x86_64", "python": "3.12.8"},
+ "key_commitment": "<64 hex>",
+ "retired": null,
+ "schema": "insbench.suite.manifest/1",
+ "shared": [{"bytes": 0, "columns": ["..."], "path": "postcodes-2000.csv.gz", "rows": 2000, "sha256": "<64 hex>"},
+            {"bytes": 0, "path": "README.txt", "rows": null, "sha256": "<64 hex>"}],
+ "status": "complete",
+ "suite": "suite-2027.1",
+ "tasks": [
+  {"cell": "L2", "task": "L2-H01", "task_commitment": "<64 hex>", "task_key": null,
+   "visibility": "hidden", "world_attempt": 0,
+   "files": [
+    {"bytes": 0, "json": {"floats": {"kind": "float", "...": "..."}, "skeleton_sha256": "<64 hex>"},
+     "path": "L2-H01/task.json", "rows": null, "sha256": "<64 hex>"},
+    {"bytes": 0, "path": "L2-H01/train_policies.csv.gz", "rows": 160000, "sha256": "<64 hex>",
+     "columns": [
+      {"digest": {"kind": "exact", "n": 160000, "sha256": "<64 hex>"}, "name": "policy_id"},
+      {"digest": {"abssum": 0.0, "kind": "float", "max": 0.0, "min": 0.0, "n": 160000,
+                  "nan_sha256": "<64 hex>", "sum": 0.0, "sumsq": 0.0, "wsum": 0.0}, "name": "density"}]}]}]
+}
+```
+
+| Field | Content |
+| --- | --- |
+| `schema` | `"insbench.suite.manifest/1"` |
+| `suite` | the suite name |
+| `status` | `"open-only"`, `"complete"` or `"retired"` (below) |
+| `key_commitment` | the definition's value (`null` while the definition has none) |
+| `generator` | the build that wrote the files: `insbench_version` (`insbench.__version__`), `commit` (`--commit`, default the environment variable `GITHUB_SHA`, else `null`), `numpy_version` (`numpy.__version__`), `python` (`platform.python_version()`), `platform` (`f"{platform.system()}-{platform.machine()}"`), `lock_sha256` (SHA-256 hex of the file given by `--lock`, the lock file of D-163, else `null`); `null` for a manifest written by `build --manifest-only` |
+| `base_url` | the download location of the release assets (`--base-url` of `build`), or `null` |
+| `archives` | one entry per archive written: `name`, `cell`, `visibility`, `bytes`, `sha256`, `tasks` (labels in definition order) |
+| `shared` | the suite-level files: `path`, `bytes`, `sha256`, `rows` and `columns` for the postcode table; `rows` `null` and no `columns` for `README.txt` |
+| `tasks` | one entry per task in definition order: `task`, `cell`, `visibility`, `world_attempt` (hidden: int in 0–15; open: `null`), `task_commitment` (hidden: 64 hex; open: `null`), `task_key` (`null`, or the revealed $T$ in hex in a retired manifest), `files` |
+| `files` | per file of the task, in the order of the file table: `path` (`<task>/<file>`), `bytes`, `sha256` (of the file as written, compressed for `.gz`), `rows` (CSV: data rows; JSON: `null`); a CSV file has `columns`, the list of `{"name", "digest"}` in column order; a JSON file has `json`, the `json_digest` of the document after `strip_versions` |
+| `retired` | `null`, or `{"date": "YYYY-MM-DD", "reason": R}` with R `"planned"` or `"leak"` |
+
+`strip_versions(document)` (`_manifest.py`) removes the keys of
+`VERSION_FIELDS = ("insbench_version", "numpy_version", "python",
+"platform")` at every depth of a JSON document (D-161); `generator`,
+`build` and every other key stay.
+
+Statuses:
+
+- **`open-only`**: `tasks` holds exactly the open tasks. Written by `build
+  --open`, or by `build --open --manifest-only` at any version, in which
+  case every `bytes` and `sha256` is `null`, `generator` is `null` and
+  `archives` is empty. `read_manifest` does not compare its
+  `key_commitment` with the definition's. The committed manifest of
+  `suite-2027.1` is of this kind until the hidden build (D-164, step 7a). It
+  was written by `build --open --manifest-only` before the key existed, so
+  the pull request "suite-2027.1 key commitment" sets the field in both
+  files: M4 compares the manifests of X and X+1 (§14.13.6). The same command
+  after the change of the definition does this and changes nothing else.
+- **`complete`**: every task of the definition; every `bytes`, `sha256`
+  and `generator` filled; hidden entries carry `world_attempt` and
+  `task_commitment`; `key_commitment` equals the definition's. Written only
+  by `build --all`. For `suite-2027.1` it is written by the hidden build at
+  the release commit X on the runner (open and hidden halves in one run) and
+  committed unchanged in the pull request "suite-2027.1 manifest" (commit
+  X+1, D-164); its open entries must carry the same column and JSON digests
+  as the open-only manifest they replace (`tests/suite/test_suite_2027_1.py`).
+- **`retired`**: as `complete`, plus `retired` and `task_key` for every
+  revealed hidden task (§14.5); committed by the lead.
+
+**Where readers look** (D-161).
+`read_manifest(suite, *, root=None, path=None) -> Manifest` reads `path` if
+it is given and raises `ValueError("manifest <path> does not exist")` if
+there is no such file: a mistyped path never falls back to the manifest of
+the directory that is being checked (D-213). Otherwise it uses the first that
+exists of: `<root>/manifest.json` (for a `.zip` root, the `manifest.json` in
+the archive's directory); the package data
+`insbench/suite/data/<suite>/manifest.json`. A later suite therefore needs
+no package release, and a participant's fetched directory wins over an older
+installed wheel. The scoring job passes `path` = the manifest on `main`
+(§14.9). `read_manifest` refuses another schema or suite name and a
+document that breaks the status rules, with `ValueError`. Names that become
+paths are restricted for every suite: labels match `<cell>-O01` or
+`<cell>-H01`, `shared` holds only `postcodes-2000.csv.gz` and `README.txt`, an
+archive is named `<suite>-<cell>-<visibility>.zip` and lists the tasks of that
+group. With a packaged definition of the suite the task list, the cells and
+visibilities, the files of the file table and the six keys of `generator` are
+checked too; a hidden task lists exactly `task.json`, `train_policies`,
+`train_claims` and `test_policies` (D-213).
+
+```python
+@dataclass(frozen=True)
+class Manifest:
+    suite: str
+    status: str
+    key_commitment: str | None
+    document: Mapping[str, Any]                         # the parsed file, read-only
+    def task(self, label: str) -> Mapping[str, Any]     # ValueError for a task not in the manifest
+    def file(self, path: str) -> Mapping[str, Any]      # path "<task>/<file>" or a shared file
+    def n_test(self, label: str) -> int                 # rows of <label>/test_policies.csv.gz
+    def column(self, path: str, name: str) -> Mapping[str, Any]     # the digest of one column
+```
+
+#### 14.6.5 Archives, release and sizes
+
+- One stored ZIP per cell and visibility, `<suite>-<cell>-<visibility>.zip`
+  (for example `suite-2027.1-L4T-hidden.zip`), holding the files of its
+  tasks as members `<task>/<file>`, sorted by name, written by
+  `_files.write_archive(path, members)`: `zipfile.ZipFile(path, "w",
+  allowZip64=True)`, each member a `ZipInfo(name, date_time=(1980, 1, 1, 0,
+  0, 0))` with `compress_type = ZIP_STORED`, `create_system = 3`,
+  `external_attr = 0o100644 << 16`; no directory entries, no comment. The
+  archive bytes are then a function of the member bytes.
+- The GitHub release `suite-2027.1` (tag `suite-2027.1` at the builder
+  commit X, D-164) holds the 12 archives as assets, plus `manifest.json`,
+  `postcodes-2000.csv.gz` and `README.txt`: 15 assets, every one below the
+  2 GiB limit of an asset. The build workflow creates it as a draft;
+  publishing it is the owner's action (D-164, runbook step 22). Hidden
+  archives must be hosted (nobody else can build them); open archives are
+  hosted as the normative bytes of the open half and can also be built
+  locally.
+- Sizes at 200 000 policies (1 MB = $10^6$ bytes). The open archives are
+  measured on the 48 open tasks (2026-12-22, zlib 1.2.12, macOS): the files
+  were made in memory, because only insbench 1.0.0 writes files of this
+  suite. Another zlib gives slightly other sizes. The hidden archives are
+  12 times the archive of one task of `suite-practice`:
+
+| Cell | Hidden archive | Open archive | One open task |
+| --- | --- | --- | --- |
+| `L0` | 66 MB *(prov.)* | 99.6 MB | 12.4 MB |
+| `L1` | 66 MB *(prov.)* | 99.5 MB | 12.4 MB |
+| `L2` | 297 MB *(prov.)* | 253.8 MB | 31.7 MB |
+| `L3` | 310 MB *(prov.)* | 264.7 MB | 33.1 MB |
+| `L4` | 286 MB *(prov.)* | 453.3 MB | 56.7 MB |
+| `L4T` | 285 MB *(prov.)* | 453.1 MB | 56.6 MB |
+| total | 1.31 GB *(prov.)* | 1.62 GB | |
+
+- `README.txt` (`_files.README_TEXT`, with the suite name filled in), UTF-8,
+  LF: the suite name; `card.DISCLAIMER`; the data licence `CC0-1.0`; the
+  layout of this section; the reading rules (gzip CSV, an empty field is a
+  missing value, read floats with a correctly rounding parser:
+  `pandas.read_csv` from pandas 3.1 on, or before with
+  `float_precision="round_trip"`, dtypes and categories in `task.json`); that hidden test parts have no labels; the
+  command `insbench suite verify DIR --suite <suite>`, which uses
+  `DIR/manifest.json` if it is present, and `--manifest PATH` to compare with
+  a trusted copy.
+- Suite files are never committed to git (a test asserts that no
+  `*.csv.gz` or `*.zip` under a suite directory is tracked); package data
+  holds only `definition.json` and `manifest.json` per suite.
+
+#### 14.6.6 Reading a part: `load_part` (interface C1, bound verbatim)
+
+`load_part` (`insbench/suite/_files.py`, re-exported from `insbench.suite`,
+provisional):
+
+```python
+def load_part(root: str | os.PathLike[str], task: str, part: str) -> Dataset
+```
+
+- `root`: a directory that contains one folder per task
+  (`<root>/<task>/task.json`, ...) or one suite archive (`.zip`) with the
+  same layout. `task`: a task label such as `"L2-O03"`. `part`: `"train"`
+  or `"test"`; anything else raises `ValueError`.
+- Reads `task.json` and the gzip CSV files with the reader above, rebuilds the dtypes and the categoricals
+  (categories and their order from `task.json`), and returns a `Dataset`
+  whose rows are in file order and whose `policy_id` are the published ids.
+- `"train"`: `claim_count` from `train_policies`, `claims` from
+  `train_claims` (`policy_id`, `claim_id`, `amount`, `claim_date`),
+  `start_date` from the column `start_date`.
+- `"test"` of an open task: `claim_count` from `test_labels`, `claims`
+  from `test_claims`.
+- `"test"` of a hidden task: `claim_count is None`, `claims is None` (§14.10.2).
+- For an open task, `load_part(root, t, p)` equals the corresponding part
+  of `open_task(t).split(kind, test_size)` under `Dataset.__eq__` (a fast
+  test on `suite-tiny`).
+
+Further rules: `X` is every column between `policy_id` and `exposure`; a
+missing `task.json`, an unknown schema or a task folder whose `task.json`
+names another task raises `ValueError`; for an open test part the
+`policy_id` of `test_labels` must equal that of `test_policies` row by row,
+else `ValueError("test_labels and test_policies of L2-O03 disagree")`. A
+hidden test part relies on `Dataset` accepting `claim_count=None` (§14.10.2,
+package API).
+
+#### 14.6.7 Truth tables and the truth gate
+
+**`TruthTable`** (interface C2, bound verbatim; `insbench/suite/_truth.py`,
+package SUITE-A, written first in that package):
+
+```python
+class TruthTable(NamedTuple):            # the test part of one task, rows in the published test order
+    policy_id: NDArray[np.int64]         # published ids, equal to test_policies.policy_id
+    exposure: NDArray[np.float64]        # CLEAN exposure (level 4: not the recorded one)
+    lambda_true: NDArray[np.float64]
+    mu_true: NDArray[np.float64]
+    pp_true: NDArray[np.float64]
+
+TruthSource = Callable[[str], TruthTable]          # task label -> truth table
+
+def write_truth(path: str | os.PathLike[str], table: TruthTable) -> None    # <task>.truth.npz, mode 0600
+def read_truth(path: str | os.PathLike[str]) -> TruthTable                  # np.load(allow_pickle=False)
+```
+
+The `.npz` holds exactly the five arrays under these names, uncompressed.
+`read_truth` checks names, dtypes, equal lengths, finiteness and positivity
+(`exposure`, `lambda_true`, `mu_true`, `pp_true` > 0) and raises
+`ValueError` with a message that contains no value. SUITE-A provides
+`scoring_table(task: Task, test: Dataset, published_id: NDArray[np.int64] |
+None) -> TruthTable`; SUBMIT provides `task_score(prediction, truth:
+TruthTable, target: str, *, power: float = 1.5) -> float` and
+`score_submission(submission, manifest, truth: TruthSource, *, part,
+rules=Rules())`, whose result is keyed `target -> cell label (str) ->
+CellScore` (§14.8.2).
+
+`write_truth` writes a new temporary file in the same directory (`O_CREAT |
+O_EXCL`, mode 0600, `numpy.savez`, not `savez_compressed`) and renames it onto
+`path`, so an existing file or link is replaced and never written through
+(D-213). `repr(TruthTable)` is `TruthTable(<n> rows)`. `scoring_table` (`_build.py`): `truth = task.truth(test)`,
+`exposure = task.clean_data(test).exposure`; `policy_id` = `test.policy_id`
+without a relabelling, else `published_id[test.policy_id - 1]`; the rows are
+then sorted by `policy_id` ascending, so they are those of `test_policies`.
+Scoring from the table with the helpers of `insbench.metrics` equals
+`Task.evaluate*` to $10^{-12}$ (test of SUBMIT; a design probe measured at most
+$1.1 \times 10^{-16}$). No test claim is in the table.
+
+**Truth gate** (D-162). No truth file of a hidden task is stored anywhere.
+`_build.truth_table(spec, manifest, *, key=None, task_key=None) ->
+TruthTable` regenerates the task with the recorded `world_attempt`, runs
+the descriptor check (§14.5), computes `published_frames`, and requires
+equality with the manifest entry, in this order, of:
+
+1. every column digest of `test_policies` (and its rows and column names);
+2. the exact digest of `train_policies.claim_count`;
+3. the exact digests of `train_claims.policy_id` and
+   `train_claims.claim_date`;
+4. the row count of `train_claims`;
+5. the float digest of `train_claims.amount`.
+
+The test file is the same in every world of a cell for one sample seed
+(D-162: measured at levels 2 and 4), so items 2–5 are what detect a wrong
+world, a wrong key, a changed preset, a changed insbench or a numpy change
+of a world-side distribution. The first difference raises
+`SuiteMismatch` (kinds `rows`, `exact`, `float`, or `descriptor` from the
+check); the gate fails closed: no table is returned, the command `truth`
+writes nothing for that task, and in the scoring job every queue entry that
+needs the task gets the non-counting event E900 (§14.9). Only then is
+`scoring_table` computed. A test: a task regenerated with another `dgp_seed`
+raises `SuiteMismatch` of kind `"exact"` (X4 of §14.14). In the scoring job
+the tables exist as `<task>.truth.npz` in `$RUNNER_TEMP`, mode 0600,
+deleted under `always()`, never uploaded (D-162, §14.9).
+
+#### 14.6.8 Verification and `SuiteMismatch`
+
+Three modes, the same in `verify` (Python) and `insbench suite verify`:
+
+| Mode | Needs | Compares |
+| --- | --- | --- |
+| `files` | a directory (task folders or archives) or one archive with its manifest beside it, a manifest with `bytes` | every file of every selected task, every shared file and every archive present: exists, `bytes` and `sha256` equal; a file missing or not in the manifest (at the top level: a `.zip` or `.npz` file or a folder with a `task.json`; other entries are the user's own) |
+| `regenerate` | the definition, a manifest with digests; for a hidden task a key or a revealed `task_key` | rebuilds each selected task in memory (recorded seeds or `world_attempt`), runs the descriptor check and the task commitment check (hidden), and compares every produced file with the manifest: rows and column names, every column digest, the `json_digest` of `task.json` and `card.json` after `strip_versions`; never bytes |
+| `full` | both | `files`, `regenerate`, and every regenerated column against the same column read from the file by the loader: exact columns value by value; float columns with identical NaN positions and `numpy.isclose(read, regenerated, rtol=1e-10, atol=0)`; JSON files equal after `strip_versions` with floats at the same tolerance (`exact skeleton` or `float floats` otherwise). A hidden task that cannot be rebuilt (no key) gets the check of `files` only |
+
+`regenerate` is the cross-platform check of the open half ("Suite (open)",
+gate G5) and runs at any version; with a key it is also the check of the
+hidden half in the pinned environment (D-163; mode `verify` of
+`suite-hidden.yml`, §14.9.10); `files` checks a download; `full` checks a
+downloaded directory against both. `regenerate` and `full` also rebuild the
+postcode table. An empty result says that the files belong to the manifest
+that was used, not that this manifest is the published one.
+
+**Agreement check** (D-213, D-218), in all three modes: a manifest found
+beside the files, with no explicit `manifest`, is compared with the packaged
+one if that is `complete` or `retired`. An explicit manifest is the caller's
+own choice of trust and is taken as it is.
+
+- For each selected task a difference of `world_attempt`, of `task_commitment`
+  or of the commitment of a revealed `task_key` is one `descriptor` line. Then
+  every differing row count, column digest and JSON digest is a line of its
+  own kind; other column names end the comparison of a table. The shared
+  postcode table is compared in the same way.
+- `bytes` and `sha256` are not compared, because compressed bytes depend on
+  the platform. Instead, in the modes `files` and `full`, a file that agrees
+  with the manifest beside it, but whose SHA-256 is not the packaged one, is
+  read and its content compared with the packaged digests. An archive with
+  another SHA-256 must hold exactly the files of its tasks (`rows`), each with
+  the SHA-256 that the manifest beside it records (`bytes`). Without this step
+  a manifest with true digests and the SHA-256 of another file would pass.
+- `README.txt` holds no data and is not compared with the packaged manifest.
+- Equal lines are printed once. The lines of the suite level (shared files,
+  archives) come first in the result.
+
+```python
+class SuiteMismatch(Exception):                    # insbench/suite/_manifest.py
+    KINDS: ClassVar[tuple[str, ...]] = ("descriptor", "exact", "float", "rows", "bytes")
+    def __init__(self, task: str, kind: str, file: str | None = None,
+                 column: str | None = None) -> None
+    task: str             # task label, or the suite name for an archive or a shared file
+    kind: str
+    file: str | None      # file name inside the task folder, or the archive or shared file
+    column: str | None    # column name; "skeleton" or "floats" for a JSON file
+```
+
+| Kind | Raised when |
+| --- | --- |
+| `descriptor` | the descriptor check fails (§14.5); the recorded `world_attempt`, or the recorded seeds of an open task, raise `WorldError`; the task commitment of the derived $T$ differs from the manifest |
+| `exact` | an exact digest differs (`sha256` or `n`); a JSON skeleton differs; an exact value differs in `full` mode |
+| `float` | a float digest differs; the floats of a JSON document differ; a float value or NaN position differs in `full` mode |
+| `rows` | a file is missing or not in the manifest; a row count differs; the column names or their order differ |
+| `bytes` | `bytes` or `sha256` of a file or an archive differs |
+
+`str(SuiteMismatch)` is `"<task>: <kind>"`, `"<task>/<file>: <kind>"` or
+`"<task>/<file>: <kind> <column>"`, for example `"L2-H01/train_policies.csv.gz:
+exact claim_count"`. The text holds labels, file and column names and the
+kind only: never a data value, a digest, a seed or a key.
+`check_against_manifest(built, manifest)` raises the first mismatch of a
+task; `compare_task(task, expected, actual, *, every=False)` returns, per
+file, the first mismatch of that file, or with `every=True` (the agreement
+check) all of them; files are compared in the order of the file table,
+columns in column order.
+
+#### 14.6.9 Module layout and names
+
+| Module | Package | Content |
+| --- | --- | --- |
+| `insbench/suite/__init__.py` | SUITE-A; final exports by CLI | the provisional names below, docstring "Provisional (spec §14)" |
+| `insbench/suite/_definition.py` | SUITE-A | `TaskSpec`, `SuiteDefinition`, `load_definition(path)`, `list_suites`, `get_suite`, `OPEN_SEED_BLOCKS`, validation (§14.4) |
+| `insbench/suite/_keys.py` | SUITE-A | §14.5 |
+| `insbench/suite/_build.py` | SUITE-A | `BuiltTask`, `build_task`, `published_frames`, `open_frames`, `task_document`, `scoring_table`, `truth_table`, `open_task`, `write_task`, `build_suite` |
+| `insbench/suite/_files.py` | SUITE-A | `csv_gz_bytes`, `read_csv_gz`, `write_archive`, `README_TEXT`, `load_part`, `download` |
+| `insbench/suite/_manifest.py` | SUITE-A | `SuiteMismatch`, `Manifest`, `read_manifest`, `write_manifest`, `manifest_file`, `packaged_manifest`, `strip_versions`, `VERSION_FIELDS`, `compare_task`, `disagreements`, `check_against_manifest`, `check_truth_gate`, `verify`, `run_verification` (`verify` with a key and a report per task, for the command) |
+| `insbench/suite/_truth.py` | SUITE-A | `TruthTable`, `TruthSource`, `write_truth`, `read_truth` (C2) |
+| `insbench/suite/_submission.py`, `_scoring.py` | SUBMIT | §14.7, §14.8 |
+| `insbench/suite/_cli.py` | CLI | the commands below, registered by `insbench/cli.py` with `register`; `key_refusal` (an argument that looks like a key), `COMMANDS`, `REVEAL_SCHEMA`, `E900` |
+| `insbench/suite/data/<suite>/definition.json`, `manifest.json` | SUITE-A (practice suites), DATA (`suite-2027.1`) | package data (`pyproject.toml`: `insbench/suite/data/**`) |
+
+```python
+@dataclass(frozen=True)
+class BuiltTask:
+    spec: TaskSpec
+    task: Task
+    train: Dataset
+    test: Dataset
+    published_id: NDArray[np.int64] | None     # None for an open task
+    world_attempt: int | None                  # None for an open task
+    task_commitment: str | None                # None for an open task
+
+def build_task(spec: TaskSpec, *, key: bytes | None = None, task_key: bytes | None = None,
+               world_attempt: int | None = None, commitment: str | None = None,
+               definition: SuiteDefinition | None = None) -> BuiltTask
+    # commitment: the recorded task commitment, compared before a world is generated;
+    # definition: get_suite(spec.suite) by default; used by the key check
+    # open task: no key; hidden task: exactly one of key (check_key, then T) and task_key (retired);
+    # world_attempt None searches (build only), an int is the recorded value
+def open_frames(task: Task, train: Dataset, test: Dataset) -> dict[str, pd.DataFrame]
+    # "truth", and "clean_policies" in cells L4, L4T
+def task_document(spec: TaskSpec, task: Task, frames: Mapping[str, pd.DataFrame], *,
+                  world_attempt: int | None) -> dict[str, Any]
+def truth_table(spec: TaskSpec, manifest: Manifest, *, key: bytes | None = None,
+                task_key: bytes | None = None,
+                definition: SuiteDefinition | None = None) -> TruthTable   # the gate, then scoring_table
+def verify(root: str | os.PathLike[str] | None = None, *, suite: str = "suite-2027.1",
+           tasks: Iterable[str] | None = None, mode: str = "files",
+           manifest: str | os.PathLike[str] | None = None) -> list[str]
+```
+
+`verify` (public) returns one line per mismatch, `str(SuiteMismatch)`; an
+empty list means equal. `mode` is `"files"` (needs `root`), `"regenerate"`
+or `"full"` (needs `root`); it takes no key: in the last two modes a hidden
+task that `tasks` names and that has no revealed `task_key` raises
+`ValueError("task L2-H01 is hidden: regenerating it needs the key")`;
+`tasks=None` selects every task of the manifest in the modes `"files"` and
+`"full"` and every open or revealed task in mode `"regenerate"`. Everything
+that can be refused is refused before the first task.
+The key path is the command's.
+
+**Provisional public names of `insbench.suite`** (D-175, owner-approved
+bundle O2; no `UnlabeledPart`): `list_suites`, `get_suite`, `TaskSpec`,
+`SuiteDefinition`, `open_task`, `load_part`, `verify`, `write_predictions`,
+`finalize_submission`, `read_submission`, `score_submission`; `__all__` in
+this order. The last four are specified in §14.7 and §14.8. Everything else
+of `insbench.suite` is internal (underscore modules), including everything
+that touches a key; `KeyedSeed` is internal to `insbench.rng`.
+
+#### 14.6.10 Commands (`insbench suite …`, also `python -m insbench suite …`)
+
+Provisional with the namespace (D-175): the help text of `insbench suite` and
+of every sub-command starts with "Provisional (spec §14):". The parser,
+error lines and exit statuses follow D-081: `insbench suite <command>:
+error: <message> (see insbench suite <command> --help)`; status 0 success,
+1 a mismatch, a failed task, a download or output problem (existing files
+without `--overwrite`, write errors), 2 invalid arguments, an unknown suite,
+task or cell, a missing, unreadable or refused key, a refusal of D-164, 3 for
+`score` only (§14.7.6), 130 Ctrl-C. The commands `pack`, `finalize`,
+`check-submission` and `score` are in §14.7.
+
+```text
+insbench suite list    [--suite NAME] [--json]
+insbench suite build   --out DIR [--suite NAME] [--tasks LABEL ...] [--open | --hidden | --all]
+                       [--key-file PATH | --key-env NAME] [--archives] [--manifest-only]
+                       [--base-url URL] [--commit SHA] [--lock PATH] [--overwrite] [--quiet]
+insbench suite verify  [DIR] [--suite NAME] [--tasks LABEL ...] [--open | --hidden | --all]
+                       [--files | --regenerate | --full] [--manifest PATH]
+                       [--key-file PATH | --key-env NAME] [--quiet]
+insbench suite fetch   --out DIR [--suite NAME] [--cells CELL ...] [--open | --hidden | --all]
+                       [--base-url URL] [--manifest PATH] [--overwrite]
+insbench suite keygen  --out PATH --suite NAME
+insbench suite truth   --out DIR [--suite NAME] [--tasks LABEL ...] [--manifest PATH]
+                       [--key-file PATH | --key-env NAME] [--overwrite] [--quiet]
+insbench suite reveal  --out PATH --suite NAME --confirm NAME (--tasks LABEL ... | --all-hidden)
+                       (--key-file PATH | --key-env NAME) [--manifest PATH]
+```
+
+`--suite` defaults to `suite-2027.1` where it is optional. A key option
+takes a path or a variable name, never the key.
+
+- **`list`.** Without `--suite`: one line per suite of `list_suites()`:
+  name, cells, open and hidden task counts, `practice` if so, the status of
+  its packaged manifest. With `--suite`: one line per task: label, cell,
+  level, split kind and test size, visibility, overrides. `--json`: the
+  same rows as a JSON list on stdout. Never a seed.
+- **`build`.** Selection `--open` (default), `--hidden` or `--all`,
+  narrowed by `--tasks`. Checks, in order: arguments (`--manifest-only`
+  only with `--open` and without `--tasks` and `--archives`; `--archives`
+  not with `--tasks`); suite and labels; key options (`--hidden` and
+  `--all` need exactly one, `--open` refuses one); `check_key` (§14.5); for
+  a non-practice suite the refusals of D-164: `--hidden` or `--all` while
+  the packaged manifest is `complete` or `retired` (`"suite-2027.1 is
+  complete: a hidden build is refused"`), and any build that writes files
+  while `insbench.__version__` differs from the definition's `generator`
+  (`"suite-2027.1 is built by insbench 1.0.0 only, running
+  1.0.0.dev0"`); then the output targets; then generation. It writes
+  `DIR/<task>/<file>` for every selected task, the suite-level files, with
+  `--archives` the ZIP of every (cell, visibility) group, and
+  `DIR/manifest.json` when the selection is every open task (`--open`,
+  status `open-only`) or every task (`--all`, status `complete`), never
+  with `--tasks` or for `--hidden` alone. `--manifest-only` builds every
+  open task in memory and writes only `DIR/manifest.json` (status
+  `open-only`, no `bytes`, `sha256`, `generator`). `--base-url`,
+  `--commit`, `--lock` are recorded in the manifest. Writes are
+  all-or-nothing as in `generate` (D-081): hidden temporaries in DIR,
+  renamed when every target is complete, removed on any failure or Ctrl-C.
+  One line `<label> ok` per task unless `--quiet`, then `built N tasks (O
+  open, H hidden) in DIR`.
+- **`verify`.** Mode `--files` (default when DIR is given), `--regenerate`
+  (default otherwise) or `--full`; `--files` and `--full` need DIR and a
+  manifest whose `bytes` are filled (exit 2 otherwise: `"the manifest of
+  suite-2027.1 records no file bytes; use --regenerate"`).
+  Selection: `--all` (default), `--open` or `--hidden`, narrowed by
+  `--tasks`, within the tasks of the manifest; regenerating a hidden task
+  needs a key option or a revealed `task_key` (exit 2 otherwise:
+  `"regenerating hidden tasks needs --key-file or --key-env; use --open"`).
+  Exception: `--full` without a key checks the hidden tasks by their files
+  only, unless `--hidden` is given or `--tasks` names one. If DIR is one
+  archive, the selection is made among its own tasks.
+  The manifest comes from `read_manifest(suite, root=DIR, path=--manifest)`;
+  one found in DIR passes the agreement check of §14.6.8.
+  Output: first `manifest: packaged (<status>)` or `manifest: <path>
+  (<status>)`, also with `--quiet`; then, unless `--quiet`, `N hidden tasks
+  are checked by their files only: no key` where that holds; one line per
+  mismatch (`str(SuiteMismatch)`), `<label> ok` per equal task unless
+  `--quiet`, then `verified N tasks: M mismatches`. Exit 0 iff no mismatch.
+- **`fetch`.** Needs a manifest of status `complete` or `retired` (from
+  `--manifest` or the package data; otherwise exit 2: `"suite-2027.1 has no
+  published files yet (status open-only)"`) and a base URL (`--base-url`, or
+  the manifest's `base_url`; `https` with a host, or `file`, without a query;
+  exit 2 otherwise). Existing entries of DIR need `--overwrite` (exit 1
+  otherwise). Downloads with `urllib.request` the archives of the selected
+  cells (default all) and visibilities (default `--all`) and the two shared
+  files (postcode table, `README.txt`); the `bytes` and `sha256` of each must
+  equal the manifest's (otherwise exit 1 with `"<asset>: bytes"`). Extracts
+  the archives: every member must be a `<task>/<file>` of the manifest
+  (otherwise exit 1, `"unexpected member in <archive>"`), and none of its
+  files may be missing (exit 1). Keeps the archives. `DIR/manifest.json` is
+  written from the manifest in use, not downloaded: a manifest does not record
+  itself. All or nothing: the command works in a new directory inside DIR and
+  moves the entries into place at the end; a failed run leaves DIR as it was,
+  and a link in DIR is replaced, never followed. Prints `<archive> ok` per
+  archive, then `fetched K archives (N tasks) to DIR`. No new dependency.
+- **`keygen`** (§14.5). Refuses a practice suite (exit 2, `"practice
+  suites use the public practice key"`) and an existing file (exit 1).
+  Prints only `<suite> key commitment <64 hex>`; after any failure or Ctrl-C
+  before that line the new file is removed.
+- **`truth`.** For each selected task (default: every task of the
+  manifest; a key is needed iff a hidden task of a non-retired manifest is
+  selected) runs `truth_table` (the gate) and writes `DIR/<task>.truth.npz`
+  with `write_truth`; DIR is created with mode 0700 if absent. Exit 2 if DIR
+  holds a `manifest.json` or a task folder (`<label>/task.json`), or lies
+  below a directory with a task folder or a suite manifest: truth never goes
+  into a release directory (D-162). Exit 2 as well if a key is needed, the
+  suite is not a practice suite and `insbench.__version__` differs from the
+  definition's `generator` (§14.9.7; the message is that of `build`). Existing
+  files need `--overwrite` (exit 1 otherwise). A task that fails the gate gets
+  the line `task <label>: SuiteMismatch <kind>` and no file, a file of an
+  earlier run for it is deleted, and the command continues; exit 1 if any task
+  failed. Prints `<label> ok` per task unless `--quiet`, then `wrote N truth
+  tables to DIR`; Ctrl-C keeps the tables already written. `--manifest` names
+  the committed manifest (the default is the packaged one).
+- **`reveal`** (§14.5, retirement only). `--confirm` must repeat the suite
+  name (exit 2 otherwise); needs status `complete` or `retired`. Derives
+  $T$ of each chosen hidden task, checks `task_commitment(T)` against the
+  manifest (exit 1 on a difference, nothing written), and writes, with
+  `O_EXCL` and mode 0600 (an existing file is exit 1), `{"schema":
+  "insbench.suite.reveal/1", "suite": ..., "tasks": [{"task", "task_key",
+  "task_commitment", "world_attempt"}]}`. It prints
+  only `wrote PATH: N task keys`; $K$ is never written.
+- **Secrecy rules for every command.** No command prints a seed (open
+  seeds included), a key, a task key, an order key or a `Task`. While a key
+  is loaded, any exception is reported as one line `insbench suite
+  <command>: task <label>: <exception class>` (with the kind for
+  `SuiteMismatch`), never its message, and the status is 1; a warning is
+  shown by its class only, and `score` shows none. The warning filters stay as
+  they are, so `-W error` still turns a warning into a failure. Everything
+  that can be refused without the key is refused before it is read.
+  `--quiet` leaves only error lines, the manifest line of `verify` and the
+  summary.
+- **Keys in arguments** (§14.5.7, D-218). `insbench.cli.main` refuses, before
+  argparse runs, every argument, value or option name, that holds 32 or more
+  consecutive hexadecimal characters, with the fixed text of §14.5.7 and
+  without repeating it. Two exceptions: exactly 40
+  of them after `--commit`, `--code-url` or `--paper-url` (a git commit), and
+  a path whose hexadecimal part exists on disk, except after `--key-env`. A
+  new output path with such a name is therefore refused. The commands
+  `generate` and `levels` are not scanned.
+
+**Tests.** SUITE-A (`tests/suite/test_build.py`, `test_files.py`,
+`test_manifest.py`): on every `suite-tiny` task, open and hidden, levels 0–4:
+the file list of the table exactly; columns and dtypes of each frame;
+published ids a permutation of $1, \dots, n$, train and test disjoint and
+covering it, copies right after their originals with the offset rule,
+claim ids $1, \dots, m$, claims per policy equal to `claim_count`,
+`test_policies` without a claim field; mapping back through the relabelling
+gives the native parts exactly; every number of a hidden `task.json`
+recomputed from the published files and its key set exactly the table's;
+writing a task twice gives identical files and archives; column digests
+unchanged by a CSV round trip; `load_part` of every open tiny task equals
+the native part (C1), level 4 included, and a hidden test part loads with
+`claim_count is None` and `Null` and `PoissonGLM` predict on it;
+`read_truth` refuses each bad array; `scoring_table` rows equal
+`test_policies`; the manifest comparison reports a changed integer, a moved
+NaN, a swapped row, a missing file and a float moved by $10^{-6}$ relative,
+and accepts one moved by $10^{-11}$; another `dgp_seed` raises
+`SuiteMismatch("exact")` in the gate; `build --hidden` refuses a complete
+manifest, a wrong commitment and another `generator` version; the AST test
+on `published_frames` and `task_document`; `read_manifest` prefers
+`path`, then the suite directory, then package data; the canonical-bytes
+code is pinned by a vector shared with `tests/golden/_golden.py`. CLI
+(`tests/suite/test_cli.py`): each command on `suite-tiny` with the practice
+key from a file and from a variable; `--help` says "Provisional"; no key
+value accepted as an argument; the exit statuses above; no line of any
+output contains a key or a hidden seed; a failed `build`, `fetch`, `keygen` or
+`reveal` leaves nothing behind; a forged directory whose manifest keeps the
+true digests is found, a true one with other compressed bytes is not
+reported. Slow (`--runslow`):
+`suite-practice` built and verified against its committed manifest (74 s; the
+build alone 67 s and 1.07 GB, 10-core Apple laptop, one process); the 48 open tasks of `suite-2027.1` regenerated
+against the committed open manifest (68 s and 0.89 GB with `verify
+--regenerate --open`, same laptop, one process; 128 s beside other jobs).
+
+### 14.7 Submission format and validation
+
+Decisions: D-166, D-168 (the bot's checks), D-170 (tracks), D-161 (where
+the manifest is read), D-175 (provisional names), D-167 (owner-approved:
+the licence of submissions, O7). Interfaces: C1 (`load_part`) and C2
+(`TruthTable`) of §14.6. Modules: `insbench/suite/_submission.py`
+(package SUBMIT), `insbench/suite/_cli.py` (package CLI).
+
+A submission is data, never code. A participant adds one directory to a
+fork and opens a pull request against `main`; the pull request is scored
+and closed, never merged (§14.9). The prediction files stay retrievable at
+`refs/pull/<N>/head`; `main` does not grow.
+
+**Directory.** Exactly
+
+```text
+leaderboard/submissions/<submission_id>/
+    submission.json
+    <task>.<target>.npy          one per (task, target) that is predicted
+```
+
+and nothing else: no subdirectory, every entry a regular file of git mode
+`100644`.
+
+- `<submission_id>` matches `^[a-z0-9][a-z0-9-]{2,39}$` (3 to 40
+  characters) and is unique within the suite (E404).
+- `<task>` is a task label of the suite definition (§14.4), for example
+  `L2-H07` or `L4T-O03`.
+- `<target>` is `frequency`, `severity` or `pure_premium`.
+- The `.npy` files of a directory are at most `3 * n_tasks` (360 for
+  `suite-2027.1`), so the directory holds at most `1 + 3 * n_tasks` = 361
+  files (E103).
+
+#### 14.7.1 Prediction files
+
+| Property | Rule |
+| --- | --- |
+| Container | NumPy `.npy` format 1.0 |
+| dtype, shape | little-endian float32 (`'<f4'`), C order, shape `(n_test,)`; `n_test` is `rows` of the manifest entry of `<task>/test_policies.csv.gz` (§14.6): 40 000 for every task of `suite-2027.1` |
+| Size | exactly $128 + 4\,n_\text{test}$ bytes (160 128 at 40 000) (E302) |
+| Header | the first 128 bytes equal `npy_header(n_test)` below, compared byte for byte and never parsed (E303) |
+| Rows | by position: row $k$ ($k = 0, \dots, n_\text{test} - 1$) is the policy of row $k$ of `<task>/test_policies.csv.gz`, which is the policy with the $(k+1)$-th smallest published `policy_id` (§14.6: test rows are in ascending published id for hidden tasks; open test parts keep the generator ids, which `Task.split` returns in ascending order). There is no id column |
+| Meaning | frequency: expected claims per year of exposure ($\hat\lambda$); severity: expected amount of one claim ($\hat\mu$); pure premium: expected amount per year of exposure ($\widehat{pp}$); the conventions of `Task.evaluate`, `Task.evaluate_severity`, `Task.evaluate_pure_premium` (§10.7) |
+| Values | finite (E305); frequency in $[\texttt{float32}(10^{-9}), \texttt{float32}(10^{3})]$, severity and pure premium in $[\texttt{float32}(10^{-6}), \texttt{float32}(10^{12})]$, compared on the stored float32 values (E306). The bounds are the format limits of every task and every rules version |
+
+**The header.** For a length $n$ with $1 \le n < 10^{21}$,
+
+```python
+def npy_header(n: int) -> bytes:
+    text = "{'descr': '<f4', 'fortran_order': False, 'shape': (%d,), }" % n
+    return b"\x93NUMPY\x01\x00\x76\x00" + text.encode("ascii") + b" " * (117 - len(text)) + b"\n"
+```
+
+that is: the magic `\x93NUMPY` (6 bytes), the version `\x01\x00`, the
+header length 118 as a little-endian uint16 (`\x76\x00`), the dictionary
+text ($56 + \text{digits}(n)$ characters), spaces up to byte 126 and a
+newline as byte 127. This is exactly what `numpy.save` and
+`numpy.lib.format.write_array_header_1_0` write for a `'<f4'` vector of
+length $n$ (verified with numpy 2.5.3 for $n$ = 1, 2, 9, 10, 99, 100, 2000,
+40 000, 99 999, $10^6$, $10^7$, $10^9$, $10^{12}$, $10^{15}$; numpy pads
+the shape for growth to 21 digits, so the header is 128 bytes for every
+such $n$). For $n_\text{test} = 40\,000$ the 128 bytes are, in hex:
+
+```text
+93 4e 55 4d 50 59 01 00 76 00                      \x93NUMPY, version 1.0, header length 118
+7b 27 64 65 73 63 72 27 3a 20 27 3c 66 34 27 2c    {'descr': '<f4',
+20 27 66 6f 72 74 72 61 6e 5f 6f 72 64 65 72 27    'fortran_order'
+3a 20 46 61 6c 73 65 2c 20 27 73 68 61 70 65 27    : False, 'shape'
+3a 20 28 34 30 30 30 30 2c 29 2c 20 7d             : (40000,), }
+20 x 56                                            56 spaces (bytes 71-126)
+0a                                                 newline (byte 127)
+```
+
+**Why the bounds are float32 values.** `float32(1e-9)` and
+`float32(1e-6)` are slightly below $10^{-9}$ and $10^{-6}$; a bound on the
+float64 decimal would refuse a correctly rounded `1e-9`. `write_predictions`
+refuses inputs outside the decimal ranges $[10^{-9}, 10^3]$ and
+$[10^{-6}, 10^{12}]$ in float64 and then casts; rounding to float32 is
+monotone, so a value it writes is always inside the float32 range that
+`read_submission` checks. An input array of dtype float32 is compared with
+the float32 images instead, so a float32 model clipped at `1e-9` is accepted
+(D-214). Constants in `_submission.py`:
+`FREQUENCY_RANGE = (1e-9, 1e3)`, `AMOUNT_RANGE = (1e-6, 1e12)` (decimal,
+for messages and the writer) and their float32 images for the reader.
+
+#### 14.7.2 `submission.json`, schema 1
+
+UTF-8, at most 131 072 bytes (E201), one JSON object (E202) with at most 100
+nested arrays and objects, the outermost included (E202, `nested too
+deeply`; the recursion limit of `json.loads` differs between Python
+versions). A complete entry of 360 files needs 50 KB with short metadata and
+at most 93 KB (D-214). Parsed by
+`json.loads` with an `object_pairs_hook` that refuses duplicate keys and a
+`parse_constant` hook that refuses `NaN`, `Infinity` and `-Infinity`
+(E202); a byte-order mark is refused (E202). Unknown keys are refused
+(E203), every key is required (E204).
+
+| Key | Type | Rule |
+| --- | --- | --- |
+| `schema` | int | `1` (`bool` is not an int here) |
+| `suite` | str | the suite of the leaderboard, `vars.LEADERBOARD_SUITE` (§14.9); `"suite-2027.1"` (E207) |
+| `submission_id` | str | equals the directory name (E208) |
+| `method` | str | 3 to 80 characters |
+| `authors` | list of str | 1 to 20 names, each 1 to 80 characters |
+| `team` | str or null | at most 80 characters; one GitHub account per team (§14.8) |
+| `description` | str | at most 1 000 characters, plain text; `""` allowed |
+| `code_url`, `paper_url` | str or null | matches `^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s"'<>]*)?$`, at most 200 characters |
+| `track` | str | `"blind"` or `"open"`; `"reference"` only with `allow_reference=True` (§14.8) |
+| `declarations` | object | exactly the six keys below (E203, E204) |
+| `licence` | str | exactly `"CC0-1.0"` (E210); owner-approved, O7 |
+| `packed_with` | str | the insbench version that wrote the files, 1 to 40 characters of `[0-9A-Za-z.+-]`; informational |
+| `files` | object | file name → `{"sha256": <64 lower-case hex>, "n": <int>}`, exactly one entry per `.npy` file of the directory (E211); `n` equals $n_\text{test}$ of the task (E205) |
+
+`declarations` (meanings in §14.8):
+
+| Key | Type |
+| --- | --- |
+| `uses_generator_code` | bool |
+| `uses_other_worlds` | bool |
+| `uses_open_truth` | bool |
+| `uses_external_data` | bool |
+| `per_task_manual_tuning` | bool |
+| `derived_from` | list of at most 20 distinct submission ids (each matching the id pattern above) |
+
+Type and range violations of any key are E205. `track` `"blind"`
+requires `uses_generator_code`, `uses_other_worlds` and `uses_open_truth`
+to be `false` (E209).
+
+**Strings.** Every string value (keys, list items and nested values
+included) is in Unicode normal form NFC and contains no character of
+general category Cc, Cf, Cs, Co or Cn, except U+200C and U+200D between
+two letters (category L*) (E206). Lengths are counted in code points after
+the NFC check. No e-mail address is collected; the GitHub login comes from
+the pull request (§14.9), never from this file.
+
+#### 14.7.3 Completeness
+
+A *cell* of a submission is (suite cell label, target, part) with part
+`hidden` or `open`; `suite-2027.1` has 6 × 3 × 2 = 36 cells, 18 of them
+hidden. A cell is *present* when the directory holds at least one file of
+its tasks and *complete* when it holds the file of every task of that
+suite cell and part for that target (12 hidden or 8 open files in
+`suite-2027.1`).
+
+- Every present cell is complete (E307). A submission with an incomplete
+  cell is rejected as a whole; it is never scored on the worlds it
+  happens to contain.
+- At least one hidden cell is complete (E308). No target and no suite
+  cell is mandatory.
+- An open cell is allowed only next to the complete hidden cell of the
+  same suite cell and target (E309). Open cells are optional; they buy the
+  open-task Scores and the column "open − hidden" (§14.8).
+- Sizes: a hidden cell is 12 files, 1.92 MB; the six hidden frequency
+  cells are 72 files, 11.5 MB; every cell of every target is 360 files,
+  57.6 MB (160 128 bytes per file).
+
+#### 14.7.4 Error codes and messages
+
+`E1xx`-`E3xx` are raised by `read_submission` and are the same locally and
+in CI. `E4xx` and `E5xx` are raised by the bot (§14.9) only. `E900` is the
+only text that can appear after the master key has been read in a run
+(§14.8, §14.9). Every placeholder is a value of the submission, of the
+public manifest or definition, of the rules file or of public GitHub
+state; **no message depends on secret data** (a truth value, a seed, a
+key, a hidden Score), and a test asserts it by generating every message
+with two different keys and truths and comparing the texts.
+
+A placeholder that holds a value taken from the submission or from GitHub
+(`{name}`, `{key}`, `{value}`, `{dir}`, `{path}`, `{login}`, `{names}`
+items) is printed as `show(value)`:
+
+```python
+def show(value: object) -> str:
+    text = ascii(value)
+    return text if len(text) <= 80 else text[:77] + "..."
+```
+
+Numbers that the code computes (`{n}`, `{size}`, `{count}`, `{row}`,
+`{k}`, `{K}`, `{max}`, `{limit}`) are printed with `str`; a prediction
+`{value}` with `repr(float(v))`; `{low}`, `{high}` as the decimal bounds
+`1e-9`, `1e3`, `1e-6`, `1e12`; `{date}` as `YYYY-MM-DD` (UTC); `{sha7}` as
+the first seven hex digits of the head commit. Problems are collected in
+the order of the checks below, at most 20 per submission: the 20th problem
+ends the checks. A later check that needs the result of an earlier one that
+failed is skipped: after an E202 the other E2xx checks and E304; for a file,
+E303, E305 and E306 after E302 (such a file is never read), with only the
+first failing one of E303, E305 and E306 reported; E304 is reported beside
+them. E3xx are ordered by code, then by file name.
+
+| Code | Raised by | Message |
+| --- | --- | --- |
+| E101 | `read_submission` | `submission.json is missing` |
+| E102 | `read_submission`, `validate` | `unexpected file {name}: a submission holds submission.json and <task>.<target>.npy files of suite {suite}` |
+| E103 | `read_submission`, `plan`, `validate` | `{n} files, at most {max} are allowed` |
+| E104 | `read_submission`, `validate` | `{name}: not a regular file (git mode {mode})` |
+| E105 | `read_submission`, `plan` | `directory name {dir} is not a valid submission id (3-40 characters: lower-case letters, digits, hyphens; first character a letter or digit)` |
+| E201 | `read_submission` | `submission.json: {size} bytes, at most 131072 are allowed` |
+| E202 | `read_submission` | `submission.json: not a UTF-8 JSON object ({reason})` |
+| E203 | `read_submission` | `submission.json: unknown key {key}` |
+| E204 | `read_submission` | `submission.json: missing key {key}` |
+| E205 | `read_submission` | `submission.json: {key} must be {expected}` |
+| E206 | `read_submission` | `submission.json: {key} contains a character that is not allowed (U+{codepoint:04X} at position {position})` |
+| E207 | `read_submission` | `submission.json: suite is {value}, this leaderboard scores {suite}` |
+| E208 | `read_submission` | `submission.json: submission_id {value} differs from the directory name {dir}` |
+| E209 | `read_submission` | `submission.json: track "blind" requires uses_generator_code, uses_other_worlds and uses_open_truth to be false` |
+| E210 | `read_submission` | `submission.json: licence must be "CC0-1.0" (see the rules)` |
+| E211 | `read_submission` | `submission.json: files does not match the directory ({name})` |
+| E302 | `read_submission` | `{name}: {size} bytes, expected {expected} (128-byte header and 4 bytes for each of {n} test policies)` |
+| E303 | `read_submission` | `{name}: the header is not that of a little-endian float32 vector of length {n}; write the file with insbench suite pack or write_predictions` |
+| E304 | `read_submission` | `{name}: SHA-256 differs from submission.json` |
+| E305 | `read_submission` | `{name}: {count} of {n} values are NaN or infinite (first at row {row})` |
+| E306 | `read_submission` | `{name}: {count} of {n} values are outside [{low}, {high}] (first at row {row}: {value})` |
+| E307 | `read_submission` | `cell {cell}, {target}, {part} tasks: {k} of {K} are present; a cell needs all of them (missing: {names})` |
+| E308 | `read_submission` | `no complete hidden cell: predict every hidden task of at least one cell for at least one target` |
+| E309 | `read_submission` | `cell {cell}, {target}: open-task predictions without the hidden cell` |
+| E401 | `plan` | `the pull request changes files outside leaderboard/submissions/{id}/ (first: {path}); a submission pull request adds one directory and nothing else` |
+| E402 | `plan` | `the pull request adds {n} submission directories; one pull request is one submission` |
+| E403 | `plan` | `{path} is {status}; a submission only adds files` |
+| E404 | `plan` | `submission id {id} already has a result in {suite}; choose another id` |
+| E405 | `validate` | `the prediction files are identical to those of result {id}` |
+| E499 | `plan`, `validate`, `reserve` | `the pull request could not be read; push a new commit to try again` |
+| E501 | `plan`, `reserve` | `account {login} has {k} scored submissions in the last 90 days (limit {limit}); the next slot opens on {date}` |
+| E502 | `plan`, `reserve` | `the limit of {limit} scored submissions per UTC day over all accounts is reached; this pull request stays in the queue` |
+| E503 | `plan` | `account {login} has {k} rejected submissions in the last 7 days (limit {limit}); the queue reopens for it on {date}` |
+| E504 | `plan` | (check) `no completed Submission check run of this pull request's author and head repository exists for commit {sha7}; if it waits for approval, a maintainer has to approve the run` |
+| E504 | `plan` | (age) `account {login} was created less than {days} days before this pull request; a maintainer has to add the label leaderboard:allow-new-account` |
+| E900 | `score`, `record` | `internal scoring error in run {run_id}; nothing was scored and no quota was used. The maintainers see this run` |
+
+- `{part}` is `hidden` or `open`; `{cell}` is the suite cell label
+  (`L4` and `L4T` are distinct cells); `{names}` lists the missing file
+  names in label order, `show` applied to the joined list.
+- `{expected}` of E205 is a fixed phrase per key: `an integer equal to
+  1`, `a string of 3-80 characters`, `a list of 1-20 names of 1-80
+  characters`, `null or a string of at most 80 characters`, `a string of
+  at most 1000 characters`, `null or an https URL of at most 200
+  characters`, `"blind" or "open"`, `true or false`, `a list of at most 20
+  distinct submission ids`, `the number of test policies of the task`, `a
+  version string`, `a submission id (3-40 characters: lower-case letters,
+  digits, hyphens; first character a letter or digit)`, `an object`, `64
+  lower-case hexadecimal digits`; with `allow_reference=True` the track phrase
+  is `"blind", "open" or "reference"`. `{key}` names the key with its path
+  (`declarations.uses_open_truth`, `files.L2-H07.frequency.npy.n`,
+  `authors[1]`, counted from 0).
+- `suite` and `licence` are judged by value only: anything else is E207 or
+  E210, never E205.
+- E206 checks keys and values in document order; `{position}` counts code
+  points from 1; in a string that is not NFC it is the last character of the
+  shortest prefix that is not NFC. The Unicode tables are those of the running
+  Python: the scoring Python decides.
+- E104: the git mode is read with `lstat` (`100755` for an executable file,
+  `120000` for a link, `040000` for a directory). A link is never followed. A
+  mapping source has no E104.
+- The bot does not transfer a file of 204,800 bytes (200 × 1024) or more
+  (§14.9.2), so its size is not known: E201 and E302 then print `at least
+  204800 bytes` in place of `{size} bytes`.
+- E504 has two reasons, (check) and (age). Both are examined, and the comment
+  names every one that holds; the event has the code once.
+- `{reason}` of E202 is one of `not UTF-8`, `byte-order mark`, `invalid
+  JSON at line {line} column {column}`, `duplicate key {key}`, `NaN or
+  Infinity`, `not an object`, `nested too deeply`.
+- E106 to E199, E212 to E299, E301, E310 to E399, E406 to E498, E505 to
+  E899 are unused. E406 of the design is withdrawn: the job `reserve`
+  closes the pull request before scoring, so its head cannot move during
+  scoring (D-168).
+- Outcome of each code: E1xx-E4xx and E499 reject (terminal for the head
+  commit, §14.9); E501-E504 defer (the pull request stays queued); E900
+  voids (non-counting, the pull request is reopened).
+
+#### 14.7.5 Writing and reading (library)
+
+In `insbench/suite/_submission.py`. The three functions below and
+`score_submission` (§14.8) are re-exported from `insbench.suite` and are
+in its `__all__` (provisional, D-175); the types that their signatures
+name are importable from `insbench.suite` but are not in its `__all__`
+(§14.10.4).
+
+```python
+class Problem(NamedTuple):
+    code: str                    # "E101" ... "E309"
+    message: str                 # the exact text of §14.7.4
+
+class SubmissionError(ValueError):
+    problems: tuple[Problem, ...]          # 1 to 20, in check order; str() is one line per problem: "<code> <message>"
+
+@dataclass(frozen=True, eq=False)          # equality is identity: it holds arrays
+class Submission:
+    suite: str
+    submission_id: str
+    metadata: Mapping[str, object]         # submission.json as parsed, without "schema" and "files"
+    files: Mapping[str, NDArray[np.float32]]    # file name -> read-only (n_test,) vector, in sorted name order
+    files_sha256: str                      # SHA-256 hex of the lines "<name> <sha256>\n", sorted by name
+    cells: Mapping[str, Mapping[str, frozenset[str]]]   # target -> cell label -> parts present ("hidden", "open")
+
+def write_predictions(directory: str | os.PathLike[str], task: str | TaskSpec, target: str, *,
+                      policy_id: npt.ArrayLike, prediction: npt.ArrayLike,
+                      suite: str = "suite-2027.1",
+                      suite_dir: str | os.PathLike[str] | None = None) -> pathlib.Path
+
+def finalize_submission(directory: str | os.PathLike[str], *, suite: str, submission_id: str,
+                        method: str, authors: Sequence[str], track: str,
+                        declarations: Mapping[str, bool | Sequence[str]], licence: str,
+                        description: str = "", team: str | None = None,
+                        code_url: str | None = None, paper_url: str | None = None,
+                        suite_dir: str | os.PathLike[str] | None = None) -> pathlib.Path
+
+def read_submission(source: str | os.PathLike[str] | Mapping[str, bytes], manifest: Manifest, *,
+                    allow_reference: bool = False, directory_name: str | None = None) -> Submission
+```
+
+`directory_name` is for a mapping source only (`TypeError` with a path):
+without it E105 and E208 are skipped, so the bot always passes it.
+
+`Manifest` is the manifest type of §14.6; `TaskSpec` that of §14.4.
+
+**Where the manifest comes from** (D-161). `write_predictions`,
+`finalize_submission` and the commands below read `manifest.json` from
+`suite_dir` (a fetched suite directory, §14.6) when it is given and holds
+one, else from the package data of the installed insbench
+(`insbench/suite/data/<suite>/manifest.json`). The bot passes the manifest
+committed on `main` (§14.9). A manifest with `status` `open-only` has no
+hidden entries; writing a hidden task against it raises `ValueError`
+(`task L2-H07 is not in the manifest of suite-2027.1 (status open-only);
+pass suite_dir= of the fetched suite or install a release that contains
+the complete manifest`).
+
+**`write_predictions`.** `task` is a label or a `TaskSpec` of the suite
+(then `suite` is `task.suite`); `target` one of the three targets. In
+order, each failure a `ValueError` whose message names the task, the
+target and the rule (and no truth, which it does not have):
+
+1. `policy_id` is a 1-d integer array of $n_\text{test}$ distinct values;
+   sorted ascending, its exact column digest (§14.6, the digest of
+   `insbench/_digest.py`) equals the digest that the manifest records for
+   the column `policy_id` of `<task>/test_policies.csv.gz`;
+2. `prediction` is a 1-d real array of the same length, finite, inside
+   the decimal range of the target in float64;
+3. the predictions are reordered by ascending `policy_id`, cast to
+   `'<f4'`, and the float32 range is re-checked;
+4. the file `<directory>/<task>.<target>.npy` is written atomically
+   (temporary file in the same directory, `os.replace`) as
+   `npy_header(n_test)` followed by `array.astype('<f4').tobytes()`; the
+   directory is created if missing. Returns the path.
+
+So alignment by id happens on the participant's machine; the committed
+file needs no ids.
+
+**`finalize_submission`** writes `<directory>/submission.json`: the keys
+of §14.7.2 in the order of its table, `schema` 1, `packed_with` =
+`insbench.__version__`, `files` computed from the `.npy` files present
+(SHA-256 of the bytes, `n` from the size), indented by 2 spaces,
+`ensure_ascii=False`, a final newline, written atomically. `declarations`
+must hold exactly the six keys (`ValueError` naming the missing or extra
+ones); `licence` has no default, so the grant of §14.8 is an act of the
+submitter. It then calls `read_submission` on the directory and raises
+its `SubmissionError` if the result is not valid. Returns the path.
+
+**`read_submission`** applies every rule of §14.7.1-§14.7.4 numbered E1xx
+to E3xx, using the manifest and the suite definition only, and returns a
+`Submission` or raises `SubmissionError`. `source` is a directory or a
+mapping file name → bytes (what the bot holds; names are compared as
+exact strings with the expected set derived from the manifest). The
+prediction arrays are made by
+`numpy.frombuffer(data, dtype="<f4", offset=128)` after the size and
+header checks, then `setflags(write=False)`. The function never calls
+`numpy.load`, `pickle`, `zipfile`, `ast.literal_eval` or `eval`, and it
+raises nothing but `SubmissionError` on any byte input (a hypothesis
+test). `allow_reference=True` admits `track` `"reference"` (the bot's
+mode `reference`, §14.9).
+
+#### 14.7.6 Commands
+
+Provisional with the namespace (D-175); `--help` of each says so. Exit
+status 0 success, 1 cannot read (missing path, I/O error), 2 invalid
+input or bad arguments, 3 E900 (`score` only), as in `insbench/cli.py`.
+No command accepts a key as an argument value (D-165).
+
+```text
+insbench suite pack     --from-csv CSVDIR --out SUBDIR [--suite NAME] [--suite-dir DIR]
+insbench suite finalize SUBDIR --licence CC0-1.0 [--id ID] [--method TEXT]
+                        [--author NAME ...] [--track blind|open]
+                        [--declare KEY=BOOL ...] [--derived-from [ID ...]] [--team TEXT]
+                        [--description TEXT] [--code-url URL] [--paper-url URL]
+                        [--suite NAME] [--suite-dir DIR]
+insbench suite check-submission SUBDIR [--suite NAME] [--suite-dir DIR] [--score-open] [--json]
+insbench suite score    SUBDIR --out FILE [--part open|hidden|both] [--suite NAME] [--suite-dir DIR]
+                        [--key-file PATH | --key-env NAME]
+```
+
+- `--suite` defaults to `suite-2027.1`.
+- An `open-only` manifest has no hidden task: `finalize`,
+  `check-submission` and `score` refuse it (exit 2) with a message that names
+  `--suite-dir`; `pack` does so when it meets a file of a task that the
+  manifest does not list.
+- `pack` reads `CSVDIR/<task>.<target>.csv` or `.csv.gz` with exactly the
+  columns `policy_id,prediction` (for users of R and other tools) and calls
+  `write_predictions` for each; a file with another name is an error
+  (exit 2). It writes every file or none, and never `submission.json`.
+- `finalize` writes or refreshes `submission.json` through
+  `finalize_submission`. The first call needs `--id`, `--method`, `--author`
+  (once per author), `--track` and every one of the five boolean declarations
+  once with `--declare KEY=true|false` (exit 2 naming the missing ones
+  otherwise); on a refresh, values not given are kept from the existing file.
+  `''` removes `--team`, `--code-url` or `--paper-url`; `--derived-from`
+  without an ID means none. `--licence` is required at every call.
+- `check-submission` runs `read_submission` and prints one line per
+  problem (`<code> <message>`) and exits 2, or prints `valid: <k> files,
+  cells <list>` and exits 0. With `--score-open` it regenerates the open
+  tasks whose files are present (`open_task`, the split of §14.4,
+  `scoring_table` of SUITE-A) and prints their Scores per world and per
+  cell, rounded as §14.8; this is the number the leaderboard will show,
+  and a row-order mistake shows here as a Score near or below 0. `--json`
+  prints one JSON object instead (`{"valid": bool, "problems": [[code,
+  message], ...], "open": {...}}`).
+- `score` (maintainer) writes the `scores` block of the result record
+  (§14.9) to FILE, a new file: an existing one is exit 1 and never replaced.
+  `--part hidden` and `both` (default) need the key (`--key-file` or
+  `--key-env`), regenerate the hidden tasks and apply the truth gate (D-162,
+  §14.6); `--part open` needs none. Hidden tasks of a suite that is not a
+  practice suite need the generator version of its definition (exit 2
+  otherwise, §14.9.7). Exit 3 prints only the E900 text; its run id is the
+  variable `GITHUB_RUN_ID` if that is 1-20 digits, else `local`.
+
+### 14.8 Scoring, rules 2027.1-r1 and tracks
+
+Decisions: D-167 (owner-approved: rules `2027.1-r1` as drafted, O7),
+D-170 (tracks, reference rows, the mark), D-168 (quotas and accounts),
+D-162 (the truth gate before any Score), D-158 (cells and worlds).
+Interface: C2 (`TruthTable`, `task_score`, `score_submission`). Module:
+`insbench/suite/_scoring.py` (package SUBMIT); the rules files
+`leaderboard/rules/<suite>.json` (package LB).
+
+#### 14.8.1 The number per task
+
+Per task and target the leaderboard computes the Score of §8.2 and §10.7
+and nothing else. It never builds a `Report`; it calls the helpers of
+`insbench.metrics` directly: `_excess` and `_best_constant` for the
+frequency, `_tweedie_excess` and the clipped best constant of §10.7 for
+severity and pure premium. With the truth table of the task (C2:
+`policy_id`, clean `exposure` $e$, `lambda_true` $\lambda$, `mu_true`,
+`pp_true`, rows in the published test order) and the prediction $\hat t$
+(the float32 file converted to float64):
+
+| Target | Truth $t$ | Weight $w$ | Tweedie power $p$ |
+| --- | --- | --- | --- |
+| `frequency` | $\lambda$ | $e$ | 1 (Poisson, §8.1) |
+| `severity` | `mu_true` | $e\lambda$ | 2 (gamma) |
+| `pure_premium` | `pp_true` | $e$ | `rules.pure_premium_power` = 1.5 |
+
+$$
+\text{Excess}(\hat t) = \frac{\sum_i w_i D_p(t_i, \hat t_i)}{\sum_i w_i},
+\qquad
+c^* = \operatorname{clip}\Big(\frac{\sum_i w_i t_i}{\sum_i w_i},\ \min t,\ \max t\Big),
+\qquad
+S = 1 - \frac{\text{Excess}(\hat t)}{\text{Excess}(c^*)} ,
+$$
+
+with $D_p$ of §10.7 ($D_1 = 2h$ of §8.1 for the frequency). $S$ equals
+`Report.score` of `Task.evaluate*` on the same part to $10^{-12}$
+absolute (a test on regenerated open tasks of `suite-tiny` at levels 0-4,
+and a design probe, which found the difference 0.0).
+
+```python
+def task_score(prediction: npt.ArrayLike, truth: TruthTable, target: str, *,
+               power: float = 1.5) -> float
+```
+
+`prediction` must be 1-d, of the length of `truth.policy_id`, finite and
+positive; `target` one of the three; `power` a real number in $(1, 2)$
+(read only for `pure_premium`). A violation raises `ValueError` whose text
+names the rule and holds no value. For predictions inside the format
+ranges of §14.7.1 and a truth that passed `read_truth` (finite, positive)
+every term is finite in float64, so `task_score` is a total function on
+validated input: the participant cannot choose a prediction that makes
+scoring fail, and an E900 carries no information about the truth
+(hypothesis test: predictions at the range limits against truths from
+$10^{-12}$ to $10^{12}$ give a finite Score and no warning). If
+$\text{Excess}(c^*) = 0$ (§8.2: impossible for a task that passed the
+truth gate) `task_score` returns NaN and `score_submission` raises
+`ValueError("a task Score is undefined")`.
+
+**Never computed or returned** for a hidden task, by any code path of the
+leaderboard (each returns truth or test claims exactly): the
+per-world Score, `excess`, `best_constant_excess`, `best_constant`,
+`observed_deviance`, `oracle_observed_deviance`, `gini`, `oracle_gini`,
+`gini_ratio`, `calibration` (`overall`, `by_decile`, `exposure_share`,
+`max_abs_log_ratio`), `n_claims`, `total_exposure`. A test asserts that
+the `scores` block of a record holds exactly the keys of §14.9.4.
+
+#### 14.8.2 Aggregation per cell
+
+For a cell (suite cell label $c$, target, part) with worlds
+$w = 1, \dots, H$ ($H$ = 12 hidden, 8 open in `suite-2027.1`) in label
+order and task Scores $S_w$:
+
+$$
+S^+_w = \max(S_w, \texttt{floor}),
+\qquad
+m_c = \frac{1}{H}\sum_{w=1}^{H} S^+_w,
+\qquad
+s_c = \sqrt{\frac{1}{H - 1}\sum_{w=1}^{H} (S^+_w - m_c)^2},
+\qquad
+n_\text{floored} = \#\{w : S_w < \texttt{floor}\},
+$$
+
+with `floor` = 0 (rules `2027.1-r1`). Sums use `math.fsum`. $s_c$ is the
+spread over worlds, not a standard error; it is 0.0 for $H = 1$ (the practice
+suites). Published:
+
+| Part | `mean` | `sd` | `n_worlds` | `n_floored` | `per_world` |
+| --- | --- | --- | --- | --- | --- |
+| hidden | $m_c$ to 0.01 | $s_c$ to 0.01 | $H$ | $n_\text{floored}$ | never |
+| open | $m_c$ to 0.0001 | $s_c$ to 0.0001 | $H$ | $n_\text{floored}$ | task label → $S_w$ unfloored, to 0.0001 |
+
+**Rounding.** To $d$ decimals by decimal half-even on the exact binary
+value: `float(Decimal(x).quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_EVEN))`
+with `Decimal(x)` the exact value of the float (not `Decimal(repr(x))`);
+this equals Python's `round(x, d)` (a test over $10^5$ random floats and
+the ties $k/200$). A negative zero is written as `0.0`. Hidden numbers are
+rounded once, in the `score` step, from the unrounded $m_c$ and $s_c$;
+no unrounded hidden number leaves that step (§14.9).
+
+```python
+@dataclass(frozen=True)
+class Rules:
+    version: str = "2027.1-r1"
+    floor: float = 0.0
+    hidden_decimals: int = 2
+    open_decimals: int = 4
+    pure_premium_power: float = 1.5
+
+RULES: Mapping[str, Rules] = MappingProxyType({"2027.1-r1": Rules()})
+
+@dataclass(frozen=True)
+class CellScore:
+    mean: float
+    sd: float
+    n_worlds: int
+    n_floored: int
+    per_world: Mapping[str, float] | None      # open part: task label -> rounded Score; None for hidden
+
+def score_submission(submission: Submission, manifest: Manifest, truth: TruthSource, *,
+                     part: Literal["hidden", "open"], rules: Rules = Rules()
+                     ) -> dict[str, dict[str, CellScore]]       # target -> cell label -> cell
+```
+
+`score_submission` scores every complete cell of `part` present in the
+submission (§14.7.3): for each target in the order `frequency`,
+`severity`, `pure_premium` and each cell label in definition order, it
+calls `truth(task)` for every task of the cell (`TruthSource`, C2), checks
+that the length of the truth table equals the file length, that its
+`policy_id` ascends strictly and that its exact digest is that of the test
+policies of the task in the manifest (every task of `suite-2027.1` has 40,000
+test rows, so the length alone cannot tell two tasks apart), that the Score is
+finite (else `ValueError`, without a value), and aggregates as above. The result has one key per
+target present and, inside, one key per cell label present (`"L4"` and
+`"L4T"` are distinct keys); absent cells are absent, never zero.
+Any exception inside `score_submission` with `part="hidden"` is mapped by
+the caller to E900 (§14.9).
+
+#### 14.8.3 What the table shows
+
+- **Per target one table**, frequency first; columns are the six suite
+  cells `L0`, `L1`, `L2`, `L3`, `L4`, `L4T` with the hidden `mean ± sd`,
+  an asterisk and the count when `n_floored` > 0, and the mark
+  `family-informative` (§14.3) on the header of each marked cell. Every entry
+  is in every table; a cell that it does not enter shows a dash.
+- **Sort key** (frequency table): the mean of the six published hidden
+  frequency cell means, computed exactly as $\big(\sum_c 100\,m_c\big)/6$
+  over the integer hundredths, so its values are multiples of $0.01/6$;
+  displayed to three decimals and labelled "sort key", not "Score". Rows
+  with all six hidden frequency cells are ranked by it, descending, with
+  competition ranks ("1, 2, 2, 4"); among equal keys the earlier
+  `scored_at` (of the revision shown) comes first. Rows that lack any of the
+  six (cells not entered) have no sort key and no rank and are listed after the ranked
+  rows, by the number of hidden frequency cells entered (descending), then
+  `scored_at`. The severity and pure-premium tables are ordered by the same
+  rule applied to their own six hidden cell means and show no rank.
+- **No number across targets** and no overall Score: the three targets
+  are never averaged or combined (the overview: Scores are not
+  comparable across levels or targets). No Ladder release rule.
+- **Per-cell views** sort by that cell's hidden mean; rows without the
+  cell come last.
+- **Open columns**: "open" is the mean of the open cell means present;
+  "open − hidden" is the mean over the cells that have both parts of
+  $g_c = m_c^\text{open} - m_c^\text{hidden}$, shown with the standard
+  error $\sqrt{\sum_c (s_c^{\text{open}\,2}/8 + s_c^{\text{hidden}\,2}/12)}/k$
+  over the $k$ such cells; all three to 0.01. The numbers 8 and 12 are the
+  `n_worlds` of the cells; the standard error is left out when one of them
+  has a single world (practice suites). It is the transfer check from open to
+  hidden worlds.
+- **Reference rows** (records of kind `reference`, §14.9.4) are interleaved
+  by sort key, marked "ref", and not ranked.
+- **Reading rules** printed under the tables: Score 1 is the oracle, 0
+  the best constant; the floor; the grid; $s_c$ is a spread over worlds
+  and the standard error of $m_c$ is about $s_c/\sqrt{12}$, while two
+  entries share their worlds, so their difference is more precise than
+  the two spreads suggest (sd of paired differences per cell: the baseline
+  results, D-182); differences of 0.01-0.02 are not evidence (§14.8.7).
+- **The floor biases the mean upward** for a model whose world Scores lie
+  near or below 0: for world Scores $\sim N(m, s^2)$ the published mean is
+  $s\,\varphi(m/s) + m\,\Phi(m/s) \ge \max(m, 0)$, for example 0.0115 at
+  $m = -0.02$, $s = 0.05$. This matters for severity and pure
+  premium cells; `n_floored` is printed next to every such mean.
+
+#### 14.8.4 Tracks and declarations
+
+`track` is declared in `submission.json` and shown in a column headed
+"declared track"; declarations cannot be verified without the code and
+are not enforced (D-170).
+
+| Track | Who | Condition |
+| --- | --- | --- |
+| `blind` | participants | `uses_generator_code`, `uses_other_worlds` and `uses_open_truth` all `false` (E209) |
+| `open` | participants | none |
+| `reference` | maintainers | pull request with the label `leaderboard:reference` by an account with `author_association` `OWNER`, `MEMBER` or `COLLABORATOR`, scored in mode `reference` (§14.9); outside the quotas |
+
+The declarations, as the rules page states them:
+
+| Key | `true` means |
+| --- | --- |
+| `uses_generator_code` | the code, the specification or the documentation of the generator of insbench (worlds, portfolios, claims, observation layer; spec §1-§14) informed the predictions, the features, the model structure or the priors. Loading files with `load_part`, writing with `write_predictions`, scoring open tasks, and fitting the classes of `insbench.baselines` as published are not such use |
+| `uses_other_worlds` | fitted state from data of any world other than the task's own training part enters the predictions of a task: parameters, priors, embeddings, pre-training or tuning on other tasks' files or on worlds generated with insbench. Choosing the method and its fixed settings while looking at one's own Scores on open tasks is not such use (D-170) |
+| `uses_open_truth` | the per-policy truth (`truth.csv.gz`: `lambda_true`, `mu_true`, `pp_true`) or the card (`card.json`) of an open task was used as model input or training target |
+| `uses_external_data` | data other than the published files of the suite (real portfolios included) were used |
+| `per_task_manual_tuning` | settings were chosen by hand per task after looking at that task's data |
+| `derived_from` | the predictions use predictions of the listed entries (averages, blends, edits) |
+
+- The site shows the badge "derived" when `derived_from` is not empty: what the
+  submitter declares. The badge "similar" is what copy detection finds: the
+  record has `derived_auto` (§14.9.6). Neither is an accusation, and equal or
+  nearly equal models earn "similar" honestly.
+- Reference rows (D-170): `baseline-null`, `baseline-glm`, `baseline-gam`,
+  `baseline-lightgbm`, `baseline-glmm`, `family-prior`, `family-dictionary`,
+  all made by `leaderboard/baselines/run.py` from the published files; the two
+  family rows also use the generator code, which is their point (§14.3).
+  `baseline-null` and `baseline-glm` predict frequency, severity and pure
+  premium (the pure premium of the GLM is the product of its two predictions),
+  `baseline-lightgbm` frequency (`LightGBMPoisson`) and pure premium
+  (`LightGBMTweedie`), the other four frequency only. Each row covers all six
+  cells of its targets. Every model has the library defaults, also for the
+  columns: at levels 3 and 4 the GLM and the GAM fit one coefficient per
+  vehicle model and postcode, and at levels 0 to 2 `baseline-glmm` equals
+  `baseline-glm` up to rounding. The runner: §14.14 and
+  `leaderboard/baselines/README.md` (D-182, D-225).
+- **The mark** `family-informative` is defined in §14.3 (rules R-FR1 and
+  R-FR2 of D-173). It is stored in `leaderboard/rules/<suite>.json` under
+  `cells.<label>.family_informative` (D-170), set once from the
+  confirmation run of D-174 before the leaderboard opens (runbook step 25)
+  and
+  never changed for the suite; `null` means "not yet decided" and is
+  shown as "mark pending".
+
+#### 14.8.5 Accounts and quotas
+
+Identity is the pull request's author as the API reports it to the
+trusted workflow: `user.id` (numeric, stable under renames), with
+`user.login` for display; never the commit author, never a field of
+`submission.json`. One GitHub account per team. All counts are scoped to
+the suite of the run and read from the event files of the ledger
+(§14.9.3); sweeps are serial (one concurrency group), so a count and the
+decision that uses it cannot race.
+
+| Code | Rule (`2027.1-r1`) | Counted events | Outcome |
+| --- | --- | --- | --- |
+| E501 | at most 3 scored submissions per account in any window of 90 × 86 400 s | `reserved` events of the account in mode `sweep` that have no `void` event for the same pull request, head, run and attempt, with `at` in the window | deferred: of the account's pull requests the one with the earliest place in the queue (§14.9.2) is looked at first when a slot opens |
+| E502 | at most 3 scored submissions per UTC day over all accounts *(prov.)* | the same events of all accounts with `at` in the current UTC day | deferred to the next UTC day |
+| E503 | at most 10 rejected submissions per account in any window of 7 × 86 400 s | `rejected` events of the account in mode `sweep` (E1xx-E4xx, E499) | deferred until fewer than 10 are in the window; the files of the pull request are not listed |
+| E504 (age) | the account was created at least 30 days *(prov.)* before the pull request was opened, or the pull request carries the label `leaderboard:allow-new-account` | `GET /users/{login}` → `created_at` | deferred until a maintainer adds the label |
+
+- An event is in a window of D days while less than D × 86 400 s have
+  passed since its `at`. The date in the message of E501 and E503 is the day
+  on which the count falls below the limit.
+- A reservation counts from the moment the job `reserve` writes it, before
+  any Score exists. A `void` reservation (E900) does not count.
+  Withdrawn results keep counting (a probe cannot be erased by
+  withdrawing it). Reference rows and rescoring runs count against
+  nothing.
+- E501, E502, E503 and E504 defer; they never reject, so the participant need
+  not push again.
+- E503 is asked before anything else, and the rejections that the same run of
+  `plan` has already decided count. The author hears of it only if there is a
+  check run for the head commit, because nothing else shows, without a list of
+  the files, that the pull request is a submission. `validate` rejects after
+  `plan` has chosen, so one run can take an account beyond 10 (D-223).
+- If the account's creation date cannot be read (API error), the label is
+  required.
+- Results and prediction files of every scored entry are public, so every
+  reader holds every (prediction, result) pair: E502, not E501, is the
+  bound on what any actor can learn (§14.8.7).
+
+**Rules file** `leaderboard/rules/<suite>.json` (one for `suite-2027.1` and
+one for `suite-practice`; the rehearsal makes that of `suite-tiny` from the
+latter, §14.9.12), read by every step of the pipeline but `truth`, and by
+`build_site`; canonical JSON, schema 1:
+
+```json
+{"schema": 1, "suite": "suite-2027.1", "rules": "2027.1-r1", "licence": "CC0-1.0",
+ "quotas": {"scored_per_account": 3, "scored_window_days": 90, "scored_per_utc_day": 3,
+            "rejected_per_account": 10, "rejected_window_days": 7},
+ "account_min_age_days": 30, "stale_days": 30, "max_candidates_per_sweep": 20,
+ "comment_max_chars": 20000,
+ "link_hosts": ["arxiv.org", "codeberg.org", "doi.org", "github.com", "gitlab.com", "osf.io", "zenodo.org"],
+ "cells": {"L0": {"family_informative": null}, "L1": {"family_informative": null},
+           "L2": {"family_informative": null}, "L3": {"family_informative": null},
+           "L4": {"family_informative": null}, "L4T": {"family_informative": null}}}
+```
+
+`scored_per_utc_day`, `account_min_age_days`, `stale_days`,
+`comment_max_chars` and `link_hosts` are *(prov.)*; the other numbers are
+the owner-approved rules (O7). The practice files carry the same values
+and `false` marks. `rules` must name an entry of `RULES` (§14.8.2) and
+`licence` must be `"CC0-1.0"` (a test).
+
+#### 14.8.6 Rules versions
+
+A rules version is `<suite year>.<suite number>-r<k>`; `2027.1-r1` is
+owner-approved (O7); a new version is an owner decision.
+
+- Any change of a field of `Rules` (floor, decimals, power) makes a new entry
+  `RULES["2027.1-r2"]`; `RULES["2027.1-r1"]` is kept. Switching the rules file
+  to `r2` requires a run of `leaderboard-score.yml` in mode `rescore`
+  (§14.9.2), which writes for every result of the suite, but the withdrawn ones
+  and those named in `LB_SKIP`, a new revision `<submission_id>.r<K+1>.json`
+  with `"supersedes": K` under the new rules. Records of `r1` are kept; the
+  site shows the highest revision of each submission with a footnote naming the
+  rules of each revision.
+- A change of the rules file alone (quotas, account age, stale days,
+  candidates, link hosts) also takes a new version string, whose `Rules`
+  entry equals the previous one field by field; it needs no rescore. The
+  one exception is the single write of `cells.<label>.family_informative`
+  from `null` (§14.3.6), which is not a change of the rules.
+- Each record names the rules under which it was scored
+  (`scorer.rules`).
+- A rescore under changed rules gives one more view of every stored
+  submission at once; the analysis of §14.8.7 counts it as one scored
+  submission per stored entry. The grid offset never changes.
+
+#### 14.8.7 Probing analysis
+
+The threat: the hidden truth is about $72 \times 40\,000 \times 2 =
+5\,760\,000$ unknowns ($\lambda$ and $\mu$ per test policy; 480 000
+policies per hidden cell), and Excess is affine in $e_i\lambda_i$ with a
+regressor the submitter chooses, strictly convex, noise-free and unbounded
+below (spec §8.1-§8.2). With full-precision per-world Scores,
+$n_\text{test} + 2$ submissions give one world's $e_i\lambda_i$ exactly,
+and one `calibration.by_decile` gives one policy's $\lambda$; without a
+floor, a 1 % block of predictions multiplied by $e^{20}$ gives a Score of
+about $-2 \cdot 10^7$ and, through a Score printed to 0.01, that block's
+$\sum e\lambda$ to 0.5-0.7 % (means over the open worlds of a cell; 0.4-0.8 %
+in single worlds). Rounding alone bounds nothing: precision is bought with
+magnitude. The numbers of this section rest on fitted baselines on the 48 open
+tasks, eight worlds per cell (`benchmarks/probing.py`, D-237).
+
+| Defence | What it stops | Numbers |
+| --- | --- | --- |
+| Score only (§14.8.1) | every `Report` field that returns the truth, its scale or test claims exactly | §14.8.1 |
+| Floor at 0 per world | amplification: a probed world must stay above 0 to say anything, so a block of share $\varphi$ can be scaled only by $e^a$ with $\varphi(e^a - 1 - a) \le$ 0.13 to 0.27 (`baseline-lightgbm`, by cell); one world can no longer decide a mean | relative error of the block's $\sum e\lambda$ from one submission $\approx$ 0.0034 to 0.0048 $/(\varphi \lvert a \rvert)$. Scaled up: ±11 to 14 % at $\varphi$ = 1 %, ±2.4 to 2.9 % at 10 %, ±0.9 to 1.2 % at 50 %, ±0.6 to 0.8 % for the whole world. Scaled down, where the loss grows only linearly in $\lvert a \rvert$: ±2.1 to 2.8 %, ±1.2 to 1.6 %, ±0.7 to 0.9 %, ±0.5 to 0.7 % (`baseline-lightgbm`, range of the cell means) |
+| Whole cells (E307) | shrinking the average to one world | one world enters $m_c$ with weight $1/12$: resolution $0.01 \times 12 = 0.12$ through the mean; at best $0.01\sqrt{12} = 0.035$ through $s_c$, by flooring the other eleven worlds on purpose |
+| Grid 0.01 for $m_c$ and $s_c$ | fine reading of a cell | at most $\log_2(101 \cdot 53 \cdot 13) = 16.09$ bits per hidden cell (mean, sd at most $\sqrt{12/44} = 0.52$, $n_\text{floored}$), 289.6 bits per submission over 18 hidden cells; the grid is the smallest power of ten not below the noise of a difference of two 12-world means, $\sqrt2\,\sigma_I/\sqrt{12}$ = 0.0011 to 0.0059 by cell for close models of different kinds (0.0006 to 0.0019 for variants of one `LightGBMPoisson`; $\sigma_I$ below) |
+| One-policy probes | — | doubling one prediction moves a world's Score by $1.6$ to $3.7 \cdot 10^{-5}$ (median by cell) and by at most $4.2 \cdot 10^{-3}$, 8 times below 0.035. Setting one prediction to the lower limit of the format, $10^{-9}$, gives a signal of $1.1$ to $1.7 \cdot 10^{-3}$ (median) and at most 0.13: above 0.035 for 10 to 84 of the 320 000 test policies of a cell. The $e_i\lambda_i$ of these few policies can be read one at a time, at best to about ±14 % per scored submission |
+| Quotas E501, E502 | the number of queries. Dithering (placing a cell mean on a rounding boundary) and the floor used as a comparator ($n_\text{floored}$ of a cell in which one world is probed is the sign of that world's Score) each return a bit per scored submission whatever the grid; only the count of scored submissions bounds them | constructively 1 to $\log_2 13 = 3.70$ exact bits per hidden cell and scored submission through $n_\text{floored}$, all 18 cells in parallel |
+| Validation without the key; E900 constant | side channels through messages and timing (§14.9.11) | the scoring time is the regeneration of the queued cells and does not depend on the submission (1.2 ms per file) |
+
+What exact knowledge is worth to the strongest fitted model at levels 2 to 4,
+`baseline-lightgbm` (gain on one world's Score, frequency, mean over the eight
+open worlds, smallest to largest cell). The prediction is first corrected by its
+own deciles with the other seven open worlds of the cell, because an error
+common to all worlds costs no hidden number:
+
+| Known about one hidden world | Gain | Bits per world |
+| --- | --- | --- |
+| the world total, exact | 0.0001 to 0.0004 | — |
+| the deciles of the model's own prediction, exact | 0.0008 to 0.0015 | — |
+| the 90 (level 4: 99) one-way totals of the ten non-`aux` columns of level 0, by raking, to ±2 % | 0.007 to 0.016 | 183 to 232 |
+| the same to ±1 % | 0.011 to 0.020 | 273 to 331 |
+| one-way totals and deciles to ±1 % | 0.014 to 0.027 | 300 to 361 |
+| one-way totals with `vehicle_model` and `postcode` as well (about 2 500 numbers, levels 3 and 4) to ±2 % | 0.14 to 0.16 | about 9 000 |
+
+The same totals look more valuable for a regression model, up to 0.10 for
+`baseline-glmm`, but much of that is no leak: the other open worlds show the
+same error in every block. Corrected with them, block by block, the GLMM rises
+from 0.850 to 0.930 at `L1` and from 0.560 to 0.607 at `L4T` without a hidden
+number.
+
+**Selection.** Choosing one of $k$ candidate models for a whole cell by the
+hidden cell means gains at most about $\sigma_c\,\mathbb E[\max_k Z]$ on a cell
+mean, with $Z$ standard normal and $\sigma_c$ the part of a candidate's hidden
+cell mean that its open-cell mean does not predict; $\mathbb E[\max_k Z]$ =
+0.846, 1.629, 2.470, 3.267 for $k$ = 3, 12, 90, 1 095 (independent candidates of
+equal merit: an upper bound for a given $\sigma_c$). With $\sigma_I$ the
+interaction sd of candidate and world, $\sigma_c$ lies between
+$\sigma_I/\sqrt{12}$ (the open mean shows the merit without error) and
+$\sigma_I\sqrt{1/12 + 1/8}$ (the eight open worlds are all that is known). Range
+of the cells; the 95 % interval of one $\sigma_I$ reaches from 0.7 to 2.0 times
+its value, because a cell has eight open worlds:
+
+| Candidates | $\sigma_I$ | $\sigma_I/\sqrt{12}$ | $\sigma_I\sqrt{1/12+1/8}$ |
+| --- | --- | --- | --- |
+| nine variants of `LightGBMPoisson` | 0.0014 to 0.0047 | 0.0004 to 0.0014 | 0.0006 to 0.0021 |
+| five variants of `LightGBMTweedie`, pure premium | 0.0036 to 0.0147 | 0.0010 to 0.0042 | 0.0016 to 0.0067 |
+| reference rows of different kinds within 0.05 of the best (two to four per cell) | 0.0028 to 0.0144 | 0.0008 to 0.0041 | 0.0013 to 0.0066 |
+
+An actor can do better than choose for a whole cell. A submission may hold the
+file of another candidate for every world, and submissions that mix the
+candidates at random, with the cell mean dithered, show which candidate is best
+in which world. That gain grows with $\sigma_I$ and not with
+$\sigma_I/\sqrt{12}$, needs no floored world and leaves no mark in
+$n_\text{floored}$. The table has both, at the quotas of `2027.1-r1` (E502 = 3 a
+day, *(prov.)*), as the mean of the six frequency cells (smallest to largest
+cell). As every cell can hold another model, the mean over the cells is also the
+gain on the sort key.
+
+| Actor | Scored submissions | Variants of `LightGBMPoisson`, one for the cell | The same, mixed by world | Models of different kinds, one for the cell | The same, mixed by world |
+| --- | --- | --- | --- | --- | --- |
+| one account, 90 days | 3 | 0.0007 (0.0003-0.0012) | — | 0.0026 (0.0007-0.0035) | — |
+| one account, one year | 12 | 0.0014 (0.0006-0.0022) | 0.0006 (0.0001-0.0011) | 0.0049 (0.0013-0.0068) | 0.0041 (0.0005-0.0063) |
+| every scored slot of a month (about 30 colluding accounts) | 90 | 0.0021 (0.0010-0.0034) | 0.0012 (0.0002-0.0027) | 0.0075 (0.0020-0.0102) | 0.0095 (0.0010-0.0142) |
+| every scored slot of a year (about 91 colluding accounts) | 1 095 | 0.0028 (0.0013-0.0044) | 0.0032 (0.0009-0.0064) | 0.0099 (0.0026-0.0135) | 0.0186 (0.0028-0.0279) |
+
+The columns "one for the cell" use $\sigma_I/\sqrt{12}$; with
+$\sigma_I\sqrt{1/12+1/8}$ they are 1.6 times as large, at most 0.007 for the
+variants and 0.021 for different kinds. All columns assume normal, independent
+candidates of equal merit; the mixes of the last row use 5 to 50 of them. Real
+candidates differ in merit, so luck decides less: when the worlds are drawn
+again, the best of the nine `LightGBMPoisson` variants gains 0.0000 to 0.0009,
+where the formula gives 0.0006 to 0.0020, and the best possible mix by world of
+the real candidates gains 0.0000 to 0.0033 (variants) and 0.0000 to 0.0065
+(different kinds). The mix by world is one simple design and no bound: it is not adaptive
+and does not use the published spread.
+
+**Probing.** Two actors read the totals of the blocks of the last two rows of
+the table of knowledge. The prediction is corrected first with the other open
+worlds, block by block. The *simple prober* reads one block of one world of a
+cell with each submission: it scales the block down, floors the other eleven
+worlds and reads $s_c$. No bits are counted. The *best reading* spends the bits that
+$n_\text{floored}$ can return, 3.70 per submission and cell, on the numbers that
+are worth most, at the best precision for each (reverse water-filling): an ideal
+for this kind of knowledge. Gain on a cell mean, frequency:
+
+| Scored submissions | Exact bits per hidden cell through $n_\text{floored}$ | Simple prober, `baseline-lightgbm` | Best reading, `baseline-lightgbm` | Simple prober, `baseline-glmm` | Best reading, `baseline-glmm` |
+| --- | --- | --- | --- | --- | --- |
+| 3 | ≤ 11 | 0.0001 (0.0000-0.0001) | 0.0002 (0.0001-0.0004) | 0.0001 (0.0001-0.0002) | 0.0003 (0.0002-0.0004) |
+| 12 | ≤ 44 | 0.0005 (0.0002-0.0007) | 0.0009 (0.0004-0.0014) | 0.0006 (0.0005-0.0009) | 0.0012 (0.0005-0.0016) |
+| 90 | ≤ 333 | 0.0033 (0.0013-0.0053) | 0.0067 (0.0027-0.0108) | 0.0043 (0.0018-0.0057) | 0.0077 (0.0030-0.0112) |
+| 1 095 | ≤ 4 052 | 0.025 (0.010-0.039) | 0.035 (0.014-0.054) | 0.023 (0.009-0.033) | 0.031 (0.010-0.040) |
+
+The other models are close: with 1 095 submissions the best reading gains 0.032
+(0.010-0.044) for `baseline-glm`, and for the pure premium 0.032 for both
+`baseline-lightgbm` (0.016-0.042) and `baseline-glm` (0.011-0.052). With 12 the
+largest gain in a cell is 0.004 (`baseline-glm`, `L4T`). The 3.70 bits are the
+capacity of $n_\text{floored}$ and not a limit for a submission: one reading of the
+simple prober returns 2.3 to 3.5 bits on average, and up to 5.0. If all 16.09
+published bits of a cell were used, for which we know no construction,
+`baseline-lightgbm` would gain 0.004 (0.002-0.006) with 12 submissions, 0.021
+(0.009-0.032) with 90 and 0.061 (0.015-0.111) with 1 095.
+
+What the numbers are not: both actors know the Score without the probe and
+$\text{Excess}(c^*)$, which helps them. They read one-way totals and deciles
+only; two-way totals, other models and adaptive schemes were not tried. So the
+gains are measurements for this list of attacks and no proven bound.
+
+**Stated residual** (on the rules page, D-167). Differences of 0.01 to 0.02 on
+the table are not evidence. The half-width of the 95 % interval of a difference
+over the twelve hidden worlds is 0.006 to 0.031 between `baseline-lightgbm` and
+`baseline-glmm` and 0.002 to 0.055 over all pairs of different fitted baselines
+(`docs/results/suite-2027.1-open.md`), and each printed mean is rounded to 0.01.
+Choosing among many submissions adds, for variants of one frequency model, about
+0.001 with the 12 scored submissions of an account in a year and up to 0.007
+with every scored slot of a year; for models of different kinds about 0.005 and
+about 0.02 (up to 0.03 in one cell). Probing gains about 0.001 for one account
+in a year (up to 0.004 in one cell), 0.003 to 0.007 with every scored slot of a
+month and 0.025 to 0.035 (up to 0.054 in one cell) with every scored slot of a
+year, for a strong model as for a weak one. A probe that floors a world is
+visible as $n_\text{floored} \ge 1$ in a public record next to public prediction
+files; dithering and mixing by world leave no such mark. Submissions made to learn
+about the hidden truth are out of bounds in every track (§14.8.8) and a reason for
+withdrawal; the rules page states this line too. E502 is the limit that matters
+(§14.8.5).
+
+#### 14.8.8 Licence, publicity, conduct
+
+- **Licence** (owner-approved, O7). By opening the pull request the
+  submitter releases the prediction files and the metadata of
+  `submission.json` under CC0-1.0, the licence of the generated data
+  (`DATA_LICENSE`), and states the right to do so; `licence` must be
+  `"CC0-1.0"` (E210) and is set by the submitter (`--licence`, no default).
+  Code behind `code_url` keeps its own licence.
+- **Everything is public and permanent**: the pull request with the
+  prediction files (`refs/pull/<N>/head`), the metadata, the GitHub login,
+  the commit author of the pull request's commits, the result record, the
+  event log, the bot's comments. Nothing is private; no e-mail address is
+  collected by the leaderboard. An amendment `redact` (§14.9.5) hides
+  fields on the site; removal from git history is an owner action.
+- **Out of bounds in every track**: recovering seeds, keys or generator
+  state; exploiting identifiers or file artefacts; probing the scorer with
+  submissions made to learn about the hidden truth; automated or
+  coordinated submissions; more than one account per team. Weaknesses
+  are reported privately (`SECURITY.md`, private vulnerability reporting),
+  not exploited.
+- **Disputes**: a public issue with the label `leaderboard-dispute`;
+  maintainers answer in the issue; the outcome is an amendment, which the site
+  shows (of a withdrawal the pull request, the date and one of the fixed
+  reasons of §14.9.5); the owner decides appeals. Grounds for withdrawal: false
+  declarations, more than one account, out-of-bounds behaviour. A rescore after
+  a defect applies to every entry that is not withdrawn (mode `rescore`,
+  §14.9.2).
+- **Mode of operation** (owner-approved, O7): scoring is unattended (the
+  environment `suite-2027-1` has no required reviewer); the leaderboard of
+  `suite-2027.1` stays switched off (`LEADERBOARD_ENABLED` unset) until the
+  owner switches it on (runbook step 25). The owner's practice round on
+  `suite-practice` (runbook steps 13 and 14, after rc1, for X10) sets the same
+  switch with `LEADERBOARD_SUITE` and `LEADERBOARD_ENV` naming the practice
+  suite, and step 25 switches it off before changing the suite (D-202).
+- Disclaimer on the page: synthetic data; a rank says nothing about real
+  tariffs.
+
+### 14.9 Scoring pipeline, ledger and site
+
+Decisions: D-168 (pipeline), D-169 (ledger, events, site), D-163 (the scoring
+environment), D-165 (key purposes), D-186 (owner-approved: key custody and home
+of the leaderboard, O4), D-185 (owner-approved: CI during the stage, O3), D-167
+(owner-approved: unattended scoring, O7), D-183 (PyYAML, workflow tests), D-219
+to D-222 (what the code of `leaderboard/` adds), D-223 (queue and agreement of
+files), D-224 (workflows and lock files), D-225 (baseline runner). Packages: LB
+(`leaderboard/*.py`, its rules, amendments and submissions,
+`tests/leaderboard/**`), BASE (`leaderboard/baselines/**`,
+`tests/test_baseline_runner.py`), WF (the four suite and leaderboard workflows,
+`.github/actions/scoring-env/action.yml`, `leaderboard/env/*.txt`,
+`tests/test_workflows.py`), REL (`ci.yml`, `nightly.yml`, `release.yml`), DOCS
+(`pages.yml`).
+
+**Home and custody** (D-186, owner-approved). The leaderboard lives in
+this repository. The master key $K$ of `suite-2027.1` is an environment
+secret `INSBENCH_SUITE_KEY` of GitHub Actions (environments
+`suite-2027-1` and `suite-2027-1-build`) plus one offline copy held by the
+owner; scoring runs unattended in Actions; the ledger is the branch
+`leaderboard-data`; the site is GitHub Pages. No key exists until the
+owner creates one (runbook step 17); no package creates, sees or
+stores a real key; the only key in the repository is the public practice
+key `000102…1f` in `leaderboard/practice.key` (64 hex characters, no
+newline). Every step of the pipeline is a `python -m leaderboard.<module>`
+call behind the `Forge` protocol (§14.9.8), so the same code runs offline
+with `--key-file` and `LocalForge` (the offline custody that D-186 keeps
+available needs no code change). Nothing a participant sends is ever executed.
+
+#### 14.9.1 Workflows, environments, variables
+
+Every workflow file: top-level `permissions:` declared; every `uses:` pinned to
+a 40-hex commit SHA (the tag in a trailing comment); fixed runner labels
+(`ubuntu-24.04` in the four suite and leaderboard workflows); `timeout-minutes`
+on every job; no `pull_request_target`; no `${{ github.event.* }}`, `${{
+github.head_ref }}` or other event text inside a `run:` block (values travel
+through `env:` or `GITHUB_EVENT_PATH`); artifact names end in `-${{
+github.run_attempt }}` (one exception: `dist` of `release.yml`, §14.13.4). The
+four suite and leaderboard workflows set `defaults: {run: {shell: bash}}`,
+which stops at a failure inside a pipe as well. A workflow that names a key
+environment uses no cache (`enable-cache: false`, no `actions/cache`, no
+`cache:` input), never checks out a pull-request ref, and installs Python
+packages only through the composite action of §14.9.7 (D-183; asserted by
+`tests/test_workflows.py`).
+
+| File | `name:` | Triggers | Permissions | Environment | Secrets | Guard |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ci.yml` (REL) | `CI` | `push` to `main`; `pull_request` with `paths-ignore: ["leaderboard/submissions/**"]`; `workflow_dispatch`; weekly `schedule` (§14.13.2) | `contents: read` | none | none | job `test-os` on pull requests only while public: `if: ${{ !github.event.repository.private \|\| github.event_name != 'pull_request' }}` (the reduced private matrix, D-185); jobs §14.13.2 |
+| `nightly.yml` (REL) | `Weekly` | `schedule` `"17 3 * * 1"`; `workflow_dispatch` | `contents: read` | none | none | jobs §14.13.3 |
+| `release.yml` (REL) | `Release` | `push` of tags `v[0-9]+.[0-9]+.[0-9]+` (no rc tags); `workflow_dispatch` with the boolean input `dry_run` (default `true`: build and check, publish nothing) | top `contents: read`; job `publish` `id-token: write`; job `draft-release` `contents: write` | `pypi` (job `publish`, owner as reviewer, tags `v*`) | none (trusted publishing) | `publish`: `github.event_name == 'push' && github.ref_type == 'tag'`; jobs §14.13.4 |
+| `pages.yml` (DOCS) | `Site` | `push` to `main` with `paths: ["docs/**", "mkdocs.yml", "insbench/**", "leaderboard/*.py", "leaderboard/amendments/**", "leaderboard/rules/**"]` (the API reference is built from the docstrings, `leaderboard/build_site.py` and the modules it imports write the table, and the rules file carries the marks); `workflow_run` of `["Leaderboard scoring"]`, `types: [completed]`; `workflow_dispatch`; a commented fallback `schedule` (§14.9.9) | top `{}`; `build` `contents: read`, `pages: read`; `deploy` `pages: write`, `id-token: write` | `github-pages` (job `deploy`) | none | `deploy`: `github.ref == 'refs/heads/main' && !github.event.repository.private` and the ledger-head skip of §14.9.9 |
+| `suite-open.yml` (WF) | `Suite (open)` | `pull_request` with `paths: ["insbench/**", "pyproject.toml", ".github/workflows/suite-open.yml"]`; `push` to `main`; `schedule` `"41 2 * * 1"`; `workflow_dispatch` | `contents: read` | none | none (the public practice key is read from `leaderboard/practice.key`) | jobs §14.9.10 |
+| `suite-hidden.yml` (WF) | `Suite (hidden)` | `workflow_dispatch` with inputs `mode` (`build`, `verify`) and `suite` (`suite-2027.1`, `suite-practice`); `schedule` `"23 4 1 * *"` (verify of `suite-2027.1`; exit 0 with the line `manifest not complete` while its manifest is `open-only`). No input `sample_streams` (O5) | top `{}`; `wheel` `contents: read`; `generate` `contents: read`; `draft-release` `contents: write` | `generate`: `${{ inputs.suite == 'suite-practice' && 'suite-practice' \|\| (inputs.mode == 'build' && 'suite-2027-1-build' \|\| 'suite-2027-1') }}` | `INSBENCH_SUITE_KEY` in exactly one step of `generate` | every job: `github.ref == 'refs/heads/main'`; jobs §14.9.10 |
+| `submission-check.yml` (WF) | `Submission check` | `pull_request` with `types: [opened, synchronize, reopened, ready_for_review]` and `paths: ["leaderboard/submissions/**"]` | `contents: read` | none | none | job `check`: `vars.LEADERBOARD_ENABLED == 'true' \|\| github.event.pull_request.head.repo.fork` |
+| `leaderboard-score.yml` (WF) | `Leaderboard scoring` | `workflow_run` of `["Submission check"]`, `types: [completed]`; `schedule` `"41 5 * * *"`; `workflow_dispatch` with inputs `mode` (`sweep`, `reference`, `rescore`; default `sweep`), `pr` (string, default `""`) and `skip` (string, default `""`: submission ids, separated by spaces, that mode `rescore` leaves as they are) | top `{}`; per job §14.9.2 | job `score`: exactly `${{ vars.LEADERBOARD_ENV }}` | `INSBENCH_SUITE_KEY` in exactly one step (`Truth tables`) of job `score` | every job but `record`: `github.ref == 'refs/heads/main' && (vars.LEADERBOARD_ENABLED == 'true' \|\| (github.event_name == 'workflow_dispatch' && inputs.mode != 'sweep'))` |
+
+- The guard of `leaderboard-score.yml` lets a maintainer's dispatch in mode
+  `reference` or `rescore` run while the switch is off, so the reference rows
+  are scored and read before the owner opens the table (runbook step 25);
+  event-driven and scheduled sweeps do nothing until `LEADERBOARD_ENABLED` is
+  `true`. A skipped job never starts a runner. The job `record` asks for `main`
+  and a successful `validate` only, not for the switch: if the leaderboard is
+  switched off while a run is going on, the reserved pull requests would
+  otherwise stay closed without an outcome (D-224).
+- `submission-check.yml` is feedback for the participant, not a control: its
+  workflow file and its code are the pull request's own (the merge commit). Job
+  `check` (`ubuntu-24.04`, 20 minutes): `actions/checkout`
+  (`persist-credentials: false`, `fetch-depth: 2`), the step "Suite and lock
+  file" (outputs `suite` and `python`), `astral-sh/setup-uv`
+  (`enable-cache: false`, `activate-environment: true`, Python of the lock
+  header), `uv pip install --require-hashes -r
+  "leaderboard/env/$LB_SUITE.txt"`, then `python -m leaderboard.sweep check-pr
+  --summary "$GITHUB_STEP_SUMMARY"`, both with `LB_SUITE` from the output
+  `suite`; the checked-out `insbench/` is imported from the
+  working directory. `check-pr` finds the added directory from `git diff
+  --name-status --no-renames HEAD^1 HEAD` (E401-E403), runs `read_submission`
+  and the open-task Scores (§14.8.2), writes the table or the problems to the
+  step summary and exits 1 when invalid. Its concurrency group is
+  `submission-check-${{ github.event.pull_request.number }}` with
+  `cancel-in-progress: true`. The job does not depend on repository variables,
+  because they are reported to be empty in a `pull_request` run of a fork
+  (GitHub's documentation is silent; D-224), and a skipped check would leave
+  every participant from outside at E504. It therefore runs for a fork whatever
+  the switch says, and the suite is `vars.LEADERBOARD_SUITE` or, if that is
+  empty, the key `suite` of the added `submission.json` when a lock file of
+  that name exists, else `suite-2027.1`. The scoring run, which has the
+  variables, compares the suite again (E207).
+- In each of the two workflows that name `INSBENCH_SUITE_KEY`, the secret
+  appears in exactly one step of one job (`suite-hidden.yml`: one step
+  "Hidden suite" that runs `build` or `verify --regenerate` by the mode
+  passed through `env:`; `leaderboard-score.yml`: "Truth tables").
+
+**Environments** (D-164, D-186; created by the owner, runbook step 12; each
+with deployment branches "Selected branches and tags" → `main`, so a workflow
+on another branch cannot read the secret). They have to exist, with their
+branch rules, before a secret is put into them: GitHub creates a missing
+environment on first use, without a reviewer and without a branch rule, and
+the monthly run of `suite-hidden.yml` can do that before step 12.
+
+| Environment | Used by | Required reviewers | Secret |
+| --- | --- | --- | --- |
+| `suite-2027-1` | `leaderboard-score.yml` job `score`; `suite-hidden.yml` mode `verify` | none (unattended scoring, O7) | `INSBENCH_SUITE_KEY` = $K$ of `suite-2027.1` |
+| `suite-2027-1-build` | `suite-hidden.yml` mode `build` of `suite-2027.1` | the owner ("Prevent self-review" off) | `INSBENCH_SUITE_KEY` = the same $K$ |
+| `suite-practice` | both workflows on `suite-practice` | none | `INSBENCH_SUITE_KEY` = the practice key |
+| `pypi` | `release.yml` job `publish` (deployment tags `v*`) | the owner | none |
+| `github-pages` | `pages.yml` job `deploy` | none | none |
+
+**Repository variables** (runbook steps 13 and 25):
+
+| Variable | Values | Read by |
+| --- | --- | --- |
+| `LEADERBOARD_SUITE` | `suite-practice` or `suite-2027.1` | both leaderboard workflows (rules file, lock file, suite of every check and record), `pages.yml` (`build_site --suite`; `suite-2027.1` when unset) |
+| `LEADERBOARD_ENV` | `suite-practice` or `suite-2027-1` | `jobs.score.environment` of `leaderboard-score.yml`; `plan`, through `LB_ENV` (the pair check below) |
+| `LEADERBOARD_ENABLED` | `true` switches the leaderboard on; unset or any other value switches it off | the guards above |
+
+`plan` exits with status 1 and the line `LEADERBOARD_SUITE and
+LEADERBOARD_ENV do not match` unless the pair is (`suite-practice`,
+`suite-practice`) or (`suite-2027.1`, `suite-2027-1`). Labels:
+`leaderboard:reference`, `leaderboard:allow-new-account` (pull requests),
+`leaderboard-dispute` (issues).
+
+#### 14.9.2 `leaderboard-score.yml`: the job graph
+
+```text
+wheel ──▶ validate ──▶ reserve ──▶ score ──▶ record
+(no secret)  (no secret,   (write token,  (environment   (write token,
+ builds the   read token)   no secret)     vars.LEADERBOARD_ENV;  no secret;
+ wheel)                                    key in one step)       always())
+```
+
+| Job | Needs | Runs if | Token permissions | Secret | May | May not |
+| --- | --- | --- | --- | --- | --- | --- |
+| `wheel` | — | the guard | `contents: read` | none | check out `main`; `uv build --wheel` with the build back end pinned by hash (§14.9.7); output `sha256`; upload artifact `insbench-wheel-<attempt>` (3 days) | hold the key; read pull-request content |
+| `validate` | `wheel` | the guard | `contents: read`, `pull-requests: read`, `actions: read` | none | read pull requests through the API; fetch their head commits into a bare repository; parse `submission.json` and `.npy` bytes; compute open-task Scores from public seeds; upload artifact `queue-<attempt>` (3 days) | write anything to GitHub; hold the key |
+| `reserve` | `validate` | the guard and `needs.validate.outputs.n_valid != '0'` | `contents: write`, `pull-requests: write` | none | close and reopen pull requests; push one commit of `reserved` events to `leaderboard-data`; upload artifact `reserved-<attempt>` (7 days) | read submission bytes; comment |
+| `score` | `wheel`, `validate`, `reserve` | the guard and `needs.reserve.outputs.n_reserved != '' && needs.reserve.outputs.n_reserved != '0'` | `contents: read` | `INSBENCH_SUITE_KEY`, step `Truth tables` only | regenerate hidden tasks; score; build and MAC the records; upload artifact `results-<attempt>` (7 days), whose id is the output `results` | write to GitHub; print anything but the fixed lines below; upload a truth table |
+| `record` | `validate`, `reserve`, `score` | `always() && github.ref == 'refs/heads/main' && needs.validate.result == 'success' && needs.validate.outputs.n_decided != '0'` (without the switch, §14.9.1) | `contents: write`, `pull-requests: write` | none | push one commit of events and results to `leaderboard-data`; comment; close and reopen pull requests | read submission bytes; compute a Score |
+
+Workflow-level settings: `permissions: {}`; `defaults: {run: {shell: bash}}`;
+`concurrency: {group: leaderboard-score, cancel-in-progress: false}` (one run
+at a time; GitHub keeps one waiting run per group: a waiting sweep that a newer
+run replaces loses nothing, because the sweep is idempotent, but a waiting run
+of mode `reference` or `rescore` has to be started again); `env: {LB_SUITE:
+"${{ vars.LEADERBOARD_SUITE }}", LB_ENV: "${{ vars.LEADERBOARD_ENV }}",
+LB_MODE: "${{ inputs.mode || 'sweep' }}", LB_PR: "${{ inputs.pr }}", LB_SKIP:
+"${{ inputs.mode == 'rescore' && inputs.skip || '' }}"}` (`LB_ENV` is read by
+`plan` only; `LB_PR` with mode `sweep`, and `LB_SKIP` with a mode other than
+`rescore`, are refused with exit 1). After a failure all jobs of a run are
+started again, never only the failed ones, because the artifacts carry the
+number of the attempt. Timeouts: `wheel` 10, `validate` 20, `reserve` 10,
+`score` 30 *(prov.)*, `record` 10 minutes. Every job runs on `ubuntu-24.04`.
+
+**Checkouts.** Every checkout but that of the ledger is of `github.sha`, so
+that all jobs of a run use one commit of `main`. Every checkout has
+`persist-credentials: false`, except the one of `leaderboard-data` in `reserve`
+and `record`, which keeps the job token for the push. Jobs that import insbench
+(`validate`, `score`) check out `main` at the workspace root with
+`sparse-checkout: "leaderboard\n.github/actions"` (cone mode), so that no
+`insbench/` directory of `main` shadows the installed wheel, and `main` again
+at `suite-data/` with `sparse-checkout: insbench/suite/data` (the committed
+definition and manifest, passed as `--suite-data
+suite-data/insbench/suite/data`). `reserve` and `record` check out `main` with
+`sparse-checkout: leaderboard`. Every checkout of `leaderboard-data` (path
+`ledger`) has `continue-on-error: true`: before the first push the branch does
+not exist and the ledger is empty. A failed checkout would look the same and
+open every quota; therefore `plan`, `reserve` and `record` compare the checkout
+with the head of the branch (`Forge.branch_head`) and exit 1 if they differ.
+
+**Standard library only.** `leaderboard.sweep plan`, `leaderboard.sweep
+reserve`, `leaderboard.record`, `leaderboard.ledger`,
+`leaderboard.quotas`, `leaderboard.comments`, `leaderboard.forge` and
+`leaderboard.build_site` import nothing outside the standard library and
+`leaderboard` (a test imports them under a meta-path hook that refuses
+`numpy`, `pandas`, `scipy` and `insbench`); they run under the runner's
+`python3` before or without any install. `validate`, `truth`, `score` and
+`check-pr` import insbench.
+
+**Job `validate`.** Steps: the three checkouts; `plan` (`python3 -m
+leaderboard.sweep plan --ledger ledger --out "$RUNNER_TEMP/queue"`, env
+`GH_TOKEN: ${{ github.token }}`); if `steps.plan.outputs.n_candidates !=
+'0'`: the composite action (§14.9.7) and `validate` (`python -m
+leaderboard.sweep validate --queue "$RUNNER_TEMP/queue" --ledger ledger
+--suite-data suite-data/insbench/suite/data`); upload `queue-<attempt>`.
+Job outputs: `n_valid: ${{ steps.validate.outputs.n_valid || '0' }}` and
+`n_decided: ${{ steps.validate.outputs.n_decided ||
+steps.plan.outputs.n_decided }}` (so that rejections found by `validate`
+are recorded).
+
+`plan`, for the suite `LB_SUITE` and the mode `LB_MODE`:
+
+1. Checks the variable pair (§14.9.1; with `--forge` only if `LB_ENV` is
+   set), that the rules file `leaderboard/rules/$LB_SUITE.json` (§14.8.5)
+   parses and names a known rules version, and that the committed manifest of
+   the suite (under `--suite-data`, read with `json`) is `complete`; it gives
+   the limit of E103. Otherwise exit 1.
+2. Pages through `GET /repos/{owner}/{repo}/pulls?state=open&sort=created&direction=asc&per_page=100`
+   (every page; base `main`), skips drafts. In mode `sweep` it skips pull
+   requests with the label `leaderboard:reference`; in mode `reference` it
+   keeps only those with the label and an `author_association` of
+   `OWNER`, `MEMBER` or `COLLABORATOR` (and only `pr` if given); in mode
+   `rescore` it reads no pull request list (step 9).
+3. Stale rule: a pull request whose last event in the suite
+   (§14.9.3) is `rejected`, or `deferred` with code E504, for its current
+   head, with `at` more than `stale_days` × 86 400 s ago, is handed to
+   `record` for closing with the stale comment (§14.9.6).
+4. Drops every pull request whose current head already has a terminal
+   event (`rejected` or `scored`) in the suite, before any further call, and
+   every one whose current head has a `reserved` event without an outcome: it
+   is never decided a second time. A line on stderr names each such
+   reservation and says that a maintainer completes it with mode `rescore`
+   and its number.
+5. For each remaining pull request, in the order of the queue (below): in mode
+   `sweep` first E503 (§14.8.5), before any file is listed; the rejections of
+   this run count, and there is no event when the author has no check run for
+   the head commit. The rest happens inside a block that maps any exception to
+   E499 (rejected; exceptions below): `changed_files`, at most one file more
+   than the limit of E103; if no path starts with `leaderboard/submissions/`
+   (the `README.md` there does not count) it is not a submission and is ignored
+   without an event, with a line in the log if the list was cut. Then the pull
+   request is read again: it must be open at the same head, otherwise it is
+   left to the next sweep. Then E103 (the message has GitHub's own count of
+   changed files), E401, E402, E403, E105 on the directory name, E404 against
+   the results (withdrawn ones too) and pending reservations of the suite.
+6. E504 (check): there must be a run of `submission-check.yml` with `event`
+   `pull_request` and `head_sha` equal to the head, `status` `completed`,
+   `conclusion` `success` or `failure`, `head_repository` equal to the pull
+   request's head repository, `actor` equal to its author, and at least one job
+   with `started_at` set and a runner name (an expired approval run has none).
+   The conclusion itself is not trusted. The jobs of at most 5 completed runs
+   are looked up, the newest first. A pull request whose head repository is
+   unknown (deleted fork) or whose author is unknown (GitHub's account `ghost`)
+   gets E499. E504 (age): §14.8.5. Both reasons are examined; what holds goes
+   into one comment, and the event has the code once.
+7. Quotas: E501 and E502 counted from the ledger (§14.8.5); these defer. A pull
+   request that E504 defers is not asked about them.
+8. The first `max_candidates_per_sweep` (20) pull requests that pass are the
+   candidates; the rest wait without an event. Mode `reference` skips E503 and
+   steps 6 and 7; mode `rescore` skips steps 2 to 8.
+9. Mode `rescore`: the candidates are the results of the suite (or those of
+   pull request `pr`), at their recorded `head_sha`, fetched from
+   `refs/pull/<N>/head` of the base repository. Left out, with a line in the
+   log, are the results that an amendment withdraws (§14.9.5) and those named
+   in `LB_SKIP`; an id in `LB_SKIP` without a result, or nothing left to score,
+   is exit 1. If `pr` has a reservation without an outcome, only that is
+   completed. `plan` and `validate` read the amendments of the checkout
+   (`--amendments`, default `leaderboard/amendments`); a missing directory or
+   an invalid amendment is exit 1.
+10. Writes `queue/plan.json` (candidates with number, head, author,
+    `submission_id` and `place`; `null` in mode `rescore`) and
+    `queue/decisions.json` (one decision per pull request handled: `rejected`
+    with problems, `deferred` with a code, `stale`), and the outputs
+    `n_candidates` and `n_decided`.
+
+**Order of the queue** (D-223). In mode `sweep` the *place* of a pull request is
+the time (`created_at`) of the first run of `submission-check.yml` that its
+author made for its present head commit from its head repository. A new commit
+therefore gets a new place. The opening of the pull request does not count,
+because it may be older than the files, nor does the date of the commit, which
+its author writes. There are three groups, one after the other:
+
+- heads with a completed run (`status` `completed`, `conclusion` `success` or
+  `failure`) that have no `void` event;
+- heads with a completed run that were reserved before and ended `void`;
+- heads without a completed run, which cannot be scored yet (E504).
+
+Inside a group the accounts take turns: the first pull request of every account
+by place, then the second of every account, and so on. A pull request whose
+runs could not be read waits without an event, with a line in the log. In mode
+`reference` the order is that of opening, in mode `rescore` that of the
+results.
+
+**What rejects nobody** (D-220). E499 is terminal for a head commit, so it
+is only for faults of one pull request:
+
+- When GitHub does not answer (`ForgeUnavailableError`, §14.9.8), `plan`,
+  `validate` and `reserve` stop there, and the pull requests that are left
+  wait for the next run without an event. `plan` stops in the same way when
+  fewer than 300 requests *(prov.)* of the hourly limit are left: the later
+  jobs need them.
+- `validate` exits 1 and rejects nobody when the runner fails (disk, memory),
+  when an open task cannot be rebuilt or when a result file of the ledger is
+  damaged.
+
+`validate`, per candidate, inside a block that maps any other exception to
+E499: in a fresh bare repository under `$RUNNER_TEMP`, `git -c
+protocol.version=2 -c fetch.fsckObjects=true fetch --depth=1 --no-tags
+--filter=blob:limit=200k <base repository URL> <head sha>` (a blob of 204,800
+bytes or more is never transferred; a commit that fails fsck, or a fetch that
+writes more than 128 MiB *(prov.)*, is E499); `git ls-tree -z <sha>
+leaderboard/submissions/<id>/` (at most 1 MiB; names decoded with
+`errors="surrogateescape"`; E102 to E104 on the listing alone);
+`GIT_NO_LAZY_FETCH=1 git cat-file -s` for each size (a missing blob is an
+oversized file: E302, or E201 for `submission.json`); `git cat-file blob` into
+memory. Nothing is checked out, so no hook, filter, submodule or symlink is
+materialised, and no byte is executed, imported or used as a path. Then
+`read_submission(mapping, manifest, allow_reference=<the candidate is a
+reference row>, directory_name=<submission_id>)`, E405 (`files_sha256` equal to
+a result of the suite that no amendment withdraws; not asked in mode
+`rescore`), the open-task Scores (`score_submission(..., part="open")` with
+truth tables of the open tasks from their public seeds), the sketch and
+`derived_auto` (§14.9.6). For a valid candidate it writes the canonical files
+to `queue/<slot>/<k>.npy` under names chosen by the bot ($k$ = 0, 1, … in
+sorted file-name order; the slot is `<pr>`, in mode `rescore`
+`<pr>-<submission_id>`, because one pull request can have several results) and
+adds a `valid` decision with the metadata as validated, the name → index →
+SHA-256 table, the open scores, the sketches, `derived_auto` and `after` (empty
+in mode `rescore`): the pull requests of the valid candidates of this run with
+an earlier place in the queue (not only an earlier turn) that have the same
+submission id, identical files, or files that agree (§14.9.6) with those of
+another account's. Such a candidate waits for them (job `reserve`), because a
+copy is recognised against results only. Files are never compared with those of
+a withdrawn entry, so a submitter whose files were copied can hand them in
+again once the copy is withdrawn; the id of a withdrawn entry stays taken.
+Outputs `n_valid`, `n_decided`; neither counts a candidate with `after`.
+
+**Job `reserve`** (`python3 -m leaderboard.sweep reserve --queue
+"$RUNNER_TEMP/queue" --ledger ledger --out "$RUNNER_TEMP/reserved"`, env
+`GH_TOKEN`). For each `valid` decision in queue order, after the pull requests
+in its `after`, wherever these stand in the queue: if one of them was reserved
+in this run, or itself waits for one that was, it is left to the next run (no
+event); if none was, it is taken now, so nobody waits unless something was
+reserved. In mode `sweep` E501 and E502 are counted again from the ledger plus
+the reservations of this run; if a quota is reached the decision becomes
+`deferred`. Otherwise (mode `sweep` and `reference`): close the pull request,
+read it again, and require it to be closed with the validated head; if the head
+moved, reopen the pull request and drop the decision (no event: the new head is
+decided by a later sweep); else write a `reserved` event. The state that is
+read after the close counts, not the answer to it, and a close that failed is
+tried a second time. Then one commit `leaderboard: reserve
+<run_id>/<run_attempt>` is pushed (§14.9.3). If the push fails after three
+attempts, every pull request closed by this job is reopened and the job exits 1
+(nothing is scored; `record` records the other decisions). Mode `rescore`
+writes no event and closes nothing. Output `n_reserved`; artifact
+`reserved-<attempt>` (uploaded with `if: always()`) with `reserved.json`: the
+lists `reserved`, `decisions` (what became of the other `valid` ones) and
+`released` (pull requests that this job closed, did not reserve and could not
+open again; `record` opens them). Closing before scoring freezes the head, so
+`refs/pull/<N>/head` keeps exactly the bytes that are scored, and the quota is
+debited before any Score exists.
+
+**Job `score`.** Steps: the three checkouts; the composite action; the
+downloads of `queue-<attempt>` and `reserved-<attempt>`; then
+
+```yaml
+      - name: Truth tables                     # the only step that sees the key
+        env: {INSBENCH_SUITE_KEY: "${{ secrets.INSBENCH_SUITE_KEY }}"}
+        run: python -W error -m leaderboard.sweep truth --reserved "$RUNNER_TEMP/reserved" --suite-data suite-data/insbench/suite/data --out "$RUNNER_TEMP/truth" --key-env INSBENCH_SUITE_KEY
+      - name: Score                            # no key in this step's environment
+        run: python -W error -m leaderboard.sweep score --queue "$RUNNER_TEMP/queue" --reserved "$RUNNER_TEMP/reserved" --truth "$RUNNER_TEMP/truth" --ledger ledger --suite-data suite-data/insbench/suite/data --out "$RUNNER_TEMP/results"
+      - name: Delete the truth tables
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/truth"
+      - uses: actions/upload-artifact@<40-hex>
+        id: results  # its artifact-id is the output `results` of the job
+        if: always()
+        with: {name: "results-${{ github.run_attempt }}", path: "${{ runner.temp }}/results", retention-days: 7, if-no-files-found: ignore}
+```
+
+- `truth` reads only `reserved.json` (the list of reserved submissions and
+  the suite cells they need), the committed definition and manifest, and
+  the key. It reads no byte of a submission and no ledger record.
+  For every hidden task of the needed cells it builds the task from $K$
+  (§14.5), applies the truth gate of D-162 (§14.6: a mismatch raises
+  `SuiteMismatch`), and writes `scoring_table(...)` with `write_truth` to
+  `$RUNNER_TEMP/truth/<task>.truth.npz` (mode 0600, C2), and
+  $K_\text{mac}$ (§14.9.3) as 32 raw bytes to
+  `$RUNNER_TEMP/truth/ledger-mac.key` (mode 0600). It prints exactly one
+  line, `truth step done` or `truth step failed`; any exception, warning
+  or `SuiteMismatch` gives `truth step failed` and exit status 1; no
+  traceback is printed. In `truth` and `score` standard output and standard
+  error go to the null device, except for the fixed lines, and every warning
+  is an error. `truth` removes the key from the environment after it has read
+  it, and after a failure it deletes the directory of the truth tables.
+- `score` holds truth tables, attacker-chosen floats and the derived
+  $K_\text{mac}$, but not the master key $K$ nor any task key. It first runs
+  `verify_ledger` on the results of the suite with $K_\text{mac}$ (§14.9.3); a
+  mismatch prints `ledger verification failed` and exits 1 (every reservation
+  of the run is then voided by `record`). For each reservation it re-checks
+  every canonical file (size, the 128 header bytes, finiteness, range, SHA-256
+  against `decisions.json`), reads the truth tables with `read_truth`, calls
+  `score_submission(..., part="hidden", rules=RULES[<rules file>])`, builds the
+  result record (§14.9.4), adds the MAC and writes `results/<slot>.json`. Any
+  exception for a submission makes it E900 for that submission. A submission is
+  also E900 unless the ledger checkout, whose MACs were verified, holds its
+  reservation of this run and attempt, or in mode `rescore` the result that it
+  replaces or the open reservation that it completes, with a `derived_auto`
+  that names nothing that the verified record lacks. It prints one line per
+  reservation, `<pr> scored` or `<pr> E900`, or the one line `score step
+  failed` when `reserved.json` or the variables cannot be read, and nothing
+  else. Exit 0 only if every reservation was scored.
+- If `truth` fails, `score` does not run and `results` is empty: every
+  reservation of the run becomes `void` (E900). This is the case when the
+  environment no longer reproduces the suite (numpy drift, a changed
+  generator): no number is published from a truth that does not match the
+  published data.
+
+**Job `record`** (`python3 -m leaderboard.record --queue … --reserved …
+--results … --ledger ledger`; env `GH_TOKEN`; the download of
+`reserved-<attempt>` has `continue-on-error: true`, that of `results-<attempt>`
+`continue-on-error: ${{ needs.score.result != 'success' &&
+needs.score.outputs.results == '' }}`: it may fail only if job `score` did not
+succeed and uploaded nothing. If results exist and do not arrive, job `record`
+fails and records nothing, and the reservations stay open instead of becoming
+`void`). For each decision:
+
+| Decision | Ledger files | Pull request | Comment |
+| --- | --- | --- | --- |
+| reserved, result present | `leaderboard/results/<suite>/<id>.json` (or `.r<K>.json`) and a `scored` event | stays closed | the result (§14.9.6) |
+| reserved, no result | a `void` event, code E900 | reopened | E900, once per head commit |
+| rejected (E1xx-E4xx, E499) | a `rejected` event with the codes | stays open | the problems, once |
+| deferred (E501-E504) | a `deferred` event, unless the last event of this pull request and head is a deferral with the same codes | stays open | the message, once per head commit and code |
+| stale | none | closed | the stale text |
+| released (closed by `reserve`, not reserved) | none | reopened | none |
+
+The reservations are those of this run and attempt in the ledger, not the
+answer of `reserve`: a push whose answer was lost is thus found. A result
+counts only if it agrees with its decision in suite, kind, revision,
+submission id, account, pull request, head commit, `files_sha256`, run and
+attempt, and if its path in the ledger is free; otherwise the reservation is
+void. If `reserved.json` is missing (`reserve` broke off), a valid submission
+without a reservation whose pull request is closed at the validated head is
+reopened. A released pull request is reopened whatever its head is. Recording
+a run twice changes nothing.
+
+All files go into one commit `leaderboard: record <run_id>/<run_attempt>`
+(§14.9.3), pushed before any comment, close or reopen; then each pull request
+is handled inside its own block, those that this run closed first (scored,
+void, unfinished, released), then the others, and a failed API call is logged
+in the job summary and not retried (the ledger is authoritative). A reservation
+that has neither a `scored` nor a `void` event (the push of `record` failed)
+keeps counting and is completed by a maintainer with mode `rescore` and input
+`pr`. The job writes a summary table of the decisions (public values only) to
+`$GITHUB_STEP_SUMMARY`.
+
+**Mode `rescore`** (a scorer or suite defect, or a new rules version, §14.8.6):
+`validate` refetches each result's recorded head from `refs/pull/<N>/head` and
+requires its `files_sha256` to equal the record's; `reserve` closes nothing and
+writes no event; `score` scores under the rules version of the rules file;
+`record` writes `<id>.r<K+1>.json` with `"supersedes": K` and a `scored` event
+of mode `rescore`. Nothing counts against a quota. It is all or nothing: if the
+files of one result cannot be read any more, `validate` exits 1 and names the
+entry, and the maintainer decides whether to start the run again with its id in
+the input `skip`. The entry then keeps its old result, which the table shows
+with its rules version (§14.8.6).
+
+#### 14.9.3 Events, states and the ledger
+
+The ledger is the orphan branch `leaderboard-data`, append-only. The
+first job of `leaderboard-score.yml` that pushes (`reserve` or `record`)
+creates it with the job token when the checkout found no branch. Layout:
+
+```text
+leaderboard/results/<suite>/<submission_id>.json          revision 1
+leaderboard/results/<suite>/<submission_id>.r<K>.json     revision K >= 2
+leaderboard/events/<YYYY-MM>/<pr>-<head_sha[:12]>-<run_id>-<outcome>.json
+```
+
+(`YYYY-MM` of `at`; the run id and outcome in the name keep every file
+new, so `reserved` and its `scored` or `void` are two files. GitHub keeps the
+run id when a run is started again: from attempt 2 on,
+`<run_id>.<run_attempt>` takes the place of `<run_id>`.) Every file
+is canonical JSON (`json.dumps(obj, sort_keys=True, separators=(",",
+":"), ensure_ascii=True, allow_nan=False)`) plus a newline. A job pushes
+one commit (author `github-actions[bot]`), with up to three attempts
+(fetch, re-apply the new files, push); it refuses to create a commit that
+modifies, renames or deletes any existing path. The branch ruleset
+(runbook step 9: restrict deletions, block force pushes) is the second
+guard. `ledger.append` makes the commit in the object database, so that no
+index, filter or hook of the checkout takes part; it checks every new file
+against its schema and path, and it refuses a directory that is not the clean
+top level of its own repository on the ledger branch. After the last attempt
+it reads the branch once more: a push that arrived although its answer was
+lost is a success.
+
+Readers accept only the canonical form of a file and the exact set of keys;
+the files of `main` (rules, amendments) may have CRLF line ends, because git
+on Windows may check them out so.
+
+**Event file**, schema 1:
+
+```json
+{"schema": 1, "suite": "suite-2027.1", "mode": "sweep", "pull_request": 17,
+ "login": "alice", "user_id": 1234567, "head_sha": "<40 hex>",
+ "outcome": "reserved", "codes": [], "submission_id": "ridge-glm-v2", "result": null,
+ "run_id": 51234567890, "run_attempt": 1, "at": "2027-02-01T05:41:02Z"}
+```
+
+`mode` is `sweep`, `reference` or `rescore`; `outcome` one of the five below;
+`codes` the codes in check order (`[]` for `reserved` and `scored`, `["E900"]`
+for `void`); `submission_id` `null` when unknown (E105, E402, E499, and E503,
+which is decided before the files are listed); `result` the result file stem
+(`ridge-glm-v2`, `ridge-glm-v2.r2`) for `scored`, else `null`; `at` UTC to the
+second.
+
+**States** of a (pull request, head commit):
+
+| State | Written by | Where | Terminal | Counts for |
+| --- | --- | --- | --- | --- |
+| `validated` | `validate` | `queue/decisions.json` of the run only | — | nothing |
+| `rejected` | `record` (codes from `plan`, `validate`, `reserve`) | event | yes | E503 |
+| `deferred` | `record` (codes E501-E504 from `plan` or `reserve`) | event | no | nothing |
+| `reserved` | `reserve` | event | no | E501, E502 (mode `sweep`) |
+| `scored` | `record` | event and result | yes | (its `reserved` counts) |
+| `void` | `record` (E900) | event | no | cancels its `reserved`: the one of the same pull request, head, run and attempt |
+
+Transitions: (none) → `rejected` | `deferred` | `validated`; `validated` →
+`reserved` | `deferred` | (none: the head moved, the pull request is reopened);
+`reserved` → `scored` | `void`; `deferred` and `void` → a later sweep starts
+again from (none), a head commit with a `void` event behind those without one
+(§14.9.2). A `reserved` event without an outcome keeps its head commit out of
+every later sweep, until a maintainer completes it (§14.9.2). A new push makes
+a new head commit and a new attempt; a terminal head is never decided again.
+
+**MAC.** $K_\text{mac} = F(K, \texttt{"insbench.suite.v1"},
+\texttt{"ledger-mac"}, \textit{suite})$ with $F$ of D-159 (§14.5; purpose
+`ledger-mac` of the closed list of D-165), 32 bytes, computed by
+`insbench.suite._keys.ledger_key(key, suite)` (§14.5) in the step `Truth
+tables` and nowhere else. For a result record
+$r$, `mac` is the lower-case hex of `HMAC-SHA-256(K_mac,
+canonical(r without "mac"))` with the canonical JSON above encoded as
+ASCII. `verify_ledger(ledger: Path, suite: str, key: bytes) -> None`
+(`leaderboard/ledger.py`) checks every file under
+`leaderboard/results/<suite>/`: schema, file name against
+`submission.submission_id` and `revision`, the revisions of each submission
+without a gap (a MAC per file does not show a deleted file; the loss of every
+revision of a submission is not detected), and the MAC with
+`hmac.compare_digest`; it raises `LedgerError` with one fixed text for every
+failure and no value. Records of other suites are not read. Events carry no
+MAC: no job that writes them holds $K_\text{mac}$, and forging them needs
+write access. At the retirement of a suite the task keys are revealed and
+$K$ is not (D-165), so third parties check records by the run and commit
+they name; the MAC protects the ledger between sweeps.
+
+#### 14.9.4 The result record
+
+`leaderboard/results/<suite>/<submission_id>[.r<K>].json`, schema 1,
+about 0.5 MB with all 360 sketches:
+
+```json
+{"schema": 1, "suite": "suite-2027.1", "kind": "submission", "revision": 1, "supersedes": null,
+ "submission": {"suite": "suite-2027.1", "submission_id": "ridge-glm-v2",
+                "method": "Ridge GLM", "authors": ["A. Author"], "team": null,
+                "description": "", "code_url": null, "paper_url": null,
+                "track": "blind", "declarations": {"uses_generator_code": false,
+                "uses_other_worlds": false, "uses_open_truth": false, "uses_external_data": false,
+                "per_task_manual_tuning": false, "derived_from": []},
+                "licence": "CC0-1.0", "packed_with": "1.0.0"},
+ "submitter": {"login": "alice", "id": 1234567},
+ "source": {"pull_request": 17, "head_sha": "<40 hex>", "files_sha256": "<64 hex>", "n_files": 120},
+ "scores": {"hidden": {"frequency": {"L0": {"mean": 0.99, "sd": 0.0, "n_worlds": 12, "n_floored": 0}}},
+            "open": {"frequency": {"L0": {"mean": 0.9893, "sd": 0.0041, "n_worlds": 8, "n_floored": 0,
+                                          "per_world": {"L0-O01": 0.9871}}}}},
+ "sketch": {"L0-H01.frequency.npy": {"mean_log": -2.3061, "values": [0.0991]}},
+ "derived_auto": [{"submission_id": "gbm-tuned-v3", "files": 12}],
+ "scorer": {"rules": "2027.1-r1", "insbench": "1.0.0", "numpy": "2.x.y", "python": "3.12.z",
+            "commit": "<40 hex of main>", "lock_sha256": "<64 hex>", "run_id": 51234567890,
+            "run_attempt": 1, "scored_at": "2027-02-01T05:44:10Z"},
+ "mac": "<64 hex>"}
+```
+
+(abridged: `per_world` has 8 entries, `values` 64.)
+
+- `kind`: `submission`, or `reference` in mode `reference`; a rescore keeps
+  it. `submission` is `submission.json` without `schema` and `files`; its
+  `suite` equals the `suite` of the record. `submitter` is the
+  pull request's author. `files_sha256` is that of `Submission`
+  (§14.7.5); `n_files` the number of `.npy` files.
+- `scores.hidden` and `scores.open`: target → cell label → the published
+  fields of §14.8.2 for the cells present, nothing else; `scores.open` is
+  `{}` without open files. No per-world hidden value, no seed, no truth,
+  no unrounded hidden number, no 128-bit integer ever enters a record.
+- `sketch`: §14.9.6. `derived_auto`: the entries of other accounts with files
+  that agree with files of this one (§14.9.6), sorted by `submission_id`, each
+  once; `files`, from 1 to `source.n_files`, is the number of these files.
+  `scorer.commit` is the commit of `main` the run checked out; `lock_sha256`
+  the SHA-256 of the lock file; `insbench`, `numpy`, `python` the versions of
+  the scoring environment.
+- Numbers are JSON numbers of the rounded floats (`repr`); `-0.0` is
+  written `0.0`.
+
+#### 14.9.5 Amendments
+
+A ledger file is never edited or deleted. Corrections are new revisions
+(mode `rescore`, §14.9.2) or amendment files on `main`, added by a
+maintainer's reviewed pull request (CODEOWNERS covers `leaderboard/`):
+`leaderboard/amendments/<YYYYMMDD>-<submission_id>.json`, schema 1,
+canonical JSON plus a newline:
+
+```json
+{"schema": 1, "result": "suite-2027.1/ridge-glm-v2", "action": "withdraw",
+ "track": null, "fields": [], "note": "Withdrawn at the request of the submitter.",
+ "issue": "https://github.com/<owner>/<repo>/issues/<n>", "by": "<login>", "date": "YYYY-MM-DD"}
+```
+
+| `action` | Effect on the site | Other keys |
+| --- | --- | --- |
+| `withdraw` | the row leaves every table; the list "Withdrawn" has the number of the pull request, the date and `note`, but no submission id and no text of the participant (§14.9.9). No later submission is compared with the entry (E405, §14.9.6) and mode `rescore` leaves it out; its id stays taken (E404) and its quota events keep counting | `track` null, `fields` `[]` |
+| `annotate` | `note` is shown as a footnote of the row | `track` null, `fields` `[]` |
+| `retrack` | the row is shown in `track` (`"blind"` or `"open"`) with a footnote | `track` set |
+| `redact` | the listed fields of `submission` (any of `method`, `authors`, `team`, `description`, `code_url`, `paper_url`) and, with `"login"`, the login are shown as `[redacted]`; git history keeps them, and their removal is an owner action. `note` is not shown | `fields` non-empty |
+
+Every action needs a `note` (1 to 500 characters, one line) and an `issue`, the
+URL of an issue on GitHub. For `withdraw` the note is one of five fixed
+sentences (`WITHDRAWALS` in `leaderboard/ledger.py`), because a free text or a
+submission id could go on saying in public what the withdrawal was to remove
+(D-223): `Withdrawn at the request of the submitter.`, `Withdrawn for a false
+declaration.`, `Withdrawn because one team used more than one account.`,
+`Withdrawn for behaviour that the rules put out of bounds.` and `Withdrawn for
+a text that breaks the code of conduct.` The last one rests on
+`CODE_OF_CONDUCT.md`; it is not among the grounds of §14.8.8 that the owner
+approved and waits for that approval. `date` equals the date of the file name,
+so there is at most one amendment per result and day. Several amendments of one
+result apply in file-name order. `build_site` refuses (exit 2, naming the file)
+an amendment that does not parse, names an unknown result, or has a key set
+other than the one above. One exception: with an existing but empty `--results`
+directory and no `--ledger-commit` there is no ledger to compare with, and the
+amendments are checked for their form only. The job `docs` of `ci.yml` builds
+the page in this way beside the amendments of `main`. A missing `--amendments`
+directory is always refused, because a mistyped path would bring back withdrawn
+and redacted entries. `plan` and `validate` read the amendments too and exit 1
+in the same cases, so no scoring run starts while an amendment is invalid.
+`leaderboard/amendments/README.md` states these rules.
+
+#### 14.9.6 Copy detection, comments, stale pull requests
+
+**Sketch** (D-168). For a file `<task>.<target>.npy` with values $v$ (float32,
+converted to float64) of length $n$: the positions are the first 64 distinct
+values, in order of $j = 0, 1, 2, \dots$, of
+`int.from_bytes(sha256(b"insbench.sketch.v1\x1f" + task.encode("ascii") +
+b"\x1f" + str(j).encode("ascii")).digest()[:8], "big") % n` (all of $0, \dots,
+n - 1$ when $n \le 64$), sorted ascending; the sketch is `{"mean_log":
+fsum(log(v)) / n, "values": [v[p] for p in positions]}`
+(`leaderboard/ledger.py: sketch(task: str, values) -> dict`). Two files of the
+same name *agree* when at least three quarters of the kept values, 48 of 64,
+are the same within $10^{-3}$: of $k$ positions at most $\lfloor k/4 \rfloor$
+may have $|v_{a,p}/v_{b,p} - 1| > 10^{-3}$ (`sketches_agree`). `mean_log` does
+not enter and stays in the sketch for information: one changed prediction in a
+row that no sketch keeps moves it as far as one likes. A file whose kept values
+are all the same within $10^{-3}$ is never compared, because every constant
+prediction of a task estimates the same portfolio mean. `validate` compares
+each file of a new submission with the sketches of every result of the suite
+(highest revision, not withdrawn) whose `submitter.id` differs from the
+author's; `derived_auto` lists each of those results with at least one agreeing
+file and the number of these files (§14.9.4). In mode `rescore` it is copied
+from the revision that is replaced, without the entries withdrawn since:
+computed again, an original would name its later copies. When a maintainer
+completes an open reservation (§14.9.2), entries reserved after it are not
+compared. The site shows the badge "similar" for it, with the sentence `<n> of
+<m> files agree with <id>` as a note of the row, and among equal sort keys the
+row follows every row it names.
+
+**What agreement shows** (D-223). It is a finding, not a verdict on where
+predictions come from. Measured on open tasks of the practice suites: two
+different model classes agree in at most 4 of the 64 positions. `PoissonGLM`
+and `PoissonGLMM` are the same model at levels 0 to 2 and agree in all 64. With
+all 160,000 training rows of `suite-practice` (without `vehicle_model` and
+`postcode`), a `PoissonGLM` with and one without a single noise column agree in
+21 to 64 positions on `L3-O01` and in 20 to 55 on `L4-O01`; on `L1-O01` a
+`PoissonGLM` fitted on 99 % of the rows agrees with the one fitted on all rows
+in 14 positions, and one fitted on 95 % in 7 of them. A LightGBM with another
+seed agrees in at most 2. So "similar" means the same or nearly the same model,
+which two honest accounts can have. A row without it shows nothing: the 64
+positions are public, so a copy with 17 of them changed passes, and so do
+averages of entries and copies scaled by more than 0.1 %. The rules page says
+so.
+
+**Comments** (D-168). One module builds every comment
+(`leaderboard/comments.py`); the bot never posts any other text.
+
+- Every value that came from a submission or from GitHub passes `show()`
+  of §14.7.4 and then has each backtick replaced by `'`; such values
+  appear only inside one fenced block opened by a line ```` ```text ````
+  and closed by a line ```` ``` ````, so no mention, link, image or markup
+  of a participant renders. Outside the fence there are only fixed text,
+  codes, numbers, dates, and links built by the bot to the pull request,
+  the result file on `leaderboard-data` and the site.
+- The body is cut at `comment_max_chars` = 20 000 characters *(prov.)*:
+  the fence is closed and the line `(cut; the run summary lists every
+  problem)` is appended.
+- The result comment shows the hidden cell means and spreads per target and the
+  open cell means, names the entries of `derived_auto`, and links the record;
+  it does not repeat `method`, `authors`, `team`, `description`, `code_url` or
+  `paper_url`.
+
+Fixed texts (`{…}` filled by the bot; `{record}` and `{site}` are links):
+
+| Case | Text before the fence | Fence |
+| --- | --- | --- |
+| scored | `Scored under rules {rules} in run {run_id}. The pull request is closed, not merged: that is the success state. Record: {record}. Table: {site}.` | the cell table, then a line `<n> of <m> files agree with <id>` for each of the first 20 entries of `derived_auto` and `and <k> more entries, listed in the record` |
+| rejected | `This head commit was not scored. Fix the problems below and push a new commit; nothing was counted against your scored quota.` | one line per problem, `<code> <message>` |
+| deferred | `This submission is queued; it is decided by a later run.` | `<code> <message>`; for E504 one line per reason that holds |
+| void | `<code> <message>` of E900, then `. This commit stays in the queue, behind the others; a new commit takes a new place.` | none |
+| stale | `Closed: the last check of this pull request ({date}) rejected it or waited for approval, and no new commit followed within {days} days. Push a new commit and reopen the pull request to try again.` | none |
+
+**Stale pull requests.** `plan` hands to `record` every pull
+request whose last event in the suite is `rejected`, or `deferred` with
+E504, for its current head, older than `stale_days` = 30 *(prov.)* days;
+`record` closes it with the stale text and writes no event. A reopened
+pull request with the same head is closed again by the next sweep.
+
+#### 14.9.7 The scoring environment
+
+D-163. One composite action,
+`.github/actions/scoring-env/action.yml`, used by `suite-hidden.yml`
+(job `generate`) and `leaderboard-score.yml` (jobs `validate` and
+`score`); it is the only installer in a job that names a key environment.
+
+```yaml
+name: Scoring environment
+description: Python, dependencies and insbench pinned by hash (spec §14.9.7, D-163); no cache
+inputs:
+  suite: {description: "suite name; selects leaderboard/env/<suite>.txt", required: true}
+  wheel-sha256: {description: "SHA-256 of the wheel of the same run", required: false, default: ""}
+runs:
+  using: composite
+  steps:
+    - name: Lock file
+      id: lock
+      shell: bash
+      env: {LOCK: "leaderboard/env/${{ inputs.suite }}.txt"}
+      run: |
+        python="$(sed -n 's/^# python: //p' "$LOCK")"
+        test -n "$python"
+        if grep -q '^insbench==' "$LOCK"; then pins=true; else pins=false; fi
+        echo "python=$python" >> "$GITHUB_OUTPUT"
+        echo "pins=$pins" >> "$GITHUB_OUTPUT"
+    - uses: astral-sh/setup-uv@<40-hex>
+      with:
+        version: "0.12.23"
+        python-version: ${{ steps.lock.outputs.python }}
+        activate-environment: true
+        enable-cache: false
+    - name: Dependencies
+      shell: bash
+      env: {LOCK: "leaderboard/env/${{ inputs.suite }}.txt"}
+      run: uv pip install --require-hashes -r "$LOCK"
+    - uses: actions/download-artifact@<40-hex>
+      if: ${{ steps.lock.outputs.pins == 'false' }}
+      with: {name: "insbench-wheel-${{ github.run_attempt }}", path: "${{ runner.temp }}/wheel"}
+    - name: insbench from the job wheel
+      if: ${{ steps.lock.outputs.pins == 'false' }}
+      shell: bash
+      env: {WHEEL_SHA256: "${{ inputs.wheel-sha256 }}"}
+      run: |  # one command per line: bash -e does not stop at the first part of `a && b`
+        set -- "$RUNNER_TEMP"/wheel/*.whl
+        test "$#" -eq 1
+        test -n "$WHEEL_SHA256"
+        echo "$WHEEL_SHA256  $1" | sha256sum --check --strict
+        uv pip install --no-deps "$1"
+    - name: insbench is not imported from the checkout
+      shell: bash
+      run: python -c "import os, sys, insbench; sys.exit(insbench.__file__.startswith(os.environ['GITHUB_WORKSPACE'] + os.sep + 'insbench'))"
+```
+
+- **Runner**: every job that uses the action runs on `ubuntu-24.04`
+  (a test).
+- **Lock file** `leaderboard/env/<suite>.txt` (one per suite run in Actions:
+  `suite-2027.1`, `suite-practice`), written by `uv pip compile
+  --generate-hashes` for Linux x86-64, with the header lines `# python:
+  3.12.<z>` (3.12.15, the version that the manifest of `suite-practice` names)
+  and `# runner: ubuntu-24.04`, the option `--only-binary :all:`, which keeps
+  source distributions and their build back ends out, and every dependency of
+  insbench (numpy, scipy, pandas and theirs) pinned by version and hash. Before
+  the release it has no `insbench` line and the wheel comes from the job
+  `wheel` of the same run (built from the checked-out commit in a job with no
+  secret and no environment; its SHA-256 is a job output, checked before the
+  install). After the release the pull request "Start 1.0.1.dev0" adds
+  `insbench==1.0.0` with the hash of the PyPI wheel (runbook step 24), and the
+  built wheel is not used.
+- **The wheel** runs beside the key, and whoever builds it can put code into
+  it. The job `wheel` of both workflows therefore builds it with `uv build
+  --wheel --out-dir "$RUNNER_TEMP/wheel" --build-constraints
+  leaderboard/env/build.txt --require-hashes`: hatchling and its dependencies
+  are pinned by version and hash in `leaderboard/env/build.txt`, which belongs
+  to no suite. The build stops if a package is missing there or has another
+  hash, so a new lower bound of hatchling in `pyproject.toml` needs a new file.
+- **uv** has the fixed version 0.12.23 in the action and in the job `wheel`.
+  Not verified: whether the pinned `setup-uv` knows the checksum of that
+  version and so checks the download; its input `checksum` is not set.
+- **No caches**, no `actions/setup-python`, no build back end in a job
+  that holds the key; insbench is never imported from the checkout: the
+  sparse checkouts of §14.9.2 leave no `insbench/` in the working
+  directory, and the last step fails if insbench was imported from it.
+- The truth step and `insbench suite build --hidden` refuse to run when
+  `insbench.__version__` differs from the definition's `generator`
+  (D-159, D-164, §14.5); the truth gate (D-162, §14.6) catches a changed
+  numerics library.
+- `submission-check.yml` and `suite-open.yml` do not use the action
+  (they hold no key and test the checked-out code).
+
+#### 14.9.8 The `Forge` protocol
+
+`leaderboard/forge.py`, standard library only. Every access of the
+leaderboard to GitHub goes through it; a failure raises
+`ForgeError(message, status=None)` (mapped to E499 inside a per-pull-request
+block). Its subclass `ForgeUnavailableError` says nothing about the pull
+request at hand and never leads to E499 (§14.9.2): no answer; status 401, 403
+or 429; a status of 500 or more while `GET /repos/{o}/{r}` fails too; no
+workflow `submission-check.yml`; a `git fetch` that fails while `git
+ls-remote` fails too; a failing `git init` or a full disk; the requests of
+`plan` used up.
+
+```python
+@dataclass(frozen=True)
+class PullRequest:
+    number: int
+    state: str  # "open" | "closed"
+    draft: bool
+    head_sha: str  # 40 lower-case hex
+    head_repo: str | None  # "owner/name"; None when the fork is gone
+    user_login: str
+    user_id: int
+    author_association: str
+    labels: frozenset[str]
+    created_at: datetime  # aware, UTC
+    # changed files as GitHub counts them; None in the list of open pull requests
+    n_files: int | None = field(default=None, compare=False)
+
+
+@dataclass(frozen=True)
+class ChangedFile:
+    path: str
+    status: str  # added, removed, modified, renamed, copied, changed, unchanged
+
+
+@dataclass(frozen=True)
+class CheckRun:
+    run_id: int
+    head_sha: str
+    head_repo: str | None
+    actor_login: str
+    status: str
+    conclusion: str | None
+    created_at: datetime  # aware, UTC
+
+
+@dataclass(frozen=True)
+class TreeEntry:
+    mode: str  # "100644", "100755", "120000", "160000", "040000"
+    kind: str  # "blob", "tree", "commit"
+    object_id: str
+    name: str  # raw bytes of ls-tree -z, decoded with errors="surrogateescape"
+
+
+class Forge(Protocol):
+    # base main, oldest first, every page
+    def open_pull_requests(self) -> Iterator[PullRequest]: ...
+    def pull_request(self, number: int) -> PullRequest: ...
+    # of the current head; at most limit, and never more than 3000
+    def changed_files(self, number: int, limit: int = 3000) -> list[ChangedFile]: ...
+    # runs of submission-check.yml, event pull_request, for the head of each pull request, the
+    # newest first; a number that is missing: they could not be read
+    def check_runs(self, pulls: Sequence[PullRequest]) -> dict[int, list[CheckRun]]: ...
+    # a job with started_at and a runner name exists
+    def job_started(self, run: CheckRun) -> bool: ...
+    def account_created(self, login: str) -> datetime | None: ...
+    # None: the branch does not exist
+    def branch_head(self, name: str) -> str | None: ...
+    # bare filtered fetch, ls-tree -z
+    def fetch_tree(self, head_sha: str, directory: str) -> list[TreeEntry]: ...
+    # None: not transferred (204,800 bytes or more)
+    def blob_size(self, entry: TreeEntry) -> int | None: ...
+    # refuses a blob above limit
+    def read_blob(self, entry: TreeEntry, limit: int) -> bytes: ...
+    def comment(self, number: int, body: str) -> None: ...
+    def close(self, number: int) -> PullRequest: ...
+    def reopen(self, number: int) -> PullRequest: ...
+```
+
+- `GitHubForge(repository: str, token: str, *, workdir: Path, api: str =
+  "https://api.github.com", git: str = "https://github.com", keep: int = 0)`:
+  REST through `urllib.request` with `Accept: application/vnd.github+json` and
+  the API version header; git over HTTPS into bare repositories under `workdir`
+  (the commands of §14.9.2); `check_runs` and `job_started` as below;
+  `account_created` uses `GET /users/{login}`; `branch_head` uses `GET
+  /repos/{o}/{r}/git/ref/heads/{name}`, and `git ls-remote` when the REST
+  interface is not available, so that a run whose requests are used up can
+  still record. `keep` is the number of requests of the hour that this object
+  leaves unused (300 *(prov.)* in `plan`). A read is tried three times, a write
+  once. The token stays with GitHub: redirects are refused, further pages are
+  read on the API host only, and git gets the token through `GIT_CONFIG_*`
+  variables, never as an argument. Tested against JSON fixtures written by hand
+  from the documented format, not recorded, and without network: pagination,
+  `action_required` runs are not completed, a run without a started job,
+  `head.repo` null, a closed pull request read again. The behaviour against
+  GitHub itself is not verified before the practice round.
+- `check_runs` lists `GET
+  /repos/{o}/{r}/actions/workflows/submission-check.yml/runs`, 100 runs a page,
+  with at most 200 requests *(prov.)* in all: one listing of every run of the
+  workflow if it has no more pages than there are pull requests, and at most
+  100 pages; if it has more, or if a new run moved the pages while they were
+  read, one listing per head commit (`head_sha=<head>&event=pull_request`), the
+  pull requests that were opened first and the first of every account before
+  the others. Anyone can make runs for a public commit; if they do not fit on
+  one page, the runs of the author are asked for alone (`actor=<login>`).
+  `job_started` reads `GET /repos/{o}/{r}/actions/runs/{id}/jobs`; `plan` asks
+  it for at most 5 completed runs per pull request, until one has a started
+  job.
+- `LocalForge(root: Path)`: `root/base.git` (a bare repository, made by the
+  caller, whose `refs/heads/main` stands for `main` and `refs/pull/<n>/head`
+  for pull requests), `root/pulls/<n>.json` (the fields of `PullRequest` and
+  the changed files), `root/runs/<run_id>.json` (the fields of `CheckRun` and
+  `job_started`), `root/accounts.json` (login → creation time),
+  `root/comments/<n>.jsonl` (one JSON string per comment). Same semantics as
+  `GitHubForge`, including the filter on the size of a blob.
+
+#### 14.9.9 The site
+
+`python -m leaderboard.build_site --results DIR --amendments DIR --rules DIR
+--suite NAME --out DIR [--ledger-commit SHA] [--repository OWNER/NAME]`,
+standard library only. It reads the result records of the suite (highest
+revision per submission), the amendments and the rules file, and writes into
+`--out`:
+
+- `index.md`: the leaderboard page of the mkdocs site
+  (`docs/leaderboard/index.md`), whose tables are raw HTML block elements
+  written by the script, pre-sorted (§14.8.3), with no JavaScript and no
+  external resource in the tables; below them the reading rules, the notes of
+  the rows, the withdrawn pull requests (`Pull request <N>, <date>: <reason>`,
+  the reason one of the sentences of §14.9.5; no link, no submission id, no
+  text of the participant), the rules version, the build time and the ledger
+  commit;
+- `leaderboard.csv` and `leaderboard.json` (`{"schema": 1, "suite",
+  "rules", "built_at", "ledger_commit", "rows": [...]}`): the same rows for
+  reuse, in the order of the frequency table and without withdrawn entries.
+
+The amendments are applied while the rows are made, and the three files are
+written from the same rows, so a redaction holds for all of them. The numeric
+account id is in none. `--repository` (default: the variable
+`GITHUB_REPOSITORY`) is needed for the links to pull requests, records and the
+ledger commit; without it they are plain text. The build time is
+`SOURCE_DATE_EPOCH` if that variable is set, else the clock. An empty
+`--ledger-commit` means that there is no ledger yet. A refused file or
+argument gives exit 2 and one line `build_site: <file>: <reason>`, and nothing
+is written.
+
+With no results directory it writes a page that says `No results yet.`,
+so the site builds on every checkout. `docs/leaderboard/index.md` is
+committed as that placeholder and overwritten only in workflow checkouts;
+`docs/leaderboard/leaderboard.csv` and `.json` are in `.gitignore`.
+
+Columns per target table: rank; method (linked to the pull request), authors;
+badge `code` linked to `code_url` and `paper` to `paper_url`; declared track
+and the badges `derived` (`derived_from` is not empty) and `similar`
+(`derived_auto` is not empty, withdrawn entries left out; a note of the row
+says how many files agree with which entry); `L0` … `L4T` (hidden `mean ± sd`,
+`*k` when `n_floored` = k > 0, the mark on the header); sort key; open; open −
+hidden ± its standard error; submitted by (login and the number of scored
+submissions of the account in the suite); `scored_at`; suite, rules, insbench
+and numpy of the scorer. `team` stands beside the authors; `description` is
+only in the CSV and the JSON. Below each table one folded `<details>` block per
+cell holds the view of that cell (§14.8.3), again with every entry.
+
+Keys of a row in `leaderboard.json`: `submission_id`, `revision`, `reference`,
+`rank` (or null), `method`, `authors`, `team`, `description`, `code_url`,
+`paper_url`, `track` (after a `retrack`), `declarations`, `derived`, `similar`,
+`derived_auto` (as in the record, without withdrawn entries), `n_files`,
+`scores` (as in the record), `summary` (target → `sort_key`, `open`,
+`open_minus_hidden`, `open_minus_hidden_se`), `pull_request`, `login`,
+`scored_submissions`, `scored_at`, `suite`, `rules`, `insbench`, `numpy`,
+`notes` (list of `text`, `date`, `issue`). The CSV has the same rows: these
+keys as columns, with `declarations` reduced to `derived_from` and
+`derived_auto` written as `<id>:<files>`, separated by spaces, then per target
+`<target>.<summary key>` and
+`<target>.<cell>.{hidden,open}_{mean,sd,n_worlds,n_floored}`. In both files a
+withdrawn id in `declarations.derived_from` reads `[withdrawn]`.
+
+**Escaping.** In every string from a submission, an amendment or GitHub,
+control, format, surrogate, private-use and unassigned characters and U+2028
+and U+2029 are first spelled out as their Python escape (`\u202e`), so that no
+text is hidden or reordered; U+200C and U+200D stay between two letters. On the
+page every ASCII punctuation character but `.`, `,` and `-` is then a character
+reference (no math, code, snippet or template processing of submitted text by
+mkdocs extensions), and the text stands in `<bdi>`. The tables and lists carry
+`data-search-exclude`, so the search index of the site holds no submitted text.
+Markdown is never generated from submitted text. A URL becomes a link only if
+it matches the pattern of §14.7.2 and its host is in `link_hosts` of the rules
+file, with `rel="nofollow noopener noreferrer"`; an https URL on another host
+is printed escaped and unlinked, and a value that does not match the pattern is
+replaced by `[not an https URL]` in all three files. **JSON**: `<`, `>` and `&`
+are written as `\u003c`, `\u003e` and `\u0026`. **CSV**: `csv.writer` with
+`QUOTE_MINIMAL`; every text cell (a value from a submission, an amendment or
+GitHub) that begins with `=`, `+`, `-` or `@` gets the prefix `'`; the rule
+also holds after white space and quotation marks, for the full-width forms of
+the four characters, and after `;`, which separates cells in locales with a
+decimal comma (not tried with a spreadsheet program); numeric cells are the
+`repr` of the rounded float and are never prefixed.
+
+**`pages.yml`** (D-169; package DOCS). Triggers of §14.9.1, with the
+fallback written but commented out:
+
+```yaml
+  # schedule:                        # fallback if workflow_run does not fire after a
+  #   - cron: "11 6 * * *"           # scheduled or event-started sweep
+```
+
+`permissions: {}`; `concurrency: {group: pages, cancel-in-progress:
+false}`. Job `build` (`ubuntu-24.04`, `contents: read`, `pages: read`):
+checkout of the event's ref (`main` for push and `workflow_run`; a dispatch from another branch builds it and `deploy` is skipped, D-205); the step "Ledger branch" asks GitHub whether the branch `leaderboard-data`
+exists (`GET /repos/{o}/{r}/git/matching-refs/heads/leaderboard-data`, an empty
+list if not), and only if it does it is checked out at `ledger`; a failure of
+the question or of the checkout stops the job, so that an empty table never
+replaces a filled one; on a `workflow_run` event a step reads the
+deployed `leaderboard/leaderboard.json` (the URL from `GET
+/repos/{o}/{r}/pages`, field `html_url`) and sets `skip=true` when its
+`ledger_commit` equals `git -C ledger rev-parse --verify -q HEAD`; any failure of
+that step means "deploy". Unless `skip`: install, `python -m
+leaderboard.build_site --results ledger/leaderboard/results/$LB_SUITE
+--amendments leaderboard/amendments --rules leaderboard/rules --suite
+"$LB_SUITE" --out docs/leaderboard --ledger-commit "$(git -C ledger
+rev-parse --verify -q HEAD 2>/dev/null)"` (empty when the ledger branch does
+not exist yet; plain `rev-parse HEAD` prints the word `HEAD` in an empty
+checkout) with `LB_SUITE: ${{ vars.LEADERBOARD_SUITE
+|| 'suite-2027.1' }}`, `mkdocs build --strict`, upload of the Pages
+artifact. Job `deploy` (`pages: write`, `id-token: write`, environment
+`github-pages`) runs if `build` did not skip and the guard of §14.9.1
+holds. The scoring workflow holds no Pages permission, and the deploying
+workflow names no key environment; a failed site build does not turn a
+scoring run red. The chain `Submission check` → `Leaderboard scoring` →
+`Site` is three `workflow_run` levels, within GitHub's limit.
+
+#### 14.9.10 The suite workflows
+
+Package WF; commands and options of `insbench suite` as in §14.6.
+
+**`suite-open.yml`** (`Suite (open)`; no secret; it tests that the checked-out
+code reproduces the suite; gate G5 with `suite-hidden.yml`). `concurrency:
+{group: suite-open-${{ github.event.pull_request.number || github.run_id }},
+cancel-in-progress: true}`: a new push to a pull request replaces the run
+before it, and every other run is on its own, so that a push to `main` never
+cancels a run that G5 counts. Job `reproduce`, `strategy.fail-fast: false`,
+matrix {`ubuntu-24.04`, `macos-15`, `windows-2025`} × {Python 3.11 with
+`--resolution lowest-direct`, Python 3.14 with `--resolution highest`}, 45
+minutes *(prov.)*: checkout; `astral-sh/setup-uv` (`enable-cache: false`,
+`activate-environment: true`); `uv pip install --resolution <r> -e .`; a step
+that prints the versions of Python, numpy, scipy and pandas and the processor;
+`python -m insbench suite verify --suite suite-practice --regenerate --all
+--key-file leaderboard/practice.key`; `python -m insbench suite verify --suite
+suite-2027.1 --regenerate --open`, on `pull_request` with `--tasks L0-O01
+L1-O01 L2-O01 L3-O01 L4-O01 L4T-O01`, one task per cell (the option list is
+chosen by a step that reads `GITHUB_EVENT_NAME`, not by event text in `run:`).
+
+**`suite-hidden.yml`** (`Suite (hidden)`; `concurrency: {group:
+suite-hidden, cancel-in-progress: false}`; env `SUITE: ${{ inputs.suite
+|| 'suite-2027.1' }}`, `MODE: ${{ inputs.mode || 'verify' }}`):
+
+| Job | Needs | Permissions, environment | Steps |
+| --- | --- | --- | --- |
+| `wheel` | — | `contents: read` | as in `leaderboard-score.yml` |
+| `generate` | `wheel` | `contents: read`; the environment expression of §14.9.1; 90 minutes *(prov.)* | checkout of `main` (sparse `leaderboard`, `.github/actions`); the composite action with `suite: ${{ env.SUITE }}`; the step "Manifest status" without key: in mode `verify` it prints `manifest not complete`, also into the summary of the run, and the job ends green without a check when the package manifest is not `complete`; the step **Hidden suite** (the only step with `INSBENCH_SUITE_KEY`): mode `build`: `python -m insbench suite build --suite "$SUITE" --all --archives --out "$RUNNER_TEMP/dist" --lock "leaderboard/env/$SUITE.txt" --commit "$GITHUB_SHA" --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$SUITE/" --key-env INSBENCH_SUITE_KEY --quiet` (which refuses as D-164 says); mode `verify`: `python -m insbench suite verify --suite "$SUITE" --hidden --regenerate --key-env INSBENCH_SUITE_KEY --quiet` (rows, column names, column digests and JSON digests of every regenerated hidden file against the committed manifest, §14.6.8; never bytes; no download); mode `build`, without key: `python -m insbench suite verify "$RUNNER_TEMP/dist" --suite "$SUITE" --all --files --manifest "$RUNNER_TEMP/dist/manifest.json"`, then upload `suite-public-<attempt>` (7 days): the archives, `manifest.json`, `postcodes-2000.csv.gz` and `README.txt`, exactly the assets of the release |
+| `draft-release` | `generate` | `contents: write`; no environment, no secret; `if: ${{ github.ref == 'refs/heads/main' && inputs.mode == 'build' }}` (GitHub does not allow the context `env` there); 30 minutes *(prov.)* | download `suite-public-<attempt>`; `gh release create "$SUITE" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$SUITE" --notes "$SUITE" dist/*.zip dist/manifest.json dist/postcodes-2000.csv.gz dist/README.txt` with `GH_TOKEN: ${{ github.token }}`; the owner publishes the draft (runbook step 22) |
+
+On a public repository a workflow artifact is readable by any signed-in
+user, so starting a build of `suite-2027.1` is the publication of its
+hidden files; the environment `suite-2027-1-build` makes it the owner's
+approval click (D-164).
+
+#### 14.9.11 Threats
+
+What one hostile pull request, account or group of accounts can do:
+
+| Attack | Effect under this design |
+| --- | --- |
+| Changed workflow files or code in the pull request | They run only in `submission-check.yml` (no secret, read token). The sweep rejects the pull request (E401); privileged jobs run the files of `main` |
+| A poisoned artifact or output of the untrusted run | None is read: `queue`, `reserved`, `results` and the wheel are written and read inside one run of the trusted workflow; the conclusion of the check run is not trusted, only the existence of a completed run of the right author and head repository |
+| Oversized files, too many files | the count of changed files first; blobs of 204,800 bytes or more are never transferred, and a fetch writes at most 128 MiB *(prov.)*; exact sizes before any content is read |
+| Another head commit while the rules are applied | the pull request is read again after its file list and must have the same head; `reserve` requires the validated head after the close |
+| Malformed files | `submission.json`: size cap, duplicate-key and constant hooks, exact key set and types; `.npy`: exact length and header equality, then `frombuffer`; no other parser exists |
+| Odd names, path traversal | names compared as exact strings (from `ls-tree -z`) with the set derived from the manifest; the bot writes files under its own names; names are printed through `show()` |
+| Script injection through title, branch or metadata | no event text in a `run:` block; JSON built by `json.dumps`; comments fenced and sanitised (§14.9.6); the site escaped (§14.9.9) |
+| Mentions, links, images or huge bodies in comments | every participant value is inside a fence, `show()`-cut to 80 characters; body cut at 20 000 *(prov.)*; the result comment does not repeat free text |
+| Exfiltration of the key through logs | no pull-request byte is executed or imported where the key is; the key is in one step, which reads no submission and no ledger record and prints one fixed line; truth tables live in `$RUNNER_TEMP` for two steps and are deleted under `always()`; never uploaded |
+| Truth through error messages or timing | validation is complete before the key exists in any process; after the key only E900 exists; `task_score` is total on validated input; the run time is the regeneration of the queued cells |
+| A stalled queue: many pull requests of one account, stale ones, a head commit that fails `fsck` or always ends void, a deleted fork, an API error | paging over all open pull requests, terminal events dropped before any call; the accounts take turns, heads that ended `void` come after the others and heads without a completed check run after these (§14.9.2); every per-pull-request block maps an exception to E499, while an outage of GitHub or of the runner rejects nobody (§14.9.2); stale rejected and E504 pull requests closed after 30 days *(prov.)* |
+| Passing the approval gate: an expired approval run, a head commit shared with an approved pull request | E504 requires a completed run of the same head repository and actor with a started job; accounts younger than 30 days *(prov.)* need a maintainer's label; a deleted author gets E499 |
+| A free look at a Score before the quota is debited | `reserve` closes the pull request and writes the counting event before `score` runs |
+| Copying the top entry with tiny changes | E405 for identical files; the sketch sets `derived_auto` (badge "similar") when three quarters of the kept predictions agree; not caught, and stated so: averages, copies scaled by more than 0.1 %, copies with more than a quarter of the 64 public positions changed |
+| Overtaking: the public files of a waiting pull request handed in first under another account | the place in the queue is the first check run of the present head commit, so an old draft that receives the files is behind; a candidate waits for one with an earlier place whose files agree. Residual: while a run waits for approval (E504; with the strict setting of runbook step 8 every run of an outside contributor does), a copy whose check has completed can be scored first, and the original gets E405, which is final for its head commit. Then a maintainer withdraws the copy and the author pushes a new commit |
+| Marking the entry of somebody else as a copy | nobody can plant a file that agrees with later honest ones, except by handing in a model that others will fit too; constant files are not compared, the text gives the number of agreeing files and no verdict, and a withdrawn entry is compared with nothing |
+| Many pull requests or accounts | each head commit is decided once; the accounts take turns; E503 after 10 rejections in 7 days, before a file is listed (one comment per head commit remains); E502 bounds the scored submissions per day over all accounts; §14.8.7 bounds what selection and probing gain. Residual: every further account has a turn of its own, and 20 accounts older than 30 days that each close a pull request between `validate` and `reserve` fill a run without a slot debited |
+| A practice round spending real quota or breaking the MAC check | events, quotas, E404, E405 and `verify_ledger` are scoped to the suite |
+| Forged or edited ledger records | need write access; the MAC is verified at every sweep and a mismatch stops scoring; jobs refuse non-additive commits; the branch ruleset blocks force pushes and deletion |
+| Cache poisoning across workflows | no cache in any workflow that names a key environment |
+| Unpinned code in the key-holding job | the wheel is built in a job without secrets, by a build back end pinned by hash (`leaderboard/env/build.txt`), and installed by hash; dependencies by hash, never as source distributions; no build back end, no `setup-python`, no checkout of `insbench/` where the key is |
+| A wrong world or a drifted environment | the truth gate of D-162 fails closed: E900, `void`, nothing published |
+| API requests used up by large pull requests or many check runs | at most one changed file more than the limit of E103 is read, the check runs are listed with at most 200 requests *(prov.)*, the jobs of at most 5 runs per pull request are looked up, and `plan` leaves 300 requests *(prov.)* to the later jobs; not measured against GitHub |
+| Formula injection through the CSV | the prefix rule |
+| Anyone with write access to the repository | can change `main` and so the privileged workflow; the environment branch rule stops branch workflows, not a merged change. Left open by design: `main` needs review (ruleset, CODEOWNERS on `.github/`, `leaderboard/`, `insbench/suite/`) |
+
+#### 14.9.12 The rehearsal
+
+`python -m leaderboard.rehearsal --workdir DIR [--suite suite-tiny|suite-practice] [--keep]`
+(default `suite-tiny`) plays participant, bot and site on one
+machine with `LocalForge` and the public practice key
+(`leaderboard/practice.key`); it stands in for the acceptance of the
+overview ("an external participant submits without help") until the
+practice round in public (X10), and it is reported as "rehearsed", never
+as "accepted". It runs, each step a separate process with its own
+environment (the key only in the environment of `truth`):
+
+1. **Suite**: `insbench suite build --all --archives` of the suite with the
+   practice key into `DIR/release/` and `insbench suite verify` of it.
+2. **Participant**: `DIR/base.git` with the working tree's `leaderboard/`,
+   `.github/` and `insbench/suite/data/<suite>` as `main`, with four
+   differences: `scored_per_utc_day` is raised from 3 to 20, because the round
+   scores more entries in one day than the rules allow; `suite-tiny` gets the
+   rules of `suite-practice` under its own name; a stand-in replaces
+   `leaderboard/env/<suite>.txt` if there is none; amendments are left out,
+   because they name results that this ledger does not have. Fits `Null` and
+   `PoissonGLM` per task on `load_part` (C1), `PoissonGLM` without
+   `vehicle_model` and `postcode` and on at most the first 40,000 training
+   policies; `write_predictions`; `insbench suite finalize` with `--licence
+   CC0-1.0` and every `--declare`; `insbench suite check-submission
+   --score-open`; a commit on a branch registered as a pull request with a
+   completed check run.
+3. **Hostile and edge cases**: an invalid directory (one wrong size, one extra
+   file); a fourth scored submission of one account (E501); 25 stale rejected
+   pull requests ahead of a valid one (they share one head commit, that of
+   `main`, because `plan` decides them from the ledger alone); a head commit
+   that fails `fsck` (E499); a pull request whose fork is gone (`head_repo`
+   null, E499); a pull request whose check run belongs to another author
+   (E504); an account younger than 30 days without and with the label; a method
+   name and a description with markup, a mention and a backtick fence; a
+   near-copy of the reference row's files with one prediction in ten halved and
+   the others changed by up to 0.02 % (`derived_auto`, badge "similar", the
+   sentence in the comment and on the page). Together 38 pull requests.
+4. **Bot**: `sweep plan`, `sweep validate`, `sweep reserve`, `sweep truth`,
+   `sweep score`, `record`, with the arguments of the workflow steps (`LB_ENV`
+   is empty for `suite-tiny`, which has no environment on GitHub), in three
+   runs: one in mode `reference` that scores a row of the maintainers; then,
+   after 25 rejections dated 40 days back are appended to the ledger, the sweep
+   over all cases; then a second sweep.
+5. **Site**: `build_site` on the local ledger.
+
+It asserts: each scored result equals `Task.evaluate*` on the regenerated
+tasks, floored, averaged and rounded; predictions equal to the true values
+score 1.00 with sd 0.00; every hostile case gets its code and the valid pull
+request behind the 25 stale ones is scored; the second sweep writes nothing;
+every ledger commit only adds files; `verify_ledger` passes and detects one
+flipped bit at about 64 positions spread over a result file; no output of any
+step and no file outside `DIR/truth` contains the key, the MAC key, a task key,
+a derived seed in decimal or hex, or the digits of a truth value or of an
+unrounded hidden Score; every comment keeps participant text inside its fence;
+the HTML and CSV hold the escaped and prefixed forms.
+
+The search for digits looks for the first 12 digits of a truth value (15
+inside `DIR/release/`) and the first 10 of a Score, cut and rounded: the
+sketch of a published record holds the float32 image of a prediction, which
+agrees with a true value in about 7 digits. A number printed with fewer
+digits is not found. `exposure` is not searched, because most of it is
+published, and `leaderboard/practice.key` itself is exempt.
+
+Exit 0: rehearsed; 1: a step or a check failed, and DIR is kept; 2: invalid
+arguments, such as a DIR that is not empty. Without `--keep` DIR is emptied
+after a success. The rehearsal shows nothing about GitHub itself:
+permissions, environments, artifacts, approvals and the API.
+
+Runtime, measured on a 10-core Apple laptop shared with other runs, not idle:
+`suite-tiny` (in the fast set) 61 s and 93 s in two runs, largest process 0.74
+GB; `suite-practice` (under `--runslow`) 234 s at a load average of about 9,
+largest process 1.12 GB, 720 MB of disk, before the queue and agreement rules
+of D-223 and not repeated since.
+
+#### 14.9.13 Tests
+
+| File (package) | Proves |
+| --- | --- |
+| `tests/suite/test_submission.py` (SUBMIT) | every rule of §14.7 and every message E101-E309 by a minimal bad input (exact text); `npy_header(n)` equals `numpy.lib.format.write_array_header_1_0` for the lengths of §14.7.1 at both ends of the numpy range; float32 bounds; `write_predictions` reorders by id, refuses a non-permutation and a wrong id digest, writes atomically; round trip write → read; hypothesis: arbitrary bytes and mappings raise only `SubmissionError` and never reach `numpy.load` or `pickle` (both monkeypatched to fail); no message depends on the truth or the key |
+| `tests/suite/test_scoring.py` (SUBMIT) | `task_score` equals `Report.score` of `Task.evaluate*` to $10^{-12}$ on open tasks of `suite-tiny` at levels 0-4 and the three targets; the truth scores 1; floor, mean, sd ($n - 1$), `n_floored`, half-even rounding equal to `round`; keys are cell labels and `L4`, `L4T` are distinct; hypothesis: range-limit predictions against extreme truths give a finite Score and no warning; the result holds only the published fields |
+| `tests/suite/test_cli.py` (CLI) | `pack`, `finalize` (missing `--declare`, `--licence` required, refresh keeps fields), `check-submission` (exit 0, 1, 2; `--json`; `--score-open`), `score` (exit 3 prints only E900; a key is never accepted as an argument value) on `suite-tiny`; `--help` says provisional |
+| `tests/leaderboard/test_sweep.py` (LB) | with `LocalForge`: every transition of §14.9.3; E401-E405, E499, E501-E504 at the window edges; reserve before score (a pull request reopened after reservation still costs a slot); a moved head at `reserve`; idempotence; the 20-candidate cap; the order of the queue (places, turns, `void` heads, heads without a completed run); E503 before the files are listed; candidates that wait for an earlier one with agreeing files; withdrawn entries; `LB_SKIP`; the stale rule; `n_decided` from `validate`; the variable-pair check; `truth` and `score` print only their fixed lines and map any exception (a truth source that raises with a secret in its message) to E900 |
+| `tests/leaderboard/test_ledger.py` (LB) | canonical JSON stable; event, result, rules and amendment schemas; append-only refusal; MAC verify, tamper detection, other suites not read; the sketch and agreement rule at its edges (48 of 64, constant files); the fixed reasons of `withdraw` |
+| `tests/leaderboard/test_comments.py` (LB) | hostile strings (mentions, links, images, fences, control and bidirectional characters, 32 kB values) stay inside the fence and are cut; the body cut |
+| `tests/leaderboard/test_build_site.py` (LB) | ordering, ties, incomplete rows, the three tables, open − hidden, amendments (each action), revisions, the mark and "mark pending"; `<script>`, `javascript:` and off-list hosts appear escaped or unlinked; the CSV prefix rule; an empty ledger builds |
+| `tests/leaderboard/test_forge.py` (LB) | `GitHubForge` against hand-written fixtures (§14.9.8); `LocalForge` equals it on the same scenario; outages and faults of one pull request are told apart; the bounds on lookups, fetches and listings; one listing of all check runs or one per head commit |
+| `tests/leaderboard/test_quotas.py` (LB) | E501-E504 (age) and the stale rule as functions of events, rules file and time, one second on either side of the window edges |
+| `tests/leaderboard/test_budget.py` (LB) | the bounds on the API requests of `plan`, and that `plan` leaves requests for the later jobs |
+| `tests/leaderboard/test_stdlib.py` (LB) | the standard-library-only modules import under a hook that refuses `numpy`, `pandas`, `scipy`, `insbench` |
+| `tests/leaderboard/test_rehearsal.py` (LB) | §14.9.12 (`suite-tiny` fast, `suite-practice` slow) |
+| `tests/test_baseline_runner.py` (BASE) | the rows and their targets; the declarations; the files of `finalize` pass `read_submission`; refused and unconverged fits; stale files of another suite, code or data are refused; no world outside 0-99 is built; the page is a function of `open_scores.jsonl`; all rows on `suite-practice` (slow) |
+| `tests/test_workflows.py` (WF) | parses every workflow with PyYAML (never skipped, D-183) and holds it against 22 rules, each shown to work by a broken copy of a workflow: the table of §14.9.1 (triggers, top and job permissions, environments, guards, whose conditions are also evaluated for the cases that matter by a small reader of the expressions, which was not compared with GitHub's own); `INSBENCH_SUITE_KEY` in exactly one step of one job per workflow, and in no other file; `jobs.score.environment` is exactly `${{ vars.LEADERBOARD_ENV }}`; no `pull_request_target`, no checkout of a pull-request ref, no cache, no `actions/setup-python` in a key workflow; the composite action is the only installer in jobs with a key environment; those jobs run on `ubuntu-24.04`; sparse checkouts without `insbench/` in `validate` and `score`; the credentials of the ledger checkouts; no `${{ github.event` or `head_ref` in a `run:`; every `uses:` has a 40-hex ref; fixed runner labels and timeouts; what each artifact is called and holds, and that every download has an upload; the contexts that GitHub allows at a place; `pages.yml` has the `workflow_run` trigger, the commented `schedule`, no key environment, and no `continue-on-error` on the question for the ledger branch or on its checkout. It also runs the shell steps with stand-ins for `uv`, `gh` and insbench, and checks the lock files: header, a hash for every package, the dependencies of `pyproject.toml`, the build back end |
+
+### 14.10 Public interface at 1.0 and the card schema
+
+Decisions: D-175 (owner-approved: the whole interface bundle, the breaking
+items included, and the declaration of internal modules), D-178 (reading of
+cards) and D-217 (card schema 4 stays), D-176 (§14.11), D-039, D-060, D-150. The public Python API of
+major 1 is exactly two export lists, `insbench.__all__` and
+`insbench.baselines.__all__` (stable), plus the namespace `insbench.suite`
+(provisional). Type annotations of stable names are part of the contract
+(the package ships `py.typed`). Everything below holds from `1.0.0.dev0` on;
+the snapshot of §14.10.5 pins it.
+
+#### 14.10.1 Stable names
+
+`insbench.__all__` has 15 entries: 14 names and `__version__`, in this
+sorted order: `Calibration`, `Card`, `Ceilings`, `Dataset`, `Report`,
+`ReproducibilityWarning`, `Task`, `WorldError`, `__version__`, `evaluate`,
+`evaluate_pure_premium`, `evaluate_severity`, `list_levels`, `make_task`,
+`postcode_table`. `insbench.baselines.__all__` has 12 names, unchanged
+since 0.4. Both pins of the top-level list change together:
+`tests/test_api.py` and `tests/test_package.py:10-23`.
+
+| Name | Kind | Signature at 1.0 | Notes |
+| --- | --- | --- | --- |
+| `make_task` | function | `make_task(level: int = 0, *, n_policies: int = 100_000, dgp_seed: int = 0, seed: int = 0, overrides: Mapping[str, object] \| None = None) -> Task` | unchanged; seeds may be Python or numpy integers, not `bool` (`check_seed`); raises `TypeError`, `ValueError`, `NotImplementedError`, `WorldError`; calls `check_numpy()` once before any draw and may warn `ReproducibilityWarning` (§14.11.4) |
+| `list_levels` | function | `list_levels() -> pd.DataFrame` | columns `level, name, since, available, structure, description`, then one per knob in `KNOB_NAMES` order (29, §13.1); columns may be added in a minor release, select them by name |
+| `postcode_table` | function | `postcode_table(n_postcodes: int) -> pd.DataFrame` | unchanged (D-088) |
+| `Task` | class | constructor internal | members in §14.10.3; identity equality, hashable |
+| `Dataset` | class (frozen dataclass) | `Dataset(policy_id, X, exposure, claim_count, claims=None, start_date=None)`; field annotations `policy_id: NDArray[np.int64]`, `X: pd.DataFrame`, `exposure: NDArray[np.float64]`, `claim_count: NDArray[np.int64] \| None`, `claims: pd.DataFrame \| None`, `start_date: NDArray[np.datetime64] \| None` | the only public constructor among the data classes; field order frozen; `claim_count` has no default and may be `None` (§14.10.2) |
+| `Report` | class (frozen dataclass) | constructor not covered | 15 fields and `to_dict()` (§14.10.3) |
+| `Calibration` | class (frozen dataclass) | constructor not covered | re-export of `insbench.metrics.Calibration`, the type of `Report.calibration` |
+| `Ceilings` | class (frozen dataclass) | constructor not covered | 6 fields and `to_dict()` |
+| `Card` | class (frozen dataclass) | constructor not covered | schema 4 (§14.10.6) |
+| `WorldError` | exception | `class WorldError(RuntimeError)` | re-export of `insbench.components.WorldError` (defined in `insbench/components/_numerics.py`, `__module__` unchanged); raised by `make_task` when a world cannot be built |
+| `ReproducibilityWarning` | warning | `class ReproducibilityWarning(UserWarning)` | defined in `insbench/_numpy.py` (§14.11.4) |
+| `evaluate` | function | `evaluate(pred_rate: ArrayLike, /, *, lambda_true: ArrayLike, exposure: ArrayLike, claim_count: ArrayLike) -> Report` | re-export of `insbench.metrics.evaluate`, whose prediction becomes positional-only; every keyword is required |
+| `evaluate_severity` | function | `evaluate_severity(pred_severity: ArrayLike, /, *, mu_true: ArrayLike, lambda_true: ArrayLike, exposure: ArrayLike, claim_count: ArrayLike, claim_policy: ArrayLike, claim_amount: ArrayLike) -> Report` | as above; `claim_policy` is the position (0 to $n-1$) of each claim's policy, `claim_amount` its amount |
+| `evaluate_pure_premium` | function | `evaluate_pure_premium(pred_premium: ArrayLike, /, *, pp_true: ArrayLike, exposure: ArrayLike, claim_count: ArrayLike, total_amount: ArrayLike, power: float = 1.5) -> Report` | as above |
+| `__version__` | `str` | PEP 440 | §14.11.1 |
+
+`ArrayLike` is `numpy.typing.ArrayLike`. The three top-level scorers take
+every array by position (a pandas `Series` index is ignored); the caller
+aligns rows by `policy_id`; `exposure` is the clean exposure. On the clean
+test part of a task, `insbench.evaluate(p, lambda_true=..., exposure=...,
+claim_count=...)` equals `task.evaluate(p, on=test)` as `Report` (likewise
+for severity and pure premium; test at levels 0, 2 and 4 with `dgp_seed` 0,
+equality of `Report`). There is no form without claims (optional
+arguments wait for a consumer in 1.x).
+
+`insbench.baselines` (12 names):
+
+| Name | Kind | Signature at 1.0 |
+| --- | --- | --- |
+| `Model` | `runtime_checkable` protocol | `fit(self, data: Dataset) -> Self`; `predict(self, data: Dataset) -> NDArray[np.float64]` |
+| `FrequencyModel` | `runtime_checkable` protocol | as `Model`; the prediction is an annual claim frequency |
+| `Null` | class | `Null(*, target: str = "frequency")` |
+| `Oracle` | class | `Oracle(task: Task, *, target: str = "frequency")` |
+| `PoissonGLM` | class | `PoissonGLM()` |
+| `PoissonGAM` | class | `PoissonGAM(*, n_knots: int = 6)` |
+| `GammaGLM` | class | `GammaGLM()` |
+| `PoissonGLMM` | class | `PoissonGLMM(*, spatial: bool = True)` |
+| `LightGBMPoisson` | class | `LightGBMPoisson(**hyperparameters: Any)` (was `**params`); the allowed keys and value checks are unchanged (D-044) |
+| `LightGBMTweedie` | class | `LightGBMTweedie(**hyperparameters: Any)` (was `**params`) |
+| `coefficient_recovery` | function | `coefficient_recovery(task: Task, model: PoissonGLM \| GammaGLM \| None = None, *, target: str = "frequency") -> CoefficientRecovery` |
+| `CoefficientRecovery` | class (frozen dataclass) | constructor not covered; fields in §14.10.3 |
+
+#### 14.10.2 Unlabelled datasets and `Dataset.from_frame`
+
+**`claim_count=None`** (D-175, owner-approved). `Dataset.claim_count:
+NDArray[np.int64] | None`. A dataset without counts is *unlabelled*; it
+has `claims is None`.
+
+- `len`, `X`, `exposure`, `start_date`, `policy_id` and `predict` of every
+  baseline work on it.
+- `fit` (every baseline, `Oracle` included), `Task.evaluate`,
+  `Task.evaluate_severity`, `Task.evaluate_pure_premium`, `Task.ceilings`,
+  `coefficient_recovery` and anything else that needs labels raise
+  `ValueError("<subject> needs claim counts; this dataset has none (an
+  unlabelled part)")`. `<subject>` is the qualified name of the callable:
+  `Task.evaluate`, `Task.evaluate_severity`, `Task.evaluate_pure_premium`,
+  `Task.ceilings`, `coefficient_recovery`, or `<class name>.fit` (for
+  example `PoissonGLM.fit needs claim counts; this dataset has none (an
+  unlabelled part)`). The check comes after the type check of the dataset
+  and before any other.
+- The identity rule of a task (D-037, D-102, D-126) on an unlabelled
+  dataset compares `policy_id`, `start_date` and, on a task without
+  defects, `exposure`, and skips the count comparison. So `Task.truth(on)`
+  and `Oracle(task).predict(on)` work on an unlabelled part of the task;
+  `Task.clean_data(on)` returns an unlabelled dataset (`claim_count` and
+  `claims` `None`).
+- `to_frame()` omits the column `claim_count` (columns `policy_id`, the
+  columns of `X`, `exposure`, `start_date` when present).
+- `Dataset.__eq__` treats two `None` as equal; `None` against an array is
+  unequal.
+- Constructor: `claims` given with `claim_count=None` raises
+  `ValueError("claims must be None when claim_count is None (an unlabelled
+  part has no claims)")`. The positional order is unchanged: `claim_count`
+  is still passed, `None` included.
+- Pickling revalidates through the constructor, as for a labelled dataset.
+
+**`Dataset.from_frame`**:
+
+```python
+@classmethod
+def from_frame(cls, frame: pd.DataFrame, *, claims: pd.DataFrame | None = None,
+               feature_dag: Mapping[str, Any] | None = None) -> Dataset
+```
+
+1. `frame` must be a `pd.DataFrame` (`TypeError("frame must be a pandas
+   DataFrame, got <type name>")`); rows are taken by position, the index
+   is ignored.
+2. `policy_id` and `exposure` are required (`ValueError("the frame has no
+   column '<name>'; Dataset.from_frame needs policy_id and exposure")`).
+   `claim_count` and `start_date` are optional. Every other column is a
+   feature, in frame order. The reserved names of `X` (`lambda_true`,
+   `mu_true`, `pp_true`) are refused by the constructor with its message.
+3. Without a `claim_count` column the dataset is unlabelled and `claims`
+   must be `None` (the constructor's message above).
+4. `start_date`: a time-zone-naive `datetime64` column of any unit is
+   passed as is; a column of strings is parsed with
+   `pd.to_datetime(values, format="%Y-%m-%d")`, and a missing value or
+   another form raises `ValueError("start_date must hold dates
+   YYYY-MM-DD; row <i> holds <value repr>")`. The constructor's rules
+   (whole days, not NaT) then apply.
+5. With `feature_dag` (the value of `Card.feature_dag`, or the
+   `feature_dag` of a suite `task.json`, §14.6), every column of `X` that
+   `feature_dag["features"]` describes is converted by its `dtype`:
+   - `"categorical"` and `"ordered categorical"`: `pd.Categorical(values,
+     categories=entry["categories"], ordered=(dtype == "ordered
+     categorical"))`; a missing value stays missing; a non-missing label
+     outside the categories raises `ValueError("column '<c>' has the label
+     <label repr>, which is not one of its <k> categories in
+     feature_dag")`;
+   - `"int64"`: a column of an integer dtype becomes int64; a float column
+     stays float64 (the convention of observed data with missing values,
+     §13.6) and every non-missing value must be integral
+     (`ValueError("column '<c>' is an integer feature in feature_dag but
+     holds the non-integral value <value repr>")`); any other dtype raises
+     `TypeError("column '<c>' is an integer feature in feature_dag but has
+     the dtype <dtype>")`;
+   - `"float64"`: cast to float64.
+   Columns that `feature_dag` does not describe, and features it describes
+   that the frame lacks, are not an error; the former are kept as given.
+6. Without `feature_dag` every column is kept as given (the GLM-type
+   baselines then refuse string `vehicle_model` and `postcode`, as in 0.4).
+7. Property (test, `tests/test_dataset.py`, levels 0-4, `dgp_seed` 0,
+   2,000 policies): for `d` in `task.data` and both parts of
+   `task.split()`, `Dataset.from_frame(d.to_frame(), claims=d.claims,
+   feature_dag=task.card().feature_dag) == d`, directly, through Parquet
+   (skipped without pyarrow), and through CSV text read with
+   `pd.read_csv(..., dtype=<the card's corruption["missing"]["dtypes"], or None
+   without missing values>)`, before pandas 3.1 also with
+   `float_precision="round_trip"` (§13.11: no CSV round-trip promise without
+   that schema).
+
+#### 14.10.3 Members and their verdicts
+
+*Stable* members are covered by §14.11; *not covered* members exist but
+may change in any release. Constructors marked "not covered" belong to
+objects that insbench builds; their fields are stable and new fields are
+appended at the end.
+
+| Owner | Member | At 1.0 | Verdict |
+| --- | --- | --- | --- |
+| `Task` | `level`, `n_policies`, `dgp_seed`, `seed` | properties, `int` | stable |
+| `Task` | `knobs` | property, a new `dict[str, Any]` per access | stable |
+| `Task` | `data` | property, a new `Dataset` per access | stable |
+| `Task` | `split` | `(kind: str = "random", test_size: float = 0.2) -> tuple[Dataset, Dataset]` | stable |
+| `Task` | `evaluate` | `(pred_rate: ArrayLike, /, *, on: Dataset) -> Report` | stable; the prediction is positional-only (changed) |
+| `Task` | `evaluate_severity` | `(pred_severity: ArrayLike, /, *, on: Dataset) -> Report` | stable (changed) |
+| `Task` | `evaluate_pure_premium` | `(pred_premium: ArrayLike, /, *, on: Dataset, power: float = 1.5) -> Report` | stable (changed) |
+| `Task` | `ceilings` | `(*, on: Dataset) -> Ceilings` | stable, unchanged (keyword-only) |
+| `Task` | `truth`, `clean_data` | `(on: Dataset) -> pd.DataFrame`, `(on: Dataset) -> Dataset` | stable |
+| `Task` | `card` | `() -> Card` | stable |
+| `Task` | equality and hashing | identity; hashable | stable |
+| `Task` | constructor, `__repr__` (prints `seed=<keyed>` for a keyed seed, §14.5), pickles across versions | | not covered |
+| `Dataset` | the six fields | annotations of §14.10.1 | stable |
+| `Dataset` | `from_frame` | §14.10.2 | stable (new) |
+| `Dataset` | `to_frame() -> pd.DataFrame`, `__len__`, `__eq__` (value; not hashable) | | stable |
+| `Dataset` | `__repr__`, pickles across versions | | not covered |
+| `Report` | fields `score, excess, best_constant_excess, best_constant, observed_deviance, oracle_observed_deviance, gini, oracle_gini, gini_ratio, calibration, n_policies, n_claims, total_exposure, target, power`; `to_dict() -> dict[str, Any]` (keys = field names, NaN as `None`); value equality, not hashable | | stable |
+| `Report` | constructor, `__str__` (the table), `__repr__` | | not covered |
+| `Calibration` | fields `overall: float, by_decile: tuple[float, ...], exposure_share: tuple[float, ...], max_abs_log_ratio: float`; `to_dict()` | | stable |
+| `Ceilings` | fields `linear, additive, best_constant_excess, linear_excess, additive_excess, n_policies`; `to_dict()` | | stable; `__repr__` not covered |
+| `Card` | the 14 fields; `linear_coefficients`, `severity_linear_coefficients` (properties, `dict[str, float]`); `to_dict()`; `to_json(*, indent: int \| None = 2) -> str`; `from_dict(data: Mapping[str, Any]) -> Card`; `from_json(text: str \| bytes) -> Card`; value equality | | stable |
+| `Card` | class attributes `schema_version` (4), `data_license`, `disclaimer` | | stable: the public path to these values |
+| `Card` | constructor, `__str__`, `__repr__`, the bytes of `to_json()` | | not covered |
+| `Model`, `FrequencyModel` | `fit`, `predict` | §14.10.1 | stable |
+| `Null` | `constant -> float`, `target -> str` | properties | stable |
+| `Null` | `rate` | | removed (use `constant`) |
+| `Oracle` | `target -> str` | property | stable |
+| `PoissonGLM`, `PoissonGAM`, `GammaGLM` | `params -> pd.Series` (coefficients), `covariance -> pd.DataFrame`, `std_errors -> pd.Series`, `converged -> bool`, `n_iter -> int`, `columns -> tuple[str, ...]` | properties | stable |
+| `PoissonGAM` | `knots -> dict[str, tuple[float, ...]]` | property | stable |
+| `PoissonGAM` | `n_knots` | instance attribute | not covered (the constructor argument is stable) |
+| `PoissonGLMM` | `params`, `columns`, `converged`, `n_iter` (as above); `random_effects -> dict[str, pd.Series]`; `variance_components -> dict[str, float]` | properties | stable |
+| `PoissonGLMM` | `n_outer -> int`, `spatial -> bool` | properties | not covered (the constructor argument `spatial` is stable) |
+| `LightGBMPoisson`, `LightGBMTweedie` | `hyperparameters -> dict[str, Any]` | read-only property returning a copy (replaces the mutable instance attribute `params`) | stable (new) |
+| `LightGBMPoisson`, `LightGBMTweedie` | `feature_names -> tuple[str, ...]` | property | stable |
+| `LightGBMPoisson`, `LightGBMTweedie` | `booster -> Any` | property; the object belongs to lightgbm | not covered |
+| `CoefficientRecovery` | fields `table: pd.DataFrame, share_within_2se: float, wald: float, df: int, p_value: float, target: str`; identity equality | | stable; constructor and `__str__` not covered |
+| internal modules | `insbench.card.SCHEMA_VERSION`, `DATA_LICENSE`, `DISCLAIMER`; `insbench.baselines.lgbm.DEFAULT_PARAMS`, `TWEEDIE_VARIANCE_POWER`; `insbench.baselines.gam.DEFAULT_N_KNOTS`; `insbench.config.check_copy_ids`; the other functions of `insbench.metrics` | | not covered; public paths: `Card.schema_version`, `Card.data_license`, `Card.disclaimer`, `LightGBMPoisson().hyperparameters`, the default `n_knots=6` |
+| command line | `insbench generate` with `--out --level --n-policies --dgp-seed --seed --set --format --overwrite`; `insbench levels`; `--version`; `python -m insbench`; exit status 0, 1, 2, 130; `allow_abbrev=False`; output file names, column names and order, the CSV conventions (D-081) and the Parquet column types | | stable (D-070, D-081, D-152) |
+| command line | stdout text, help text, the summary line, Parquet bytes | | not covered |
+
+The docstring of `LightGBMPoisson` and `LightGBMTweedie` cites
+`LightGBMPoisson().hyperparameters`, not `DEFAULT_PARAMS`.
+
+#### 14.10.4 Provisional names and internal modules
+
+`insbench.suite` is provisional as a whole (D-175): it may change in a
+minor release, and each change is listed in the changelog. Its `__all__`
+has 11 names, in the order below; the signatures are those of the
+defining sections, which are normative (this table abbreviates them).
+
+| Name | Kind | Signature | Defined in |
+| --- | --- | --- | --- |
+| `list_suites` | function | `() -> tuple[str, ...]` | §14.4 |
+| `get_suite` | function | `(name: str = "suite-2027.1") -> SuiteDefinition` | §14.4 |
+| `TaskSpec` | frozen dataclass | one task of a suite definition | §14.4 |
+| `SuiteDefinition` | frozen dataclass | `suite`, `practice`, ..., `cells`, `tasks`; `task(label: str) -> TaskSpec`; `select(*, cell: str \| None = None, visibility: str \| None = None) -> tuple[TaskSpec, ...]` | §14.4 |
+| `open_task` | function | `(task: str, *, suite: str = "suite-2027.1") -> Task` | §14.4 |
+| `load_part` | function | `(root: str \| os.PathLike[str], task: str, part: str) -> Dataset`; the test part of a hidden task is unlabelled (§14.10.2) | §14.6 |
+| `verify` | function | `(root: str \| os.PathLike[str] \| None = None, *, suite: str = "suite-2027.1", tasks: Iterable[str] \| None = None, mode: str = "files", manifest: str \| os.PathLike[str] \| None = None) -> list[str]` | §14.6 |
+| `write_predictions` | function | `(directory, task: str \| TaskSpec, target: str, *, policy_id, prediction, suite="suite-2027.1", suite_dir=None) -> pathlib.Path` | §14.7 |
+| `finalize_submission` | function | `(directory, *, suite, submission_id, method, authors, track, declarations, licence, description="", team=None, code_url=None, paper_url=None, suite_dir=None) -> pathlib.Path` | §14.7 |
+| `read_submission` | function | `(source, manifest: Manifest, *, allow_reference: bool = False, directory_name: str \| None = None) -> Submission` | §14.7 |
+| `score_submission` | function | `(submission: Submission, manifest: Manifest, truth: TruthSource, *, part: Literal["hidden", "open"], rules: Rules = Rules()) -> dict[str, dict[str, CellScore]]` (target → cell label → `CellScore`) | §14.8 |
+
+Types that appear in these signatures (`Manifest`, `TruthSource` and its
+`TruthTable`, `Submission`, `SubmissionError`, `Problem`, `Rules`,
+`CellScore`, `SuiteMismatch`) are imported by `insbench/suite/__init__.py`
+(package CLI, which owns its final exports), so that a caller reaches them
+as `insbench.suite.<name>` and never through an internal underscore
+module; they are provisional with the namespace and are not in
+`insbench.suite.__all__`. `KeyedSeed` and everything that touches a key
+stay internal.
+
+The command `insbench suite` and every sub-command under it (`list`,
+`build`, `verify`, `fetch`, `keygen`, `truth`, `reveal`, `pack`,
+`finalize`, `check-submission`, `score`; options in §14.6-§14.8) are
+provisional; the help text of each starts with `Provisional (spec §14):`
+(§14.6). The commands `generate` and `levels` stay stable.
+
+**Internal, by declaration** (D-175, owner-approved): every module other
+than `insbench` and `insbench.baselines` is internal, whether or not its
+name starts with an underscore: `insbench.card`, `insbench.config`,
+`insbench.metrics`, `insbench.task`, `insbench.cli`, `insbench.rng`, the
+other modules of the package, `insbench.components`, the submodules
+`insbench.baselines.gam`, `.gamma`, `.glm`, `.glmm`, `.lgbm`, `.null`,
+`.oracle`, `.recovery` and the `_`-modules of `insbench.baselines`, the
+underscore modules of `insbench` and of `insbench.suite`. No module is
+renamed. The declaration is written in the package docstring of
+`insbench/__init__.py` (which lists the 14 names and `insbench.baselines`),
+in `docs/stability.md` (§14.11.6) and in the overview's "Public API"
+block. Public docstrings and the user pages of the site do not point into
+internal modules; doctests may import them (D-180, `tests/test_docs.py`).
+The allow-list of `tests/test_package.py:25-43` gains the sub-package
+`suite` (underscore modules are outside its check).
+
+#### 14.10.5 The API snapshot
+
+`tests/test_public_api.py` builds a snapshot of the public surface by
+introspection and compares it with `tests/api/public_api.json`. The file
+is JSON written with `json.dumps(snapshot, indent=1, sort_keys=True) +
+"\n"`:
+
+```json
+{"format": 1,
+ "names": {"insbench": ["Calibration", "..."], "insbench.baselines": ["..."],
+           "insbench.suite": ["..."]},
+ "callables": {"insbench.make_task": {"parameters": [["level", "POSITIONAL_OR_KEYWORD", "0", "int"], "..."],
+                                      "return": "Task"},
+               "insbench.Task.evaluate": {"parameters": [["pred_rate", "POSITIONAL_ONLY", null, "npt.ArrayLike"],
+                                                         ["on", "KEYWORD_ONLY", null, "Dataset"]],
+                                          "return": "metrics.Report"}},
+ "classes": {"insbench.Dataset": {"bases": ["object"], "equality": "value", "hashable": false,
+                                  "fields": [["policy_id", "NDArray[np.int64]"], "..."],
+                                  "members": {"from_frame": "classmethod", "to_frame": "method"}}},
+ "card": {"schema_version": 4, "min_readable_schema": 4,
+          "keys": ["schema_version", "..."], "knobs": ["target_freq", "...", "exposure_error_rate"]},
+ "cli": {"stable": {"generate": ["--dgp-seed", "..."], "levels": []},
+         "provisional": {"suite": {"build": ["..."], "...": ["..."]}},
+         "exit_codes": [0, 1, 2, 130]}}
+```
+
+- `callables` holds every public function and every public method of a
+  public class, keyed by its public path (`insbench.Calibration`, not
+  `insbench.metrics.Calibration`). A parameter is `[name, kind,
+  repr(default) or null, annotation or null]`; `kind` is the name of
+  `inspect.Parameter.kind`; `self` and `cls` are omitted.
+- An *annotation* is the source text of the annotation node
+  (`ast.unparse` of the node in the `def`, the dataclass field or the
+  property getter), for example `"NDArray[np.int64] | None"` or
+  `"npt.ArrayLike"`, as spelled in the module. Source text does not depend
+  on the Python or numpy version, so the snapshot is equal in every CI
+  cell; a re-spelling of the same type (an import alias) is a snapshot
+  change and, after 1.0.0, needs an entry in `ALLOWED_ANNOTATION_CHANGES`.
+- `classes` records the bases, `equality` (`"value"` or `"identity"`),
+  `hashable`, the dataclass fields with their annotations, and every
+  public member with its kind (`method`, `classmethod`, `staticmethod`,
+  `property`, `class attribute`, `instance attribute`).
+- `card` records `SCHEMA_VERSION`, `MIN_READABLE_SCHEMA`, the keys of
+  `Card.to_dict()` in order and `KNOB_NAMES`.
+- `cli` records the options of every command, sorted.
+- `python -m tests.test_public_api --write` rewrites the file. A diff of it
+  needs a CHANGELOG entry (CONTRIBUTING).
+
+Tests (`tests/test_public_api.py`, fast suite):
+
+| Test | Asserts |
+| --- | --- |
+| `test_public_api_matches_the_snapshot` | the introspected surface equals `tests/api/public_api.json` |
+| `test_public_api_is_compatible_with_1_0_0` | against `tests/api/public_api_1.0.0.json`: every name, class member, field, card key, knob, stable command, option and exit code of 1.0.0 exists; every 1.0.0 parameter exists in the same positional order with the same default and a kind that accepts every call the old kind accepted (`POSITIONAL_ONLY` or `KEYWORD_ONLY` may become `POSITIONAL_OR_KEYWORD`, never the reverse); a new parameter has a default; an annotation differs from 1.0.0 only if the pair (path, parameter) is listed in `ALLOWED_ANNOTATION_CHANGES` of the test with the changelog line that announces it. `insbench.suite` and `cli.provisional` are exempt. Skipped, with the reason "written by the release pull request", until the file exists; never skipped afterwards |
+| `test_compatibility_rule_detects_each_kind_of_break` | on synthetic snapshots, each of {name removed, parameter removed, default changed, kind narrowed, positional order changed, new parameter without default, field removed, card key removed, knob removed, option removed, exit code removed, annotation changed and not listed} is reported, and none of {name added, parameter with default added, kind widened, field appended, knob appended} is |
+
+`tests/api/public_api_1.0.0.json` is a copy of `public_api.json` written
+by the release pull request "Release 1.0.0" and never edited afterwards;
+its SHA-256 is the constant `PUBLIC_API_1_0_0_SHA256` of
+`tools/release_check.py`, checked in the fast suite
+(`tests/test_release_files.py`) and by `release_check source` (§14.13.6).
+
+#### 14.10.6 Card schema 4
+
+Decisions: D-178 (package CARD5), D-209, D-217. In `insbench/card.py`:
+
+```python
+SCHEMA_VERSION: Final[int] = 4
+MIN_READABLE_SCHEMA: Final[int] = 4
+_UPGRADERS: Final[Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]]] = MappingProxyType({})
+```
+
+- **Content.** The layout of insbench 0.4 (§13.11), unchanged: 14 fields, 29
+  knobs in `knobs`, and their copy in `world["knobs"]` (checked equal by
+  `__post_init__`). There is no `sample_streams` key: a hidden task never has
+  a card, and its sample-stream scheme is recorded in `task.json` (§14.6). A
+  schema 5 with the knob of §14.2 existed during the stage only. It was never
+  released and went with the knob (D-217).
+- **Reading.** `Card.from_dict` (and `from_json` through it) reads
+  `schema_version` first (`_count`, as today), then: a version above
+  `SCHEMA_VERSION` or below `MIN_READABLE_SCHEMA` is refused with the
+  messages below; a version from `MIN_READABLE_SCHEMA` to
+  `SCHEMA_VERSION - 1` is upgraded by applying `_UPGRADERS[v]` until it is
+  `SCHEMA_VERSION`; the result is validated exactly as a card of the current
+  schema (strict top-level keys, strict knob set, world consistent with `knobs`
+  and `dgp_seed`). The strict knob set is checked by the constructor after
+  the world checks: `ValueError("knobs must be the 29 knobs of
+  schema_version 4 (missing: ...; unexpected: ...)")`, names as a set (D-209).
+  The constructor accepts only `SCHEMA_VERSION`.
+- **Upgraders.** `_UPGRADERS` is empty while the two constants are equal: a
+  card of insbench 0.4 has schema 4 and is read as it is, its
+  `insbench_version` included. The chain stays for a later schema. Contract of every
+  upgrader $n \to n+1$: it adds exactly the values that the newer writer
+  produces for the same task and changes nothing else; a change that
+  cannot be upgraded this way is a major change (§14.11.2).
+- **Messages** (`_OLD_LAYOUTS` unchanged for 1, 2 and 3), with
+  `<lo>` = `MIN_READABLE_SCHEMA` and `<hi>` = `SCHEMA_VERSION`; while the two
+  are equal, `<lo> to <hi>` is just `<lo>`, so that the text reads `this
+  version of insbench reads schema_version 4`:
+  - older than readable: `the card has schema_version <v>; this version of
+    insbench reads schema_version <lo> to <hi>. Version <v> is <layout>;
+    regenerate the card with this version of insbench: make_task with the
+    card's level, n_policies, dgp_seed, seed and knobs, then Task.card()`;
+  - newer: `the card has schema_version <v>; this version of insbench
+    reads schema_version <lo> to <hi>: the card was written by a newer
+    insbench`;
+  - the constructor with a readable older version: `the card has
+    schema_version <v>; construct it with Card.from_dict or
+    Card.from_json, which upgrade it to schema_version <hi>`.
+- **Seeds.** `Card.__post_init__` raises `TypeError("<name> must be an int,
+  got <type name>")` for `dgp_seed`, then `seed`, unless `type(value) is
+  int`: a `bool`, a numpy integer and every `int` subclass are refused
+  (`seed must be an int, got KeyedSeed` for a keyed seed, §14.5, without
+  importing it). The range check of `check_seed` follows. So
+  `Task.card()` of a task with a keyed seed raises, and no card of a
+  hidden task can be written. JSON integers are `int`, so every card read
+  from JSON passes.
+- **Tests** (`tests/test_card.py`): JSON round trip of a schema-4 card at
+  levels 0-4; a card whose `insbench_version` is `0.4.0` is read unchanged;
+  schemas 1-3
+  and `SCHEMA_VERSION + 1` refused with the messages above, through
+  `from_dict`, `from_json` and the constructor; a missing and an unexpected knob
+  refused; a seed of type `bool`, `numpy.int64` and an `int`
+  subclass refused; the upgrade chain on a later schema that the test patches in,
+  with a synthetic knob: each registered upgrader is applied
+  exactly once and in order. That cards of insbench 0.4 have this layout and these values is
+  pinned by `tests/golden/frozen_major_1.json` (W1, §14.14.2).
+
+#### 14.10.7 Changes against 0.4
+
+All approved by the owner on 2026-12-17 (D-175). Nothing was ever
+released, so none of them has a deprecation cycle (§14.11.5). The
+CHANGELOG lists them under the stage's section:
+
+**Added**
+
+- `insbench.evaluate`, `insbench.evaluate_severity`,
+  `insbench.evaluate_pure_premium`: task-free scorers; the prediction is
+  positional-only, the truth, the exposure and the claim data are required
+  keywords.
+- `insbench.Calibration`, `insbench.WorldError` (re-exports) and
+  `insbench.ReproducibilityWarning` (new; `make_task` warns on a numpy
+  outside `VERIFIED_NUMPY`, §14.11.4).
+- `Dataset.from_frame(frame, *, claims=None, feature_dag=None)`.
+- The provisional package `insbench.suite` and the provisional command
+  `insbench suite`.
+- `LightGBMPoisson.hyperparameters`, `LightGBMTweedie.hyperparameters`.
+- `docs/stability.md`: the stability contract.
+
+**Changed**
+
+- `Dataset.claim_count` is `NDArray[np.int64] | None`; an unlabelled
+  dataset has no claims, predicts, and refuses `fit`, `Task.evaluate*`,
+  `Task.ceilings` and `coefficient_recovery` (§14.10.2).
+- `Task.evaluate`, `Task.evaluate_severity`, `Task.evaluate_pure_premium`:
+  the prediction is positional-only; `pred_rate=`, `pred_severity=` and
+  `pred_premium=` by keyword raise `TypeError`.
+- `LightGBMPoisson(**hyperparameters)`, `LightGBMTweedie(**hyperparameters)`:
+  the attribute `params` (a mutable `dict`) is replaced by the read-only
+  property `hyperparameters`, which returns a copy.
+- The card keeps schema 4. `Card` refuses a seed whose type is not exactly
+  `int` (numpy integers were accepted) and knobs whose names are not exactly
+  the 29 knobs.
+- `Task.__repr__` prints `seed=<keyed>` for a keyed sample seed (§14.5).
+- Every module other than `insbench` and `insbench.baselines` is declared
+  internal.
+
+**Removed**
+
+- `Null.rate` (use `Null.constant`).
+
+**Data changes**
+
+- None: every value of levels 0-4 equals that of `0.4.0.dev0` (D-177,
+  `tests/golden/frozen_major_1.json`).
+
+### 14.11 Versioning
+
+Decisions: D-176 (the contract), D-157 (the version line, §14.1), D-150
+(pickles), D-177 (data freeze). The normative wording is
+`docs/stability.md`; this section fixes its content and the mechanisms
+behind it.
+
+#### 14.11.1 Version strings
+
+- `insbench.__version__` is a PEP 440 literal in `insbench/__init__.py`
+  (hatch reads it); no version is derived from git tags. The line is that
+  of §14.1: `1.0.0.dev0` (first commit of the stage), `1.0.0rc1` (last),
+  `1.0.0rc2`, ... (fix rounds after real CI runs), `1.0.0` (release pull
+  request), `1.0.1.dev0` (first commit after the tag). No rc is tagged
+  (§14.13.4).
+- Shape test (`tests/test_api.py`, replaces the literal of line 43):
+  `re.fullmatch(r"\d+\.\d+\.\d+((a|b|rc)\d+)?(\.dev\d+)?",
+  insbench.__version__)`. Equality with the installed metadata stays in
+  `tests/test_package.py`.
+- Classifier: `Development Status :: 4 - Beta` for every version with
+  `.dev`, `a`, `b` or `rc`; `Development Status :: 5 - Production/Stable`
+  for a final version.
+- `CITATION.cff` `version` equals `__version__`. `tests/test_release_files.py`
+  checks that `__version__`, `CITATION.cff`, the classifier and the first
+  CHANGELOG section agree.
+- `insbench_version` in a card is the version of the writer: provenance,
+  never checked on load, kept by an upgrade (§14.10.6).
+
+#### 14.11.2 SemVer and the data clause
+
+insbench follows Semantic Versioning 2.0.0 from 1.0.0, for the public API
+of §14.10.
+
+| Release | May |
+| --- | --- |
+| PATCH | fix bugs without changing the public API or generated data; admit a numpy feature release to `VERIFIED_NUMPY` after verification (§14.11.4); change documentation |
+| MINOR | add public names; add optional parameters whose defaults keep earlier behaviour; add knobs whose defaults leave every earlier output bit-identical; add levels, commands and options; append fields to result objects and keys to `to_dict()`; add a card schema with an upgrader; deprecate (§14.11.5); change a baseline's defaults (CHANGELOG heading "Baseline results"); drop an end-of-life Python or raise a dependency lower bound that is at least 24 months *(prov.)* old; change anything provisional |
+| MAJOR | remove or change incompatibly anything stable; change generated data for any input that an earlier release of the same major accepted |
+
+**Data clause.** For every call `make_task(level, n_policies=...,
+dgp_seed=..., seed=..., overrides=...)` that release 1.a accepts, every
+later release 1.b returns the same data in a verified environment:
+`Task.data`, `Task.clean_data(on)`, `Task.truth(on)`, both parts of
+`Task.split(kind, test_size)`, the claims tables, and
+`postcode_table(n)`; integer, boolean, categorical, string and date
+columns bit for bit, floating-point columns within a relative tolerance
+of 1e-10. The files of `insbench generate` hold these tables; their bytes
+are equal only where the floats are bit-equal. Metric definitions do not
+change within a major. The clause covers seeds of type `int` (and numpy
+integers, which `check_seed` converts to `int`); a keyed seed (§14.5, internal) is outside the Python
+API, and the data of hidden suite tasks are fixed by the suite axis (the
+published files and the manifest, §14.6).
+
+- **Verified environment:** CPython 3.11 to 3.14 on x86-64 Linux, x86-64
+  Windows or arm64 macOS, with a numpy feature release in
+  `VERIFIED_NUMPY`. The tolerance is established for these environments by
+  the golden snapshots (gate G2, §14.13.3), not proven for every world:
+  worlds with a condition number above `MAX_CONDITION` $= 10^4$ are
+  refused with `WorldError`, and the tolerance holds for every admissible
+  world only up to a condition number of about $10^3$ (§14.12.7, D-177).
+- The warning of §14.11.4 is keyed on numpy only: on another platform (for
+  example Linux arm64 or macOS x86-64) nothing warns, and the clause does
+  not apply.
+- **Errata.** A generator bug whose fix would change data is not fixed
+  within a major. It is listed under the heading "Errata" of
+  `docs/limitations.md`; a fix may be offered through a knob that is off by
+  default; a fix on the default path is 2.0.0 and starts a new suite.
+- **Not data:** the bytes of a card (they hold version strings; floats of
+  `calibration["achieved"]` may differ in the last digits across numpy
+  versions), and the numerical results of the baseline models (they depend
+  on statsmodels, patsy, lightgbm and the linear-algebra library).
+
+#### 14.11.3 Four version axes
+
+| Axis | Identifier | Changes when |
+| --- | --- | --- |
+| Package | `MAJOR.MINOR.PATCH` (`insbench.__version__`) | §14.11.2 |
+| Card schema | integer `schema_version` (`Card.schema_version`; 4 at 1.0.0) | a knob is added, or a key of the card changes meaning or goes away; every 1.y reads every card written by a 1.x with x ≤ y, from schema 4 on (§14.10.6) |
+| Suite | `suite-YYYY.N` (`suite-2027.1`) | a new set of tasks is cut; a published suite never changes, and an error is corrected by a new suite (§14.4) |
+| Leaderboard rules | rule version (`2027.1-r1`), recorded in every result; the submission format has its own integer `schema` (1) | the scoring rule, a limit or the submission format changes (§14.8) |
+
+Every 1.x release regenerates the open tasks of every suite published
+under major 1 ("Suite (open)", §14.9); Scores are comparable within one
+suite and one rule version only.
+
+#### 14.11.4 Verified numpy releases and `ReproducibilityWarning`
+
+The requirement stays `numpy>=2.1,<3`. In `insbench/_numpy.py`:
+
+```python
+VERIFIED_NUMPY: Final[tuple[tuple[int, int], ...]]
+
+
+class ReproducibilityWarning(UserWarning): ...
+
+
+def check_numpy() -> None: ...
+```
+
+- `VERIFIED_NUMPY` lists (major, minor) pairs in ascending order. At
+  `1.0.0rc1` it lists only the pairs whose golden tests passed in the
+  local checks L1 and L2 and in the reference environment (macOS arm64,
+  numpy 2.5.3, §14.13.5), and `docs/stability.md` labels the list "macOS
+  arm64 only, CI pending"; runs on the stage branch do not change the
+  label (D-238). The list becomes final in the release pull
+  request, after gate G2: a pair enters only when `golden` (both ends) or
+  `golden-numpy` (the middle) passed on it on the three systems; the label
+  is then removed.
+- `check_numpy()` reads `numpy.__version__` and nothing else, takes the
+  first two integer components with `re.match(r"(\d+)\.(\d+)", version)`
+  (`2.6.0.dev0` and `2.6.0rc1` give `(2, 6)`), and, when the pair is not in
+  `VERIFIED_NUMPY` (or the version does not parse), calls
+  `warnings.warn(ReproducibilityWarning(message), stacklevel=3)` once per
+  process: a module flag `_warned` is set after the first warning and is
+  never reset (tests patch it). `make_task` calls it once, before any draw.
+- Message, exactly: `numpy <X.Y.Z> is not a verified numpy version for
+  insbench <insbench version> (verified: <list>); generated data may differ
+  from the reference data, see docs/stability.md`, with `<X.Y.Z>` =
+  `numpy.__version__` and `<list>` the pairs written `2.1, 2.2, ...`.
+- pytest filter (`pyproject.toml`), by message with a builtin category,
+  never by an insbench class (importing the class while pytest reads its
+  configuration would cost the coverage of every module-level line):
+  `"default:numpy .* is not a verified numpy:UserWarning"`.
+  `tests/test_hygiene.py` asserts that no `filterwarnings` entry names a
+  category inside `insbench`.
+- Tests (`tests/test_reproducibility.py`): `test_running_numpy_is_verified`
+  fails with "numpy X.Y passes the golden tests here: add (X, Y) to
+  VERIFIED_NUMPY and to docs/stability.md in a patch release" when the
+  running pair is unlisted (the weekly job `prerelease` is the early
+  warning); `test_unverified_numpy_warns_once` (with `numpy.__version__`
+  patched to `9.9.0` and `_warned` reset, two `make_task` calls emit
+  exactly one `ReproducibilityWarning` whose message matches the filter
+  pattern, and the data equal those without the patch);
+  `test_verified_list_matches_the_docs` (the pairs equal the line
+  `Verified numpy releases: <list>.` of `docs/stability.md`, which at rc1
+  reads `Verified numpy releases: <list> (macOS arm64 only, CI pending).`).
+- Admission of a numpy minor after 1.0.0: the jobs `golden` and
+  `golden-numpy` and "Suite (open)" pass on it on the three systems; one
+  commit adds the pair to `VERIFIED_NUMPY`, the line of
+  `docs/stability.md` and a CHANGELOG line; a patch release follows.
+
+#### 14.11.5 Deprecation
+
+A stable name, parameter, option, knob or card key is removed only in a
+major release, after it has been deprecated for at least two minor
+releases and at least six months *(prov.)*. A deprecated item keeps
+working and emits `FutureWarning`. Result-object fields are never removed
+in major 1; a superseded field stays and is documented as superseded.
+Provisional names change without a deprecation cycle. At 1.0.0 nothing is
+deprecated (nothing was released before).
+
+`insbench/_deprecation.py` (internal):
+
+```python
+F = TypeVar("F", bound=Callable[..., Any])
+
+class Deprecation(NamedTuple):
+    name: str          # qualified public name, for example "insbench.Task.evaluate"
+    since: str         # "1.y"
+    removal: str       # "2.0"
+    instead: str       # the replacement, as text
+
+REGISTRY: list[Deprecation]
+
+def deprecated(*, since: str, removal: str, instead: str) -> Callable[[F], F]
+    # a function, method or property getter; warns FutureWarning with stacklevel=2
+def renamed_parameter(old: str, new: str, *, since: str, removal: str) -> Callable[[F], F]
+    # accepts old= by keyword, forwards it to new, warns; both given -> TypeError
+def module_getattr(module: str, moved: Mapping[str, tuple[str, str, str]]) -> Callable[[str], Any]
+    # PEP 562 __getattr__ for a public module: name -> (replacement path, since, removal)
+```
+
+- Each helper appends its entry to `REGISTRY` when it decorates.
+- Text, one form: ``insbench: `<name>` is deprecated since <since> and
+  will be removed in <removal>; use `<instead>`.``
+- `tests/test_deprecation.py`: for every `REGISTRY` entry the item warns
+  with that text and still works, it is listed under "Deprecated" in
+  `CHANGELOG.md` and in the deprecation table of `docs/stability.md`, and
+  `removal` has a larger major than `since`; the three helpers on local
+  dummy objects (category, text, `stacklevel` pointing at the caller, both
+  parameter names given is `TypeError`). The suite turns warnings into
+  errors, so insbench cannot use its own deprecated names.
+
+#### 14.11.6 Outside the contract
+
+- every module other than `insbench` and `insbench.baselines`, and every
+  name that starts with an underscore (§14.10.4);
+- the provisional `insbench.suite` and `insbench suite` (the file formats
+  of a published suite are fixed by the suite axis, not by this list);
+- the constructors of `Task`, `Report`, `Calibration`, `Ceilings`, `Card`
+  and `CoefficientRecovery`;
+- printed text: exception and warning messages, `repr` and `str` of every
+  object, the `Report` table, command-line help and stdout (exception and
+  warning *classes* are covered; a later release may raise a subclass);
+- pickles across insbench versions, or across pandas major versions
+  (D-150); a pickle is supported within one environment only;
+- running time and memory use;
+- the numerical results of baseline models, and the `booster` object;
+- the bytes of card JSON, and CSV and Parquet bytes across platforms;
+- `tests/`, `benchmarks/`, `leaderboard/` and `tools/` of the repository.
+
+#### 14.11.7 `docs/stability.md`
+
+The page is the normative wording of this contract; DOCS writes it with
+this outline, in this order:
+
+| Section | Content |
+| --- | --- |
+| Stability and versioning | SemVer 2.0.0 from 1.0.0, PEP 440; the public API is declared on this page; everything else is internal even if importable |
+| Four version numbers | the table of §14.11.3 |
+| What a release may change | PATCH, MINOR, MAJOR as in §14.11.2 |
+| Python API | stable: `insbench.__all__`, `insbench.baselines.__all__`; provisional: `insbench.suite`; covered: names, parameter names, order, kinds, defaults and type annotations, documented return values, the fields and `to_dict()` keys of the result objects, the fields and constructor of `Dataset`, exception classes of "Raises" sections, warning categories |
+| Generated data | the data clause; the verified environment; the line `Verified numpy releases: ...` (§14.11.4); the warning and the sentence that it is keyed on numpy only; the tolerance is established by the golden snapshots for the verified environments; errata; what is not data |
+| World cards | every 1.y reads a card of schema 4 or later written by 1.x; the upgrade is lossless except for the two version strings, which keep their values; a newer schema is refused; seeds are integers below 2**128 and of type `int`; JSON readers that store numbers as doubles lose them |
+| Command line and files | the stable items of §14.10.3; `insbench suite` is provisional |
+| Suites and the leaderboard | a published suite is immutable; every 1.x regenerates the open tasks of the suites of major 1; Scores compare within one suite and one rule version |
+| Baseline models | API covered, numbers not; published results name the versions that produced them |
+| Deprecation | the rule of §14.11.5 and the table of current deprecations (empty at 1.0.0) |
+| Supported environments | a minor may drop an end-of-life Python and raise a lower bound at least 24 months *(prov.)* old; patches never do; security and integrity fixes on the latest minor only |
+| Not covered | the list of §14.11.6 |
+
+### 14.12 Open items at the freeze
+
+Decisions: D-177 (owner-approved: the data freeze and the status of every
+open item), D-179 (owner-approved: D-071), D-175 (owner-approved: the
+public interface), D-176, D-178, D-180, D-181, and D-185 and D-186
+(both owner-approved). §11 lists 70 top-level items in stage order: 12 untagged,
+6 tagged v0.2, 31 tagged v0.3 and 21 tagged v0.4. From v1.0 §11 is kept as
+written, as the record of its stages, and the status of each item is the
+one given here. Where §1–§13 say that the owner is asked, that a question
+is open or that a value is provisional, the status of this section applies.
+
+**Owner answers of 2026-12-17.** The owner chose the recommended option on
+each of the eight questions of the stage; the answers are listed at the
+head of §14 and cited as O1–O8: O1 the route of widening (D-171 to
+D-174; not adopted after the tuning, D-217), O2 the public interface (D-175), O3 CI (D-185), O4 key custody and
+the home of the leaderboard (D-186, D-165), O5 the amendments of owner
+text (D-160, D-161), O6 the data freeze (D-177), O7 the leaderboard rules
+(D-166 to D-168), O8 D-071 (D-179).
+
+#### 14.12.1 Status values
+
+| Status | Meaning |
+| --- | --- |
+| answered (D-*n*) | settled by decision D-*n*; the disposition says how |
+| frozen by default (O6, D-177) | the behaviour, data or constant of 1.0 stays in every 1.x release; another choice needs a new major version and a new suite (§14.11) |
+| deferred to 1.x, additive | not in 1.0; may come in a minor release only as an addition that leaves every output of 1.0 unchanged: a knob off by default, a new value of a knob, a new function, class, field, diagnostic or split kind, or a new test. For a baseline model or `coefficient_recovery` it also covers a change of behaviour or defaults, which the contract allows in a minor release (baseline numbers are results, not data; D-176) |
+| post-1.0 track | outside insbench 1.x: a separate later track (D-128) |
+| stale (no longer applies) | settled before v1.0; only the text of §11 is behind |
+| open | needs an answer before `v1.0.0`; no row has this status |
+
+**Documentation** (D-177, D-180). `docs/limitations.md` carries the
+disposition sentence of every row whose status is frozen by default,
+deferred to 1.x, additive or post-1.0 track (55 rows of the table below,
+and the rows of §14.12.3 with one of these statuses), shortened where the
+page needs it; it is the single home of these sentences, and the README,
+the API reference and the preprint link to it.
+`tests/test_docs.py::test_limitations_page_has_every_sentence` holds one
+pair (row of §14.12, key phrase) per such row and asserts that each key
+phrase occurs in `docs/limitations.md`. Rows answered by a decision are
+documented on the page of that decision (stability, suite, leaderboard,
+acceptance).
+
+#### 14.12.2 Status of the items of §11
+
+Row *n* is the *n*-th top-level bullet of §11, in the order of §11.
+
+| # | Item (§11) | Stage | Status | Disposition |
+| --- | --- | --- | --- | --- |
+| 1 | Calibration of §4, the anchors of §5.3 and the presets; the youth × power prior; the level-1 U | untagged | frozen by default (O6, D-177) | No constant of the generator is estimated from a portfolio except the freMTPL2 aggregates of D-132; the targets of §4, the anchors of §5.3, the level presets, the young-driver × power prior of §5.4 (D-054) and the exaggerated driver-age U of level 1 (D-053) are design choices with the status `frozen, no source` (§14.12.6). |
+| 2 | λ not bounded off $R$ | untagged | frozen by default (O6, D-177) | The truth is normalised on the reference sample $R$; outside the region $R$ covers, λ is finite and positive but not bounded by its range on $R$: at level 2 a corner of the feature box reaches 65.1 claims a year against 1.32 on $R$. |
+| 3 | No ceiling separates pairwise from three-way structure | untagged | deferred to 1.x, additive | At `interaction_order` 3, which no level preset uses, no computed ceiling separates pairwise from three-way structure; such a ceiling may be added in a minor release. |
+| 4 | Score of a nearly constant truth | untagged | answered (D-176) | When λ varies only in its last bits, `best_constant_excess` is of the size of rounding error (about $10^{-33}$) and the Score is meaningless; the contract documents this value as undefined, so a later release may return NaN there. |
+| 5 | Tolerance $10^{-9}W$ of the decile rule | untagged | answered (D-175) | The tolerance $10^{-9}W$ is part of the definition of the deciles of `Report.calibration` (§8.3, D-034) and is frozen with it. |
+| 6 | λ = 0 and zero exposure | untagged | deferred to 1.x, additive | `evaluate` rejects λ = 0 and zero exposure, which no world of 1.0 produces (the artefacts of §13.5 only enlarge the exposure); a rule for deciles without expected claims comes only with a knob that can produce them. |
+| 7 | Score unbounded below; a floor for leaderboards | untagged | answered (D-167) | `Report.score` is not clipped; the rules `2027.1-r1` average $\max(S, 0)$ over the worlds of a cell (§14.8). |
+| 8 | `MAX_CONDITION` | untagged | answered (D-177) | `MAX_CONDITION` stays $10^4$ (§14.12.7): a `dgp_seed` that builds a world in 1.0 builds the same world in every 1.x, and one that raises `WorldError` keeps raising it. |
+| 9 | Subnormal `frailty_var` | untagged | frozen by default (O6, D-177) | A positive `frailty_var` below the smallest normal float is raised to it, not rejected (§5.5). |
+| 10 | `n_noise_features` 200 against the memory budget | untagged | frozen by default (O6, D-177) | The budget of 10 s and 2 GB at 1 000 000 policies holds for the level presets; with `n_noise_features` 200 the sampling of the noise columns alone needs about 1.9 GB there, and about 1.6 GB more when `missing_rate` > 0. |
+| 11 | `PoissonGAM` on a few thousand policies | untagged | deferred to 1.x, additive | On a few thousand policies `PoissonGAM` warns in about a third of worlds that the estimate may not exist; fewer knots when there are few claims, and a NaN covariance that makes `coefficient_recovery` refuse such a fit, may come in a minor release. |
+| 12 | Python 3.15 in CI | untagged | deferred to 1.x, additive | The verified environments are CPython 3.11–3.14 (D-176, D-181); Python 3.15 enters CI when numpy, scipy and pandas publish wheels for it, and the verified environments only through a release. |
+| 13 | D-071: "Severity coefficients" at 200 000 policies | v0.2 | answered (D-179) | Decided on 2026-12-17 (owner-approved), after world 1015 failed at 200 000 policies: the criterion runs on 1 000 000 policies in the worlds 1000–1019 and in the fresh worlds 5000–5019, threshold p ≥ 0.001 unchanged (§10.10). |
+| 14 | `target_sev`, the severity anchors; κ and σ as knobs | v0.2 | frozen by default (O6, D-177) | `target_sev` = 2 000 is a unit, not a calibrated mean claim: doubling it doubles every amount, `mu_true` and `pp_true` and leaves every Score unchanged up to rounding; the severity anchors and the body shapes (coefficient of variation 1, D-066) are frozen, and shape knobs κ and σ could come only off by default (D-066). |
+| 15 | Aligned frequency and severity relativities | v0.2 | frozen by default (O6, D-177) | Frequency and severity relativities share five of six directions and the shape anchors (D-065): corr(log λ, log `mu_true`) over policies has medians 0.71, 0.73 and 0.54 at levels 0, 1 and 2; there is no target for it (`not calibrated`). |
+| 16 | Class ceilings of the frequency only | v0.2 | deferred to 1.x, additive | Class ceilings exist for the frequency only; linear and additive ceilings of the severity and the pure premium may be added in a minor release. |
+| 17 | `tail_alpha` ≤ 2 | v0.2 | frozen by default (O6, D-177) | The range of `tail_alpha` stays $(1, 20]$: with `tail_alpha` ≤ 2 the claim amounts have infinite variance, severity Scores are unstable and severity recovery is refused. |
+| 18 | `LightGBMTweedie` with the hyperparameters of `LightGBMPoisson` | v0.2 | deferred to 1.x, additive | `LightGBMTweedie` uses the hyperparameters of `LightGBMPoisson` and overfits below about 100 000 policies (median Score −5.25, −3.12 and −10.05 at 10 000 policies at levels 0, 1 and 2); do not use it as a small-sample reference. Hyperparameters of its own may come in a minor release, listed under "Baseline results" in the changelog. |
+| 19 | Constants of D-091 without a source | v0.3 | frozen by default (O6, D-177) | The constants of D-091 (the Zipf exponent 1, the Webster allocation and the model count; the copula ρ 0.95, the size tilt 0.5, the Matérn 3/2 family, the nugget 0.1, `spatial_range` 0.15 and `n_postcodes` 2000; the two hc weights; the drift rates, κ and the inflation settings of §12.8 and §12.12) have the status `frozen, no source`. |
+| 20 | Policy-weighted centring within the brand | v0.3 | frozen by default (O6, D-177) | The effect of a vehicle model is centred within its brand with policy weights, so the spread of the effects depends on the rank of the model (for B12 at 400 models the sd of $z_\text{vm}$ is about 0.69 for rank 001 and 1.11 for rank 006). |
+| 21 | Vehicle model given the brand only; no hc interaction | v0.3 | frozen by default (O6, D-177) | The vehicle model depends on the brand only, and no interaction term involves a vehicle model or a postcode. |
+| 22 | Independent hc effects of frequency and severity | v0.3 | frozen by default (O6, D-177) | The hc effects of the frequency and the severity are independent draws (D-108); a correlated severity effect has no source. |
+| 23 | L3.1 a foregone conclusion | v0.3 | frozen by default (O6, D-177) | L3.1 certifies learnability only (the flat GLM loses about 0.7 of the Score); L3.2 carries the information (§12.12). The criterion is kept as run (invariant 9). |
+| 24 | No ceiling of the hc structure | v0.3 | deferred to 1.x, additive | Level 3 is certified by L3.3 on $R$; a public diagnostic of the hc structure (a ceiling with nested indicators of the hc features, or a field `additive_coarse`) may be added in a minor release. |
+| 25 | Wald test with hc columns at weight 0 | v0.3 | deferred to 1.x, additive | On a task with hc columns at weight 0, `coefficient_recovery` includes up to about 2 400 sparse indicator columns with true value 0, and the size of its Wald test there is not measured; a refusal of such tasks may come in a minor release. |
+| 26 | `World.lambda_true` does not check nesting | v0.3 | deferred to 1.x, additive | `World` is internal (D-175): `World.lambda_true` gives a λ also to a vehicle model under another brand or a postcode outside the policy's region; a check that raises `ValueError` may be added in any release. |
+| 27 | Positive definiteness rests on the nugget | v0.3 | frozen by default (O6, D-177) | The postcode field has a nugget of 0.1; a world whose field fails its positive-definiteness guard raises `WorldError` (§12.5). The periodised Matérn field is not adopted. |
+| 28 | Cost of `PoissonGLMM`; the cap of `n_postcodes` | v0.3 | deferred to 1.x, additive | `n_postcodes` is at most 5000 because `PoissonGLMM` costs about $p^3$ per outer iteration and `eigvalsh` of the grid Laplacian takes about 10 s at the cap; a wider range needs block elimination or selected inversion and may come in a minor release. |
+| 29 | Runtime of the drift criterion | v0.3 | stale (no longer applies) | Settled by D-124: the drift criterion has the marker `drift`, the option `--rundrift` and a job of its own (§12.12); the job is weekly from v1.0 (D-181). |
+| 30 | Cards of schema 2 refused | v0.3 | answered (D-178) | Cards are read from schema 4 on (`MIN_READABLE_SCHEMA` 4, §14.10); schemas 1–3 stay refused. |
+| 31 | Thresholds of the drift tuning rule | v0.3 | frozen by default (O6, D-177) | The screen threshold 0.02 and the confirmation at 4 sd of the paired difference are the record of the drift tuning rule (D-091, D-125), in no preset, with the status `frozen, no source`. |
+| 32 | κ = −0.12 | v0.3 | frozen by default (O6, D-177) | κ = −0.12 (D-107, D-125) is a stress setting chosen by the tuning rule, not an estimate of a real trend: at `concept_drift` 1 the frequency level falls to about 0.49 of its start over the horizon, and at level 4 (`concept_drift` 0.25) by 0.03 a year in log (D-139). |
+| 33 | The noise protocol as a reading of D-090 | v0.3 | answered (D-177) | The noise sd measured on `dgp_seed` 0 with `seed` 1–20 (D-107, also used by the level-4 rule of D-140) is confirmed by the owner's freeze decision of 2026-12-17 (§14.12.4). |
+| 34 | "without copulas" against the postcode construction | v0.3 | answered (D-177) | The reading of D-095 is confirmed by the owner's freeze decision of 2026-12-17: the postcode is a fixed conditional distribution in the DAG, defined through a Gaussian latent variable shared with `density`; no copula is fitted to data (§14.12.4). |
+| 35 | `LightGBMPoisson` and the encoding of the hc features | v0.3 | frozen by default (O6, D-177) | `LightGBMPoisson` encodes the hc features as integer codes in category order (§12.10), so its ranking at level 3 is a result about that encoding, not about the model class; published results say so. |
+| 36 | Stress settings; targets anchored at `ORIGIN` | v0.3 | frozen by default (O6, D-177) | ξ = ζ = 1 are stress settings, not realistic trends; `target_freq`, $s$, `target_sev` and the reference statistics describe the portfolio at `ORIGIN` (the start of the window), not the drifting portfolio. |
+| 37 | $s$ and `target_freq` under concept drift | v0.3 | frozen by default (O6, D-177) | Under concept drift $s$ holds exactly on $R$ at $\tau = 0$ and $\tau = T$, and `target_freq` at $\tau = 0$; between them the sd of $\log\lambda$ dips and the $R$-mean has a Jensen term, both stored in the card (§12.8). |
+| 38 | Unimodal valley under concept drift | v0.3 | frozen by default (O6, D-177) | The driver-age valley stays unimodal under concept drift empirically, not by construction. |
+| 39 | Renewals and cancellations deferred (D-087) | v0.3 | stale (no longer applies) | Superseded by D-128 and rows 50 and 51; the overview's exposure row and D-021 carry the amendments. |
+| 40 | 365-day years | v0.3 | frozen by default (O6, D-177) | A year has 365 days and a leap day is a label: a 365-day policy that starts on 2024-01-01 ends on 2024-12-30. |
+| 41 | No severity concept drift | v0.3 | deferred to 1.x, additive | Concept drift acts on the frequency only; the severity changes over time through `inflation` alone. Severity concept drift could come only as a new knob off by default (tied to `concept_drift` it would change level 4). |
+| 42 | Split by calendar exposure | v0.3 | deferred to 1.x, additive | The out-of-time split is by start date (underwriting cohort); a split by calendar exposure changes the exposure and the dataset identity and could come only as a new split kind. |
+| 43 | No baseline uses the date | v0.3 | deferred to 1.x, additive | No baseline uses the date; a time-aware baseline (for example a GLM with a date trend) may be added in a minor release. |
+| 44 | Overview sentence on the split stream | v0.3 | stale (no longer applies) | The overview's API rules say that the random split uses the stream `split` and the out-of-time split uses no stream (D-106). |
+| 45 | Two regression engines | v0.3 | frozen by default (O6, D-177) | Flat GLMs with `vehicle_model` or `postcode` columns use insbench's sparse Newton engine, the others statsmodels; the two handle rank deficiency and the zero-claim warning differently (D-099), and the Poisson regressions are not moved to one engine. |
+| 46 | Leroux prior against a BYM model | v0.3 | deferred to 1.x, additive | `PoissonGLMM` uses a Leroux prior, which cannot represent a smooth field plus a nugget; a BYM-type model may be added in a minor release. |
+| 47 | No severity baseline models the hc features | v0.3 | deferred to 1.x, additive | The severity truth has hc components (D-108), but no severity baseline models them (`GammaGLM` ignores the columns); a penalised gamma model may be added in a minor release. |
+| 48 | Amount inflated at the exact claim time | v0.3 | frozen by default (O6, D-177) | An amount is inflated at the exact claim time within its day, so it is not a function of the published claim date alone; the difference is below $\iota/365$ in log. |
+| 49 | Reference level of a flat hc block | v0.3 | frozen by default (O6, D-177) | The reference level of a flat hc block is chosen among the levels with training claims (§12.10), so it depends on the claims of the training part. |
+| 50 | Cancellations, recorded design | v0.4 | deferred to 1.x, additive | Exposure does not depend on the features: mid-term cancellation and feature-dependent inception are not modelled in 1.0. The recorded design of §11 (bit-identical at rate 0) may come in a minor release as a knob off by default, under a name chosen then (D-128). |
+| 51 | Renewals, recorded analysis | v0.4 | post-1.0 track | insbench 1.x has one period per policy and no policyholder history; renewals belong to a later experience-rating track (D-128). The analysis of §11, with its note to D-087, is kept as the record. |
+| 52 | No ceiling of the observed data | v0.4 | deferred to 1.x, additive | The class ceilings use the clean features and the clean exposure (§13.8); an observed additive ceiling or the missing-data ceiling of §11 may be offered as a diagnostic in a minor release. |
+| 53 | Claim-level defects | v0.4 | deferred to 1.x, additive | Defects affect the policy records only; claim amounts, claim dates and the claims table are always clean. Amount and date errors could come as a knob off by default; duplicated claim rows and counts that disagree with the claims table break the `Dataset` contract and need a major version. |
+| 54 | Malformed labels | v0.4 | deferred to 1.x, additive | Labels are always valid categories with their published dtypes: malformed labels test string normalisation, which the baselines refuse, and are not generated; a stress form would need a knob of its own. |
+| 55 | Gross keying typos | v0.4 | deferred to 1.x, additive | No value leaves its logical range (D-137); gross keying typos could come only with a knob of their own, off by default. |
+| 56 | Exposure artefacts only enlarge | v0.4 | deferred to 1.x, additive | The recorded exposure is never below the clean exposure; shrinking forms need a relaxed period check of `Dataset` and a rule for zero exposure (row 6). |
+| 57 | `full_term` without a source | v0.4 | frozen by default (O6, D-177) | `full_term` has no source and carries most of the recorded excess exposure ($\mathbb E[\tilde D - D] \approx 101.85\,\varepsilon$ days at `full_year_share` 0.25), while $\varepsilon$ is matched on the share of records above 1 only. |
+| 58 | MNAR on λ | v0.4 | deferred to 1.x, additive | Missing values never depend on λ, the claims or the frailty; missingness driven by λ would be a fourth value of `missing_mechanism`. |
+| 59 | Constants of D-132 without a source | v0.4 | frozen by default (O6, D-177) | The constants of D-132, every level-4 value (§13.10) and the thresholds of the level-4 tuning rule have the status `frozen, no source`; the freMTPL2 aggregates of D-132 are the sourced numbers. |
+| 60 | Missing rates under covariate drift | v0.4 | frozen by default (O6, D-177) | Under covariate drift the realised MAR and MNAR shares move away from `missing_rate` (up to about +3.4 % and −6 % relative at $\xi = 1$); the card reports the achieved shares. |
+| 61 | MAR reads the clean anchors | v0.4 | frozen by default (O6, D-177) | MAR reads the clean anchors: with `error_rate` > 0 it is "MAR given the clean anchors", not MAR in the observed data. |
+| 62 | The `history` block | v0.4 | frozen by default (O6, D-177) | The `history` block, a missing bonus-malus, is the least realistic source of missing values and is kept. |
+| 63 | Mid-rank tables across platforms | v0.4 | answered (D-177) | Golden snapshots pin the masks; gate G2 (§14.13) runs every snapshot on three systems before the tag, and a difference found there is repaired in the numerics of the generator as the last data change before the freeze (D-177). |
+| 64 | Errors and duplicates independent of the features; copies visible | v0.4 | frozen by default (O6, D-177) | A copy has the id $10^9$ + `policy_id` and no claims, so copies can be told by their ids; input errors and duplicates do not depend on the features. Re-keyed copies (a second id space) would be a new contract. |
+| 65 | Silent imputation | v0.4 | deferred to 1.x, additive | The baselines always impute missing values (D-127); a strict option, an argument whose default keeps imputation, may be added in a minor release. |
+| 66 | No `Task.defects` | v0.4 | deferred to 1.x, additive | Defects are found by comparing a dataset with `Task.clean_data`; a `Task.defects` computed that way may be added in a minor release. |
+| 67 | Cards of schema 3 refused | v0.4 | answered (D-178) | As row 30: cards are read from schema 4 on; schemas 1–3 stay refused. |
+| 68 | The frequency check of §13.12 | v0.4 | deferred to 1.x, additive | The level-4 frequency check compares the claim draw with the period truth, not the calibration of β₀; a β₀ check (the $\tau = 0$ truth on $R$ against `target_freq`) may be added as a test. |
+| 69 | L4.2 for `GammaGLM` | v0.4 | stale (no longer applies) | The tuning rule ran (D-140): `missing_rate` 0.10 at its cap and `error_rate` 0.045, with `GammaGLM` confirmed at 4.02 sd against 4; L4.2 holds for `GammaGLM` in 20 of 20 acceptance worlds (§13.12). |
+| 70 | Citations quoted from memory | v0.4 | answered (D-180) | Only verified references enter the documentation and the preprint: each bibliography entry carries a dated verification record (the BibTeX field `verified`, D-207), a test refuses a citation key without one, and an unverified reference is dropped. |
+
+Counts: answered 11 (rows 4, 5, 7, 8, 13, 30, 33, 34, 63, 67, 70); frozen
+by default 29; deferred to 1.x, additive 25; post-1.0 track 1 (row 51);
+stale 4 (rows 29, 39, 44, 69); open 0. No row is open: D-071, the one item
+that had no default before 2026-12-17, is answered by D-179, whose run passed
+on that day (§10.10). The one item whose evidence comes from a run that has
+not happened yet (gate G2 for row 63) is answered in rule; its result goes
+into the release record (§14.13.8).
+
+#### 14.12.3 Items recorded outside §11
+
+Open notes of the decision records and of the stage reports that §11 does
+not list. Status values as in §14.12.1, plus "done in this stage" (the
+disposition names the run or the change), "owner action" and "a fact".
+
+| Item | Record | Status | Disposition |
+| --- | --- | --- | --- |
+| Integral floats accepted for integer knobs and `n_policies` | D-029 | answered (D-175) | Accepted at 1.0 and kept for major 1. |
+| NaN in `Report` fields and `None` in `to_dict()` for an undefined value | D-032 | answered (D-175) | Kept. |
+| Names of the `Report` and `Calibration` fields; the printed table | D-035 | answered (D-175, D-176) | Field names and `to_dict()` keys are covered by the contract; the printed `Report` table and every `repr` are not. |
+| Exports of `insbench.baselines` and the members beyond the overview's list | D-039 | answered (D-175) | The 12 names of `insbench.baselines.__all__` are stable; members and their verdicts are in §14.10. |
+| `insbench.config.check_copy_ids` public or private | D-144 | answered (D-175) | `insbench.config` is internal by declaration; the name stays where it is. |
+| Pickles across versions | D-150 | answered (D-176) | Not supported: a pickle loads only with the insbench and pandas versions that wrote it. |
+| Status line of D-027 ("awaits the owner's approval") | D-027 | answered (D-177) | The saturation is owner-approved with the revision of 2026-12-12; the status line is replaced (§14.12.4). |
+| Status line of D-028 | D-028 | stale (no longer applies) | D-028 is superseded by D-053; the status line is replaced (§14.12.4). |
+| `PoissonGLMM` on a separated or near-singular fixed part returns a "converged" fit (a Score of −6.03e109) | D-117 | deferred to 1.x, additive | A refusal is a baseline behaviour that a minor release may add (D-176); the baselines page states the case. |
+| Help texts of the marker `drift` and of `--rundrift` | D-124 | stale (no longer applies) | Both say about 0.5–1 h and about 5 GB, as measured. |
+| An hc column missing on every training row with claims | D-147 | deferred to 1.x, additive | It gets an all-ones indicator, collinear with the intercept, and the flat engine reports a singular design; §13.9 does not cover it, and it is unlikely at any rate on offer. A rule may come in a minor release. |
+| Time and memory of `insbench generate --level 4` at 1 000 000 policies | D-152 | done in this stage | Measured on 2026-12-22 (macOS arm64, `dgp_seed` 0, `seed` 0). `benchmarks/generation.py --levels 4`: `make_task` 3.2 s and 1,176 MB peak, within the budget of 10 s and 2 GB. The command as CSV, six files of 626 MB: 17 s and 1.75 GB peak; the budget is for `make_task`, not for the command. |
+| Docstring of `_recomputed_excess` (log1p form) | D-154 | done in this stage | A text fix in `tests/test_acceptance_v04.py` (2026-12-22); no tolerance changed. |
+| Fast-suite cost of the v0.4 tests (+90–100 s) and the 6.1 GB of the job `v04` | D-155 | answered (D-181) | Both stay; the job `v04` is one of the weekly jobs. |
+| Runtime of `pytest --runslow` for v0.3 and v0.4 (`AGENTS.md`) | — | done in this stage | `AGENTS.md` and `CONTRIBUTING.md` give the measured parts; the first weekly run on GitHub gives the whole. |
+| `bonus_malus` and `vehicle_brand` not paired across `dependence_strength` | D-055 | frozen by default (O6, D-177) | Pairing them changes data under an override that 1.0 accepts, so it cannot come in 1.x. |
+| Golden level-2 files of 1.26 MB each | D-049 | deferred to 1.x, additive | They may be shrunk in a later release; no generated data depend on it. |
+| Copyright holder "The insbench contributors" | D-002 | owner action | The owner may replace it; the repository is public since 2026-12-22 (D-238). |
+| No TODO, FIXME, XXX or HACK marker; no `xfail` | — | a fact | At the opening of the stage none exists in `insbench/`, `tests/` or `benchmarks/`: the open items of the code are those of §11 and of this section. |
+| Documentation site (overview: mkdocs-material) | — | done in this stage (D-180) | A mkdocs-material site under `docs/` (extra `docs`). |
+
+#### 14.12.4 Readings taken
+
+| Reading | Decision | Status after 2026-12-17 |
+| --- | --- | --- |
+| The test part of a hidden task publishes `start_date` besides the features and the recorded exposure, against the overview's "only the features and the exposure of the test part are published" | D-160, D-161 | owner-approved (O5): the overview's sentence gains "and the start date" (§14.6) |
+| The postcode, drawn by a Gaussian construction on the latent normal of `density`, is a fixed conditional distribution in the DAG, so the overview's "without copulas" stands | D-095 | confirmed by the owner's freeze decision of 2026-12-17 (O6, D-177) |
+| The noise sd of the tuning rules is measured on `dgp_seed` 0 with `seed` 1–20, as a reading of D-090: worlds that share `seed` 0 share their portfolio (D-058) and cannot measure sample noise | D-107; used by D-140 | confirmed by the owner's freeze decision of 2026-12-17 (O6, D-177) |
+| The driver-age U of level 1 is exaggerated on purpose: about 4.9 at age 20 and 4.8 at age 90 against the minimum (medians over `dgp_seed` 0–99, range 2.9–9.2) | D-053 | frozen by default (O6, D-177): a property of the benchmark, so that non-linear shapes carry a measurable share of the attainable Score; not a calibration claim |
+| κ = −0.12 comes from a continuation of the pre-registered candidate list after it was exhausted | D-107, D-125 | frozen by default (O6, D-177): a stress setting (row 32) |
+| The level-4 rates `missing_rate` 0.10 (at the cap of the candidate list) and `error_rate` 0.045, confirmed through `GammaGLM` at 4.02 sd against 4 | D-139, D-140 | frozen by default (O6, D-177): level 4 is a stress test of robustness, not a portrait of real data quality; 40.5 % of its records have a missing value (`dgp_seed` 0, `seed` 0, 200 000 policies; D-139) and 4.5 % of the eligible cells are selected for an input error in expectation (§13.4) |
+| The saturation $\operatorname{sat}(v) = 3\tanh(v/3)$ of every standardised summand | D-027 | owner-approved with the revision of 2026-12-12 (the overview's `nonlin`: "Every summand is standardised and saturated (D-027)"); frozen (D-177) |
+| `target_sev` = 2 000, chosen by the owner on 2026-12-12 as a provisional value without a source | D-064 | frozen, no source (O6, D-177): a unit, not a calibrated mean claim (row 14) |
+
+The status lines of D-027 and D-028 in `docs/decisions.md` (the line right
+after each heading) read "Status: deviates from the overview; awaits the
+owner's approval." From 2026-12-17 they read:
+
+- D-027: "Status: approved with the owner's revision of 2026-12-12 (the
+  overview's `nonlin` item reads "Every summand is standardised and
+  saturated (D-027)"); frozen by the owner's freeze decision of 2026-12-17
+  (D-177)."
+- D-028: "Status: superseded by D-053 (reverted); no approval is pending."
+
+#### 14.12.5 Open questions of the overview
+
+The overview's "Open questions to the human", in its order, and their
+status after 2026-12-17:
+
+| Question | Status | Decision |
+| --- | --- | --- |
+| Final name | not decided: `insbench` stays the working name; the owner fixes it with the first upload to PyPI, which is the owner's release step (§14.13) | — |
+| Code licence (checked) | answered before: MIT for the code, CC0 for generated data | D-002 |
+| Language (checked) | answered before: English | D-003 |
+| Calibration targets and their sources | frozen by default (O6): every constant without a source is `frozen, no source` (§14.12.6) | D-177 |
+| Whether to contact the author of insurance-datasets | not done; the owner's; nothing in the stage depends on it | — |
+| Where to keep the hidden seeds and host the leaderboard | answered (O4): the hidden seeds derive from one master key (D-159), kept as an environment secret of GitHub Actions plus one offline copy held by the owner; scoring unattended in Actions; ledger on the branch `leaderboard-data`; site on GitHub Pages. No key exists until the owner creates one (owner's runbook, step 17); the lead never creates, sees or stores a real key | D-186 |
+| v0.2: D-071 | answered (O8): 1 000 000 policies, worlds 1000–1019 and 5000–5019 (§10.10) | D-179 |
+| v0.2: sources for `target_sev` and the claim-size distribution | frozen by default (O6) | D-177 |
+| v0.3: the copula reading of D-095 | confirmed (O6; §14.12.4) | D-177 |
+| v0.3: the noise reading of D-090 | confirmed (O6; §14.12.4) | D-177 |
+| v0.3: sources for the constants of D-091 and the other owner choices of §11 | frozen by default (O6); each item has its row in §14.12.2 | D-177 |
+| v0.4: sources for the constants of D-132 and the other owner choices of §11 | frozen by default (O6); each item has its row in §14.12.2 | D-177 |
+
+#### 14.12.6 Calibration statuses
+
+From v1.0 every Status cell of `docs/calibration.md` except one pointer row
+holds one of three values (D-177); a qualifier after a semicolon is kept,
+for example `frozen, no source; tuned (D-140)`:
+
+| Status | Meaning | Rows at 9b877de |
+| --- | --- | --- |
+| `sourced` | the value is set from a cited source; the source and the exact computation are recorded | 2: the sentinel value 99, and the overlap range 1..83 days (both from the freMTPL2 aggregates of D-132) |
+| `frozen, no source` | a design choice of the generator without a source, frozen for insbench 1.x by the owner's decision of 2026-12-17; another choice needs a new major version and a new suite | 74: the 64 rows marked "provisional" in any variant (61 distinct constants: `exposure_error_rate` and `duplicate_rate` at level 4 are listed twice, and one row points back to the portfolio table), and the 10 feature marginals marked "needs source" (the current generator value is the frozen value) |
+| `not calibrated` | no target exists; the achieved values of generated portfolios are reported only | 3: the share of policies with at least one claim; the claim-amount quantiles, coefficient of variation and share of the largest claims; corr(log λ, log `mu_true`) |
+
+The 80 rows with a Status cell at 9b877de are these 79 and one pointer row
+(the frequency, portfolio and hc knobs of level 4, "as in the tables above
+and the v0.3 section"), which keeps its text. The nine freMTPL2 aggregates
+of D-132 have no Status cell: they are the sources. A value derived exactly
+from a sourced aggregate by a model assumption keeps that fact as its
+qualifier (`exposure_error_rate` at level 4: `frozen, no source; derived
+exactly from the sourced share of exposure above 1 (D-138)`). The opening paragraph of
+`docs/calibration.md` calls every unsourced value a design choice frozen
+for insbench 1.x (D-177) where it now says "provisional working value", and
+its "Status values" paragraph becomes:
+
+> Status values (from v1.0, D-177): **sourced** (the value is set from a
+> cited source; source and computation are recorded), **frozen, no source**
+> (a design choice of the generator without a source, frozen for insbench
+> 1.x by the owner's decision of 2026-12-17; another choice needs a new
+> major version and a new suite), **not calibrated** (no target exists; the
+> achieved values of generated portfolios are reported only).
+
+`docs/limitations.md` has one line that covers every `frozen, no source`
+constant (the sentence of row 1). In §1–§13 a constant marked *(prov.)*
+has the status `frozen, no source` from v1.0; the marks are not edited,
+since those sections are the record of their stages. In §14, *(prov.)*
+keeps its meaning: a number fixed later by the run named with it.
+
+#### 14.12.7 `MAX_CONDITION`
+
+`MAX_CONDITION` $= 10^4$ (`insbench/components/_numerics.py`) stays
+(D-177). It guards against degenerate designs; it is not a reproducibility
+bound: a world whose centred, scaled least-squares design has a 2-norm
+condition number $\kappa$ above it raises `WorldError` (§5.1). LAPACK builds
+differ in the fitted function by about $10^{-16}\kappa^2$ at worst, so the
+relative tolerance $10^{-10}$ of the data clause (§14.11) holds for every
+admissible world only up to $\kappa \approx 10^3$. Lowering the guard to
+$10^3$ is not taken: a `dgp_seed` that builds a world in 1.0 must build the
+same world in every 1.x (row 8), and the stability page promises the float
+tolerance for the verified environments, not per world (D-176, D-177).
+
+Measured so far (a probe of the design review, not re-run by the lead; tuning worlds `dgp_seed` 0–29, `seed` 0,
+levels 1, 2 and 4, 1 170 solves): largest
+$\kappa$ 22.4 (the `inter` fit), medians 8.6 to 11.4 by kind of fit. The
+measurement of record is that of the tuning runs of §14.2 (2026-12-22, `dgp_seed` 0–99 at levels
+0–4, every fit of the frequency, the severity and the drift world): largest
+$\kappa$ 11.5 at level 0, 13.7 at level 1 and 22.7 at levels 2–4, and no
+`WorldError` in 100 worlds of any level.
+
+#### 14.12.8 Not delivered in this stage, and why
+
+| Item | Why not in this stage | Where it is done |
+| --- | --- | --- |
+| The hidden half of `suite-2027.1`, its manifest, and the clause "generation of the whole suite is reproduced in CI" (gate G5) | it needs the owner's master key, which the lead never creates (D-186), and runners (D-185) | the owner's release steps: hidden build at the merge of "Release 1.0.0", the manifest commit, G5, then the tag (D-164); checklist X11 (§14.14) |
+| Gates G1–G4 and G6 on runners, including the cross-platform run of the golden snapshots of v0.3 and v0.4 (G2) | they count on the release commit only; on `stage/v1.0` they run since 2026-12-22 (D-238), and rc1 is reported "accepted locally" with the links of those runs | X9 (§14.14) |
+| A live leaderboard | built and rehearsed with `LocalForge` and the practice key; the leaderboard of `suite-2027.1` stays off (`LEADERBOARD_ENABLED` unset) until the owner switches it on at runbook step 25; only the owner's practice round on `suite-practice` runs before (D-167, D-186, D-202) | X13 |
+| Baseline results on the hidden cells | scored by the leaderboard workflow like any entry, after the hidden build and the publication of the suite; the stage commits the table of the 48 open tasks (D-182) | the reference entries when the leaderboard opens |
+| An outside participant on `suite-2027.1` | the real suite exists only after the release; the clause "an external participant submits a result without help" is shown on the practice leaderboard by an outside person whom the owner finds | X10; on `suite-2027.1` by the first submission after the release |
+| Learning curves on suite cells | a cell has one size (200 000 policies, D-158); curves over $n$ for levels 0–4 can be computed as described in §9, §10.10, §12.12 and §13.12 (D-182) | — |
+| Review by practising actuaries (the overview's mitigation of "this is toy data") | none took place; the freeze takes the constants as design choices (O6); the preprint states that no such review took place | the owner; a change it suggests needs a new major version or a knob off by default |
+| Co-maintainers (the overview's mitigation of the one-person risk) | none recorded | the owner |
+| More calibration on aggregates | declined by the freeze decision (O6) | a new major version |
+| Tag `v1.0.0`, the upload to PyPI, the public repository, the publication of the suite release and of the preprint | owner actions (D-164, D-185) | the owner's release steps |
+| Contact with the author of insurance-datasets | the owner's question | the owner |
+| The ten-minute quickstart by the human (acceptance of v0.1) | never recorded | X10 is its external analogue |
+
+The D-071 criterion is delivered: it runs once in this stage as decided
+(D-179) and its result is recorded in §10.10 as measured.
+
+### 14.13 CI, release process and gates
+
+Decisions: D-181 (workflows and gates), D-164 (release order), D-185
+(owner-approved: how CI runs during the stage), D-186 (owner-approved: key
+custody and the home of the leaderboard, for the environments named here),
+D-179 (owner-approved: D-071), D-176, D-177, D-180, D-183, D-184. The
+owner's clicks and commands are the runbook `docs/release.md`; this section
+names its steps and does not repeat them.
+
+#### 14.13.1 Rules for every workflow
+
+- **Actions pinned by commit SHA.** Every `uses:` of a remote action is
+  `<owner>/<repo>[/<path>]@<40 hex>`, followed by a comment that names the
+  release, for example `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+  # v7.0.1 (tag v7)` and `astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+  # v10.2.0`. A local action is `./.github/actions/<name>`. Actions used:
+  `actions/checkout`, `astral-sh/setup-uv`, `actions/upload-artifact`,
+  `actions/download-artifact`, `pypa/gh-action-pypi-publish` (and those of
+  §14.9). A SHA is looked up from the tag at implementation time and is
+  changed only by a commit that names the new release.
+- **Fixed runner labels:** `ubuntu-24.04`, `macos-15` (arm64), `windows-2025`;
+  never a `-latest` label. Private repositories get 2 vCPU and 8 GB on Linux
+  and Windows, public ones 4 vCPU and 16 GB; `macos-15` has 3 vCPU and 7 GB
+  either way; a job runs at most 6 h (GitHub documentation read on
+  2026-12-17, not exercised).
+- Every workflow declares top-level `permissions:` (`contents: read`, or
+  `permissions: {}` where §14.9 says so) and widens them per job only;
+  every job has `timeout-minutes`; every checkout has
+  `persist-credentials: false` except the two ledger checkouts of
+  §14.9.2 (`reserve` and `record` of `leaderboard-score.yml`); no
+  workflow uses `pull_request_target`; a workflow that names a key
+  environment uses no cache and checks out no pull-request code (D-183).
+- Python comes from `astral-sh/setup-uv` with `python-version` and
+  `activate-environment: true`. A tool run with `uvx` names an exact
+  version (`uvx --from twine==<X.Y.Z> twine ...`).
+- `env`: `HYPOTHESIS_PROFILE: ci`, `FORCE_COLOR: "1"` in `ci.yml` and
+  `nightly.yml`.
+- Static tests: `tests/test_hygiene.py` (OPEN; every workflow parses, pins
+  actions by SHA, declares `permissions`; the key-environment rules),
+  `tests/test_workflows.py` (WF; the table of §14.9.1 for every workflow and
+  the rules of §14.9.13) and `tests/test_release_files.py` (REL; the rules of
+  §14.13.2-§14.13.4 that are specific to `ci.yml`, `nightly.yml` and
+  `release.yml`: no `-latest` label, a `timeout-minutes` on every job, the
+  condition of `test-os`, the `golden-numpy` matrix, the tag pattern and the
+  `publish` job). PyYAML is in the `dev` extra, so these tests never skip.
+
+#### 14.13.2 `ci.yml`
+
+Name `CI`. Triggers: `push` to `main`; `pull_request` with
+`paths-ignore: ["leaderboard/submissions/**"]` (a submission pull request is
+never merged and needs no code checks; no other path is ignored, because a
+required check that never starts blocks a merge); `workflow_dispatch`;
+`schedule: [{cron: "37 4 * * 1"}]` (weekly, Mondays 04:37 UTC
+*(prov.)*). `concurrency`: `group: ${{ github.workflow }}-${{ github.ref
+}}`, `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
+`permissions: {contents: read}`.
+
+| Job | Check name | Cells | Install | Command | Timeout (min) |
+| --- | --- | --- | --- | --- | --- |
+| `lint` | `Lint and types` | `ubuntu-24.04`, Python 3.14 | `uv pip install -e ".[dev,baselines]"` | `ruff check .`; `ruff format --check .`; `mypy` | 15 *(prov.)* |
+| `test` | `Test (Linux, Python <p>)` | `ubuntu-24.04` × Python 3.11, 3.12, 3.13, 3.14 | `-e ".[dev,baselines]"`, plus `parquet` on 3.14 | `python -m pytest --cov` (coverage ≥ 90 %, `pyproject.toml`) | 60 *(prov.)* |
+| `core-only` | `Core dependencies only (Python 3.12)` | `ubuntu-24.04`, Python 3.12 | `-e ".[dev]"`; asserts that statsmodels, patsy, lightgbm and pyarrow are absent | `python -m pytest` | 45 *(prov.)* |
+| `minimum-versions` | `Minimum versions (Linux, Python 3.11)` | `ubuntu-24.04`, Python 3.11 | `--resolution lowest-direct -e ".[dev,baselines]"` | `python -m pytest` | 60 *(prov.)* |
+| `golden` | `Golden (<os>, Python <p>, <resolution>)` | {`ubuntu-24.04`, `macos-15`, `windows-2025`} × {Python 3.11 with `lowest-direct` (numpy 2.1), Python 3.14 with `highest`}: 6 cells | `--resolution <resolution> -e ".[dev]"` (no LightGBM, so no OpenMP on macOS) | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py tests/test_reproducibility.py` | 30 *(prov.)* |
+| `golden-numpy` | `Golden (Linux, numpy <m>)` | `ubuntu-24.04`, Python 3.13 × numpy 2.2, 2.3, 2.4 | `-e ".[dev]" "numpy==<m>.*"` | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py` | 30 *(prov.)* |
+| `test-os` | `Test (<os>, Python <p>, <resolution>)` | {`macos-15`, `windows-2025`} × {Python 3.11 `lowest-direct` with `dev,baselines`; Python 3.14 `highest` with `dev,baselines,parquet`}: 4 cells; `brew install libomp` on macOS | as in the cell | `python -m pytest` | 90 *(prov.)* |
+| `docs` | `Documentation site` | `ubuntu-24.04`, Python 3.14 | `-e ".[docs]"` | `python -m leaderboard.build_site` with the arguments of its step in `pages.yml` (§14.9) and an empty results directory, then `mkdocs build --strict` | 20 *(prov.)* |
+| `package` | `Package` | `ubuntu-24.04`, Python 3.14; checkout with `fetch-depth: 0` | none before the build | `uv build --build-constraints leaderboard/env/build.txt --require-hashes`; `uvx --from twine==<X.Y.Z> twine check --strict dist/*`; `python tools/release_check.py dist dist`; `python tools/release_check.py source --dry-run`; the wheel smoke test below | 20 *(prov.)* |
+
+- **Private and public matrix** (D-185). `test-os` has the job condition
+  `if: ${{ !github.event.repository.private || github.event_name !=
+  'pull_request' }}`. While the repository is private, `test-os` runs on
+  pushes to `main`, by hand and weekly, and not on pull requests; every
+  other job runs on every pull request, so the golden snapshots of all three
+  systems at both ends of the range are checked on every pull request
+  (invariant 1). Once the repository is public the same file runs every job
+  on every pull request; no edit is made when it becomes public.
+- **`golden-numpy` matrix** equals the pairs of `VERIFIED_NUMPY` other than
+  the first and the last (§14.11.4); `tests/test_release_files.py` checks
+  it.
+- **Wheel smoke test** (step of `package`):
+  `uv venv "$RUNNER_TEMP/wheel-env"`, `uv pip install --python
+  "$RUNNER_TEMP/wheel-env" dist/*.whl`, then in that environment
+  `python -c "import insbench; print(insbench.__version__,
+  len(insbench.make_task(0, n_policies=1000).data))"` and `insbench
+  --version`.
+- **Required status checks** of the ruleset `main` (runbook step 9): the
+  check names of every cell of `lint`, `test`, `core-only`,
+  `minimum-versions`, `golden`, `docs` and `package`, as listed above with
+  the matrix values filled in (for example `Test (Linux, Python 3.11)`,
+  `Golden (macos-15, Python 3.14, highest)`). `golden-numpy` and `test-os`
+  are not required.
+- Cost while private: at $0.006 (Linux), $0.010 (Windows) and $0.062
+  (macOS) per minute (GitHub's billing page, read 2026-12-17), a
+  pull-request run of this matrix is estimated at about $1.0 *(prov.)*,
+  against $2.41 for the matrix of 0.4 as measured on the v0.2 tree; the
+  first run measures it.
+
+#### 14.13.3 The weekly workflow `nightly.yml`
+
+The file keeps its name; `name: Weekly`. Triggers: `schedule: [{cron:
+"17 3 * * 1"}]` and `workflow_dispatch`. Every job: `ubuntu-24.04`,
+Python 3.14, `uv pip install -e ".[dev,baselines,parquet]"`.
+
+| Job | Command | Content | Timeout (min) |
+| --- | --- | --- | --- |
+| `slow` | `python -m pytest --runslow` | the fast suite, the statistical tests and the acceptance of v0.1 and v0.2 on `dgp_seed` 1000-1019 (§9, §10.10), including the D-071 criterion on 1,000,000 policies in 1000-1019 and in 5000-5019 (D-179, two tests of `tests/test_acceptance.py`) | 120 *(prov.)* |
+| `v03` | `python -m pytest --runslow --runv03 --rundrift -m v03_acceptance` | the v0.3 acceptance on 2000-2019 (§12.12), the drift criterion included (its tests carry `v03_acceptance` and `drift`) | 300 *(prov.)* |
+| `v04` | `python -m pytest --runslow --runv04 -m v04_acceptance` | the v0.4 acceptance on 3000-3019 (§13.12) | 120 |
+| `prerelease` | `uv pip install --prerelease allow -e ".[dev,baselines,parquet]"`; `python -m pytest --runslow --ignore=tests/test_acceptance.py` | upcoming numpy, scipy and pandas releases; `continue-on-error: true`; the early warning of §14.11.4 | 30 |
+
+- There is no `d071` job and no `d071` marker (D-179): the D-071
+  criterion is an ordinary slow test inside `slow`.
+- Memory: the drift criterion (5.9 GB footprint) and `v04` (6.1 GB peak,
+  D-154) fit the 8 GB of a private Linux runner only just. If a job exceeds its timeout or memory on its first
+  run, it is split into a matrix over levels; no test is changed.
+- Public repositories: GitHub disables scheduled workflows after 60 days
+  without activity (runbook step 26).
+
+#### 14.13.4 `release.yml`
+
+Name `Release`. It builds on demand and publishes only from a tag, with the
+owner's approval (D-181).
+
+```yaml
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "build and check only; publishing happens only from a pushed tag"
+        type: boolean
+        required: true
+        default: true
+permissions:
+  contents: read
+concurrency: {group: release, cancel-in-progress: false}
+```
+
+| Job | Needs | Runner, timeout | Permissions, environment | Steps |
+| --- | --- | --- | --- | --- |
+| `build` | | `ubuntu-24.04`, 20 *(prov.)* | `contents: read` | on `workflow_dispatch` with `dry_run` false: fail with `release.yml publishes only from a pushed tag vX.Y.Z; run it with dry_run=true`; checkout (`fetch-depth: 0`); setup-uv, Python 3.14; on a tag push `python tools/release_check.py source --tag "$GITHUB_REF_NAME"`, on dispatch `python tools/release_check.py source --dry-run`; `uv build --build-constraints leaderboard/env/build.txt --require-hashes` (this wheel later runs beside the key, §14.9.7); `python tools/release_check.py dist dist`; `actions/upload-artifact` (name `dist`, `retention-days: 7`). Nothing that is not pinned by hash runs before the upload |
+| `check` | `build` | `ubuntu-24.04`, 15 *(prov.)* | `contents: read` | setup-uv, Python 3.14; `actions/download-artifact` (name `dist`, path `dist`); twine check; the wheel smoke test of §14.13.2 |
+| `publish` | `build`, `check` | `ubuntu-24.04`, 15 *(prov.)* | `id-token: write` only; `environment: {name: pypi, url: "https://pypi.org/p/insbench"}`; `if: github.event_name == 'push' && github.ref_type == 'tag'` | `actions/download-artifact` (name `dist`, path `dist`); `pypa/gh-action-pypi-publish` (trusted publishing; no token is stored) |
+| `draft-release` | `publish` | `ubuntu-24.04`, 10 *(prov.)* | `contents: write` | checkout; `actions/download-artifact` (name `dist`, path `dist`); `python tools/release_check.py notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"`; `gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "insbench <version>" --notes-file "$RUNNER_TEMP/notes.md" dist/*` with `GH_TOKEN: ${{ github.token }}`; the owner publishes the draft |
+
+- The artifact is called `dist`, without the number of the attempt that §14.9.1
+  asks for, so that `publish` can be started again alone with the files that
+  `build` checked (not tried).
+- No rc tag exists: `1.0.0rc1` and later rcs are versions in the tree,
+  never tags and never uploads (D-181). The first upload is `1.0.0`.
+- An agent cannot publish: the environment `pypi` needs the owner's
+  approval for every run and deploys only for tags `v*` (runbook step 12);
+  PyPI accepts the upload only from the trusted publisher that the owner
+  registers (repository, `release.yml`, environment `pypi`; runbook step 15);
+  the tag ruleset `release-tags` lets only the owner create, update or
+  delete tags `v*` and `suite-*` (runbook step 9). The suite release has
+  the tag `suite-2027.1` at the builder commit X (§14.13.7).
+- Tests (`tests/test_release_files.py`): the tag list is exactly
+  `["v[0-9]+.[0-9]+.[0-9]+"]`; `dry_run` is a boolean with default true;
+  `id-token: write` occurs only in `publish`, which has the environment
+  `pypi` and the tag condition; `contents: write` occurs only in
+  `draft-release`.
+
+#### 14.13.5 Gates and local checks
+
+**Gates.** A version `X.Y.Z` is tagged only when G1-G7 hold and the
+release record on `main` says so (§14.13.8). The tagged commit is, for
+1.0.0, the manifest commit X+1 of §14.13.7 (D-164) or a repair that follows
+it (D-235), and for a release without a new suite the release merge. G1-G3, G5 and G6 run on the tagged
+commit; G4 and G7 run on it or, for 1.0.0, on X (X..X+1 changes only the
+manifest and `CHANGELOG.md`, M1), so that the weekly jobs can start while
+the hidden build waits for approval.
+
+| Gate | Check | Where |
+| --- | --- | --- |
+| G1 | lint and types; the fast suite with coverage ≥ 90 % on Linux for Python 3.11-3.14; core dependencies only; minimum versions | `ci.yml`: `lint`, `test`, `core-only`, `minimum-versions` |
+| G2 | every golden snapshot and the frozen manifest of major 1 on `ubuntu-24.04`, `windows-2025` and `macos-15`, at the lower bounds (Python 3.11, numpy 2.1) and the newest versions (Python 3.14); on Linux at every other pair of `VERIFIED_NUMPY` | `ci.yml`: `golden`, `golden-numpy` |
+| G3 | the fast suite on macOS and Windows, at the newest versions and the lower bounds | `ci.yml`: `test-os` |
+| G4 | the jobs `slow`, `v03` and `v04` green, started by `workflow_dispatch` | `nightly.yml` |
+| G5 | `suite-2027.1` regenerated and verified at commit X+1, both halves: "Suite (open)" (the 48 open tasks on three systems at both ends of the numpy range, by column digest) and "Suite (hidden)" in mode `verify` (the 72 hidden tasks). A run of "Suite (hidden)" whose summary says `manifest not complete` is green and verified nothing: it does not count | `suite-open.yml`, `suite-hidden.yml` (§14.9) |
+| G6 | `mkdocs build --strict`; `uv build`, twine check, `release_check dist` and `source`, the wheel smoke test; in the fast suite the API snapshot, deprecation, documentation and release-file tests | `ci.yml`: `docs`, `package`, `test` |
+| G7 | the D-071 criterion as decided on 2026-12-17 has been run and reported (D-179): its two tests (1,000,000 policies; worlds 1000-1019 and 5000-5019) ran locally before rc1 (X12 of §14.14) and in the run of `slow` that G4 names, and §10.10, `docs/acceptance.md` and the release record state the result per world, pass or fail | lead (X12); `nightly.yml`: `slow` |
+
+- **G2 fails.** The difference is classified (exact column, or a float
+  beyond rtol 1e-10) and the platform-sensitive operation is found (the
+  linear algebra of `insbench/components/_numerics.py` and
+  `_features.py`, the FFT of `insbench/components/spatial.py`). The code
+  is fixed so that the output of the reference environment (macOS arm64,
+  CPython 3.12, numpy 2.5.3: the repository's environment, where the
+  snapshots were written) is kept. If no such fix exists, the repair changes data
+  before the freeze: the snapshot is regenerated, `frozen_major_1.json`
+  changes in the same commit, and the change is the last entry under "Data
+  changes" before 1.0.0 (D-177). After the tag no data change is possible
+  within major 1.
+- **G4 and G7 when a D-071 world fails.** The failure is reported as a
+  failed criterion and investigated in the generator or the estimator;
+  the threshold, the size and the world lists do not change (invariant 9,
+  D-179). G7 holds (run and reported). G4 holds when the only failed tests
+  of `slow` are the D-071 tests; the release record then writes `green
+  except the D-071 criterion (G7)` for G4.
+
+**Local checks** (D-181). Run by the lead in throwaway
+environments in a scratch directory, never in the repository's `.venv`;
+no Linux and no Windows run is possible locally (no container runtime).
+
+| Check | Commands | Stands in for, until CI runs |
+| --- | --- | --- |
+| L1 | `uv venv --python 3.11`; `uv pip install --resolution lowest-direct -e ".[dev,baselines]"`; `pytest` on the modules below, then the fast suite | the lower-end macOS cell of `golden`; `minimum-versions` on one system |
+| L2 | per numpy 2.2, 2.3, 2.4: `uv venv --python 3.13`; `uv pip install -e ".[dev]" "numpy==2.<m>.*"`; `pytest` on the modules below | `golden-numpy`, on macOS arm64 |
+| L3 | `uv python install cpython-3.12-macos-x86_64`; a venv on that interpreter (x86-64 wheels, under Rosetta 2); `uv pip install -e ".[dev]"` (LightGBM does not load there: no x86-64 `libomp`); `pytest` on the modules below | the x86-64 code paths of numpy and scipy (not AVX-512, not glibc, not the Windows runtime) |
+| L4 | `uv build --build-constraints leaderboard/env/build.txt --require-hashes`; twine check; `release_check dist dist`; `release_check source --dry-run`; the wheel smoke test | `package`; the `build` job of `release.yml` |
+| L5 | the site command of §14.9 on an empty results directory; `mkdocs build --strict`; `mkdocs serve`, read by the lead | `docs` |
+
+- The modules of L1-L3 are `tests/golden`, `tests/test_rng.py` and
+  `tests/test_frozen.py`; from the run after CARD5 on also
+  `tests/test_reproducibility.py`, `tests/test_card.py` and
+  `tests/suite/test_keyed.py`, which hold the reproducibility tests, the
+  card tests and the keyed-stream goldens
+  (D-210).
+- L1-L3 run in wave 0 on the untouched v0.4 data, so that a platform or
+  numpy difference is found before anything new is pinned; again after
+  CARD5 and before rc1 (X8 of §14.14). L4 and L5 run before rc1 (X7).
+- A mismatch in L1-L3 stops the stage: it is a generator bug found before
+  the freeze, repaired by the rule of G2.
+- `VERIFIED_NUMPY` at rc1 is what L1, L2 and the reference environment
+  verified (§14.11.4).
+- A local check never marks a gate as passed: L1-L3 reduce the risk of G2
+  and do not replace it (D-184).
+
+#### 14.13.6 `tools/release_check.py`
+
+A script of the repository (`tools/` is checked by ruff and mypy; it is not
+in the wheel, and it is in the sdist because `tests/test_frozen.py` loads
+`tools/frozen_manifest.py`, D-188, D-200). It reads files and runs read-only `git` commands;
+it imports no insbench module (versions are read from the files with
+regular expressions). Exit status 0 if every check holds, 1 if one fails
+(one line per failed check on stderr: `release_check: <id>: <text>`), 2
+for invalid arguments.
+
+```text
+python tools/release_check.py source --dry-run
+python tools/release_check.py source --tag vX.Y.Z
+python tools/release_check.py dist DIR
+python tools/release_check.py manifest-commit --suite SUITE
+python tools/release_check.py notes vX.Y.Z
+```
+
+| Id | Mode | Asserts |
+| --- | --- | --- |
+| S1 | `source` | `__version__` in `insbench/__init__.py` matches `\d+\.\d+\.\d+((a\|b\|rc)\d+)?(\.dev\d+)?` |
+| S2 | `source` | `CITATION.cff` has `version: <__version__>` |
+| S3 | `source` | the classifier is `Development Status :: 4 - Beta` for a version with `.dev`, `a`, `b` or `rc`, and `Development Status :: 5 - Production/Stable` for a final version |
+| S4 | `source` | `CHANGELOG.md`: with a pre-release version the first `## ` heading is `## [Unreleased]`; with a final version an `## [Unreleased]` heading is followed by `## [<version>] - YYYY-MM-DD` (a valid date) as the first dated section; the section `## Development history before 1.0` exists and the SHA-256 of its body equals the constant `PRE_1_0_HISTORY_SHA256` |
+| S5 | `source` | `tests/golden/frozen_major_1.json` exists and its `major` equals the major of the version; `tests/api/public_api.json` exists |
+| S6 | `source` | with a final version of major 1: `tests/api/public_api_1.0.0.json` exists and its SHA-256 equals the constant `PUBLIC_API_1_0_0_SHA256` (a string of 64 hex characters, set by the release pull request; `None` before it) |
+| S7 | `source` | the pairs of `VERIFIED_NUMPY` (read from `insbench/_numpy.py`) equal the line `Verified numpy releases: ...` of `docs/stability.md`; with a final version the line has no "CI pending" label |
+| S8 | `source` | for every suite whose `insbench/suite/data/<suite>/manifest.json` has status `complete` and whose `definition.json` does not say `"practice": true`, M1-M4 hold (practice suites are built at every version, §14.4) |
+| S9 | `source` | with a final version: the `definition.json` of every suite that is not a practice suite has a `key_commitment`, and its `manifest.json` has the same one (runbook step 17 comes before the release merge; without it the hidden build refuses every key) |
+| S10 | `source` | with a final version `README.md`, `docs/index.md`, `docs/suite.md`, `docs/api/cli.md`, `docs/leaderboard/submit.md` and `docs/results/index.md` hold none of the phrases of the time before the release (`STALE` in the tool: "pre-alpha", "not on PyPI", "not exist yet" and others), and every link of `README.md` is absolute or starts with `#`, because PyPI does not resolve relative links |
+| T1 | `source --tag` | the tag is `v` + `__version__`, and the version is final |
+| T2 | `source --tag` | the checked-out commit is an ancestor of `origin/main` (`git merge-base --is-ancestor HEAD origin/main`) |
+| T3 | `source --tag` | the release record `docs/release-records/<version>.md`, read from `origin/main` (`git show origin/main:<path>`), exists, names the checked-out commit as "Tagged commit", and has the seven gate rows of §14.13.8, each with at least one run URL matching `https://github\.com/[^/]+/[^/]+/actions/runs/\d+` (G5: two different ones) and the result `green` (G1-G3, G5, G6), `green` or `green except the D-071 criterion (G7)` (G4), or a text that begins `run and reported` (G7) |
+| T4 | `source --tag` | `git diff --name-only HEAD origin/main` lists only `docs/release-records/<version>.md` (nothing but the record was merged after the tagged commit) |
+| T5 | `source --tag` | the manifest of every suite that is not a practice suite has status `complete` or `retired`: the tag is on X+1, not on the release merge X |
+| D1 | `dist` | DIR holds exactly `insbench-<version>-py3-none-any.whl` and `insbench-<version>.tar.gz` |
+| D2 | `dist` | the wheel holds only `insbench/**` and `insbench-<version>.dist-info/**`, among them `insbench/py.typed` and `insbench/suite/data/<suite>/definition.json` and `manifest.json` for every suite directory of the source tree |
+| D3 | `dist` | the metadata `Version` equals `__version__`; `Requires-Dist` names `numpy>=2.1,<3` |
+| D4 | `dist` | `LICENSE` and `DATA_LICENSE` are in both files |
+| D5 | `dist` | every top-level entry of the sdist is `PKG-INFO`, `pyproject.toml` or in the `include` list of `[tool.hatch.build.targets.sdist]` (every entry starts with `/`, else it matches in every directory; the list gains `exclude = ["docs/paper"]`); no path lies under `docs/paper/`, `leaderboard/`, `.github/`, `site/` or `dist/` (`tools/` ships, D-200); no file is named `*.key`, `*.truth.npz` or `.env` |
+| M1 | `manifest-commit` | with B = the `generator.commit` of the suite's manifest at HEAD (the builder commit X) and E = the first commit after B on the first-parent line of HEAD (`git rev-list --first-parent --reverse B..HEAD`, first line; X+1): `git diff --name-only B E` lists only `insbench/suite/data/<suite>/manifest.json` and `CHANGELOG.md` |
+| M2 | `manifest-commit` | the manifest at B has `status` `open-only` and at E `complete` |
+| M3 | `manifest-commit` | every open-task entry of the manifest at E has the data of that at B: the same names, rows and exact digests, and float digests equal by the rule of §14.6.3; `bytes` and `sha256` of files are not compared, because the open-only manifest has none and compressed bytes depend on the zlib of the builder (D-232) |
+| M4 | `manifest-commit` | `key_commitment` at E equals that at B, and the manifest at HEAD equals that at E |
+| N1 | `notes` | prints the body of the section `## [<version>] - <date>` of `CHANGELOG.md`; fails if it is missing |
+
+Tests (`tests/test_release_files.py`, fast suite, no network): S1-S7, S9 and
+S10 on the tree; `source --tag` accepts a temporary git repository with a
+matching fake final version, record and `origin/main`, and refuses a wrong
+tag, a `.dev` version, a missing changelog section, a record without a
+gate row and an `origin/main` that changes another file after the tagged
+commit; `dist` on a minimal wheel and sdist that the test writes itself
+(zip and tar, one good pair and one pair per refused case; the real build
+is checked by the job `package`, since a build may need the network);
+`manifest-commit` on a
+temporary git repository with an allowed and a forbidden extra file; the
+file `tests/api/public_api_1.0.0.json`, when it exists, has the hash
+`PUBLIC_API_1_0_0_SHA256`. Tests that read `tools/`, `.github/` or
+`leaderboard/` skip only when the tree is an unpacked sdist (a file
+`PKG-INFO` at the root), so that the sdist's test run does not fail on
+files it does not carry.
+
+#### 14.13.7 Release order
+
+Decision: D-164. For 1.0.0, in this order; the runbook step of each owner
+action is named.
+
+| Step | Who | What | Runbook |
+| --- | --- | --- | --- |
+| before | owner | creates the key in a terminal outside any agent session, stores it in the environments `suite-2027-1` and `suite-2027-1-build` and offline, and merges "suite-2027.1 key commitment", which makes the definition of `suite-2027.1` final (commitment, `sample_streams`, 72 values of `descriptor_sha256`; §14.4) and sets the same commitment in the open-only manifest (M4) | 17 |
+| 7a | lead, owner | the lead prepares "Release 1.0.0": version `1.0.0`, classifier 5, `## [1.0.0] - <date>` in `CHANGELOG.md`, `CITATION.cff`, `tests/api/public_api_1.0.0.json` and `PUBLIC_API_1_0_0_SHA256`, the final `VERIFIED_NUMPY` after G2, README, `docs/index.md`, `docs/suite.md`, `docs/api/cli.md`, `docs/leaderboard/submit.md` and `docs/results/index.md` written as they are true for the published 1.0.0, every link of the README absolute (to the site or to a file on `main`; S10), the manifest of `suite-2027.1` with status `open-only` and every digest of the open tasks (no `bytes` and `sha256`); the owner merges it untagged: commit X | 18 |
+| 7b | owner | the hidden build at X: `suite-hidden.yml` in mode `build`, approved in the environment `suite-2027-1-build`; the workflow has no `sample_streams` input (the definition fixes it); result: a draft release `suite-2027.1` (tag `suite-2027.1` at X) with 15 files; the release is a draft, but the approval is the point of no return: the repository is public, so every signed-in user can read the hidden files through the artifact of the run (§14.9.10) | 19 |
+| 7c | lead, owner | the lead opens "suite-2027.1 manifest" from the run's artifact; `release_check manifest-commit --suite suite-2027.1` holds (M1-M4); the owner merges: commit X+1 | 20 |
+| 7d | owner, lead | on X+1: G5 ("Suite (open)", "Suite (hidden)" in mode `verify`) and `ci.yml` (G1-G3, G6); the weekly workflow by dispatch on X or X+1 (G4, G7); the lead writes `docs/release-records/1.0.0.md` with "Tagged commit" X+1; the owner merges the pull request, which changes only that file (commit X+2, not tagged) | 21 |
+| 7e | owner | checks the tree of X+1 and the files of the draft against the merged manifest, then publishes the draft release `suite-2027.1` (from here everybody can download the files without an account, and the suite id is used up); tags X+1 (`git tag -s v1.0.0 -m "insbench 1.0.0" <X+1>`), which starts `release.yml`; approves `pypi`; checks `pip install insbench==1.0.0` in a fresh environment; publishes the draft GitHub release `v1.0.0` | 22, 23 |
+| after | lead, owner | "Start 1.0.1.dev0" (it pins the hash of the PyPI wheel in `leaderboard/env/suite-2027.1.txt`, §14.9); opening the leaderboard | 24, 25 |
+
+- The 1.0.0 wheel contains the complete manifest of `suite-2027.1`. The
+  manifest records the builder commit X and the hash of the dependency
+  lock, not the hash of the wheel that contains it (§14.6).
+- A release without a new suite (1.0.1 and later) has no 7b and 7c: the
+  release merge is the tagged commit, and the record is merged after it.
+- Nothing but X+1 is merged between X and X+1 (M1), and nothing but the
+  record after the tagged commit (T4). A repair that changes no generated
+  data may follow X+1. Then all gates G1-G7 run again on the repair commit,
+  the weekly workflow included, and the record names that commit as the
+  tagged commit (D-235).
+- `main` carries version `1.0.0` untagged between 7a and 7e. The hidden
+  training files can be read from the approval in 7b on; the package and the
+  two GitHub releases are public only after the clicks of 7e.
+
+#### 14.13.8 The release record
+
+`docs/release-records/<version>.md`, one per tagged version, written by
+the lead after the gates ran; the pull request that adds it changes
+nothing else and is merged before the tag; `release_check` reads it from
+`origin/main` (T3, T4), so the tagged commit itself does not contain it.
+`docs/release-records/README.md` describes the format. Exactly:
+
+```markdown
+# Release record: insbench <version>
+
+- Tagged commit: <40 hex>
+- Release merge (X): <40 hex>
+- Manifest commit (X+1): <40 hex>
+- Suites: suite-2027.1 (complete)
+- Verified numpy releases: 2.1, 2.2, 2.3, 2.4, 2.5
+- Written: <YYYY-MM-DD>
+
+| Gate | Workflow and jobs | Run | Result |
+| --- | --- | --- | --- |
+| G1 | CI: lint, test, core-only, minimum-versions | <run URL> | green |
+| G2 | CI: golden, golden-numpy | <run URL> | green |
+| G3 | CI: test-os | <run URL> | green |
+| G4 | Weekly: slow, v03, v04 | <run URL> | green |
+| G5 | Suite (open); Suite (hidden), mode verify | <run URL>; <run URL> | green |
+| G6 | CI: docs, package, test | <run URL> | green |
+| G7 | Weekly: slow, the D-071 criterion (D-179) | <run URL> | run and reported: <result per world set> |
+
+## Local checks
+
+| Check | Date | Versions | Result |
+| --- | --- | --- | --- |
+| L1 | ... | ... | ... |
+```
+
+The line "Manifest commit (X+1)" exists only when a suite manifest
+completes in the release; "Verified numpy releases" equals the line of
+`docs/stability.md`. The values in angle brackets are filled in; the
+version list shown is an example.
+
+#### 14.13.9 CI during the stage
+
+Decision: D-185 (owner-approved, 2026-12-17). State since 2026-12-22 (D-238): the
+repository is public and Actions runs every job on every push to the pull request;
+what follows about billing and the private matrix is the plan of 2026-12-17.
+
+- The owner repairs billing or sets an Actions budget above zero (runbook
+  step 1). The repository stays private until `1.0.0rc1` and becomes
+  public at rc1 (runbook step 8); Pages, environments with reviewers and
+  secrets, rulesets, private vulnerability reporting and the outside
+  practice round start then (runbook steps 9-14).
+- The lead pushes `stage/v1.0` early and keeps a draft pull request
+  `stage/v1.0` → `main` open, so that CI starts the moment billing works.
+  The first runs are started by hand (runbook step 4: `ci.yml` and
+  `nightly.yml` on `stage/v1.0`); red jobs are repaired inside the stage,
+  and repairs after rc1 are `1.0.0rc2`, `1.0.0rc3`, ...
+- While the repository is private, `ci.yml` runs the reduced matrix of
+  §14.13.2 through the condition of `test-os`; the weekly workflow runs as
+  in §14.13.3.
+- Until Actions runs, the lead verifies with L1-L5 and says so in every
+  report ("verified locally (L1–L5); CI pending"): a gate is never
+  reported as passed on a local result. rc1 is reported as "accepted
+  locally; X9–X11 and X13 pending" (D-184, §14.14.4).
+
+### 14.14 Acceptance protocol for v1.0
+
+Decisions: D-184, D-174 (owner-approved as to the route), D-217 (the no-go), D-179 (owner),
+D-177 (owner), D-185 (owner), D-181, D-157. v1.0 changes no data of levels
+0–4, so its protocol has three parts: the frozen data and the family-risk
+rules (W1, W3, W4; W2 and W5 lapsed with the wide family), the D-071 criterion at its decided
+size, and a checklist of the deliverables (X1–X14). The overview's two
+acceptance clauses are X10 (an external participant submits without help)
+and X11 (generation of the whole suite is reproduced in CI). Invariant 9
+holds throughout: no threshold, criterion or world list of this section is
+changed after its run.
+
+#### 14.14.1 Pre-registered worlds
+
+| `dgp_seed` | Criteria | Registered (before any world of the range exists) | Generated by |
+| --- | --- | --- | --- |
+| 4000–4019 | none: W2 lapsed (D-217) | never; never built | nothing; the range stays reserved and refused |
+| 10000–10999 | W3 | D-227, a registration entry of its own that names D-174: the commit of the generator, $S_\text{ref}(L)$ and the cap of every level, the rule R-FR1 and its consequence | `benchmarks/family_risk.py confirm` only (worlds only: `build_world`, `lambda_true` on one common sample, §14.3; no claims) |
+| 5000–5019 | the D-071 criterion (§10.10, D-179) | D-179 itself | `tests/test_acceptance.py` only |
+| 1000–1019, 2000–2019, 3000–3019 | the criteria of §9, §10.10, §12.12 and §13.12, unchanged, with the D-071 criterion at 1 000 000 policies on 1000–1019 | D-023, D-090, D-129 | their acceptance modules, re-run by gate G4 (§14.13) |
+
+- **Order** (D-174 step 5; D-217; D-179). The registration entry of W3 is
+  committed before any world of 10000–10999 is generated. It is an entry of
+  `docs/decisions.md` after D-217 with the word "registration" in its
+  heading, it names D-174, and it fixes $S_\text{ref}(L)$ and the caps of
+  §14.3.7 for the levels 0–4 (D-227). W3 is then run once, with `insbench/`
+  and `benchmarks/` as at the commit that the entry names, and its results are
+  committed as measured (D-228).
+  D-179 and the two tests of the D-071 criterion are committed before any
+  world of 5000–5019 exists and before world 1015 is run at 1 000 000
+  policies; the criterion is then run once and its results committed as
+  measured.
+- **The D-071 criterion** (§10.10 as amended by D-179). In each world $d$
+  of 1000–1019 (`test_level_0_severity_wald_p_value_at_least_0001_in_every_world`)
+  and of 5000–5019
+  (`test_level_0_severity_wald_p_value_at_least_0001_in_every_fresh_world`):
+  `make_task(0, n_policies=1_000_000, dgp_seed=d, seed=d)`, the training
+  part of `split("random", test_size=0.2)` (800 000 policies), a
+  `GammaGLM()` fitted on it and `coefficient_recovery(task, gamma,
+  target="severity")`; criterion: robust joint Wald p ≥ 0.001 in every
+  world. Constants of `tests/test_acceptance.py`:
+  `SEVERITY_RECOVERY_N_POLICIES = 1_000_000`, `FRESH_SEVERITY_WORLDS =
+  tuple(range(5000, 5020))`, `LEVEL_0_MIN_SEVERITY_WALD_P = 0.001`. The
+  result of world 1015 is accepted whatever it is (its 1 000 000-policy
+  portfolio contains its 200 000 policies, so it is not an independent
+  draw); the worlds 5000–5019 are the independent check. A failure in any
+  world is reported as a failed criterion and investigated in the
+  generator or the estimator; the threshold, the size and both world lists
+  do not change again. Both tests are marked `slow` and run with `pytest
+  --runslow`, so gate G4 runs them.
+- **The earlier ranges.** 1000–1019, 2000–2019 and 3000–3019 gain no
+  criterion except the D-071 size. Gate G4 re-runs their modules unchanged
+  on the release commit, in the weekly jobs of §14.13.3: `slow` (`pytest
+  --runslow`: §9 and §10.10), `v03` (`pytest --runslow --runv03 --rundrift
+  -m v03_acceptance`: §12.12, the drift criterion included) and `v04`
+  (`pytest --runslow --runv04 -m v04_acceptance`: §13.12).
+- **Refusal elsewhere.** `benchmarks/score_table.py`,
+  `benchmarks/learning_curves.py`, `benchmarks/drift_table.py` and
+  `benchmarks/realism.py` refuse a `dgp_seed` or a `seed` in 4000–4019,
+  5000–5019 or 10000–10999 before anything is computed (a `ValueError`
+  whose message names the three ranges and D-157; exit status 2), with no
+  protocol mode. `benchmarks/level4_tuning.py` accepts `dgp_seed` and
+  `seed` in 0–99 only.
+  `benchmarks/family_risk.py` refuses every acceptance range (1000–1019,
+  2000–2019, 3000–3019, 4000–4019, 5000–5019) and builds the worlds
+  10000–10999 only in its command `confirm` (W3), after the
+  registration entry of W3; the dictionary of the reference row
+  `family-dictionary` comes from the tuning worlds 20–99 (§14.3.5). The property
+  tests never draw these values (`ACCEPTANCE_SEEDS` of
+  `tests/test_properties.py`).
+
+#### 14.14.2 Frozen data and family risk (W1, W3, W4)
+
+The letters are those of D-174, which planned five criteria. W2 (the level
+criteria of the wide family on worlds 4000–4019) and W5 (no `WorldError` of
+the wide family on 10000–10999) lapsed with that family (D-217, §14.2).
+
+| # | Criterion | Worlds | Consequence of failure, fixed in advance |
+| --- | --- | --- | --- |
+| W1 | The data equal those of v0.4: `tests/test_frozen.py` green against `tests/golden/frozen_major_1.json`, and every file of `tests/golden/data` unchanged in git | the golden cells | the stage does not close |
+| W3 | R-FR1: $\text{FR1}_L \le S_\text{ref}(L) - 0.08$, by leave-one-out over $N_\text{w} = 1000$ worlds (standard error 0.0011 to 0.0017, D-228), at each level 0–4 (§14.3.4) | 10000–10999 | the cells of the level carry `family-informative` |
+| W4 | R-FR2: $\text{FR2} \le -0.02$ per cell, on the 8 open tasks of the cell, from the reference row `family-dictionary` and the fitted baseline rows of §14.3.4 (three at levels 0–2, four at levels 3–4; D-173) | open tasks of `suite-2027.1` | the cell carries `family-informative` |
+
+W1 admits one exception (D-177): if gate G2 finds a platform difference
+in a snapshot of v0.1–v0.4, the repair is in the numerics of the
+generator, the snapshot and the frozen manifest are regenerated, and the
+change is logged in `CHANGELOG.md` as the last data change before the
+freeze.
+
+**No-go** (D-174 step 4, owner-approved; applied on 2026-12-22, D-217).
+Levels 0 and 2 were not both candidates after the second tuning pass, so the
+knob `world_structure` and card schema 5 were removed before `1.0.0rc1` and
+every cell is narrow. The outcome "tracks only" is recorded in X3. The marks
+are decided by R-FR1 and R-FR2 on the one family that is left (§14.3).
+
+**The marks.** The mark of each cell is
+written once into `leaderboard/rules/suite-2027.1.json`, key
+`cells.<label>.family_informative` (true when W3 fails for its level or W4
+for the cell), before the leaderboard opens (D-170). No constant of the
+generator is tuned to FR1 or FR2 (D-173, D-177).
+
+**Implementation.**
+
+- W1 is in the fast suite (`tests/test_frozen.py`, the golden tests).
+- W3 is computed by `benchmarks/family_risk.py confirm`, which refuses to
+  start before the registration entry is in the decision log (§14.3.8). No
+  test builds a world of 10000–10999.
+- W4 is computed by `leaderboard/baselines/run.py`, which calls
+  `benchmarks/family_risk.py` for the rows `family-prior` and
+  `family-dictionary` (D-170, D-182). `family_risk.py mark` then judges R-FR2
+  from the scored rows and R-FR1 from the file of `confirm` (§14.3.8).
+- **Runtime.** W3: 1598 s with 4 worker processes, 1.1 GB peak in the main
+  process (D-228). The D-071 criterion: 40 worlds of 1 000 000 policies at level
+  0, 38 s and 1.36 GB peak on a laptop (§10.10).
+- **Results.** W3 is in D-228, W4 with the marks in D-234; the tables are in
+  §14.3.7 and in `docs/acceptance.md`.
+
+#### 14.14.3 Checklist
+
+| # | Criterion | Who | Needed for |
+| --- | --- | --- | --- |
+| X1 | Fast suite green: `ruff check .`, `ruff format --check .`, `mypy`, `pytest --cov` with coverage ≥ 90 %, including the API, deprecation, documentation, paper, release-file, workflow, hygiene and frozen-manifest tests | lead, local | `1.0.0rc1` |
+| X2 | Default path frozen: W1 | lead, local | `1.0.0rc1` |
+| X3 | Wide family: the no-go outcome recorded (D-217, §14.2). Family risk: W3 run once after its registration entry and reported | lead, local | `1.0.0rc1` |
+| X4 | Suite: the derivation vectors (`tests/suite/vectors.json`, §14.5); `suite-tiny` and `suite-practice` build, verify and round-trip, their hidden tasks with `sample_streams` `"hmac-sha256-v1"`; for every open task of `suite-tiny`, `load_part` equals the corresponding part of `open_task(t).split(kind, test_size)` under `Dataset.__eq__`; the open half of `suite-2027.1` builds and equals the committed open manifest; a task rebuilt with another `dgp_seed` raises `SuiteMismatch("exact")` | lead, local | `1.0.0rc1` |
+| X5 | `python -m leaderboard.rehearsal` with `LocalForge` and the practice key: build, verify, fit, pack, check, validate, reserve, score, record, site; and the hostile cases (25 stale pull requests, an unreadable head, a deleted fork) | lead, local | `1.0.0rc1` |
+| X6 | Baseline results on the 48 open tasks: the seven reference rows of D-170, the class ceilings, the standard deviation of paired differences per pair of baselines (D-182); W4 from these rows; the marks written (§14.14.2) | lead, local | `1.0.0rc1` |
+| X7 | Release rehearsal: `uv build`, `twine check --strict`, `tools/release_check.py`, wheel smoke test (check L4); `mkdocs build --strict` (check L5); the API snapshot `tests/api/public_api.json` | lead, local | `1.0.0rc1` |
+| X8 | Local reproducibility L1–L3 (§14.13): lower bounds; numpy 2.2, 2.3 and 2.4; x86-64 under Rosetta 2 | lead, local | `1.0.0rc1` |
+| X9 | Actions runs (since 2026-12-22, D-238); gates G1–G4 and G6 green on runners on the release commit | owner (step 1; starts the runs in steps 18 and 21); CI | `1.0.0` |
+| X10 | Practice round in public, after the repository becomes public at rc1: an outside person submits to the practice leaderboard using only the documentation; no maintainer answers a question; what the person had to ask is recorded | owner (steps 8, 14); lead records | `1.0.0` |
+| X11 | Gate G5 on the release commit X+1: the open half on three systems at both numpy ends, compared by column digest; the hidden half in verify mode | CI; owner starts (step 21) | `1.0.0` |
+| X12 | The D-071 criterion as decided on 2026-12-17 has been run on 1000–1019 and 5000–5019 at 1 000 000 policies and its result reported, pass or fail (gate G7) | lead, local | `1.0.0` |
+| X13 | Tag `v1.0.0`, PyPI, suite release `suite-2027.1` published, reference entries scored, leaderboard switched on | owner (steps 17–25) | the end of the stage |
+| X14 | Preprint read by the owner; not a condition of the tag | owner (step 26) | none |
+
+`1.0.0rc1` needs X1–X8. The tag `v1.0.0` needs X9–X12. The stage is complete
+with X13, which contains the tag itself and what follows it. X12 is local and
+is run before rc1 (D-179), so the rc1 report already gives its result. The
+state of each item is in `docs/acceptance.md`.
+
+#### 14.14.4 Reporting
+
+- The stage report (the text of the pull request `stage/v1.0` → `main`)
+  gives X1–X8 and X12 with their evidence (command, commit, run time, peak
+  memory, tables) and lists X9–X11, X13 and X14 with their state: done in
+  CI, with the run links, or pending, with the runbook step of each.
+- No clause that needs a runner or the owner is replaced by a local
+  stand-in. Until Actions runs, every report says "verified locally
+  (L1–L5); CI pending" (D-185). rc1 is reported as "accepted locally;
+  X9–X11 and X13 pending"; runs of G1–G4 and G6 that are already green on
+  `stage/v1.0` are listed with their links, and X9 still needs them on the
+  release commit.
+- Results are written as measured, in the form of the "Results" of §13.12
+  (date, commit, per-world tables with the median and the smallest margin
+  with its world, run time, peak memory): W3 per
+  level, W4 per cell, and the resulting marks,
+  in `docs/acceptance.md`; the FR1 and FR2 tables also
+  in §14.3.7. The D-071 result (the Wald p of every world of 1000–1019 and
+  5000–5019, world 1015 named) is written in §10.10, pass or fail, and its
+  status in §14.12.
+- The run links of every gate are written into
+  `docs/release-records/<version>.md` (D-181).
+- The tables required by the overview's stage report (the Scores of the
+  baselines and the class ceilings by level) come from X6; learning curves
+  on suite cells are not produced in this stage (D-182).
+- No threshold of X1–X14 or of W1, W3 and W4 is changed after its run.

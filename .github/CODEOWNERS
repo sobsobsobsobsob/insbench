@@ -1,0 +1,10 @@
+# Code owners. The last matching pattern wins. Review by a code owner is enforced only by a
+# ruleset with "Require review from Code Owners", available once the repository is public.
+# Submissions to the leaderboard (leaderboard/submissions/) have no code owner: they are
+# checked and scored by the workflows and never merged.
+
+*                           @sobsobsobsobsob
+/.github/                   @sobsobsobsobsob
+/insbench/suite/            @sobsobsobsobsob
+/leaderboard/               @sobsobsobsobsob
+/leaderboard/submissions/

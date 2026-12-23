@@ -102,7 +102,7 @@ import numpy.typing as npt
 from scipy import linalg, sparse
 from scipy.linalg import lapack
 
-from insbench.baselines._base import FloatArray
+from insbench.baselines._base import FloatArray, quiet_matmul
 from insbench.baselines._regression import MIN_RATE_RATIO
 from insbench.ceilings import RANK_TOLERANCE, _gram, _independent
 
@@ -929,7 +929,7 @@ def _weighted_gram(problem: SparseProblem, weight: FloatArray) -> FloatArray:
     width = layout.dense.shape[1]
     if width:
         weighted = layout.dense * weight[:, None]
-        product = np.asarray(weighted.T @ layout.dense, dtype=np.float64)
+        product = quiet_matmul(weighted.T, layout.dense)  # D-194
         gram[:width, :width] = (product + product.T) / 2.0
         if size > width:
             cross = np.asarray(layout.indicators @ weighted, dtype=np.float64)
@@ -1145,7 +1145,7 @@ def _robust_covariance(problem: SparseProblem, mu: FloatArray) -> FloatArray:
     if bread is None:
         return covariance
     meat = _weighted_gram(problem, (problem.counts - mu) ** 2)
-    sandwich = bread @ meat @ bread
+    sandwich = quiet_matmul(quiet_matmul(bread, meat), bread)  # D-194
     sandwich = (sandwich + sandwich.T) / 2.0
     if np.isfinite(sandwich).all():
         covariance[np.ix_(problem.fitted, problem.fitted)] = sandwich

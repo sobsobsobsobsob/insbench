@@ -1,0 +1,154 @@
+name: Release
+
+# Spec §14.13.4 (D-181, D-164). Builds and checks on demand (workflow_dispatch, dry run only);
+# publishes only from a pushed tag vX.Y.Z, with the owner's approval in the environment pypi
+# (required reviewer, deployment tags v* only; runbook step 12). PyPI accepts the upload only
+# from the trusted publisher the owner registers (runbook step 15), and the tag ruleset lets
+# only the owner create tags v* (runbook step 9). No rc version is ever tagged or uploaded.
+# Actions are pinned to commit SHAs; no job uses a cache (the artifacts are published).
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "build and check only; publishing happens only from a pushed tag"
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Publishing only from a pushed tag
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$DRY_RUN" != true ]; then
+            echo "::error::release.yml publishes only from a pushed tag vX.Y.Z; run it with dry_run=true"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          version: "0.12.23"
+          python-version: "3.14"
+          activate-environment: true
+          enable-cache: false
+      - name: Source checks
+        # On a tag push also T1-T5: the tag equals the final version, the commit is on main,
+        # and the release record on main names it (spec §14.13.6).
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            python tools/release_check.py source --tag "$GITHUB_REF_NAME"
+          else
+            python tools/release_check.py source --dry-run
+          fi
+      # The back end is pinned by hash, because this wheel later runs beside the key of a suite
+      # (spec §14.9.7).
+      - run: uv build --build-constraints leaderboard/env/build.txt --require-hashes
+      - run: python tools/release_check.py dist dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2 (tag v7)
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+
+  check:
+    # Code that no hash pins (twine, the newest numpy, scipy and pandas) runs here, away from
+    # the files that publish uploads (spec §14.13.4).
+    name: Check the files
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          version: "0.12.23"
+          python-version: "3.14"
+          activate-environment: true
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 (tag v8)
+        with:
+          name: dist
+          path: dist
+      - run: uvx --from twine==7.0.0 twine check --strict dist/*
+      - name: Smoke test of the wheel in a clean environment
+        # Outside the checkout, so that `import insbench` cannot pick up the source tree.
+        run: |
+          uv venv "$RUNNER_TEMP/wheel-env"
+          uv pip install --python "$RUNNER_TEMP/wheel-env" dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/wheel-env/bin/python" -c "import insbench; print(insbench.__version__, len(insbench.make_task(0, n_policies=1000).data))"
+          "$RUNNER_TEMP/wheel-env/bin/python" -c "import insbench, pathlib, sys; sys.exit(0 if 'wheel-env' in pathlib.Path(insbench.__file__).parts else 'imported from ' + insbench.__file__)"
+          "$RUNNER_TEMP/wheel-env/bin/insbench" --version
+
+  publish:
+    # Trusted publishing: PyPI exchanges the OIDC token of this job for a short-lived upload
+    # token; no token is stored anywhere.
+    name: Publish to PyPI
+    needs: [build, check]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/p/insbench
+    permissions:
+      id-token: write  # the OIDC token of trusted publishing; nothing else
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 (tag v8)
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+
+  draft-release:
+    # A draft GitHub release with the CHANGELOG section as notes; the owner publishes it.
+    name: Draft GitHub release
+    needs: publish
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write  # gh release create (a draft); nothing else
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          python-version: "3.14"
+          activate-environment: true
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2 (tag v8)
+        with:
+          name: dist
+          path: dist
+      - name: Release notes from CHANGELOG.md
+        run: python tools/release_check.py notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag
+          --title "insbench ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md" dist/*
