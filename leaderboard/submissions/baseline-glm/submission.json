@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "suite": "suite-practice",
+  "submission_id": "baseline-glm",
+  "method": "Reference: Poisson GLM and gamma GLM, library defaults",
+  "authors": [
+    "The insbench contributors"
+  ],
+  "team": null,
+  "description": "Frequency: PoissonGLM(); severity: GammaGLM(); pure premium: the product of the two predictions. Fitted on the training part of each task. The models have no tuned setting. Every target is covered. Versions: insbench 1.0.0rc1, numpy 2.5.3, scipy 1.18.1, statsmodels 0.15.0.",
+  "code_url": null,
+  "paper_url": null,
+  "track": "reference",
+  "declarations": {
+    "uses_generator_code": false,
+    "uses_other_worlds": false,
+    "uses_open_truth": false,
+    "uses_external_data": false,
+    "per_task_manual_tuning": false,
+    "derived_from": []
+  },
+  "licence": "CC0-1.0",
+  "packed_with": "1.0.0rc1",
+  "files": {
+    "L0-H01.frequency.npy": {
+      "sha256": "a2b6bf759e7a0be3d4321a48cb7e018f0f27da6b710fd855c30074b3efd76b65",
+      "n": 40000
+    },
+    "L0-H01.pure_premium.npy": {
+      "sha256": "557cdee0624c158a10844b3435e137c67b34d1a0980a0690e1a3d464630764d2",
+      "n": 40000
+    },
+    "L0-H01.severity.npy": {
+      "sha256": "16828963537487938afa64a581f12a82d22237b9b17f26d506b23418c87a4cda",
+      "n": 40000
+    },
+    "L0-O01.frequency.npy": {
+      "sha256": "c8b256f2b5335021cc92f68d0e02b4571273a5f0bb946beebbd1ef1ad919664b",
+      "n": 40000
+    },
+    "L0-O01.pure_premium.npy": {
+      "sha256": "8e95e077dc8d56455eb364c253426c5853a04a93ec86e3314f70ab9cf1b6f2d9",
+      "n": 40000
+    },
+    "L0-O01.severity.npy": {
+      "sha256": "3ecb6a4b5853948a910d377e1edf79b2882b2d4606a42f86c72b1a04f1b2aa3a",
+      "n": 40000
+    },
+    "L1-H01.frequency.npy": {
+      "sha256": "8f1514fb04e55ca3af7717da308adeb2901f8efe9c586a82a590df0fd3dc8af3",
+      "n": 40000
+    },
+    "L1-H01.pure_premium.npy": {
+      "sha256": "a1b8075565af00c0966ce5fd69952afa0a5ea492a1ee11fb4d7a4beb58c530c7",
+      "n": 40000
+    },
+    "L1-H01.severity.npy": {
+      "sha256": "154793799b8981698d4c357674fbd054a6623b2381635907953b81d475e3b72f",
+      "n": 40000
+    },
+    "L1-O01.frequency.npy": {
+      "sha256": "719542815cb734f279a7f3c5c985770cb26a465a557c073b6da7346e7a20d5fd",
+      "n": 40000
+    },
+    "L1-O01.pure_premium.npy": {
+      "sha256": "5f84465ab4b45625e751c90051f1557a5d543d0aee93adf22187b285909fba65",
+      "n": 40000
+    },
+    "L1-O01.severity.npy": {
+      "sha256": "7fb11702dd4c073b99c5d8afa608ee6f191e9d56283b46619fd8352d8762182a",
+      "n": 40000
+    },
+    "L2-H01.frequency.npy": {
+      "sha256": "856f79d00961703e8deae188d5a9cdde9d24b9cabd85ae9cdd2ac1de6c97f8c2",
+      "n": 40000
+    },
+    "L2-H01.pure_premium.npy": {
+      "sha256": "0e4f89552d5f10372ba25024e603e2c96f79e70d0b36039564e7b1142be47cc5",
+      "n": 40000
+    },
+    "L2-H01.severity.npy": {
+      "sha256": "100ac781f54c3cb730680358d3ff38261e260c004da3910b236cd9597cda133a",
+      "n": 40000
+    },
+    "L2-O01.frequency.npy": {
+      "sha256": "8861b7dd17b42b814692ceac86d10db3c8cfed429a26d6469ffecdafdaaae401",
+      "n": 40000
+    },
+    "L2-O01.pure_premium.npy": {
+      "sha256": "9e29ef9a1eac3f230d2421c063c3e759c604aef130ac1e53d95c3ccc87e4c2bd",
+      "n": 40000
+    },
+    "L2-O01.severity.npy": {
+      "sha256": "21d66369df65a4cf0bab22e61726c0549e901c5a1c7bbfb59b2e0c37911029b3",
+      "n": 40000
+    },
+    "L3-H01.frequency.npy": {
+      "sha256": "1242fb9ddf16f1ab0a9443e8041df8f8bc0a9ff6de823f978fb5150c3ba1661e",
+      "n": 40000
+    },
+    "L3-H01.pure_premium.npy": {
+      "sha256": "d9829644bfd153720de28491fc5ac678ec1d9f22df595b0e0f6ba544cb7d347c",
+      "n": 40000
+    },
+    "L3-H01.severity.npy": {
+      "sha256": "bc38fc2921ffbba99de9d00d758e26c9754c31e107246f230e8f58968f7d1d2d",
+      "n": 40000
+    },
+    "L3-O01.frequency.npy": {
+      "sha256": "6c6362dc413396599933106cfe31dda28c3a5dbfa9e31c0eb9c322784ff7e5e2",
+      "n": 40000
+    },
+    "L3-O01.pure_premium.npy": {
+      "sha256": "6d6a74b9f24f62c1efcfb607d5fc86b149650ea185c7c363a85f09e8fa5c830f",
+      "n": 40000
+    },
+    "L3-O01.severity.npy": {
+      "sha256": "e09d10812b4495788d163f5efc017d198ea5572f85baca06001cf9845e0a2c32",
+      "n": 40000
+    },
+    "L4-H01.frequency.npy": {
+      "sha256": "81d8bd8cd9428b25811815d2c985c7b6b9bbf87997f0d17bd89ebb2a5418d46c",
+      "n": 40000
+    },
+    "L4-H01.pure_premium.npy": {
+      "sha256": "de95b8339ee512ecd69248fa44ce4dd00339ac68068e4f5fdd06a96f62c06182",
+      "n": 40000
+    },
+    "L4-H01.severity.npy": {
+      "sha256": "1df70537674c021707fab001a1e526d3d0e3e5b0467f07de73fad78cd028e1eb",
+      "n": 40000
+    },
+    "L4-O01.frequency.npy": {
+      "sha256": "fc2af56f9c90e10ac5d0de93818f487347d37e21a831bbd91fd39ab819eac543",
+      "n": 40000
+    },
+    "L4-O01.pure_premium.npy": {
+      "sha256": "1179953d27bcb107bd434600434cfb13321162cf58386e961ae1701e7510f937",
+      "n": 40000
+    },
+    "L4-O01.severity.npy": {
+      "sha256": "36736e5c7d5bb49e123056f88f9c44aa2ccbe6b4c311e55a6bba93b458e7acf8",
+      "n": 40000
+    },
+    "L4T-H01.frequency.npy": {
+      "sha256": "43ba171b3cb2ae47b99dffd5b92be6bc8b2dd19b5d52a3e40465970bd05b48a9",
+      "n": 40000
+    },
+    "L4T-H01.pure_premium.npy": {
+      "sha256": "ee6327c08dd603a48327cf9dd2dde83540bce2ff4ad874bbf96ba84d88318515",
+      "n": 40000
+    },
+    "L4T-H01.severity.npy": {
+      "sha256": "2411844e2ce9a9a98759f54eced5ac4cf8f193b5250393548ba0b864b2f0764a",
+      "n": 40000
+    },
+    "L4T-O01.frequency.npy": {
+      "sha256": "e917ba192c97aa867f27afb59f317ae45293e93cbca2266786e5085debd2429e",
+      "n": 40000
+    },
+    "L4T-O01.pure_premium.npy": {
+      "sha256": "507cb66123dc85c1475258c9d07d6076b45f3d0ea544c721fb2ec29e3593cb08",
+      "n": 40000
+    },
+    "L4T-O01.severity.npy": {
+      "sha256": "994e48f289d5cff2ad9084ab691e53745411b7dd7fdc01cb77e549d6c70fbdea",
+      "n": 40000
+    }
+  }
+}
