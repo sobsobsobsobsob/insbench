@@ -915,6 +915,24 @@ SCORES = "        run: >-\n          python -W error -m leaderboard.sweep score"
 TOKEN = "        env:\n          GH_TOKEN: ${{ github.token }}\n"
 RECORD = "        run: >-\n          python3 -m leaderboard.record"
 
+
+def pin(action: str) -> str:
+    """The pin of an action as the workflows write it now: ``@<commit>  # <release>``.
+
+    Read from the files, so that an update by Dependabot does not break the copies below.
+    """
+    found = {
+        match.group(1)
+        for text in FILES.texts.values()
+        for match in re.finditer(rf"uses: {re.escape(action)}(@[0-9a-f]{{40}}  # \S.*)", text)
+    }
+    (only,) = found
+    return only
+
+
+CHECKOUT, SETUP_UV = pin("actions/checkout"), pin("astral-sh/setup-uv")
+DOWNLOAD = "actions/download-artifact"
+
 BROKEN = [
     # The rule, the file, a text of which the last occurrence is replaced, and the new text.
     ("triggers_of_the_table", CHECK, "  pull_request:", "  pull_request_target:"),
@@ -1009,10 +1027,10 @@ BROKEN = [
     ),
     ("no_text_of_an_event_in_shell", ACTION, '-r "$LOCK"', "-r ${{ inputs.suite }}.txt"),
     ("no_text_of_an_event_in_shell", "ci.yml", "ruff check .", "echo ${{ github.head_ref }}"),
-    ("pinned_actions", SCORE, "@3d3c42e5aac5ba805825da76410c181273ba90b1", "@v7"),
-    ("pinned_actions", ACTION, "@c18668ad3cf93ea998bef934396af7bb5c839dc7", "@c18668a"),
-    ("pinned_actions", OPEN, "  # v7.0.1 (tag v7)", ""),
-    ("pinned_actions", HIDDEN, "actions/download-artifact@9", "actions/download-artifact@8"),
+    ("pinned_actions", SCORE, CHECKOUT[:41], "@v7"),
+    ("pinned_actions", ACTION, SETUP_UV[:41], SETUP_UV[:8]),
+    ("pinned_actions", OPEN, CHECKOUT[41:], ""),
+    ("pinned_actions", HIDDEN, DOWNLOAD + pin(DOWNLOAD)[:41], f"{DOWNLOAD}@{'0' * 40}"),
     ("fixed_runners", SCORE, "ubuntu-24.04", "ubuntu-latest"),
     ("fixed_runners", CHECK, "ubuntu-24.04", "windows-2025"),
     ("fixed_runners", OPEN, "macos-15, windows-2025]", "macos-15]"),
@@ -1103,7 +1121,7 @@ def test_a_broken_copy_is_noticed(rule, name, old, new):
     assert list(RULES[rule](copy))
 
 
-OF_TEXT_ONLY = {"suite-open.yml  # v7.0.1 (tag v7)", 'pages.yml  #   - cron: "11 6 * * *"'}
+OF_TEXT_ONLY = {OPEN + CHECKOUT[41:], 'pages.yml  #   - cron: "11 6 * * *"'}
 """The broken copies that only change a comment."""
 
 

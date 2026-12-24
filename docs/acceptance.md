@@ -11,7 +11,7 @@ GitHub Actions runs for the repository since 2026-12-22 (D-238). A result on thi
 measured locally unless it names a run.
 
 `1.0.0rc1` is accepted locally: X1–X8 and X12 hold. X9–X11 and X13 are pending, because they need
-the release commit, an outside person and the owner.
+the release commit, an outside person and the owner. The release does not wait for X10 (D-242).
 
 ## Pre-registered worlds
 
@@ -121,7 +121,7 @@ both passes are in spec §14.2. The code is in the history at commit `ff91df2`.
 | X7 | Release rehearsal, including `mkdocs build --strict` and the API snapshot | `1.0.0rc1` | done: checks L4 and L5 pass |
 | X8 | Local reproducibility L1–L3: lower bounds; numpy 2.2, 2.3 and 2.4; x86-64 | `1.0.0rc1` | done: checks L1, L2 and L3 pass |
 | X9 | Gates G1–G4 and G6 green on runners on the release commit | `1.0.0` | pending (runbook steps 18 and 21): counts on the release commit only |
-| X10 | Practice round in public: an outside person submits using only the documentation | `1.0.0` | under way: the practice round is open (D-239), and two reference rows were scored on GitHub (D-241); it needs one outside person |
+| X10 | Practice round in public: an outside person submits using only the documentation | nothing since D-242; `1.0.0` before | open: nobody outside has submitted yet. The practice round is open (D-239), and two reference rows were scored on GitHub (D-241) |
 | X11 | Gate G5: the open half reproduced on three systems; the hidden half verified | `1.0.0` | pending (runbook steps 19–21): the hidden half needs the owner's key |
 | X12 | The D-071 criterion run on 1000–1019 and 5000–5019 at 1,000,000 policies and reported | `1.0.0` | done locally: pass (above) |
 | X13 | Tag, PyPI, suite release, reference entries scored, leaderboard switched on | the end of the stage | pending (owner) |
@@ -146,4 +146,6 @@ comment only. X3, X6 and X12 were measured once, at the commits named in their r
 | X8 | the frozen-data tests at numpy 2.2, 2.3 and 2.4, Python 3.13 (L2) | 444 passed on each | 2 min, 0.8 GB |
 | X8 | the frozen-data tests on x86-64 under Rosetta 2, Python 3.12, numpy 2.5.5 (L3) | 444 passed | 2 min, 0.9 GB |
 
-`1.0.0rc1` needs X1–X8; the tag `v1.0.0` needs X9–X12; the stage is complete with X13.
+`1.0.0rc1` needs X1–X8; the tag `v1.0.0` needs X9, X11 and X12; the stage
+is complete with X13. The overview's clause on an external participant is unmet until X10 is done
+(D-242).

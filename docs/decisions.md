@@ -8882,3 +8882,20 @@ evidence.
   now. GitHub's documentation does not say whether this holds for actions; the next update shows it.
 - **Still open for X10:** a pull request from a fork by another account, with the check of its
   age and the place in the queue, and a run whose job `score` fails.
+
+## D-242 · 2026-12-23 · The release does not wait for the outside person
+
+- **The owner** told the lead on 2026-12-23 to go on as if the practice round had ended well.
+- **What happened:** no outside person has submitted. On that day the repository had no fork, and
+  no pull request or issue by another person. X10 is therefore open, not passed, and no text of
+  the project may say or suggest that somebody outside has submitted.
+- **What changes:** step 17 and the tag `v1.0.0` no longer wait for X10. The criterion itself
+  stays as it was written. The first person who submits without help meets it, on
+  `suite-practice` until step 25 and on `suite-2027.1` after it, and the lead records what the
+  person had to ask. The overview's clause "an external participant submits a result without help
+  from a maintainer" is unmet until then, and the stage report says so.
+- **The risk:** on GitHub no pull request from a fork has been scored yet. That way was tried only
+  with the local forge and compared with GitHub's documentation (D-224, D-240). A fault there
+  would stop entries; its repair needs no change to the data or files of a suite.
+- **Alternatives:** recording X10 as passed (rejected: it did not happen); waiting for the person
+  (not wanted by the owner).
