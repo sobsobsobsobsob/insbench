@@ -2,7 +2,7 @@
 title: "Working title, set by the owner: a pricing benchmark with known truth, oracle-relative Scores and hidden worlds"
 author:
   - "Authors: to be filled by the owner"
-date: "Draft of 2026-12-22, not published"
+date: "Draft as of insbench 1.0.0, not published"
 abstract: |
   Pricing models for non-life insurance are compared on a few public portfolios on which the true
   expected claim frequency of a policy is unknown, so the distance of a model from the best possible
@@ -27,9 +27,9 @@ abstract: |
   carry a mark: a high Score there can come from knowledge of the generator instead of the data. A
   structurally wider family of worlds failed criteria fixed in advance and was dropped, which gave
   up some protection against readers of the code. We report seven reference entries on 48 open
-  tasks, with the resolution that 12 hidden worlds per cell will give. The 72 hidden tasks have not
-  been built. Most constants of the generator have no source, no real portfolio was used for
-  validation, and a Score says nothing about a real portfolio.
+  tasks, with the resolution that 12 hidden worlds per cell will give. No entry has been scored on
+  the 72 hidden tasks. Most constants of the generator have no source, no real portfolio was used
+  for validation, and a Score says nothing about a real portfolio.
 bibliography: references.bib
 link-citations: true
 ---
@@ -81,10 +81,9 @@ the benchmark built on it. Its contributions are:
 6. results of seven reference entries on the 48 open tasks of the suite, with the resolution that a
    comparison on the hidden tasks will have ([Section 9](#results)).
 
-At the time of writing the definition of the suite, the digests of its open half, the results on the
-open tasks and the results on family risk exist. The hidden half of the suite, the release and the
-opening of the leaderboard are steps that only the owner takes ([Section 13](#availability)), so
-this text holds no result on a hidden task.
+At the time of writing the definition of the suite, the digests of its tasks, the results on the
+open tasks and the results on family risk exist. The opening of the leaderboard is a step that only
+the owner takes ([Section 13](#availability)), so this text holds no result on a hidden task.
 
 # Related work {#related-work}
 
@@ -438,9 +437,9 @@ policies and three targets (frequency, severity, pure premium). One task is one 
 and one split; no seed occurs in two tasks (specification §14.4, D-158). An open task publishes its
 seeds, its truth and its test labels, and it is reproduced by one public call to `make_task`. The
 48 open worlds were all built at the first attempt, and the package holds the digests of their data
-(D-231). The hidden tasks are defined but not built: they need the key of the next paragraph, which
-does not exist yet. Two practice suites with one open and one hidden task per cell use a public
-practice key.
+(D-231). The hidden tasks are built with the key of the next paragraph, and the package holds their
+digests too. Two practice suites with one open and one hidden task per cell use a public practice
+key.
 
 **Hidden seeds.** Every hidden seed derives from one 256-bit master key $K$ per suite through
 HMAC-SHA-256 [@krawczyk1997hmac], bound to a recorded descriptor of the task (level, size, split,
@@ -765,17 +764,17 @@ family and these constants. It does not say that no wider family can meet the cr
 ## Hidden cells
 
 <!-- table: hidden | producer: LB | source: the scoring workflow after the leaderboard opens -->
-Pending: no result on a hidden task exists. The hidden half of the suite has not been built, because it
-needs a key that only the owner creates, and the leaderboard is not open. The reference entries will
-be scored on the hidden cells by the workflow like any other entry (D-182). Package LB provides the
-site that shows them.
+Pending: no result on a hidden task of `suite-2027.1` exists, because its leaderboard is not open.
+The reference entries will be scored on the hidden cells by the workflow like any other entry
+(D-182). Package LB provides the site that shows them.
 <!-- end table: hidden -->
 
 ## Reproducibility across platforms
 
 <!-- table: reproducibility | producer: REL | source: gate G2 on runners -->
-Pending: the runs that decide are those on the release commit (gate G2), which does not exist yet;
-package REL records them. In local checks on macOS (D-210) the golden snapshots matched with numpy
+Pending: the runs that decide are those on the release commit (gate G2). Package REL records them in
+`docs/release-records/1.0.0.md`, and this text does not quote them yet. In local checks on macOS
+(D-210) the golden snapshots matched with numpy
 [2.1 to 2.5]{.fixed src="decisions:D-210"} on arm64 and, under emulation, with an x86-64 build. In the
 first continuous-integration runs of the development branch (D-238) they also matched on Linux and
 Windows, at both ends of that range. Which vector instructions (AVX2, AVX-512) those machines used
@@ -909,9 +908,9 @@ The page `docs/limitations.md` of the repository has the full list; these are th
    adaptive submissions is a protocol whose effect is estimated, not proven. It has not met a real
    participant.
 9. **Reproducibility** is promised for the verified environments only. The golden snapshots
-   matched on macOS, Linux and Windows during development (D-210, D-238); the cross-platform gate on
-   the release commit has not run. The recorded
-   results of the acceptance of v0.3 give no measured values.
+   matched on macOS, Linux and Windows during development (D-210, D-238); the runs of the
+   cross-platform gate on the release commit are not quoted here. The recorded results of the
+   acceptance of v0.3 give no measured values.
 10. **Baselines.** The baselines use fixed settings of the library; they are reference points, not
     tuned competitors. No neural network and no tabular foundation model is among them, and only the
     GLM covers the severity.
@@ -920,11 +919,12 @@ The page `docs/limitations.md` of the repository has the full list; these are th
 
 The source code is under the MIT licence and generated data are dedicated to the public domain under
 `CC0-1.0` (the files `LICENSE` and `DATA_LICENSE` of the repository). The repository is
-public. No release, no tag and no upload to a package index exists, and the leaderboard is switched
-off. The definition of `suite-2027.1` and the digests of its 48 open tasks are part of the package;
-the hidden half has not been built. Where the code, the suite and this text are archived, and under
-which identifiers, is decided by the owner at publication. An open task of the suite is reproduced
-by one call with the seeds that the suite definition records for it, for example
+public, and its releases page lists the versions of the package and the files of the suites. The
+definition of `suite-2027.1` and the digests of its 48 open and 72 hidden tasks are part of the
+package. The leaderboard of `suite-2027.1` is switched off until the owner opens it. Where the code,
+the suite and this text are archived, and under which identifiers, is decided by the owner at
+publication. An open task of the suite is reproduced by one call with the seeds that the suite
+definition records for it, for example
 `make_task(2, n_policies=200_000, dgp_seed=27102003, seed=27102503)` followed by
 `.split("random", 0.2)` (specification §14.4).
 

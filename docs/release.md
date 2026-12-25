@@ -10,8 +10,8 @@ longer applies stays as "(void)".
 - Menu labels are GitHub's and PyPI's as read on 2026-12-17; a label may have been
   renamed since. The `gh` command beside a click does the same thing.
 - State of 2026-12-22 (D-239): steps 1-4, 7-13 and 15 are done, and step 14 is under way (5,
-  6 and 16 are void). The release does not wait for the outside person of step 14 (D-242), so step
-  17 is next for you. Steps 17-26 are the release.
+  6 and 16 are void). The release does not wait for the outside person of step 14 (D-242). Step
+  17 is done since 2026-12-24, so step 18 is next for you. Steps 17-26 are the release.
   Every step is yours; the lead carries one out only when you say so, as you did for steps 2, 4 and
   9-14 and for the fork setting of step 8. No agent ever creates, sees or stores the master key
   (step 17), approves the hidden build of `suite-2027.1` (19), publishes that suite (22) or the tag
@@ -278,6 +278,8 @@ The questions on keyed streams, the data freeze, the leaderboard rules and D-071
 
 ### Step 17. Create the key
 
+(done by the owner on 2026-12-24)
+
 This step does not wait for X10 any more (D-242). In your own terminal, never
 inside an agent session, in an up-to-date checkout of `main` with insbench installed in its `.venv`:
 
@@ -305,8 +307,11 @@ two files: the definition and the open-only manifest of the suite.
 
 ### Step 18. Merge "Release 1.0.0"
 
-Merge the pull request "Release 1.0.0". **Do not tag.** This merge is commit X. Read its README,
-`docs/index.md`, `docs/suite.md` and `docs/api/cli.md` first: they have to be true for the published 1.0.0
+After the merge of step 17 the lead merges `main` into the branch of the pull request "Release
+1.0.0" and sets the date; this push starts its checks again. When they are green, merge the pull
+request. **Do not tag.** This merge is commit X. Until the manifest of step 20 is merged, merge nothing
+else into `main`, Dependabot included (check M1). Read its README, `docs/index.md`,
+`docs/suite.md` and `docs/api/cli.md` before you merge: they have to be true for the published 1.0.0
 (`pip install insbench`, the files in the release `suite-2027.1`, the leaderboard opens later),
 because PyPI shows the README and never lets the text of a version change. To let
 gates G4 and G7 run while the hidden build waits, start the weekly workflow on X right
@@ -342,8 +347,10 @@ While `main` is at X+1:
 ```bash
 gh workflow run suite-open.yml --ref main
 gh workflow run suite-hidden.yml --ref main -f mode=verify -f suite=suite-2027.1
-gh workflow run ci.yml --ref main   # unless the run started by the push of X+1 is used
 ```
+
+`ci.yml` has started by itself with the push of X+1. If that run cannot be used:
+`gh workflow run ci.yml --ref main`.
 
 If the weekly workflow did not run on X after step 18, start it now:
 `gh workflow run nightly.yml --ref main`. When every gate is green, the lead writes
@@ -368,16 +375,16 @@ This step and step 23 cannot be undone. Check first, in an up-to-date checkout o
 git switch main && git pull
 X1=$(git show origin/main:docs/release-records/1.0.0.md | sed -n 's/^- Tagged commit: //p')
 git switch --detach "$X1" && python tools/release_check.py source --tag v1.0.0
-gh release list --repo OWNER/REPO                     # exactly one draft suite-2027.1; delete any other
+gh release list --repo OWNER/REPO
 gh release download suite-2027.1 --dir ../suite-draft --repo OWNER/REPO
 cmp ../suite-draft/manifest.json insbench/suite/data/suite-2027.1/manifest.json
-insbench suite verify ../suite-draft --suite suite-2027.1 --all --files \
+uv run --no-sync insbench suite verify ../suite-draft --suite suite-2027.1 --all --files \
     --manifest insbench/suite/data/suite-2027.1/manifest.json
 git switch main
 ```
 
-Go on only if the first check says `every check holds (S1-S10, T1-T5) for v1.0.0`, `cmp` prints
-nothing and `verify` ends with `0 mismatches`. Then
+Go on only if `release_check.py` says `every check holds (S1-S10, T1-T5) for v1.0.0`, the list shows
+exactly one draft `suite-2027.1` (delete any other), `cmp` prints nothing and `verify` ends with `0 mismatches`. Then
 `gh release edit suite-2027.1 --draft=false --repo OWNER/REPO`. From here everybody can download the
 files without an account, and the suite id is used up. If wrong files were published, replace them
 with `gh release upload suite-2027.1 --clobber` from the artifact of the right run, which GitHub
@@ -390,18 +397,20 @@ Tag the commit named as "Tagged commit" in the record, not the head of `main`:
 ```bash
 git switch main && git pull
 X1=$(git show origin/main:docs/release-records/1.0.0.md | sed -n 's/^- Tagged commit: //p')
-git tag -s v1.0.0 -m "insbench 1.0.0" "$X1"   # -s signs the tag; use -a without a signing key
+git tag -s v1.0.0 -m "insbench 1.0.0" "$X1"
 git push origin v1.0.0
 ```
 
-The push starts `release.yml`. On its run: Review deployments → `pypi` → Approve. Then
+`-s` signs the tag; without a signing key write `-a` instead. The push starts `release.yml`. On its run: Review deployments → `pypi` → Approve. Then
 check `pip install insbench==1.0.0` in a fresh environment, and publish the draft
 GitHub release `v1.0.0` that the workflow prepared.
 
 If the job "Build and check" or "Check the files" is red, nothing was published. Delete the tag
 (`git push --delete origin v1.0.0 && git tag -d v1.0.0`), repair as in step 21, merge a record that
-names the new commit, and tag that commit. After your approval of `pypi` the version 1.0.0 is used
-up: PyPI never takes a file name twice.
+names the new commit, and tag that commit. If "Publish to PyPI" is red, keep the
+tag: repair the cause (for example the publisher of step 15) and use "Re-run failed jobs" on the same
+run within 7 days; it asks for your approval again and uploads the files that were checked (not
+tried). Once a file is on PyPI, the version 1.0.0 is used up: PyPI never takes a file name twice.
 
 ### Step 24. Start 1.0.1.dev0
 

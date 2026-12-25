@@ -10994,7 +10994,7 @@ Fixed texts (`{…}` filled by the bot; `{record}` and `{site}` are links):
 | rejected | `This head commit was not scored. Fix the problems below and push a new commit; nothing was counted against your scored quota.` | one line per problem, `<code> <message>` |
 | deferred | `This submission is queued; it is decided by a later run.` | `<code> <message>`; for E504 one line per reason that holds |
 | void | `<code> <message>` of E900, then `. This commit stays in the queue, behind the others; a new commit takes a new place.` | none |
-| stale | `Closed: the last check of this pull request ({date}) rejected it or waited for approval, and no new commit followed within {days} days. Push a new commit and reopen the pull request to try again.` | none |
+| stale | `Closed: the last check of this pull request ({date}) rejected it or waited for approval, and no new commit followed within {days} days. Push a new commit and open a new pull request to try again.` | none |
 
 **Stale pull requests.** `plan` hands to `record` every pull
 request whose last event in the suite is `rejected`, or `deferred` with
@@ -12020,14 +12020,13 @@ def check_numpy() -> None: ...
 ```
 
 - `VERIFIED_NUMPY` lists (major, minor) pairs in ascending order. At
-  `1.0.0rc1` it lists only the pairs whose golden tests passed in the
+  `1.0.0rc1` it listed the pairs whose golden tests had passed in the
   local checks L1 and L2 and in the reference environment (macOS arm64,
-  numpy 2.5.3, §14.13.5), and `docs/stability.md` labels the list "macOS
-  arm64 only, CI pending"; runs on the stage branch do not change the
-  label (D-238). The list becomes final in the release pull
-  request, after gate G2: a pair enters only when `golden` (both ends) or
-  `golden-numpy` (the middle) passed on it on the three systems; the label
-  is then removed.
+  numpy 2.5.3, §14.13.5), and `docs/stability.md` labelled the list "macOS
+  arm64 only, CI pending" (D-238). The release pull request of 1.0.0 makes
+  the list final and removes the label: a pair enters only when `golden`
+  (both ends) or `golden-numpy` (the middle) passed on it on the three
+  systems. `golden-numpy` ran on Linux only until D-243.
 - `check_numpy()` reads `numpy.__version__` and nothing else, takes the
   first two integer components with `re.match(r"(\d+)\.(\d+)", version)`
   (`2.6.0.dev0` and `2.6.0rc1` give `(2, 6)`), and, when the pair is not in
@@ -12481,7 +12480,7 @@ required check that never starts blocks a merge); `workflow_dispatch`;
 | `core-only` | `Core dependencies only (Python 3.12)` | `ubuntu-24.04`, Python 3.12 | `-e ".[dev]"`; asserts that statsmodels, patsy, lightgbm and pyarrow are absent | `python -m pytest` | 45 *(prov.)* |
 | `minimum-versions` | `Minimum versions (Linux, Python 3.11)` | `ubuntu-24.04`, Python 3.11 | `--resolution lowest-direct -e ".[dev,baselines]"` | `python -m pytest` | 60 *(prov.)* |
 | `golden` | `Golden (<os>, Python <p>, <resolution>)` | {`ubuntu-24.04`, `macos-15`, `windows-2025`} × {Python 3.11 with `lowest-direct` (numpy 2.1), Python 3.14 with `highest`}: 6 cells | `--resolution <resolution> -e ".[dev]"` (no LightGBM, so no OpenMP on macOS) | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py tests/test_reproducibility.py` | 30 *(prov.)* |
-| `golden-numpy` | `Golden (Linux, numpy <m>)` | `ubuntu-24.04`, Python 3.13 × numpy 2.2, 2.3, 2.4 | `-e ".[dev]" "numpy==<m>.*"` | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py` | 30 *(prov.)* |
+| `golden-numpy` | `Golden (<os>, numpy <m>)` | {`ubuntu-24.04`, `macos-15`, `windows-2025`} × numpy 2.2, 2.3, 2.4, Python 3.13: 9 cells (D-243) | `-e ".[dev]" "numpy==<m>.*"` | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py` | 30 *(prov.)* |
 | `test-os` | `Test (<os>, Python <p>, <resolution>)` | {`macos-15`, `windows-2025`} × {Python 3.11 `lowest-direct` with `dev,baselines`; Python 3.14 `highest` with `dev,baselines,parquet`}: 4 cells; `brew install libomp` on macOS | as in the cell | `python -m pytest` | 90 *(prov.)* |
 | `docs` | `Documentation site` | `ubuntu-24.04`, Python 3.14 | `-e ".[docs]"` | `python -m leaderboard.build_site` with the arguments of its step in `pages.yml` (§14.9) and an empty results directory, then `mkdocs build --strict` | 20 *(prov.)* |
 | `package` | `Package` | `ubuntu-24.04`, Python 3.14; checkout with `fetch-depth: 0` | none before the build | `uv build --build-constraints leaderboard/env/build.txt --require-hashes`; `uvx --from twine==<X.Y.Z> twine check --strict dist/*`; `python tools/release_check.py dist dist`; `python tools/release_check.py source --dry-run`; the wheel smoke test below | 20 *(prov.)* |
@@ -12495,8 +12494,8 @@ required check that never starts blocks a merge); `workflow_dispatch`;
   (invariant 1). Once the repository is public the same file runs every job
   on every pull request; no edit is made when it becomes public.
 - **`golden-numpy` matrix** equals the pairs of `VERIFIED_NUMPY` other than
-  the first and the last (§14.11.4); `tests/test_release_files.py` checks
-  it.
+  the first and the last (§14.11.4), each on the three systems (D-243);
+  `tests/test_release_files.py` checks both.
 - **Wheel smoke test** (step of `package`):
   `uv venv "$RUNNER_TEMP/wheel-env"`, `uv pip install --python
   "$RUNNER_TEMP/wheel-env" dist/*.whl`, then in that environment
@@ -12597,7 +12596,7 @@ the hidden build waits for approval.
 | Gate | Check | Where |
 | --- | --- | --- |
 | G1 | lint and types; the fast suite with coverage ≥ 90 % on Linux for Python 3.11-3.14; core dependencies only; minimum versions | `ci.yml`: `lint`, `test`, `core-only`, `minimum-versions` |
-| G2 | every golden snapshot and the frozen manifest of major 1 on `ubuntu-24.04`, `windows-2025` and `macos-15`, at the lower bounds (Python 3.11, numpy 2.1) and the newest versions (Python 3.14); on Linux at every other pair of `VERIFIED_NUMPY` | `ci.yml`: `golden`, `golden-numpy` |
+| G2 | every golden snapshot and the frozen manifest of major 1 on `ubuntu-24.04`, `windows-2025` and `macos-15`, at the lower bounds (Python 3.11, numpy 2.1) and the newest versions (Python 3.14); on the same systems at every other pair of `VERIFIED_NUMPY` (D-243) | `ci.yml`: `golden`, `golden-numpy` |
 | G3 | the fast suite on macOS and Windows, at the newest versions and the lower bounds | `ci.yml`: `test-os` |
 | G4 | the jobs `slow`, `v03` and `v04` green, started by `workflow_dispatch` | `nightly.yml` |
 | G5 | `suite-2027.1` regenerated and verified at commit X+1, both halves: "Suite (open)" (the 48 open tasks on three systems at both ends of the numpy range, by column digest) and "Suite (hidden)" in mode `verify` (the 72 hidden tasks). A run of "Suite (hidden)" whose summary says `manifest not complete` is green and verified nothing: it does not count | `suite-open.yml`, `suite-hidden.yml` (§14.9) |

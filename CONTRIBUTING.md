@@ -16,9 +16,7 @@ leaderboard submission is not a code contribution: it follows
 - Every pull request updates `CHANGELOG.md` under `## [Unreleased]`. Within
   major version 1 generated data do not change (invariant 8, D-177): the golden
   tests and the frozen manifest `tests/golden/frozen_major_1.json`
-  (`tests/test_frozen.py`) must pass untouched. Before 1.0.0 the only permitted
-  data change is the repair of a platform difference found by gate G2, logged
-  under "Data changes" (spec §14.13.5).
+  (`tests/test_frozen.py`) must pass untouched.
 - A change of the public API rewrites its snapshot with
   `python -m tests.test_public_api --write`, and the diff needs a CHANGELOG
   entry; after 1.0.0 a removal or an incompatible change needs a new major
@@ -54,19 +52,21 @@ pytest --runslow --runv04 -m v04_acceptance     # the v0.4 acceptance alone (wee
 python tools/release_check.py source --dry-run  # version, CITATION.cff, classifier, CHANGELOG (job package)
 ```
 
+In zsh, the shell of macOS, run `setopt interactive_comments` once before you paste lines with a
+comment behind them.
+
 `ci.yml` runs these jobs (spec §14.13.2): `lint`; `test` (Linux, Python
 3.11-3.14, with coverage); `core-only`; `minimum-versions`; `golden` (every
 golden snapshot and the frozen manifest on Linux, macOS and Windows at the
-lower bounds and the newest versions); `golden-numpy` (Linux, the middle of the
-verified numpy releases); `test-os` (the whole suite on macOS and Windows, not
-on pull requests while the repository is private); `docs` (`mkdocs build
---strict`); and `package` (`uv build`, `twine check`, `tools/release_check.py`
-and a smoke test of the wheel). The weekly workflow `nightly.yml` runs the jobs
-`slow`, `v03`, `v04` and `prerelease`. Every action is pinned to a full commit
-SHA with its release named in a comment (`tests/test_hygiene.py`,
-`tests/test_release_files.py`).
+lower bounds and the newest versions); `golden-numpy` (the same three systems, the
+middle of the verified numpy releases); `test-os` (the whole suite on macOS and Windows);
+`docs` (`mkdocs build --strict`); and `package` (`uv build`, `twine check`,
+`tools/release_check.py` and a smoke test of the wheel). The weekly workflow
+`nightly.yml` runs the jobs `slow`, `v03`, `v04` and `prerelease`. Every action
+is pinned to a full commit SHA with its release named in a comment
+(`tests/test_hygiene.py`, `tests/test_release_files.py`).
 
-The fast suite takes about 13 min in one process (7283 passed, 153 skipped with
+The fast suite takes about 13 min in one process (7285 passed, 152 skipped with
 `pytest -q`, without coverage, on a laptop running other jobs, 2026-12-22, during
 the stage v1.0), with a peak resident set of 2.9 GB. In v0.4 it took about 400 s
 (4381 passed, 147 skipped; 4372 passed in 384 s before the level-4 golden
@@ -287,7 +287,8 @@ copies) fails a defect snapshot. With every defect knob at 0 no defect stream
 is drawn, so the snapshots of levels 0-3 do not depend on the observation
 layer.
 
-When a change is meant to alter data (and only then):
+When a change is meant to alter data (and only then; none may within major
+version 1):
 
 1. Run `--update-golden` only on the golden cases whose data are meant to
    change, selected by node id or `-k`, for example

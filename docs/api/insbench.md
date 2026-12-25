@@ -3,7 +3,7 @@
 The top level of the package: tasks, datasets, scoring, evaluation results and world cards.
 Stable (see [Stability](../stability.md)). `insbench.__all__` has 15 entries (spec §14.10.1):
 the 14 names documented on this page and `__version__`, the PEP 440 version string of the
-package (for example `1.0.0rc1`).
+package (for example `1.0.0`).
 
 ## Tasks
 

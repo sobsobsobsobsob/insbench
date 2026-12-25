@@ -1,18 +1,23 @@
 # insbench
 
-**Status: not released yet; version 1.0 ("Frozen benchmark") is in
-preparation.** insbench covers claim frequency, claim severity and pure premium on
-difficulty levels 0-4, with hundreds of vehicle models, postcodes with spatially
-correlated risk, start and claim dates, drift and claims inflation, and data
-defects (missing values, input errors, duplicate records and exposure artefacts)
-in the data that models see, while the truth and the evaluation stay clean. The
-data of these levels are frozen for major version 1
-([docs/stability.md](docs/stability.md)). The 48 open tasks of the suite
-`suite-2027.1` can be used from the package ([docs/suite.md](docs/suite.md)); its
-72 hidden tasks do not exist yet, and its leaderboard is not open. A practice
-round of the leaderboard scores the suite `suite-practice`
-([how to submit](docs/leaderboard/submit.md)). Read the
-[scope and known limitations](docs/limitations.md) first.
+**Status: stable since version 1.0.0 ("Frozen benchmark").** insbench covers claim
+frequency, claim severity and pure premium on difficulty levels 0-4, with
+hundreds of vehicle models, postcodes with spatially correlated risk, start and
+claim dates, drift and claims inflation, and data defects (missing values, input
+errors, duplicate records and exposure artefacts) in the data that models see,
+while the truth and the evaluation stay clean. The data of these levels are
+frozen for major version 1
+([Stability](https://sobsobsobsobsob.github.io/insbench/stability/)).
+
+The suite `suite-2027.1` is a frozen set of 48 open and 72 hidden tasks. The open
+tasks can be used from the package, and the provisional command
+`insbench suite fetch` downloads the files of all tasks
+([Suite](https://sobsobsobsobsob.github.io/insbench/suite/)).
+The leaderboard of this suite opens after the release of 1.0.0; until then a
+practice round scores the suite `suite-practice`. The page
+[How to submit](https://sobsobsobsobsob.github.io/insbench/leaderboard/submit/)
+says which suite is scored now. Read the
+[scope and known limitations](https://sobsobsobsobsob.github.io/insbench/limitations/) first.
 
 insbench generates synthetic motor-insurance portfolios in which the true
 expected claim frequency and the true expected claim severity of every policy
@@ -31,24 +36,34 @@ kind of structure each model can and cannot capture.
 
 ## Install
 
-insbench is not on PyPI yet. Install it from a clone of the repository (Python
-3.11 or newer):
+insbench needs Python 3.11 or newer:
+
+```bash
+pip install insbench
+pip install "insbench[baselines]"
+pip install "insbench[parquet]"
+```
+
+The first line installs the generator and the metrics (with numpy, scipy and pandas), the second
+also the baseline models (statsmodels, patsy, lightgbm), the third also the Parquet output of the
+command line (pyarrow).
+
+On macOS, LightGBM needs the OpenMP runtime: `brew install libomp`.
+
+To work on insbench itself, install it from a clone of the repository
+([CONTRIBUTING.md](https://github.com/sobsobsobsobsob/insbench/blob/main/CONTRIBUTING.md)):
 
 ```bash
 git clone https://github.com/sobsobsobsobsob/insbench.git
 cd insbench
 python -m venv .venv && source .venv/bin/activate
-pip install -e .                  # the generator and the metrics (numpy, scipy, pandas)
-pip install -e ".[baselines]"     # also the baseline models (statsmodels, patsy, lightgbm)
-pip install -e ".[parquet]"       # also Parquet output of the command line (pyarrow)
+pip install -e ".[dev,baselines,parquet]"
 ```
-
-On macOS, LightGBM needs the OpenMP runtime: `brew install libomp`.
 
 ## Quickstart
 
-The code blocks below form one Python session; run them in order. Together they
-take about a minute on a laptop.
+The code blocks below form one Python session; run them in order. They need the
+extra `baselines`. Together they take about a minute on a laptop.
 
 Make a task: level 1, 100,000 policies, world `dgp_seed=7`, sample `seed=42`.
 
@@ -274,9 +289,10 @@ Null                   -0.000
 `LightGBMTweedie` uses the fixed hyperparameters of `LightGBMPoisson`. With
 them it fits noise on small portfolios: below about 100,000 policies its Score
 can be far below 0 (see the learning curves in
-[benchmarks/README.md](benchmarks/README.md)).
+[benchmarks/README.md](https://github.com/sobsobsobsobsob/insbench/blob/main/benchmarks/README.md)).
 
-The notebook [notebooks/glm_gam_gbm_levels_0_2.ipynb](notebooks/glm_gam_gbm_levels_0_2.ipynb)
+The notebook
+[notebooks/glm_gam_gbm_levels_0_2.ipynb](https://github.com/sobsobsobsobsob/insbench/blob/main/notebooks/glm_gam_gbm_levels_0_2.ipynb)
 runs the frequency comparison of GLM, GAM and GBM on levels 0-2, next to the
 class ceilings, and shows why the order of the models changes.
 
@@ -492,7 +508,8 @@ out_of_time  0.506
 ```
 
 `benchmarks/drift_table.py` compares the two splits for every baseline over
-many worlds (see [benchmarks/README.md](benchmarks/README.md)).
+many worlds (see
+[benchmarks/README.md](https://github.com/sobsobsobsobsob/insbench/blob/main/benchmarks/README.md)).
 
 ### Data defects and the clean truth
 
@@ -629,8 +646,7 @@ missing vehicle model or postcode takes the effect of its brand or region.
 LightGBM reads missing values natively. Every baseline caps the recorded
 exposure at 1, and an unknown label still raises `ValueError`. Duplicate
 records are not detected: they are ordinary training rows. The rules act
-only on defective cells, so on data without defects every baseline gives the
-results of insbench 0.3, bit for bit. Comparing each model fitted on the
+only on defective cells, so they change nothing on data without defects. Comparing each model fitted on the
 twin with the same model fitted on the observed data shows what the defects
 cost:
 
@@ -655,7 +671,8 @@ model loses depends on the task and is a result, not part of a level. The
 loss has two sides: the model learns from defective training records, and it
 predicts from defective test features. `benchmarks/score_table.py` at level 4
 separates them by also scoring the fit on the observed training part on
-`task.clean_data(test)` (see [benchmarks/README.md](benchmarks/README.md)).
+`task.clean_data(test)` (see
+[benchmarks/README.md](https://github.com/sobsobsobsobsob/insbench/blob/main/benchmarks/README.md)).
 
 The card describes the defects in `card.corruption` (the rates, columns,
 forms, blocks, streams and, under `missing["dtypes"]`, the dtypes to pass to
@@ -687,9 +704,9 @@ not the design of the true coefficients. Level 4 switches every defect on (see
 
 `insbench.list_levels()` lists the levels, the structure each adds to the true
 frequency (column `structure`) and their preset knobs. A level is defined by that
-structure and by acceptance criteria that the protocol of
-[docs/spec.md](docs/spec.md) checks in each of 20 pre-registered worlds at
-200,000 policies. At levels 0-2 the criteria are on the
+structure and by acceptance criteria that the protocol of the
+[specification](https://sobsobsobsobsob.github.io/insbench/spec/)
+checks in each of 20 pre-registered worlds at 200,000 policies. At levels 0-2 the criteria are on the
 [class ceilings](#class-ceilings) of the worlds (spec §9, worlds `dgp_seed`
 1000-1019). Level 3 is certified by the share of its vehicle-model and postcode
 effects and by the comparison that the roadmap asks for, a model that accounts
@@ -804,7 +821,8 @@ Level 4 sets moderate values: half the covariate drift of the stress setting
 of the drift criterion, and a level trend of -0.03 per year at
 `concept_drift` 0.25. Their rates and the level trend are
 constants without a source, frozen for insbench 1.x; the level trend is tuned for the drift criterion
-on the tuning worlds (D-107 and D-125 in [docs/decisions.md](docs/decisions.md)).
+on the tuning worlds (D-107 and D-125 in the
+[decisions](https://sobsobsobsobsob.github.io/insbench/decisions/)).
 
 | Knob | Meaning | Default | Level 4 |
 | --- | --- | --- | --- |
@@ -851,8 +869,8 @@ Task(level=2 'interactions', n_policies=10,000, dgp_seed=0, seed=0)
   amounts: 1,099,517.35 in total (observed severity 1,879.52, target_sev 2000.0)
 ```
 
-The ranges, constraints and the generating process behind each knob are in
-[docs/spec.md](docs/spec.md).
+The ranges, constraints and the generating process behind each knob are in the
+[specification](https://sobsobsobsobsob.github.io/insbench/spec/).
 
 ### Class ceilings
 
@@ -917,9 +935,9 @@ policies of `on`; there is no ceiling of the observed data (spec §13.8).
 All deviances in a frequency `Report` are per policy-year (severity and pure
 premium are at the end of this section). `lambda_true` is the true frequency
 (under concept drift its average over the policy's period), `pred_rate` the
-prediction, `e` the exposure. The definitions are in
-[docs/spec.md](docs/spec.md), section 8 (§10.7 for severity and pure
-premium).
+prediction, `e` the exposure. The definitions are in the
+[specification](https://sobsobsobsobsob.github.io/insbench/spec/),
+section 8 (§10.7 for severity and pure premium).
 
 - **`excess`**: the expected Poisson deviance of the prediction minus that of
   the true frequency, computed from `lambda_true` rather than from the observed
@@ -987,10 +1005,10 @@ models over several worlds and seeds: `benchmarks/score_table.py` gives the
 ceilings and the Scores of the baselines by level and world,
 `benchmarks/learning_curves.py` the Scores against the number of policies, and
 `benchmarks/drift_table.py` the Scores out of time against random under drift
-(see [benchmarks/README.md](benchmarks/README.md)). At level 4
-`score_table.py` gives three Scores per model, fitted and scored on the clean
-data of the twin, on the observed data, and fitted on the observed data but
-scored on the clean test features.
+(see [benchmarks/README.md](https://github.com/sobsobsobsobsob/insbench/blob/main/benchmarks/README.md)).
+At level 4 `score_table.py` gives three Scores per model, fitted and scored on
+the clean data of the twin, on the observed data, and fitted on the observed
+data but scored on the clean test features.
 
 ## Command line
 
@@ -1012,10 +1030,10 @@ the two policies tables by `policy_id` (a copy with the policy `policy_id` −
 ```bash
 insbench generate --out data --level 2 --n-policies 200000 --dgp-seed 7 --seed 42 \
     --set tail_prob=0.05 severity_family=lognormal
-insbench generate --out data3 --level 3 --n-policies 20000    # also writes postcodes.csv
-insbench generate --out data4 --level 4 --n-policies 20000    # also policies_clean.csv
+insbench generate --out data3 --level 3 --n-policies 20000
+insbench generate --out data4 --level 4 --n-policies 20000
 insbench generate --out data2m --level 2 --set missing_rate=0.05 missing_mechanism=MAR
-insbench levels        # the levels and their preset knobs
+insbench levels
 insbench --help
 ```
 
@@ -1036,8 +1054,8 @@ default parser is faster but can be off by about 1e-12 relative.
 A missing value is an empty field. When `missing_rate` is above 0, the four
 integer columns that can be missing (`licence_years`, `bonus_malus`,
 `vehicle_age`, `vehicle_power`, float64 in memory) are written as integers,
-with an empty field for NaN. No other column is affected, and a task without
-data defects writes the tables of insbench 0.3, byte for byte.
+with an empty field for NaN. No other column is affected, and no table of a task
+without data defects.
 `pandas.read_csv` infers the dtypes; pass the card's
 `corruption["missing"]["dtypes"]` as `dtype`: the four integer columns then
 come back as float64 with NaN, as the task holds them, and the categorical
@@ -1069,50 +1087,51 @@ defects. The data defects do not depend on `dgp_seed`. The out-of-time split
 uses no random numbers: it follows from the start dates. The same insbench
 version with the same level, overrides, `n_policies`, `dgp_seed` and `seed`
 produces the same data (floats to a relative tolerance of 1e-10) on every
-platform and numpy release that [docs/stability.md](docs/stability.md) lists as
-verified; golden tests check this. The first `n` policies, and their observed
-records, do not change when `n_policies` grows (the splits do). The geometry
-of the postcodes depends on `n_postcodes` alone, the same in every world.
+platform and numpy release that the page
+[Stability](https://sobsobsobsobsob.github.io/insbench/stability/)
+lists as verified; golden tests check this. The first `n` policies, and their
+observed records, do not change when `n_policies` grows (the splits do). The
+geometry of the postcodes depends on `n_postcodes` alone, the same in every
+world.
 
 The card records the versions (insbench, numpy and its own schema version),
 knobs and seeds, so
 `make_task(card.level, n_policies=card.n_policies, dgp_seed=card.dgp_seed, seed=card.seed, overrides=card.knobs)`
 rebuilds the task, its observed records included, with the same insbench
 version. From 1.0.0 on, generated data do not change within a major version
-([docs/stability.md](docs/stability.md)). Before 1.0, a release that changes the generated data for the same
-inputs lists the change under "Data changes" in [CHANGELOG.md](CHANGELOG.md).
+([Stability](https://sobsobsobsobsob.github.io/insbench/stability/)).
+Changes of the generated data before 1.0 are listed under "Data changes" in
+[CHANGELOG.md](https://github.com/sobsobsobsobsob/insbench/blob/main/CHANGELOG.md).
 
 ## Licences and disclaimer
 
-- Source code: [MIT](LICENSE).
+- Source code: [MIT](https://github.com/sobsobsobsobsob/insbench/blob/main/LICENSE).
 - Generated data (policy and truth tables, world cards): public domain under
-  [CC0 1.0](DATA_LICENSE).
+  [CC0 1.0](https://github.com/sobsobsobsobsob/insbench/blob/main/DATA_LICENSE).
 
 Synthetic data from insbench reflects the assumptions of the generator, not
 real insurance risk. **Do not use it to set real premiums.**
 
 ## Further reading
 
-- [docs/quickstart.md](docs/quickstart.md): the whole path from a task to a Score.
-- [docs/suite.md](docs/suite.md): the frozen task suite, its files and its cells.
-- [docs/results/index.md](docs/results/index.md): the baselines on its open tasks.
-- [docs/leaderboard/submit.md](docs/leaderboard/submit.md) and
-  [docs/leaderboard/rules.md](docs/leaderboard/rules.md): how to submit, and the
-  rules.
-- [docs/limitations.md](docs/limitations.md): what insbench does not show.
-- [SECURITY.md](SECURITY.md): how to report a weakness of the benchmark in
+- [Quickstart](https://sobsobsobsobsob.github.io/insbench/quickstart/): the whole path from a task to a Score.
+- [Suite](https://sobsobsobsobsob.github.io/insbench/suite/): the frozen task suite, its files and its cells.
+- [Results](https://sobsobsobsobsob.github.io/insbench/results/): the baselines on its open tasks.
+- [How to submit](https://sobsobsobsobsob.github.io/insbench/leaderboard/submit/) and the
+  [rules](https://sobsobsobsobsob.github.io/insbench/leaderboard/rules/) of the leaderboard.
+- [Limitations](https://sobsobsobsobsob.github.io/insbench/limitations/): what insbench does not show.
+- [SECURITY.md](https://github.com/sobsobsobsobsob/insbench/blob/main/SECURITY.md): how to report a weakness of the benchmark in
   private.
-- [docs/spec.md](docs/spec.md): the data generating process and the metrics.
-- [docs/decisions.md](docs/decisions.md): design decisions with alternatives
-  and reasons.
-- [notebooks/glm_gam_gbm_levels_0_2.ipynb](notebooks/glm_gam_gbm_levels_0_2.ipynb):
+- [Specification](https://sobsobsobsobsob.github.io/insbench/spec/): the data generating process and the metrics.
+- [Decisions](https://sobsobsobsobsob.github.io/insbench/decisions/): design decisions with alternatives and reasons.
+- [notebooks/glm_gam_gbm_levels_0_2.ipynb](https://github.com/sobsobsobsobsob/insbench/blob/main/notebooks/glm_gam_gbm_levels_0_2.ipynb):
   GLM, GAM and GBM on levels 0-2.
-- [benchmarks/README.md](benchmarks/README.md): generation time and memory,
+- [benchmarks/README.md](https://github.com/sobsobsobsobsob/insbench/blob/main/benchmarks/README.md): generation time and memory,
   ceilings and Scores by level, world and target (`score_table.py`), learning
   curves of the baselines (`learning_curves.py`), the realism report of
   generated portfolios (`realism.py`), the Scores out of time against
   random under drift (`drift_table.py`), and the tuning rule of the level-4
   preset (`level4_tuning.py`).
-- [docs/calibration.md](docs/calibration.md): calibration targets, their
+- [Calibration](https://sobsobsobsobsob.github.io/insbench/calibration/): calibration targets, their
   sources, and the statistics the generator achieves.
-- [CONTRIBUTING.md](CONTRIBUTING.md): development setup, checks and workflow.
+- [CONTRIBUTING.md](https://github.com/sobsobsobsobsob/insbench/blob/main/CONTRIBUTING.md): development setup, checks and workflow.

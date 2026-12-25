@@ -455,7 +455,7 @@ Stages are carried out strictly in order. The next one starts only after the hum
 - [x] API stabilisation: the public interface at 1.0 and the reading of cards, still schema 4 (D-175, D-178, D-217), the stability contract with a data clause (`docs/stability.md`, D-176), levels 0–4 frozen for major 1 (D-177).
 - [ ] The switch to semantic versioning with the release 1.0.0: merged, tagged and uploaded to PyPI by the human (D-164, D-181).
 
-**Acceptance:** an external participant submits a result without help from a maintainer; generation of the whole suite is reproduced in CI.
+**Acceptance:** an external participant submits a result without help from a maintainer; generation of the whole suite is reproduced in CI. On 2026-12-23 the first clause was unmet: no outside person had submitted (D-242).
 
 ## Testing and self-checks
 
@@ -524,7 +524,7 @@ What was done; what deviates from the specification and why; a table of the Scor
 | Risk | Mitigation |
 | --- | --- |
 | numpy does not guarantee that the streams of `Generator` methods stay the same between versions (NEP 19) | golden tests on a matrix of numpy versions, a bounded numpy range in the dependencies, the numpy version in the card |
-| The criticism "this is toy data" | calibration on aggregates and review by practising actuaries before 1.0 |
+| The criticism "this is toy data" | calibration on aggregates and review by practising actuaries before 1.0 (no such review took place; spec §14.12.8) |
 | Methods are fitted to the generator family | hidden worlds, new versions of the suite, separate open and blind tracks, the mark `family-informative`; a wider structural randomisation per world was tried and not adopted (2026-12-22, D-217) |
 | Levels do not meet their ceiling criteria | change the shapes or the presets, not the tests |
 | The project depends on one person | a small core, co-maintainers from v0.2 |

@@ -81,8 +81,9 @@ A cell of the suite carries the mark `family-informative` when one of the two ru
 in the registered test, or R-FR2 on the open tasks of the suite. **All six cells of
 `suite-2027.1` carry it**: `L0`, `L1`, `L4` and `L4T` fail R-FR1, `L2` and `L3` fail R-FR2 (D-234;
 [Acceptance](acceptance.md)). A high Score can come from knowledge of the generator instead of the
-data, in every cell. The mark changes no Score and no ranking. The reference rows `family-prior`
-and `family-dictionary` of the leaderboard show what such knowledge is worth.
+data, in every cell. The mark changes no Score and no ranking. The reference entries
+`family-prior` and `family-dictionary` show what such knowledge is worth
+([Results](results/index.md)).
 
 **A wider family was tried and not adopted.** Stage v1.0 tried worlds that also draw which
 features act, the shapes of the effects and the interacting pairs. After the second and last tuning

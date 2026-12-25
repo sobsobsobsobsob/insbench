@@ -22,11 +22,10 @@ __all__ = ["VERIFIED_NUMPY", "ReproducibilityWarning", "check_numpy"]
 VERIFIED_NUMPY: Final[tuple[tuple[int, int], ...]] = ((2, 1), (2, 2), (2, 3), (2, 4), (2, 5))
 """The verified numpy releases, as (major, minor) pairs in ascending order.
 
-A pair is listed when the golden tests passed on it: at ``1.0.0rc1`` in the
-local checks L1 (numpy 2.1.0) and L2 (2.2.6, 2.3.5, 2.4.6) and in the
-reference environment (macOS arm64, numpy 2.5.3), so macOS arm64 only until
-CI runs (spec §14.11.4). A new minor enters by a commit that adds it here,
-to ``docs/stability.md`` and to the changelog, then a patch release.
+A pair is listed when the golden tests passed on it (spec §14.11.4). For 1.0.0
+every pair passed in CI on x86-64 Linux, arm64 macOS and x86-64 Windows. A new
+minor enters by a commit that adds it here, to ``docs/stability.md`` and to the
+changelog, then a patch release.
 """
 
 # Set after the first warning and never reset, so that a process warns once (tests patch it).

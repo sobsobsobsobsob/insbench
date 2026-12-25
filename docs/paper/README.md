@@ -99,9 +99,10 @@ pandoc: they read `paper.md` and `references.bib` as text.
 ## What is still a placeholder
 
 - The title, the authors and the date line.
-- The table `hidden`: the hidden half of the suite is not built and the leaderboard is not open.
+- The table `hidden`: the leaderboard of `suite-2027.1` is not open, so nothing is scored on its
+  hidden tasks.
 - The table `reproducibility`: the runs that count are those on the release commit (gate G2, package
-  REL). The first runs of the stage branch passed on Linux and Windows (D-238).
+  REL). The release record `docs/release-records/1.0.0.md` links them; the table is not written.
 - Figures: none yet. A figure enters with the script that draws it from recorded data.
 - Appendices (notation, the knob table, the card schema, the acceptance protocols): not written.
 

@@ -75,19 +75,16 @@ options and texts may change in a minor release, and every help text starts with
 | [`keygen`](#keygen) | creates the key of a suite | the owner of the suite |
 | [`reveal`](#reveal) | reveals the task keys of a retired suite | maintainers |
 
-The examples were run with insbench 1.0.0.dev0 on `suite-tiny` and `suite-practice`, in the order of
-this page, in a directory that holds the public practice key as `practice.key`. The shown output is
-what they printed. `suite-2027.1` has no published files and no key yet. Today you can list it, verify
-your installation with its open tasks (`verify --regenerate --open`), write their truth tables
-(`truth`) and write a manifest of them (`build --manifest-only`).
+The examples were run in the order of this page, most of them on `suite-tiny`, in a directory that
+holds the public practice key as `practice.key`. The shown output is what they printed.
 
 ### Common rules
 
 - **`--suite NAME`** names the suite. The default is `suite-2027.1`; `keygen` and `reveal` have no
   default. For a practice suite give it at every command.
 - **The manifest** lists every file of a suite with its size, its SHA-256 and digests of its columns.
-  The package contains one manifest per suite. That of `suite-2027.1` has the status `open-only`: it
-  does not list the hidden tasks yet.
+  The package contains one manifest per suite. Their status is `complete`: they list the open and the
+  hidden tasks. A manifest of the open tasks alone has the status `open-only`.
 - **Keys.** Only hidden tasks need a key. Give it as a file (`--key-file PATH`) or as the name of
   an environment variable (`--key-env NAME`), never the key itself: an argument with 32 or more
   hexadecimal characters in a row is refused without being repeated, unless it is the path of an
@@ -121,7 +118,7 @@ insbench suite list
 ```
 
 ```text
-suite-2027.1: cells L0 L1 L2 L3 L4 L4T, 48 open and 72 hidden tasks, manifest open-only
+suite-2027.1: cells L0 L1 L2 L3 L4 L4T, 48 open and 72 hidden tasks, manifest complete
 suite-practice: cells L0 L1 L2 L3 L4 L4T, 6 open and 6 hidden tasks, practice, manifest complete
 suite-tiny: cells L0 L1 L2 L3 L4 L4T, 6 open and 6 hidden tasks, practice, manifest complete
 ```
@@ -167,12 +164,14 @@ built 2 tasks (1 open, 1 hidden) in two
   definition names. For `suite-2027.1` that is 1.0.0. `--manifest-only` is allowed;
 - the hidden tasks of such a suite, once its manifest is complete.
 
+For example, the release candidate 1.0.0rc1 does not write the files of `suite-2027.1`:
+
 ```bash
 insbench suite build --out files
 ```
 
 ```text
-insbench suite build: error: suite-2027.1 is built by insbench 1.0.0 only, running 1.0.0.dev0 (see insbench suite build --help)
+insbench suite build: error: suite-2027.1 is built by insbench 1.0.0 only, running 1.0.0rc1 (see insbench suite build --help)
 ```
 
 Files that exist in DIR are not replaced without `--overwrite` (status 1).
@@ -217,7 +216,7 @@ verified 6 tasks: 0 mismatches
 manifest: tiny/manifest.json (complete)
 L2-O01 ok
 verified 1 tasks: 0 mismatches
-manifest: packaged (open-only)
+manifest: packaged (complete)
 L0-O01 ok
 verified 1 tasks: 0 mismatches
 ```
@@ -247,8 +246,8 @@ verified 12 tasks: 2 mismatches
   bytes.
 
 **Refused** (status 2): `--files` or `--full` without DIR; a manifest of another suite (`the suite
-name differs`: give `--suite`); a manifest without file sizes in the modes that read files, which
-today is that of `suite-2027.1`; and generating hidden tasks without the key. `--full` without a key
+name differs`: give `--suite`); a manifest without file sizes, such as `build --manifest-only` writes,
+in the modes that read files; and generating hidden tasks without the key. `--full` without a key
 checks the hidden tasks by their files only, and says so; with `--hidden`, or with a hidden task in
 `--tasks`, it is refused.
 
@@ -269,7 +268,8 @@ and the manifest that was used is written to `DIR/manifest.json`.
 | `--overwrite` | replace existing files | off |
 
 ```bash
-insbench suite fetch --suite suite-tiny --cells L0 L2 --hidden --base-url "file://$PWD/tiny" --out part
+insbench suite fetch --suite suite-tiny --cells L0 L2 --hidden --base-url "file://$PWD/tiny" \
+    --manifest tiny/manifest.json --out part
 ```
 
 ```text
@@ -279,11 +279,9 @@ fetched 2 archives (2 tasks) to part
 ```
 
 **Refused** (status 2): a suite without published files, an unknown cell, and a suite whose manifest
-records no address, unless you give `--base-url`. The first is the answer for `suite-2027.1` today,
-the last that for the practice suites:
+records no address, unless you give `--base-url`. The last is the answer for the practice suites:
 
 ```text
-insbench suite fetch: error: suite-2027.1 has no published files yet (status open-only) (see insbench suite fetch --help)
 insbench suite fetch: error: the manifest of suite-tiny (status complete) records no base URL: pass --base-url (see insbench suite fetch --help)
 ```
 
@@ -409,8 +407,8 @@ E302 'L0-H01.frequency.npy': 1728 bytes, expected 160128 (128-byte header and 4 
 E302 'L0-O01.frequency.npy': 1728 bytes, expected 160128 (128-byte header and 4 bytes for each of 40000 test policies)
 ```
 
-Spec §14.7.4 lists every code. While a manifest is `open-only`, `finalize`, `check-submission` and
-`score` refuse its suite with status 2, because every submission predicts hidden tasks.
+Spec §14.7.4 lists every code. With an `open-only` manifest `pack`, `finalize`, `check-submission` and
+`score` refuse the suite with status 2, because every submission predicts hidden tasks.
 
 ### `score`
 

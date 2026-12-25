@@ -351,7 +351,7 @@ def stale(checked: datetime, days: int) -> str:
     return (
         f"Closed: the last check of this pull request ({_day(checked)}) rejected it or waited "
         f"for approval, and no new commit followed within {_count(days)} days. Push a new commit "
-        "and reopen the pull request to try again."
+        "and open a new pull request to try again."
     )
 
 
