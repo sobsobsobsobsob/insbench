@@ -14,7 +14,7 @@ abstract: >-
 authors:
   - name: "The insbench contributors"
 version: 1.0.0
-date-released: 2026-12-23
+date-released: 2026-12-25
 license: MIT
 repository-code: "https://github.com/sobsobsobsobsob/insbench"
 keywords:

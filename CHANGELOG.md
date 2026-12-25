@@ -15,7 +15,7 @@ not change within a major version, so "Data changes" stays empty in every
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-23
+## [1.0.0] - 2026-12-25
 
 The first release of insbench. It generates synthetic motor-insurance portfolios
 whose true claim frequency, severity and pure premium are known, at five levels
