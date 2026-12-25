@@ -2,7 +2,7 @@
  "archives": [],
  "base_url": null,
  "generator": null,
- "key_commitment": null,
+ "key_commitment": "385499983f59e4bf6efbca13c0cef899acd0b1082e0c19d0838be4116fcfefa4",
  "retired": null,
  "schema": "insbench.suite.manifest/1",
  "shared": [
