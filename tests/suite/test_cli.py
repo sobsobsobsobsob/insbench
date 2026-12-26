@@ -1510,6 +1510,21 @@ def test_as_a_program(key_file: Path, tmp_path: Path) -> None:
     assert done.stdout == f"wrote 1 truth tables to {tmp_path / 't'}\n"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGPIPE semantics on Windows")
+def test_a_reader_that_leaves_ends_verify_quietly(tiny: TinyBuild) -> None:
+    """As in ``insbench suite verify DIR | head -1``: DIR is not at fault (D-245)."""
+    command = [sys.executable, "-m", "insbench", "suite", "verify", str(tiny.root)]
+    with subprocess.Popen(
+        [*command, "--suite", SUITE], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    ) as process:
+        assert process.stdout is not None
+        assert process.stderr is not None
+        assert process.stdout.readline().startswith("manifest: ")
+        process.stdout.close()
+        assert process.stderr.read() == ""
+        assert process.wait(timeout=60) == 1
+
+
 def _options() -> Iterator[tuple[str, str]]:
     """Yield every option of every suite command."""
     parser = _build_parser()

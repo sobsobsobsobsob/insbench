@@ -8966,3 +8966,21 @@ evidence.
   (d) `verify` reports a closed output pipe as a directory that it cannot read.
 - **Alternatives:** the date of 1.0.0 kept in `CITATION.cff` beside the development version (rejected:
   it would date a version that does not exist).
+
+## D-245 · 2026-12-26 · Four small faults of 1.0.0 repaired
+
+- **`verify --full` and zero.** The full mode compared the floats of `card.json` and `task.json` with a
+  relative tolerance of 1e-10 only. The means and intercepts of centred components are zero up to
+  rounding, so two platforms disagree about them in every digit. The mode accepts an absolute
+  difference of 1e-12 too. Why 1e-12: among the 172,121 numbers other than zero in the 48 open cards of
+  `suite-2027.1` there is none between 1e-13 and 1e-6. The columns of the tables keep the purely
+  relative tolerance, and the digests of `--regenerate`, which the gates use, are unchanged.
+- **A closed pipe.** `suite verify` ends with status 1 and no message when the reader of its output has
+  gone. Status 0 would claim a check that did not finish. `build` and `fetch` still say that they
+  stopped, because they leave nothing in DIR then.
+- **Pages.** `suite fetch` into a used directory needs `--overwrite`; `load_part` equals `open_task`
+  bit for bit only on the platform that wrote the files.
+- **No change** of generated data, of a digest or of the public interface.
+- **Alternatives:** for the first point the rule of the digests on the whole list of numbers (rejected:
+  it would let a changed small number pass beside a large one); `fetch` that accepts equal shared
+  files without the option (later: it changes what the command does).

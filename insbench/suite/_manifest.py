@@ -101,6 +101,12 @@ MODES: Final = ("files", "regenerate", "full")
 """The modes of `verify`."""
 RTOL: Final = 1e-10
 """Element-wise float tolerance of the full mode (invariant 1)."""
+JSON_ATOL: Final = 1e-12
+"""Absolute tolerance beside `RTOL` for the floats of JSON files in the full mode (D-245).
+
+The means of centred components are zero up to rounding, which differs between platforms; the
+smallest other number of the 48 cards of ``suite-2027.1`` is above 1e-6.
+"""
 
 _TOP_KEYS: Final = frozenset(
     {
@@ -1393,7 +1399,7 @@ def _json_close(a: Any, b: Any) -> bool:
     if isinstance(a, float) or isinstance(b, float):
         if not (isinstance(a, float) and isinstance(b, float)):
             return False
-        return math.isclose(a, b, rel_tol=RTOL, abs_tol=0.0)
+        return math.isclose(a, b, rel_tol=RTOL, abs_tol=JSON_ATOL)
     if isinstance(a, Mapping) and isinstance(b, Mapping):
         return set(a) == set(b) and all(_json_close(a[key], b[key]) for key in a)
     if isinstance(a, list) and isinstance(b, list):
