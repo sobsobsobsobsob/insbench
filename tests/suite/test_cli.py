@@ -6,9 +6,11 @@ hexadecimal) or an open seed. The build of the suite is the one that `tiny_build
 """
 
 import argparse
+import errno
 import gzip
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
@@ -1510,19 +1512,105 @@ def test_as_a_program(key_file: Path, tmp_path: Path) -> None:
     assert done.stdout == f"wrote 1 truth tables to {tmp_path / 't'}\n"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="no SIGPIPE semantics on Windows")
-def test_a_reader_that_leaves_ends_verify_quietly(tiny: TinyBuild) -> None:
-    """As in ``insbench suite verify DIR | head -1``: DIR is not at fault (D-245)."""
-    command = [sys.executable, "-m", "insbench", "suite", "verify", str(tiny.root)]
-    with subprocess.Popen(
-        [*command, "--suite", SUITE], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-    ) as process:
-        assert process.stdout is not None
-        assert process.stderr is not None
-        assert process.stdout.readline().startswith("manifest: ")
-        process.stdout.close()
-        assert process.stderr.read() == ""
-        assert process.wait(timeout=60) == 1
+class Leaving(io.StringIO):
+    """A standard output whose reader goes after some lines, buffered like a pipe."""
+
+    def __init__(self, lines: int, error: OSError) -> None:
+        super().__init__()
+        self.lines, self.error = lines, error
+
+    def flush(self) -> None:
+        if self.getvalue().count("\n") > self.lines:
+            raise self.error
+
+
+GONE = [
+    BrokenPipeError(errno.EPIPE, "Broken pipe"),
+    OSError(errno.EINVAL, "Invalid argument"),  # Windows
+]
+
+
+@pytest.mark.parametrize("error", GONE, ids=["posix", "windows"])
+@pytest.mark.parametrize(
+    ("argv", "lines"),
+    [
+        (["verify", "DIR"], 0),
+        (["verify", "DIR"], 1),  # head -1
+        (["verify", "DIR"], 13),  # every "ok" is out, the summary is not
+        (["verify", "DIR", "--quiet"], 1),
+        (["verify", "DIR", "--full", "--tasks", "L0-O01"], 1),
+        (["list"], 0),
+        (["list", "--suite", SUITE, "--json"], 0),
+    ],
+)
+def test_a_reader_that_leaves_is_no_fault_of_the_files(
+    tiny: TinyBuild,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    argv: list[str],
+    lines: int,
+    error: OSError,
+) -> None:
+    """As in ``insbench suite verify DIR | head -1`` (D-245)."""
+    argv = [str(tiny.root) if part == "DIR" else part for part in argv]
+    if argv[0] == "verify":
+        argv += ["--suite", SUITE]
+    monkeypatch.setattr(sys, "stdout", Leaving(lines, error))
+    assert main(["suite", *argv]) == 1
+    assert capfd.readouterr().err == ""
+
+
+@pytest.mark.parametrize("error", GONE, ids=["posix", "windows"])
+def test_a_command_that_writes_files_says_that_it_stopped(
+    tiny: TinyBuild,
+    key_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    error: OSError,
+) -> None:
+    """`build` and `fetch` stop with DIR as it was; at the last line the files are complete."""
+    build = ["build", "--suite", SUITE, "--tasks", "L0-O01"]
+    fetch = ["fetch", "--suite", SUITE, "--manifest", str(tiny.root / "manifest.json")]
+    fetch += ["--base-url", tiny.root.as_uri() + "/", "--cells", "L0", "--open"]
+    truth = ["truth", "--suite", SUITE, "--tasks", "L0-H01", "--key-file", str(key_file)]
+    for command in (build, fetch, truth):
+        out = tmp_path / command[0]
+        for lines, message in (
+            (0, f"insbench suite {command[0]}: error: cannot write the output: {error.strerror}\n"),
+            (1, ""),
+        ):
+            monkeypatch.setattr(sys, "stdout", Leaving(lines, error))
+            assert main(["suite", *command, "--out", str(out)]) == 1
+            assert capfd.readouterr().err == message
+            if command is not truth:  # it keeps what it has written, as after any failure
+                assert out.exists() is bool(lines)
+            shutil.rmtree(out, ignore_errors=True)
+
+
+def test_an_output_that_cannot_be_written_is_named(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    full = OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(sys, "stdout", Leaving(0, full))
+    assert main(["suite", "list"]) == 1
+    message = "insbench suite list: error: cannot write the output: No space left on device\n"
+    assert capfd.readouterr().err == message
+
+
+@pytest.mark.parametrize("command", [["list"], ["verify", "--quiet"], ["verify"]])
+def test_a_real_pipe_without_a_reader(tiny: TinyBuild, command: list[str]) -> None:
+    """The interpreter has nothing left to write at exit: no message of its own, no status 120."""
+    argv = [sys.executable, "-m", "insbench", "suite", *command]
+    if command[0] == "verify":
+        argv += [str(tiny.root), "--suite", SUITE]
+    reading, writing = os.pipe()
+    os.close(reading)
+    try:
+        done = subprocess.run(argv, stdout=writing, stderr=subprocess.PIPE, text=True, check=False)
+    finally:
+        os.close(writing)
+    assert (done.returncode, done.stderr) == (1, "")
 
 
 def _options() -> Iterator[tuple[str, str]]:
