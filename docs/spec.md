@@ -8997,7 +8997,8 @@ def load_part(root: str | os.PathLike[str], task: str, part: str) -> Dataset
   from `test_claims`.
 - `"test"` of a hidden task: `claim_count is None`, `claims is None` (§14.10.2).
 - For an open task, `load_part(root, t, p)` equals the corresponding part
-  of `open_task(t).split(kind, test_size)` under `Dataset.__eq__` (a fast
+  of `open_task(t).split(kind, test_size)` under `Dataset.__eq__` on the
+  platform that wrote the files, elsewhere within a relative 1e-10 (a fast
   test on `suite-tiny`).
 
 Further rules: `X` is every column between `policy_id` and `exposure`; a
@@ -9083,7 +9084,7 @@ Three modes, the same in `verify` (Python) and `insbench suite verify`:
 | --- | --- | --- |
 | `files` | a directory (task folders or archives) or one archive with its manifest beside it, a manifest with `bytes` | every file of every selected task, every shared file and every archive present: exists, `bytes` and `sha256` equal; a file missing or not in the manifest (at the top level: a `.zip` or `.npz` file or a folder with a `task.json`; other entries are the user's own) |
 | `regenerate` | the definition, a manifest with digests; for a hidden task a key or a revealed `task_key` | rebuilds each selected task in memory (recorded seeds or `world_attempt`), runs the descriptor check and the task commitment check (hidden), and compares every produced file with the manifest: rows and column names, every column digest, the `json_digest` of `task.json` and `card.json` after `strip_versions`; never bytes |
-| `full` | both | `files`, `regenerate`, and every regenerated column against the same column read from the file by the loader: exact columns value by value; float columns with identical NaN positions and `numpy.isclose(read, regenerated, rtol=1e-10, atol=0)`; JSON files equal after `strip_versions` with floats at the same tolerance (`exact skeleton` or `float floats` otherwise). A hidden task that cannot be rebuilt (no key) gets the check of `files` only |
+| `full` | both | `files`, `regenerate`, and every regenerated column against the same column read from the file by the loader: exact columns value by value; float columns with identical NaN positions and `numpy.isclose(read, regenerated, rtol=1e-10, atol=0)`; JSON files equal after `strip_versions` with floats at the same relative tolerance or within an absolute 1e-12, because the means of centred components are zero up to rounding (D-245) (`exact skeleton` or `float floats` otherwise). A hidden task that cannot be rebuilt (no key) gets the check of `files` only |
 
 `regenerate` is the cross-platform check of the open half ("Suite (open)",
 gate G5) and runs at any version; with a key it is also the check of the
@@ -11334,7 +11335,8 @@ cancel-in-progress: true}`: a new push to a pull request replaces the run
 before it, and every other run is on its own, so that a push to `main` never
 cancels a run that G5 counts. Job `reproduce`, `strategy.fail-fast: false`,
 matrix {`ubuntu-24.04`, `macos-15`, `windows-2025`} × {Python 3.11 with
-`--resolution lowest-direct`, Python 3.14 with `--resolution highest`}, 45
+`--resolution lowest-direct`, Python 3.14 with `--resolution highest`},
+without `macos-15` on `pull_request` (D-246), 45
 minutes *(prov.)*: checkout; `astral-sh/setup-uv` (`enable-cache: false`,
 `activate-environment: true`); `uv pip install --resolution <r> -e .`; a step
 that prints the versions of Python, numpy, scipy and pandas and the processor;
@@ -12054,7 +12056,8 @@ def check_numpy() -> None: ...
   `Verified numpy releases: <list>.` of `docs/stability.md`, which at rc1
   reads `Verified numpy releases: <list> (macOS arm64 only, CI pending).`).
 - Admission of a numpy minor after 1.0.0: the jobs `golden` and
-  `golden-numpy` and "Suite (open)" pass on it on the three systems; one
+  `golden-numpy` and "Suite (open)" pass on it on the three systems (start
+  both workflows by hand on the branch, D-246); one
   commit adds the pair to `VERIFIED_NUMPY`, the line of
   `docs/stability.md` and a CHANGELOG line; a patch release follows.
 
@@ -12478,7 +12481,7 @@ required check that never starts blocks a merge); `workflow_dispatch`;
 | `core-only` | `Core dependencies only (Python 3.12)` | `ubuntu-24.04`, Python 3.12 | `-e ".[dev]"`; asserts that statsmodels, patsy, lightgbm and pyarrow are absent | `python -m pytest` | 45 *(prov.)* |
 | `minimum-versions` | `Minimum versions (Linux, Python 3.11)` | `ubuntu-24.04`, Python 3.11 | `--resolution lowest-direct -e ".[dev,baselines]"` | `python -m pytest` | 60 *(prov.)* |
 | `golden` | `Golden (<os>, Python <p>, <resolution>)` | {`ubuntu-24.04`, `macos-15`, `windows-2025`} × {Python 3.11 with `lowest-direct` (numpy 2.1), Python 3.14 with `highest`}: 6 cells | `--resolution <resolution> -e ".[dev]"` (no LightGBM, so no OpenMP on macOS) | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py tests/test_reproducibility.py` | 30 *(prov.)* |
-| `golden-numpy` | `Golden (<os>, numpy <m>)` | {`ubuntu-24.04`, `macos-15`, `windows-2025`} × numpy 2.2, 2.3, 2.4, Python 3.13: 9 cells (D-243) | `-e ".[dev]" "numpy==<m>.*"` | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py` | 30 *(prov.)* |
+| `golden-numpy` | `Golden (<os>, numpy <m>)` | {`ubuntu-24.04`, `macos-15`, `windows-2025`} × numpy 2.2, 2.3, 2.4, Python 3.13: 9 cells (D-243), 6 on pull requests (no macOS, D-246) | `-e ".[dev]" "numpy==<m>.*"` | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py` | 30 *(prov.)* |
 | `test-os` | `Test (<os>, Python <p>, <resolution>)` | {`macos-15`, `windows-2025`} × {Python 3.11 `lowest-direct` with `dev,baselines`; Python 3.14 `highest` with `dev,baselines,parquet`}: 4 cells; `brew install libomp` on macOS | as in the cell | `python -m pytest` | 90 *(prov.)* |
 | `docs` | `Documentation site` | `ubuntu-24.04`, Python 3.14 | `-e ".[docs]"` | `python -m leaderboard.build_site` with the arguments of its step in `pages.yml` (§14.9) and an empty results directory, then `mkdocs build --strict` | 20 *(prov.)* |
 | `package` | `Package` | `ubuntu-24.04`, Python 3.14; checkout with `fetch-depth: 0` | none before the build | `uv build --build-constraints leaderboard/env/build.txt --require-hashes`; `uvx --from twine==<X.Y.Z> twine check --strict dist/*`; `python tools/release_check.py dist dist`; `python tools/release_check.py source --dry-run`; the wheel smoke test below | 20 *(prov.)* |
@@ -12489,10 +12492,18 @@ required check that never starts blocks a merge); `workflow_dispatch`;
   pushes to `main`, by hand and weekly, and not on pull requests; every
   other job runs on every pull request, so the golden snapshots of all three
   systems at both ends of the range are checked on every pull request
-  (invariant 1). Once the repository is public the same file runs every job
-  on every pull request; no edit is made when it becomes public.
+  (invariant 1). Since the repository is public, `test-os` runs on every
+  pull request too.
+- **macOS on pull requests** (D-246). The free plan runs five macOS jobs at
+  a time. A pull request starts four: both ends of `golden` and of
+  `test-os`. An `exclude` entry whose value depends on
+  `github.event_name` leaves macOS out of `golden-numpy` and of `Reproduce`
+  (`suite-open.yml`) for the event `pull_request` only. Pushes to `main`,
+  the weekly runs and `workflow_dispatch` keep all nine, so the gates of a
+  release are unchanged.
 - **`golden-numpy` matrix** equals the pairs of `VERIFIED_NUMPY` other than
-  the first and the last (§14.11.4), each on the three systems (D-243);
+  the first and the last (§14.11.4), each on the three systems (D-243),
+  except macOS on pull requests (D-246);
   `tests/test_release_files.py` checks both.
 - **Wheel smoke test** (step of `package`):
   `uv venv "$RUNNER_TEMP/wheel-env"`, `uv pip install --python

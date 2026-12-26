@@ -149,7 +149,7 @@ jobs:
   golden-numpy:
     # The middle of the verified numpy range on three systems: the pairs of VERIFIED_NUMPY other
     # than the first and the last, which the job golden covers (spec §14.11.4;
-    # tests/test_release_files.py checks the list).
+    # tests/test_release_files.py checks the list). Without macOS on pull requests (D-246).
     name: Golden (${{ matrix.os }}, numpy ${{ matrix.numpy }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -158,6 +158,8 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
         numpy: ["2.2", "2.3", "2.4"]
+        exclude:
+          - os: ${{ github.event_name == 'pull_request' && 'macos-15' || 'none' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (tag v7)
         with:

@@ -101,13 +101,24 @@ def step_named(job: dict[str, Any], name: str) -> dict[str, Any]:
     return found[0]
 
 
-def expand(job: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the matrix combinations of a job, with GitHub's rule for ``include``."""
+NO_MACOS_ON_PULL_REQUESTS = "${{ github.event_name == 'pull_request' && 'macos-15' || 'none' }}"
+"""The only expression in an ``exclude`` of a matrix (D-246)."""
+
+
+def expand(job: dict[str, Any], event: str = "push") -> list[dict[str, Any]]:
+    """Return the matrix combinations of a job, with GitHub's rules for its lists.
+
+    ``exclude`` comes before ``include``; `event` is the event that starts the workflow.
+    """
     matrix = (job.get("strategy") or {}).get("matrix") or {}
     base = {key: values for key, values in matrix.items() if key not in ("include", "exclude")}
     combinations: list[dict[str, Any]] = [{}]
     for key, values in base.items():
         combinations = [{**c, key: value} for c in combinations for value in values]
+    for entry in matrix.get("exclude", []):
+        assert entry == {"os": NO_MACOS_ON_PULL_REQUESTS}
+        left_out = "macos-15" if event == "pull_request" else "none"
+        combinations = [c for c in combinations if c["os"] != left_out]
     for extra in matrix.get("include", []):
         matched = [
             c for c in combinations if all(c.get(k) == v for k, v in extra.items() if k in base)
@@ -127,6 +138,19 @@ def fill_matrix(template: str, cell: dict[str, Any]) -> str:
 def check_names(job: dict[str, Any]) -> list[str]:
     """Return the check name of every cell of a job: its name with the matrix filled in."""
     return [fill_matrix(job["name"], cell) for cell in expand(job)]
+
+
+def macos_jobs(event: str) -> list[str]:
+    """Return the names of the macOS jobs that `event` starts in all workflows."""
+    files = sorted(path.name for path in (ROOT / ".github" / "workflows").glob("*.yml"))
+    return [
+        fill_matrix(str(job.get("name", "")), cell)
+        for workflow in map(load_workflow, files)
+        if event in triggers(workflow)
+        for job in workflow["jobs"].values()
+        for cell in expand(job, event)
+        if fill_matrix(str(job["runs-on"]), cell).startswith("macos")
+    ]
 
 
 def runs_on(job: dict[str, Any]) -> set[str]:
@@ -225,6 +249,26 @@ def test_test_os_is_the_only_conditional_job():
     assert cells == {
         (os_, "3.11", "lowest-direct", "dev,baselines") for os_ in ("macos-15", "windows-2025")
     } | {(os_, "3.14", "highest", "dev,baselines,parquet") for os_ in ("macos-15", "windows-2025")}
+
+
+def test_a_pull_request_starts_four_of_the_nine_macos_jobs():
+    # The free plan of GitHub runs five macOS jobs at a time, and one that waits about 15
+    # minutes is cancelled (D-246). Every required check stays on pull requests; main, the
+    # weekly runs and a start by hand have all nine.
+    ends = ("Python 3.11, lowest-direct", "Python 3.14, highest")
+    kept = [f"{job} (macos-15, {end})" for job in ("Golden", "Test") for end in ends]
+    moved = [f"Golden (macos-15, numpy {minor})" for minor in ("2.2", "2.3", "2.4")]
+    moved += [f"Reproduce (macos-15, {end})" for end in ends]
+    assert sorted(macos_jobs("pull_request")) == sorted(kept)
+    for event in ("push", "schedule", "workflow_dispatch"):
+        assert sorted(macos_jobs(event)) == sorted(kept + moved)
+    assert {name for name in runbook_required_checks() if "macos" in name} <= set(kept)
+    for job in CI["jobs"].values():  # the other systems lose nothing
+        everywhere, here = (
+            [cell for cell in expand(job, event) if cell.get("os") != "macos-15"]
+            for event in ("push", "pull_request")
+        )
+        assert everywhere == here
 
 
 def test_golden_covers_three_systems_at_both_ends():

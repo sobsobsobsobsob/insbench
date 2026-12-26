@@ -8966,3 +8966,41 @@ evidence.
   (d) `verify` reports a closed output pipe as a directory that it cannot read.
 - **Alternatives:** the date of 1.0.0 kept in `CITATION.cff` beside the development version (rejected:
   it would date a version that does not exist).
+
+## D-245 · 2026-12-26 · Four small faults of 1.0.0 repaired
+
+- **`verify --full` and zero.** The full mode compared the floats of `card.json` and `task.json` with a
+  relative tolerance of 1e-10 only. The means and intercepts of centred components are zero up to
+  rounding, so two platforms disagree about them in every digit. The mode accepts an absolute
+  difference of 1e-12 too. Why 1e-12: among the 172,121 numbers other than zero in the 48 open cards of
+  `suite-2027.1` there is none between 1e-13 and 1e-6. The columns of the tables keep the purely
+  relative tolerance, and the digests of `--regenerate`, which the gates use, are unchanged.
+- **A closed pipe.** `suite verify` ends with status 1 and no message when the reader of its output has
+  gone. Status 0 would claim a check that did not finish. `build` and `fetch` still say that they
+  stopped, because they leave nothing in DIR then.
+- **Pages.** `suite fetch` into a used directory needs `--overwrite`; `load_part` equals `open_task`
+  bit for bit only on the platform that wrote the files.
+- **No change** of generated data, of a digest or of the public interface.
+- **Alternatives:** for the first point the rule of the digests on the whole list of numbers (rejected:
+  it would let a changed small number pass beside a large one); `fetch` that accepts equal shared
+  files without the option (later: it changes what the command does).
+
+## D-246 · 2026-12-26 · Four macOS jobs on a pull request instead of nine
+
+- **Problem.** The free plan of GitHub runs five macOS jobs at a time (GitHub's page "Actions limits",
+  read 2026-12-26). A pull request that changes the package started nine, and the merge of another one
+  nine more. Jobs that got no runner within about 15 minutes were cancelled without a step, among them
+  the required check `Golden (macos-15, Python 3.14, highest)`; pull request #19 needed three attempts.
+- **Decision** (the owner's yes of 2026-12-26). A pull request keeps `golden` and `test-os` on macOS,
+  each at both ends of the supported range: every golden snapshot and the whole fast suite. The macOS
+  cells of `golden-numpy` (numpy 2.2, 2.3, 2.4) and of `Suite (open)` (both ends) run on pushes to
+  `main`, weekly and by hand. Linux and Windows are unchanged, and so are the required checks.
+- **What it costs.** A fault that only macOS shows, with a middle numpy release or in the digests of
+  the suites, can appear after a merge instead of before it. `main` runs all nine jobs after each merge,
+  and the gates G2 and G5 of a release count runs on `main`, so no release can pass without them.
+  `CONTRIBUTING.md` says when to start the jobs on a branch by hand.
+- **How.** An `exclude` entry in the two matrices whose value depends on the event; a test counts the
+  macOS jobs per event.
+- **Alternatives:** `golden-numpy` without macOS everywhere (rejected: it would take back D-243);
+  `test-os` after the merge instead (rejected: it is the only job that runs the command line, the files
+  and the baselines on macOS); a paid plan (rejected: Pro and Team have the same five macOS jobs).

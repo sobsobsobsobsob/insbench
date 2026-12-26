@@ -99,7 +99,7 @@ holds the public practice key as `practice.key`. The shown output is what they p
 | Exit status | Meaning |
 | --- | --- |
 | 0 | success |
-| 1 | `verify` found a mismatch; a task, a download or a file operation failed; the output exists |
+| 1 | `verify` found a mismatch; a task, a download or a file operation failed; the output exists; the reader of the output went away (`verify DIR \| head`) |
 | 2 | invalid arguments; an unknown suite, task or cell; an invalid submission; a missing or refused key; a refused request |
 | 3 | `score` only: the scoring failed (E900) |
 | 130 | interrupted |
@@ -286,7 +286,9 @@ insbench suite fetch: error: the manifest of suite-tiny (status complete) record
 ```
 
 A failed download, a file with another size or SHA-256 and files that exist in DIR without
-`--overwrite` give status 1. A practice suite can be built by every version of insbench, and
+`--overwrite` give status 1. A second `fetch` into the same DIR, also of other cells, needs
+`--overwrite` because of the three files that every fetch writes; the tasks that it does not name
+stay. A practice suite can be built by every version of insbench, and
 `task.json` and `card.json` name the version. So a release that another version built never has the
 SHA-256 values of the manifest in the package, and `fetch` stops with `<archive>: bytes`. Download the
 `manifest.json` of that release first and pass it with `--manifest`.
