@@ -94,8 +94,9 @@ holds the public practice key as `practice.key`. The shown output is what they p
 - **No command prints a seed or a key.** When a key was read, a failure names the task and the kind
   of the error only.
 - **A reader that goes away.** If standard output is closed early, as `| head -1` does, a command that
-  has more to print ends with status 1. `build`, `fetch` and `truth` stop there and say so. If only their last line was lost,
-  they say nothing and the files are complete.
+  has more to print ends with status 1. A command that writes files says `cannot write the output`.
+  `build` and `fetch` leave the directory as it was if a progress line was lost, and `keygen` and
+  `reveal` leave no file. Where only the last line of another command was lost, its files are complete.
 - **Errors** are one line on standard error. A failed command leaves the output directory as it
   was; `truth` and `finalize` are the exceptions (see there).
 

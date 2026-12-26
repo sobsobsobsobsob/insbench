@@ -8981,13 +8981,16 @@ evidence.
   (5.6e-6) still has to agree in six digits. Cards are not data in the sense of `docs/stability.md`. The
   columns of the tables keep the purely relative tolerance, and the digests of `--regenerate`, which the
   gates use, are unchanged.
-- **A reader that has gone.** An `insbench suite` command that cannot print a line because its reader has
-  closed the pipe ends with status 1; status 0 would claim a report that nobody got. `verify` and the other commands that write no files
-  say nothing. `build`, `fetch` and `truth` stop and name the output, not DIR; `build` and `fetch` leave
-  DIR as it was. When only the last line is lost, their files are complete. Windows reports the closed
-  pipe as EINVAL (python/cpython#79935), which counts as the same. Any other failure of the output, such
-  as a full disk, is one line. The first version of this repair handled `verify` without `--quiet`
-  only; the review of the pull request found the rest.
+- **A reader that has gone.** An `insbench suite` command that cannot print a line because its reader
+  has closed the pipe ends with status 1; status 0 would claim a report that nobody got. `list`,
+  `verify` and `check-submission`, which write no files, say nothing. The others name the output, not
+  DIR: `build` and `fetch` leave DIR as it was if a progress line is lost, `keygen` and `reveal` remove
+  their file (no master key without its commitment, spec §14.6.10), and where only the last line of
+  another command is lost, its files are complete. If standard error goes into the same pipe
+  (`2>&1 | head -1`), nobody can be told, and the status stays. Windows can report the closed pipe as
+  EINVAL (python/cpython#79935), which counts as the same. Any other failure of the output, such as a
+  full disk, is one line. Two reviews of the pull request found what the first version of this repair
+  had left out: it handled `verify` without `--quiet` only.
 - **Pages.** `suite fetch` into a used directory needs `--overwrite`; `load_part` equals `open_task`
   bit for bit only on the platform that wrote the files.
 - **No change** of generated data, of a digest or of the public interface.

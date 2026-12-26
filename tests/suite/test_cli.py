@@ -1545,8 +1545,8 @@ GONE = [
 )
 def test_a_reader_that_leaves_is_no_fault_of_the_files(
     tiny: TinyBuild,
+    capfd: pytest.CaptureFixture[str],  # before monkeypatch, which restores its stdout
     monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
     argv: list[str],
     lines: int,
     error: OSError,
@@ -1564,8 +1564,8 @@ def test_a_reader_that_leaves_is_no_fault_of_the_files(
 def test_a_command_that_writes_files_says_that_it_stopped(
     tiny: TinyBuild,
     key_file: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     error: OSError,
 ) -> None:
@@ -1576,20 +1576,53 @@ def test_a_command_that_writes_files_says_that_it_stopped(
     truth = ["truth", "--suite", SUITE, "--tasks", "L0-H01", "--key-file", str(key_file)]
     for command in (build, fetch, truth):
         out = tmp_path / command[0]
-        for lines, message in (
-            (0, f"insbench suite {command[0]}: error: cannot write the output: {error.strerror}\n"),
-            (1, ""),
-        ):
+        for lines in (0, 1):  # the progress line, the last line
             monkeypatch.setattr(sys, "stdout", Leaving(lines, error))
             assert main(["suite", *command, "--out", str(out)]) == 1
-            assert capfd.readouterr().err == message
+            assert capfd.readouterr().err == (
+                f"insbench suite {command[0]}: error: cannot write the output: {error.strerror}\n"
+            )
             if command is not truth:  # it keeps what it has written, as after any failure
                 assert out.exists() is bool(lines)
             shutil.rmtree(out, ignore_errors=True)
 
 
+@pytest.mark.parametrize("error", GONE, ids=["posix", "windows"])
+def test_no_master_key_stays_without_its_commitment(
+    capfd: pytest.CaptureFixture[str],  # before `real`, which asks for monkeypatch
+    real: tuple[SuiteDefinition, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    error: OSError,
+) -> None:
+    monkeypatch.setattr(sys, "stdout", Leaving(0, error))
+    out = tmp_path / "new.key"
+    assert main(["suite", "keygen", "--suite", "suite-test", "--out", str(out)]) == 1
+    message = f"insbench suite keygen: error: cannot write the output: {error.strerror}\n"
+    assert capfd.readouterr().err == message
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("error", GONE, ids=["posix", "windows"])
+def test_no_revealed_keys_stay_unreported(
+    tiny: TinyBuild,
+    key_file: Path,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    error: OSError,
+) -> None:
+    manifest, out = tiny.root / "manifest.json", tmp_path / "reveal.json"
+    argv = [*REVEAL, "--all-hidden", "--manifest", str(manifest), "--key-file", str(key_file)]
+    monkeypatch.setattr(sys, "stdout", Leaving(0, error))
+    assert main(["suite", *argv, "--out", str(out)]) == 1
+    message = f"insbench suite reveal: error: cannot write the output: {error.strerror}\n"
+    assert capfd.readouterr().err == message
+    assert not out.exists()
+
+
 def test_an_output_that_cannot_be_written_is_named(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     full = OSError(errno.ENOSPC, "No space left on device")
     monkeypatch.setattr(sys, "stdout", Leaving(0, full))
@@ -1598,19 +1631,37 @@ def test_an_output_that_cannot_be_written_is_named(
     assert capfd.readouterr().err == message
 
 
-@pytest.mark.parametrize("command", [["list"], ["verify", "--quiet"], ["verify"]])
-def test_a_real_pipe_without_a_reader(tiny: TinyBuild, command: list[str]) -> None:
+@pytest.mark.parametrize("errors", ["apart", "same pipe"])  # `| head -1` and `2>&1 | head -1`
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (["list"], 1),
+        (["verify", "DIR"], 1),
+        (["verify", "DIR", "--quiet"], 1),
+        (["build", "--out", "NEW", "--tasks", "L0-O01"], 1),
+        (["verify", "--files"], 2),  # a refusal keeps its status
+    ],
+)
+def test_a_real_pipe_without_a_reader(
+    tiny: TinyBuild, tmp_path: Path, command: list[str], expected: int, errors: str
+) -> None:
     """The interpreter has nothing left to write at exit: no message of its own, no status 120."""
-    argv = [sys.executable, "-m", "insbench", "suite", *command]
-    if command[0] == "verify":
-        argv += [str(tiny.root), "--suite", SUITE]
+    places = {"DIR": str(tiny.root), "NEW": str(tmp_path / "new")}
+    argv = [sys.executable, "-m", "insbench", "suite", *(places.get(p, p) for p in command)]
+    if command != ["list"]:
+        argv += ["--suite", SUITE]
     reading, writing = os.pipe()
     os.close(reading)
     try:
-        done = subprocess.run(argv, stdout=writing, stderr=subprocess.PIPE, text=True, check=False)
+        stderr = subprocess.PIPE if errors == "apart" else writing
+        done = subprocess.run(argv, stdout=writing, stderr=stderr, text=True, check=False)
     finally:
         os.close(writing)
-    assert (done.returncode, done.stderr) == (1, "")
+    assert done.returncode == expected
+    if errors == "apart":
+        assert "BrokenPipeError" not in done.stderr
+        assert len(done.stderr.splitlines()) == (command[0] == "build" or expected == 2)
+    assert not (tmp_path / "new").exists()
 
 
 def _options() -> Iterator[tuple[str, str]]:

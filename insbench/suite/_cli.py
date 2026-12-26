@@ -40,7 +40,7 @@ import warnings
 import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, TextIO
 
 import numpy as np
 import pandas as pd
@@ -203,7 +203,10 @@ def _refusal(prog: str, message: str) -> str:
 
 
 def _say(line: str) -> None:
-    print(line, file=sys.stderr, flush=True)
+    try:
+        print(line, file=sys.stderr, flush=True)
+    except OSError:  # as in `2>&1 | head -1`: nobody is left to be told, the status stays
+        _drop(sys.stderr)
 
 
 class _StdoutError(_FailedError):
@@ -226,7 +229,7 @@ def _show(text: str, end: str = "\n") -> None:
         raise _StdoutError(error) from None
 
 
-def _show_progress(text: str) -> None:
+def _report(text: str) -> None:
     """Print a line of a command that writes files: if it cannot, the command stops and says so."""
     try:
         _show(text)
@@ -235,15 +238,15 @@ def _show_progress(text: str) -> None:
         raise
 
 
-def _drop_output() -> None:
-    """Send what is left of standard output to the null device.
+def _drop(stream: TextIO) -> None:
+    """Send what is left of a standard stream to the null device.
 
     Otherwise the interpreter fails to write it at exit, says so and ends with status 120.
     """
-    with contextlib.suppress(OSError, ValueError):  # a replaced stdout has no descriptor
+    with contextlib.suppress(OSError, ValueError):  # a replaced stream has no descriptor
         null = os.open(os.devnull, os.O_WRONLY)
         try:
-            os.dup2(null, sys.stdout.fileno())
+            os.dup2(null, stream.fileno())
         finally:
             os.close(null)
 
@@ -333,7 +336,7 @@ def _handler(command: Command, prog: str) -> Callable[[argparse.Namespace], int]
         try:
             return attempt(args)
         except _StdoutError as error:
-            _drop_output()
+            _drop(sys.stdout)
             if not error.quiet:
                 _say(f"{prog}: {error}")
             return FAILED
@@ -619,7 +622,7 @@ def _build(args: argparse.Namespace, prog: str) -> int:
     def report(built: BuiltTask) -> None:
         waiting.remove(built.spec.task)
         if not args.quiet:
-            _show_progress(f"{built.spec.task} ok")
+            _report(f"{built.spec.task} ok")
 
     with _no_messages(prog, secret=key is not None):
         try:
@@ -648,7 +651,9 @@ def _build(args: argparse.Namespace, prog: str) -> int:
             action = f"write to {args.out}"
             raise _failure(error, label, secret=key is not None, action=action) from None
     hidden = sum(listed[label] == "hidden" for label in chosen)
-    _show(f"built {len(chosen)} tasks ({len(chosen) - hidden} open, {hidden} hidden) in {args.out}")
+    _report(
+        f"built {len(chosen)} tasks ({len(chosen) - hidden} open, {hidden} hidden) in {args.out}"
+    )
     return OK
 
 
@@ -779,11 +784,11 @@ def _fetch(args: argparse.Namespace, prog: str) -> int:
                     raise _FailedError(f"error: {_one_line(error)}") from None
                 if set(members) != set(expected):
                     raise _FailedError(f"error: a file of the manifest is missing in {name}")
-                _show_progress(f"{name} ok")
+                _report(f"{name} ok")
             write_manifest(staging / "manifest.json", dict(manifest.document))
     except OSError as error:
         raise _failure(error, None, secret=False, action=f"write to {args.out}") from None
-    _show(f"fetched {len(archives)} archives ({len(labels)} tasks) to {args.out}")
+    _report(f"fetched {len(archives)} archives ({len(labels)} tasks) to {args.out}")
     return OK
 
 
@@ -800,6 +805,7 @@ def _keygen(args: argparse.Namespace, prog: str) -> int:
             write_key(args.out, generate_key())
             # of the file, not of the key in memory: the file is what will be used
             commitment = key_commitment(read_key(key_file=args.out), definition.suite)
+            _report(f"{definition.suite} key commitment {commitment}")
         except FileExistsError:  # it appeared meanwhile: not this run's to remove
             raise _FailedError(f"error: {args.out} exists; it is never replaced") from None
         except BaseException as error:  # Ctrl-C too: no key without its commitment
@@ -808,7 +814,6 @@ def _keygen(args: argparse.Namespace, prog: str) -> int:
             if not isinstance(error, Exception):
                 raise
             raise _failure(error, None, secret=True, action="") from None
-    _show(f"{definition.suite} key commitment {commitment}")
     return OK
 
 
@@ -869,13 +874,13 @@ def _truth(args: argparse.Namespace, prog: str) -> int:
                             os.unlink(out / files[label])
                         continue
                     if not args.quiet:
-                        _show_progress(f"{label} ok")
+                        _report(f"{label} ok")
                 if failed == len(chosen):
                     raise _FailedError(f"error: {failed} of {len(chosen)} tasks failed")
         except Exception as error:
             action = f"write to {args.out}"
             raise _failure(error, None, secret=key is not None, action=action) from None
-    _show(f"wrote {len(chosen) - failed} truth tables to {args.out}")
+    _report(f"wrote {len(chosen) - failed} truth tables to {args.out}")
     if failed:
         raise _FailedError(f"error: {failed} of {len(chosen)} tasks failed")
     return OK
@@ -915,12 +920,12 @@ def _reveal(args: argparse.Namespace, prog: str) -> int:
             try:
                 with os.fdopen(descriptor, "w", encoding="ascii", newline="") as handle:
                     handle.write(text)
+                _report(f"wrote {args.out}: {len(tasks)} task keys")
             except BaseException:
                 os.unlink(args.out)
                 raise
         except Exception as error:
             raise _failure(error, label, secret=True, action="") from None
-    _show(f"wrote {args.out}: {len(tasks)} task keys")
     return OK
 
 
@@ -1001,7 +1006,7 @@ def _pack(args: argparse.Namespace, prog: str) -> int:
                     )
     except OSError as error:
         raise _failure(error, None, secret=False, action=f"write to {args.out}") from None
-    _show(f"wrote {len(files)} prediction files to {args.out}; next: insbench suite finalize")
+    _report(f"wrote {len(files)} prediction files to {args.out}; next: insbench suite finalize")
     return OK
 
 
@@ -1100,7 +1105,7 @@ def _finalize(args: argparse.Namespace, prog: str) -> int:
         _say(f"{prog}: wrote {folder / SUBMISSION_JSON}, but the submission is not valid yet:")
         raise
     count = len(json.loads(path.read_text(encoding="utf-8"))["files"])
-    _show(f"wrote {path}: {count} prediction files")
+    _report(f"wrote {path}: {count} prediction files")
     return OK
 
 
@@ -1203,7 +1208,7 @@ def _score(args: argparse.Namespace, prog: str) -> int:
     except Exception:
         _say(E900.format(run_id=_run_id()))
         return NOT_SCORED
-    _show(f"wrote {args.out}")
+    _report(f"wrote {args.out}")
     return OK
 
 
