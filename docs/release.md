@@ -100,7 +100,7 @@ X12 with their evidence; X9-X11, X13 and X14 with their state and the step of ea
 Merge it with "Create a merge commit", not with squash or rebase: the decision log cites
 commits of the stage. `main` then carries version `1.0.0rc1`.
 
-- GitHub at times has no free macOS runner and cancels the job after 15 to 40 minutes. Start
+- GitHub at times has no free macOS runner and cancels the job after 15 minutes to more than an hour. Start
   the cancelled jobs again (`gh run rerun <run id> --failed`) until the checks of step 9
   are green. The same holds for the gates of step 21.
 - The merge starts the workflow `Site`. Its last job deploys to GitHub Pages and fails,
@@ -371,8 +371,8 @@ pull request (it changes only that file; commit X+2, not tagged).
 
 **If a gate is red:**
 
-- A job that is "cancelled" with no step at all waited 15 to 40 minutes for a runner in vain, which
-  happens with macOS. Nothing was tested: `gh run rerun RUN_ID --failed`, more than once if needed.
+- A job that is "cancelled" with no step at all waited for a runner in vain, for 15 minutes to more
+  than an hour, which happens with macOS. Nothing was tested: `gh run rerun RUN_ID --failed`, more than once if needed.
 - "the key does not match the key commitment" in `Suite (hidden)`: the secret of `suite-2027-1` is
   not the key of the suite. Set it again from your copy (step 17) and start the run again; no commit
   is needed.

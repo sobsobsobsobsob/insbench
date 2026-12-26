@@ -9002,9 +9002,13 @@ evidence.
 
 - **Problem.** The free plan of GitHub runs five macOS jobs at a time (GitHub's page "Actions limits",
   read 2026-12-26). A pull request that changes the package started nine, and the merge of another one
-  nine more. Some jobs that got no runner were cancelled without a step after 15 to 39 minutes, among
-  them the required check `Golden (macos-15, Python 3.14, highest)`; pull request #19 needed three
-  attempts.
+  nine more. Some jobs that got no runner were cancelled without a step, after 15 to 69 minutes in the
+  runs of 2026-12-22 to 2026-12-26, among them the required check `Golden (macos-15, Python 3.14,
+  highest)`; pull request #19 needed three attempts.
+- **What it does not solve.** GitHub itself is short of these machines: "Due to capacity constraints,
+  jobs targeting macOS arm64 runners may experience longer queue times" (annotation of run
+  52007389947). There all four macOS jobs of pull request #21 were cancelled after 15 to 17 minutes,
+  although nothing else was running. Fewer jobs need fewer restarts; they do not make them unnecessary.
 - **Decision** (the owner's yes of 2026-12-26). A pull request keeps `golden` and `test-os` on macOS,
   each at both ends of the supported range: every golden snapshot and the whole fast suite. The macOS
   cells of `golden-numpy` (numpy 2.2, 2.3, 2.4) and of `Suite (open)` (both ends) run on pushes to
