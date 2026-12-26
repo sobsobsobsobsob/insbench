@@ -19,6 +19,9 @@ not change within a major version, so "Data changes" stays empty in every
 
 - The scoring environment of `suite-2027.1` installs insbench 1.0.0 from PyPI, pinned by
   hash (D-244).
+- On a pull request `golden-numpy` and "Suite (open)" run without macOS, of which GitHub gives
+  the project five jobs at a time. Pushes to `main`, the weekly runs and runs by hand keep it
+  (D-246).
 
 ### Fixed
 

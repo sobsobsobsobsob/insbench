@@ -252,8 +252,8 @@ def test_test_os_is_the_only_conditional_job():
 
 
 def test_a_pull_request_starts_four_of_the_nine_macos_jobs():
-    # The free plan of GitHub runs five macOS jobs at a time, and one that waits about 15
-    # minutes is cancelled (D-246). Every required check stays on pull requests; main, the
+    # The free plan of GitHub runs five macOS jobs at a time, and one that waits too long for a
+    # runner is cancelled (D-246). Every required check stays on pull requests; main, the
     # weekly runs and a start by hand have all nine.
     ends = ("Python 3.11, lowest-direct", "Python 3.14, highest")
     kept = [f"{job} (macos-15, {end})" for job in ("Golden", "Test") for end in ends]

@@ -12796,7 +12796,8 @@ version list shown is an example.
 #### 14.13.9 CI during the stage
 
 Decision: D-185 (owner-approved, 2026-12-17). State since 2026-12-22 (D-238): the
-repository is public and Actions runs every job on every push to the pull request;
+repository is public and Actions runs every job on every push to the pull request
+(since D-246 without the macOS cells of `golden-numpy` and of "Suite (open)");
 what follows about billing and the private matrix is the plan of 2026-12-17.
 
 - The owner repairs billing or sets an Actions budget above zero (runbook

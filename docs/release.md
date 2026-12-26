@@ -100,7 +100,7 @@ X12 with their evidence; X9-X11, X13 and X14 with their state and the step of ea
 Merge it with "Create a merge commit", not with squash or rebase: the decision log cites
 commits of the stage. `main` then carries version `1.0.0rc1`.
 
-- GitHub at times has no free macOS runner and cancels the job after 15 minutes. Start
+- GitHub at times has no free macOS runner and cancels the job after 15 to 40 minutes. Start
   the cancelled jobs again (`gh run rerun <run id> --failed`) until the checks of step 9
   are green. The same holds for the gates of step 21.
 - The merge starts the workflow `Site`. Its last job deploys to GitHub Pages and fails,
@@ -115,7 +115,8 @@ The draft preprint in `docs/paper/` and the whole history are visible; no secret
 configured before that. A pending
 publisher does not reserve the name `insbench` on PyPI: until the first upload
 (step 23) anyone can register it, and the pending publisher then lapses. From here
-`ci.yml` runs every job on every pull request without any edit.
+`ci.yml` runs every job on every pull request without any edit, since D-246 except the macOS cells
+of `golden-numpy`.
 
 Then Settings → Actions → General → "Approval for running fork pull request workflows from
 contributors". The choice is yours:
@@ -370,8 +371,8 @@ pull request (it changes only that file; commit X+2, not tagged).
 
 **If a gate is red:**
 
-- A job that is "cancelled" with no step at all got no runner within 15 minutes, which happens with
-  macOS. Nothing was tested: `gh run rerun RUN_ID --failed`, more than once if needed.
+- A job that is "cancelled" with no step at all waited 15 to 40 minutes for a runner in vain, which
+  happens with macOS. Nothing was tested: `gh run rerun RUN_ID --failed`, more than once if needed.
 - "the key does not match the key commitment" in `Suite (hidden)`: the secret of `suite-2027-1` is
   not the key of the suite. Set it again from your copy (step 17) and start the run again; no commit
   is needed.

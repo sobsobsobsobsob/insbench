@@ -67,7 +67,8 @@ is pinned to a full commit SHA with its release named in a comment
 (`tests/test_hygiene.py`, `tests/test_release_files.py`).
 
 A pull request leaves macOS out of `golden-numpy` and of `Suite (open)`, because GitHub gives the
-project five macOS jobs at a time (D-246). They run after the merge. For a change that could differ
+project five macOS jobs at a time (D-246). They start after the merge; one that is cancelled without
+a step has found no machine and is started again with `gh run rerun RUN_ID --failed`. For a change that could differ
 between systems, such as one of the generator, the random streams or the numpy range, start them on
 the branch before the merge: `gh workflow run ci.yml --ref BRANCH` and
 `gh workflow run suite-open.yml --ref BRANCH`.
