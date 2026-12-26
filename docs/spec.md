@@ -8947,21 +8947,19 @@ class Manifest:
   archives must be hosted (nobody else can build them); open archives are
   hosted as the normative bytes of the open half and can also be built
   locally.
-- Sizes at 200 000 policies (1 MB = $10^6$ bytes). The open archives are
-  measured on the 48 open tasks (2026-12-22, zlib 1.2.12, macOS): the files
-  were made in memory, because only insbench 1.0.0 writes files of this
-  suite. Another zlib gives slightly other sizes. The hidden archives are
-  12 times the archive of one task of `suite-practice`:
+- Sizes at 200 000 policies (1 MB = $10^6$ bytes) of the archives published
+  on 2026-12-26, from `manifest.json`; one open task is an eighth of its
+  archive:
 
 | Cell | Hidden archive | Open archive | One open task |
 | --- | --- | --- | --- |
-| `L0` | 66 MB *(prov.)* | 99.6 MB | 12.4 MB |
-| `L1` | 66 MB *(prov.)* | 99.5 MB | 12.4 MB |
-| `L2` | 297 MB *(prov.)* | 253.8 MB | 31.7 MB |
-| `L3` | 310 MB *(prov.)* | 264.7 MB | 33.1 MB |
-| `L4` | 286 MB *(prov.)* | 453.3 MB | 56.7 MB |
-| `L4T` | 285 MB *(prov.)* | 453.1 MB | 56.6 MB |
-| total | 1.31 GB *(prov.)* | 1.62 GB | |
+| `L0` | 65.6 MB | 99.6 MB | 12.4 MB |
+| `L1` | 65.6 MB | 99.5 MB | 12.4 MB |
+| `L2` | 296.6 MB | 253.8 MB | 31.7 MB |
+| `L3` | 310.5 MB | 264.7 MB | 33.1 MB |
+| `L4` | 285.6 MB | 453.3 MB | 56.7 MB |
+| `L4T` | 285.2 MB | 453.1 MB | 56.6 MB |
+| total | 1.31 GB | 1.62 GB | |
 
 - `README.txt` (`_files.README_TEXT`, with the suite name filled in), UTF-8,
   LF: the suite name; `card.DISCLAIMER`; the data licence `CC0-1.0`; the

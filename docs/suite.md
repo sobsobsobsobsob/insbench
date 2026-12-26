@@ -167,20 +167,18 @@ committed to the repository.
 
 ### Sizes
 
-The exact size of every archive is in `manifest.json`. The sizes in this table were not read from the
-release. The open archives were measured on the 48 open tasks (2026-12-22, macOS, zlib 1.2.12);
-another zlib gives slightly other sizes. The hidden archives *(prov.)* are 12 times the size of one
-hidden task of `suite-practice`. 1 MB is one million bytes.
+The exact size of every archive is in `manifest.json`; this table rounds the sizes of the published
+files. 1 MB is one million bytes.
 
 | Cell | Open archive (8 tasks) | One open task | Hidden archive (12 tasks) |
 | --- | --- | --- | --- |
-| `L0` | 99.6 MB | 12.4 MB | 66 MB *(prov.)* |
-| `L1` | 99.5 MB | 12.4 MB | 66 MB *(prov.)* |
-| `L2` | 253.8 MB | 31.7 MB | 297 MB *(prov.)* |
-| `L3` | 264.7 MB | 33.1 MB | 310 MB *(prov.)* |
-| `L4` | 453.3 MB | 56.7 MB | 286 MB *(prov.)* |
-| `L4T` | 453.1 MB | 56.6 MB | 285 MB *(prov.)* |
-| all | 1.62 GB | | 1.31 GB *(prov.)* |
+| `L0` | 99.6 MB | 12.4 MB | 65.6 MB |
+| `L1` | 99.5 MB | 12.4 MB | 65.6 MB |
+| `L2` | 253.8 MB | 31.7 MB | 296.6 MB |
+| `L3` | 264.7 MB | 33.1 MB | 310.5 MB |
+| `L4` | 453.3 MB | 56.7 MB | 285.6 MB |
+| `L4T` | 453.1 MB | 56.6 MB | 285.2 MB |
+| all | 1.62 GB | | 1.31 GB |
 
 ### Download and verify
 

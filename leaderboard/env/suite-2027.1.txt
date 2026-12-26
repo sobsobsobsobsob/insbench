@@ -11,12 +11,14 @@
 #   uv pip compile pyproject.toml --constraint leaderboard/env/suite-2027.1.txt
 #     --python-version 3.12.15 --python-platform x86_64-unknown-linux-gnu --generate-hashes
 #     --only-binary :all: --emit-build-options --no-annotate --no-header
-# There is no line for insbench before the release: its wheel comes from the job wheel of the
-# same run. Afterwards insbench==1.0.0 is added with the hash of its wheel on PyPI (step 24 of
-# docs/release.md); the other lines do not change once the suite is built with them.
+# insbench==1.0.0 stands first since the release, with the hash of its wheel on PyPI (step 24 of
+# docs/release.md); before, its wheel came from the job wheel of the same run. The other lines do
+# not change: the suite was built with them.
 
 --only-binary :all:
 
+insbench==1.0.0 \
+    --hash=sha256:a6c8a436274a32a82205c42a98f1c41f98b07ef80bcf81337c56806da109ec8f
 numpy==2.5.3 \
     --hash=sha256:012e66aca395d795496446e52aeeb5866312a5d4d3f27da270e5a0b43f70dc5c \
     --hash=sha256:09d5a423c71ad5feb5625844ad58050e35df43871004b52ac9c0ad44a56775be \

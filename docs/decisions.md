@@ -8933,3 +8933,36 @@ evidence.
   first time; it is not part of the wheel, so this can follow the release.
 - **Alternatives:** weaker words on numpy (rejected: a run costs minutes); a README that describes
   the state before the release (rejected: it would stay on PyPI).
+
+## D-244 · 2026-12-26 · After the release of 1.0.0
+
+- **What happened.** The owner made the key (2026-12-24), merged the release (X = `acd0d02`),
+  approved the hidden build, merged the manifest (X+1 = `814fdd4`) and the record, published
+  `suite-2027.1` and tagged `v1.0.0`; insbench 1.0.0 is on PyPI since 2026-12-26. The runs are in
+  `docs/release-records/1.0.0.md`.
+- **Checks on the published files.** `suite-2027.1` fetched without a login: 120 tasks, 0 mismatches.
+  The wheel and the sdist on PyPI equal, byte for byte, those of a build of the tag on macOS. Clean
+  installs on Python 3.11 (lowest versions), 3.12 and 3.14 reproduce the open tasks `L0-O01` and
+  `L4-O01`.
+- **Version.** `main` carries `1.0.1.dev0`; the classifier goes back to 4 and `CITATION.cff` loses its
+  date until the next release (checks S2 and S3).
+- **Scoring environment.** `leaderboard/env/suite-2027.1.txt` pins `insbench==1.0.0` with the hash
+  of the wheel on PyPI. A run on `suite-2027.1` no longer uses the wheel of the checked-out commit, so
+  a change of the package on `main` cannot reach the key. `suite-practice` keeps the job wheel: its key
+  is public, and every version of insbench builds a practice suite.
+- **Runbook.** Corrected where the release showed a gap: a job without a runner, a secret that does
+  not match, a new numpy release between two steps, no second hidden build after step 20, and the text
+  of the suite release.
+- **Found by the review before the publication, for 1.0.1.** None touches data.
+  (a) `insbench suite verify DIR --full` on macOS reports `card.json: float floats` for 40 of the 48
+  open tasks. The card values in question are means and intercepts that are zero up to rounding (at
+  most 4e-16 apart in the 8 cards measured), which a purely relative tolerance refuses; every table
+  agrees, and the gates use `--regenerate`.
+  (b) `docs/suite.md` promises equality of `load_part` and `open_task` without naming the tolerance
+  between platforms.
+  (c) A second `suite fetch` into a directory needs `--overwrite` even for other cells, because the
+  postcode table, `README.txt` and `manifest.json` are there already. `docs/suite.md` does not say so,
+  and `docs/api/cli.md` gives the general rule only.
+  (d) `verify` reports a closed output pipe as a directory that it cannot read.
+- **Alternatives:** the date of 1.0.0 kept in `CITATION.cff` beside the development version (rejected:
+  it would date a version that does not exist).

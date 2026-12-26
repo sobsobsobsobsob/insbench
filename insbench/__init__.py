@@ -38,7 +38,7 @@ from insbench.metrics import (
 )
 from insbench.task import Dataset, Task, make_task
 
-__version__ = "1.0.0"
+__version__ = "1.0.1.dev0"
 
 __all__ = [
     "Calibration",

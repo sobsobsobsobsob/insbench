@@ -1,6 +1,7 @@
 # Citation metadata (Citation File Format 1.2.0). `version` equals insbench.__version__;
 # tests/test_release_files.py and tools/release_check.py (check S2) keep them equal.
-# `date-released` is the day on which the release pull request was merged (D-243).
+# A release pull request adds `date-released`, the day on which it is merged (D-243); the last
+# release is 1.0.0 of 2026-12-25.
 cff-version: 1.2.0
 message: "If you use insbench in your work, please cite it with the metadata below."
 type: software
@@ -13,8 +14,7 @@ abstract: >-
   suite with open and hidden tasks, made for a public leaderboard.
 authors:
   - name: "The insbench contributors"
-version: 1.0.0
-date-released: 2026-12-25
+version: 1.0.1.dev0
 license: MIT
 repository-code: "https://github.com/sobsobsobsobsob/insbench"
 keywords:

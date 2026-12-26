@@ -9,9 +9,9 @@ longer applies stays as "(void)".
   checkout, `gh` finds the repository itself and `--repo OWNER/REPO` may be left out.
 - Menu labels are GitHub's and PyPI's as read on 2026-12-17; a label may have been
   renamed since. The `gh` command beside a click does the same thing.
-- State of 2026-12-22 (D-239): steps 1-4, 7-13 and 15 are done, and step 14 is under way (5,
-  6 and 16 are void). The release does not wait for the outside person of step 14 (D-242). Step
-  17 is done since 2026-12-24, so step 18 is next for you. Steps 17-26 are the release.
+- State of 2026-12-26 (D-244): insbench 1.0.0 and `suite-2027.1` are published. Steps 1-4, 7-13,
+  15 and 17-23 are done (5, 6 and 16 are void), and step 14 stays open until an outside person has
+  submitted (D-242). Step 24 is next for you, then 25 and 26.
   Every step is yours; the lead carries one out only when you say so, as you did for steps 2, 4 and
   9-14 and for the fork setting of step 8. No agent ever creates, sees or stores the master key
   (step 17), approves the hidden build of `suite-2027.1` (19), publishes that suite (22) or the tag
@@ -307,6 +307,8 @@ two files: the definition and the open-only manifest of the suite.
 
 ### Step 18. Merge "Release 1.0.0"
 
+(done by the owner on 2026-12-25: merge commit `acd0d02`, X)
+
 After the merge of step 17 the lead merges `main` into the branch of the pull request "Release
 1.0.0" and sets the date; this push starts its checks again. When they are green, merge the pull
 request. **Do not tag.** This merge is commit X. Until the manifest of step 20 is merged, merge nothing
@@ -318,6 +320,8 @@ gates G4 and G7 run while the hidden build waits, start the weekly workflow on X
 away: `gh workflow run nightly.yml --ref main`.
 
 ### Step 19. Hidden build
+
+(done on 2026-12-25: run 51870610694, approved by the owner)
 
 `gh workflow run suite-hidden.yml --ref main -f mode=build -f suite=suite-2027.1`.
 The workflow has no input `sample_streams`: the definition of the suite fixes the keyed
@@ -334,23 +338,30 @@ Result: a draft release `suite-2027.1` with 15 files (12 archives, `manifest.jso
 
 ### Step 20. Merge the manifest
 
+(done by the owner on 2026-12-25: merge commit `814fdd4`, X+1)
+
 Merge the pull request "suite-2027.1 manifest", which the lead prepares from the run's
 artifact, byte for byte; it changes the manifest of `suite-2027.1` (and `CHANGELOG.md`) only, and
 `python tools/release_check.py manifest-commit --suite suite-2027.1` holds on it. This
 merge is commit X+1, the commit that will be tagged. From here until the tag nothing
 is merged into `main` except the release record of step 21.
 
+From this merge on `suite-hidden.yml` refuses to build the suite again, because its manifest is
+complete. The 15 files are then in two places only: the draft release, and the artifact of the run,
+which GitHub deletes after 7 days. Keep a copy of them until the suite is published.
+
 ### Step 21. Gates on X+1 and the release record
+
+(done on 2026-12-26: `docs/release-records/1.0.0.md`, merge commit `d5f962a`)
 
 While `main` is at X+1:
 
 ```bash
-gh workflow run suite-open.yml --ref main
 gh workflow run suite-hidden.yml --ref main -f mode=verify -f suite=suite-2027.1
 ```
 
-`ci.yml` has started by itself with the push of X+1. If that run cannot be used:
-`gh workflow run ci.yml --ref main`.
+`ci.yml` and `suite-open.yml` have started by themselves with the push of X+1. If such a run cannot
+be used: `gh workflow run ci.yml --ref main`, `gh workflow run suite-open.yml --ref main`.
 
 If the weekly workflow did not run on X after step 18, start it now:
 `gh workflow run nightly.yml --ref main`. When every gate is green, the lead writes
@@ -359,6 +370,15 @@ pull request (it changes only that file; commit X+2, not tagged).
 
 **If a gate is red:**
 
+- A job that is "cancelled" with no step at all got no runner within 15 minutes, which happens with
+  macOS. Nothing was tested: `gh run rerun RUN_ID --failed`, more than once if needed.
+- "the key does not match the key commitment" in `Suite (hidden)`: the secret of `suite-2027-1` is
+  not the key of the suite. Set it again from your copy (step 17) and start the run again; no commit
+  is needed.
+- A new feature release of numpy (or a new scipy) came out meanwhile: the checks install the newest
+  versions, so they can turn red with no change in `main`. Look at PyPI before each step from 18 to
+  23. The repair adds the numpy release to `VERIFIED_NUMPY`, to `docs/stability.md` and the one
+  before it to the matrix of `golden-numpy`; it is a repair of the next kind.
 - A repair that changes no generated data is merged after X+1. Then every gate G1-G7 runs again on
   the repair commit, the weekly workflow included, and the record names that commit as the tagged
   commit (D-235). If a record was merged already, merge a new one.
@@ -368,6 +388,8 @@ pull request (it changes only that file; commit X+2, not tagged).
   readable, so this suite id cannot be used again.
 
 ### Step 22. Publish the suite
+
+(done by the owner on 2026-12-26)
 
 This step and step 23 cannot be undone. Check first, in an up-to-date checkout of `main`:
 
@@ -384,13 +406,17 @@ git switch main
 ```
 
 Go on only if `release_check.py` says `every check holds (S1-S10, T1-T5) for v1.0.0`, the list shows
-exactly one draft `suite-2027.1` (delete any other), `cmp` prints nothing and `verify` ends with `0 mismatches`. Then
+exactly one draft `suite-2027.1` (delete any other), `cmp` prints nothing and `verify` ends with `0 mismatches`.
+The workflow writes only the name of the suite as the text of the release: the lead sets a description
+first (`gh release edit suite-2027.1 --draft --notes-file FILE`). Then
 `gh release edit suite-2027.1 --draft=false --repo OWNER/REPO`. From here everybody can download the
 files without an account, and the suite id is used up. If wrong files were published, replace them
-with `gh release upload suite-2027.1 --clobber` from the artifact of the right run, which GitHub
-keeps for 7 days (not tried).
+with `gh release upload suite-2027.1 FILE ... --clobber` from the artifact of the right run, which
+GitHub keeps for 7 days (not tried). `--clobber` deletes the old file first.
 
 ### Step 23. Tag X+1
+
+(done by the owner on 2026-12-26: tag `v1.0.0` on `814fdd4`, run 51929738237, insbench 1.0.0 on PyPI)
 
 Tag the commit named as "Tagged commit" in the record, not the head of `main`:
 
