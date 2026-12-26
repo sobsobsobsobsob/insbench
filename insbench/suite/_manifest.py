@@ -104,8 +104,9 @@ RTOL: Final = 1e-10
 JSON_ATOL: Final = 1e-12
 """Absolute tolerance beside `RTOL` for the floats of JSON files in the full mode (D-245).
 
-The means of centred components are zero up to rounding, which differs between platforms; the
-smallest other number of the 48 cards of ``suite-2027.1`` is above 1e-6.
+The means of centred components are zero up to rounding, which differs between platforms. Small
+fit coefficients can differ by more than `RTOL` too: 4 of the 48 open cards of ``suite-2027.1``
+hold one, up to a relative 3.4e-10. Below 0.01 this is the wider of the two tolerances.
 """
 
 _TOP_KEYS: Final = frozenset(

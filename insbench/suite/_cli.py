@@ -24,6 +24,7 @@ prints a seed, not even an open one.
 
 import argparse
 import contextlib
+import errno
 import functools
 import gzip
 import http.client
@@ -205,6 +206,48 @@ def _say(line: str) -> None:
     print(line, file=sys.stderr, flush=True)
 
 
+class _StdoutError(_FailedError):
+    """Standard output cannot be written: no fault of a file that a command reads or writes.
+
+    `quiet` says that nothing needs to be told: the reader has closed the pipe, as ``head``
+    does. Windows can report that as EINVAL (python/cpython#79935).
+    """
+
+    def __init__(self, error: OSError) -> None:
+        super().__init__(f"error: cannot write the output: {_reason(error)}")
+        self.quiet = isinstance(error, BrokenPipeError) or error.errno == errno.EINVAL
+
+
+def _show(text: str, end: str = "\n") -> None:
+    """Print a result at once, so that a lost reader is noticed here and not at exit."""
+    try:
+        print(text, end=end, flush=True)
+    except OSError as error:
+        raise _StdoutError(error) from None
+
+
+def _show_progress(text: str) -> None:
+    """Print a line of a command that writes files: if it cannot, the command stops and says so."""
+    try:
+        _show(text)
+    except _StdoutError as error:
+        error.quiet = False
+        raise
+
+
+def _drop_output() -> None:
+    """Send what is left of standard output to the null device.
+
+    Otherwise the interpreter fails to write it at exit, says so and ends with status 120.
+    """
+    with contextlib.suppress(OSError, ValueError):  # a replaced stdout has no descriptor
+        null = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, sys.stdout.fileno())
+        finally:
+            os.close(null)
+
+
 @contextlib.contextmanager
 def _checking() -> Iterator[None]:
     """Report what the library refuses, with its message: nothing secret is at hand yet."""
@@ -265,39 +308,34 @@ def _no_messages(prog: str, *, secret: bool, silent: bool = False) -> Iterator[N
         yield
 
 
-def _drop_output() -> None:
-    """Send the rest of standard output to the null device: its reader has closed the pipe.
-
-    Otherwise the interpreter reports the flush at exit as an ignored exception.
-    """
-    with contextlib.suppress(OSError, ValueError):  # a replaced stdout has no descriptor
-        null = os.open(os.devnull, os.O_WRONLY)
-        try:
-            os.dup2(null, sys.stdout.fileno())
-        finally:
-            os.close(null)
-
-
 def _handler(command: Command, prog: str) -> Callable[[argparse.Namespace], int]:
     """Return the handler of a command: its errors as one line each, never a traceback."""
 
-    def handle(args: argparse.Namespace) -> int:
+    def attempt(args: argparse.Namespace) -> int:
         try:
             return command(args, prog)
         except SubmissionError as error:
-            print(error)
+            _show(str(error))
             return REFUSED
         except _RefusedError as error:
             _say(_refusal(prog, str(error)))
             return REFUSED
+        except _StdoutError:
+            raise
         except _FailedError as error:
             _say(f"{prog}: {error}")
             return FAILED
-        except BrokenPipeError:  # as in `insbench suite verify DIR | head -1`
-            _drop_output()
-            return FAILED
         except Exception as error:  # a defect: its message could hold a seed
             _say(f"{prog}: error: {type(error).__name__}")
+            return FAILED
+
+    def handle(args: argparse.Namespace) -> int:
+        try:
+            return attempt(args)
+        except _StdoutError as error:
+            _drop_output()
+            if not error.quiet:
+                _say(f"{prog}: {error}")
             return FAILED
 
     return handle
@@ -525,7 +563,7 @@ def _list(args: argparse.Namespace, prog: str) -> int:
                 f"{spec.test_size}, {spec.visibility}, overrides "
                 f"{json.dumps(overrides, sort_keys=True)}"
             )
-    print(_json_text(rows) if args.json else "".join(f"{line}\n" for line in lines), end="")
+    _show(_json_text(rows) if args.json else "".join(f"{line}\n" for line in lines), end="")
     return OK
 
 
@@ -581,7 +619,7 @@ def _build(args: argparse.Namespace, prog: str) -> int:
     def report(built: BuiltTask) -> None:
         waiting.remove(built.spec.task)
         if not args.quiet:
-            print(f"{built.spec.task} ok", flush=True)
+            _show_progress(f"{built.spec.task} ok")
 
     with _no_messages(prog, secret=key is not None):
         try:
@@ -610,7 +648,7 @@ def _build(args: argparse.Namespace, prog: str) -> int:
             action = f"write to {args.out}"
             raise _failure(error, label, secret=key is not None, action=action) from None
     hidden = sum(listed[label] == "hidden" for label in chosen)
-    print(f"built {len(chosen)} tasks ({len(chosen) - hidden} open, {hidden} hidden) in {args.out}")
+    _show(f"built {len(chosen)} tasks ({len(chosen) - hidden} open, {hidden} hidden) in {args.out}")
     return OK
 
 
@@ -646,9 +684,9 @@ def _verify(args: argparse.Namespace, prog: str) -> int:
     key = None if definition is None or not _has_key(args) else _key(args, definition)
 
     used = manifest_file(root, args.manifest)
-    print(f"manifest: {'packaged' if used is None else used} ({manifest.status})", flush=True)
+    _show(f"manifest: {'packaged' if used is None else used} ({manifest.status})")
     if by_files and not args.quiet:
-        print(f"{len(by_files)} hidden tasks are checked by their files only: no key", flush=True)
+        _show(f"{len(by_files)} hidden tasks are checked by their files only: no key")
     waiting = list(chosen)
     reported = 0
 
@@ -657,9 +695,9 @@ def _verify(args: argparse.Namespace, prog: str) -> int:
         waiting.remove(label)
         reported += len(lines)
         for line in lines:
-            print(line, flush=True)
+            _show(line)
         if not lines and not args.quiet:
-            print(f"{label} ok", flush=True)
+            _show(f"{label} ok")
 
     tasks = None if by_files else chosen
     with _no_messages(prog, secret=key is not None):
@@ -669,15 +707,13 @@ def _verify(args: argparse.Namespace, prog: str) -> int:
             if mode == "files" and key is None:  # nothing is generated: a refusal of the library
                 raise _RefusedError(_one_line(error)) from None
             raise _failure(error, waiting[0] if waiting else None, secret=True, action="") from None
-        except BrokenPipeError:  # the reader of the output has gone, DIR is not at fault
-            raise
         except Exception as error:
             label = waiting[0] if waiting else None
             action = f"read {root}"
             raise _failure(error, label, secret=key is not None, action=action) from None
     for line in lines[: len(lines) - reported]:  # the suite level, which `report` does not get
-        print(line)
-    print(f"verified {len(chosen)} tasks: {len(lines)} mismatches")
+        _show(line)
+    _show(f"verified {len(chosen)} tasks: {len(lines)} mismatches")
     return FAILED if lines else OK
 
 
@@ -743,11 +779,11 @@ def _fetch(args: argparse.Namespace, prog: str) -> int:
                     raise _FailedError(f"error: {_one_line(error)}") from None
                 if set(members) != set(expected):
                     raise _FailedError(f"error: a file of the manifest is missing in {name}")
-                print(f"{name} ok", flush=True)
+                _show_progress(f"{name} ok")
             write_manifest(staging / "manifest.json", dict(manifest.document))
     except OSError as error:
         raise _failure(error, None, secret=False, action=f"write to {args.out}") from None
-    print(f"fetched {len(archives)} archives ({len(labels)} tasks) to {args.out}")
+    _show(f"fetched {len(archives)} archives ({len(labels)} tasks) to {args.out}")
     return OK
 
 
@@ -772,7 +808,7 @@ def _keygen(args: argparse.Namespace, prog: str) -> int:
             if not isinstance(error, Exception):
                 raise
             raise _failure(error, None, secret=True, action="") from None
-    print(f"{definition.suite} key commitment {commitment}")
+    _show(f"{definition.suite} key commitment {commitment}")
     return OK
 
 
@@ -833,13 +869,13 @@ def _truth(args: argparse.Namespace, prog: str) -> int:
                             os.unlink(out / files[label])
                         continue
                     if not args.quiet:
-                        print(f"{label} ok", flush=True)
+                        _show_progress(f"{label} ok")
                 if failed == len(chosen):
                     raise _FailedError(f"error: {failed} of {len(chosen)} tasks failed")
         except Exception as error:
             action = f"write to {args.out}"
             raise _failure(error, None, secret=key is not None, action=action) from None
-    print(f"wrote {len(chosen) - failed} truth tables to {args.out}")
+    _show(f"wrote {len(chosen) - failed} truth tables to {args.out}")
     if failed:
         raise _FailedError(f"error: {failed} of {len(chosen)} tasks failed")
     return OK
@@ -884,7 +920,7 @@ def _reveal(args: argparse.Namespace, prog: str) -> int:
                 raise
         except Exception as error:
             raise _failure(error, label, secret=True, action="") from None
-    print(f"wrote {args.out}: {len(tasks)} task keys")
+    _show(f"wrote {args.out}: {len(tasks)} task keys")
     return OK
 
 
@@ -965,7 +1001,7 @@ def _pack(args: argparse.Namespace, prog: str) -> int:
                     )
     except OSError as error:
         raise _failure(error, None, secret=False, action=f"write to {args.out}") from None
-    print(f"wrote {len(files)} prediction files to {args.out}; next: insbench suite finalize")
+    _show(f"wrote {len(files)} prediction files to {args.out}; next: insbench suite finalize")
     return OK
 
 
@@ -1064,7 +1100,7 @@ def _finalize(args: argparse.Namespace, prog: str) -> int:
         _say(f"{prog}: wrote {folder / SUBMISSION_JSON}, but the submission is not valid yet:")
         raise
     count = len(json.loads(path.read_text(encoding="utf-8"))["files"])
-    print(f"wrote {path}: {count} prediction files")
+    _show(f"wrote {path}: {count} prediction files")
     return OK
 
 
@@ -1111,7 +1147,7 @@ def _check_submission(args: argparse.Namespace, prog: str) -> int:
         if not args.json:
             raise
         problems = [list(problem) for problem in error.problems]
-        print(_json_text({"valid": False, "problems": problems, "open": {}}), end="")
+        _show(_json_text({"valid": False, "problems": problems, "open": {}}), end="")
         return REFUSED
     scores: Mapping[str, Mapping[str, CellScore]] = {}
     if args.score_open:
@@ -1125,13 +1161,13 @@ def _check_submission(args: argparse.Namespace, prog: str) -> int:
             raise _failure(error, label, secret=True, action="") from None
     if args.json:
         document = {"valid": True, "problems": [], "open": published_scores(scores)}
-        print(_json_text(document), end="")
+        _show(_json_text(document), end="")
         return OK
-    print(f"valid: {len(submission.files)} files, cells {_cells(submission)}")
+    _show(f"valid: {len(submission.files)} files, cells {_cells(submission)}")
     if args.score_open and not scores:
-        print("no open-task files to score")
+        _show("no open-task files to score")
     for line in _score_lines(scores):
-        print(line)
+        _show(line)
     return OK
 
 
@@ -1167,7 +1203,7 @@ def _score(args: argparse.Namespace, prog: str) -> int:
     except Exception:
         _say(E900.format(run_id=_run_id()))
         return NOT_SCORED
-    print(f"wrote {args.out}")
+    _show(f"wrote {args.out}")
     return OK
 
 

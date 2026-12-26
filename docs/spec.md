@@ -9084,7 +9084,7 @@ Three modes, the same in `verify` (Python) and `insbench suite verify`:
 | --- | --- | --- |
 | `files` | a directory (task folders or archives) or one archive with its manifest beside it, a manifest with `bytes` | every file of every selected task, every shared file and every archive present: exists, `bytes` and `sha256` equal; a file missing or not in the manifest (at the top level: a `.zip` or `.npz` file or a folder with a `task.json`; other entries are the user's own) |
 | `regenerate` | the definition, a manifest with digests; for a hidden task a key or a revealed `task_key` | rebuilds each selected task in memory (recorded seeds or `world_attempt`), runs the descriptor check and the task commitment check (hidden), and compares every produced file with the manifest: rows and column names, every column digest, the `json_digest` of `task.json` and `card.json` after `strip_versions`; never bytes |
-| `full` | both | `files`, `regenerate`, and every regenerated column against the same column read from the file by the loader: exact columns value by value; float columns with identical NaN positions and `numpy.isclose(read, regenerated, rtol=1e-10, atol=0)`; JSON files equal after `strip_versions` with floats at the same relative tolerance or within an absolute 1e-12, because the means of centred components are zero up to rounding (D-245) (`exact skeleton` or `float floats` otherwise). A hidden task that cannot be rebuilt (no key) gets the check of `files` only |
+| `full` | both | `files`, `regenerate`, and every regenerated column against the same column read from the file by the loader: exact columns value by value; float columns with identical NaN positions and `numpy.isclose(read, regenerated, rtol=1e-10, atol=0)`; JSON files equal after `strip_versions` with floats at the same relative tolerance or within an absolute 1e-12, because the means of centred components are zero up to rounding and a few small fit coefficients differ by more than a relative 1e-10 between platforms (D-245) (`exact skeleton` or `float floats` otherwise). A hidden task that cannot be rebuilt (no key) gets the check of `files` only |
 
 `regenerate` is the cross-platform check of the open half ("Suite (open)",
 gate G5) and runs at any version; with a key it is also the check of the
@@ -9218,6 +9218,10 @@ without `--overwrite`, write errors), 2 invalid arguments, an unknown suite,
 task or cell, a missing, unreadable or refused key, a refusal of D-164, 3 for
 `score` only (§14.7.6), 130 Ctrl-C. The commands `pack`, `finalize`,
 `check-submission` and `score` are in §14.7.
+A line that standard output does not take (its reader has gone, or the disk is
+full) ends the command with status 1; `build`, `fetch` and `truth` say `error:
+cannot write the output: <reason>` when their progress line is refused, every
+command says it for another reason than a closed pipe (D-245).
 
 ```text
 insbench suite list    [--suite NAME] [--json]

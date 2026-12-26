@@ -22,11 +22,15 @@ not change within a major version, so "Data changes" stays empty in every
 
 ### Fixed
 
-- `insbench suite verify DIR --full` no longer reports `card.json: float floats` when only
-  rounding noise around zero differs, as it did on macOS for 40 of the 48 open tasks of
-  `suite-2027.1` (D-245). `--files` and `--regenerate` were not affected.
-- `insbench suite verify DIR | head` ends quietly with status 1 when the reader closes the
-  pipe; it named the directory as unreadable before (D-245).
+- `insbench suite verify DIR --full` no longer reports `card.json: float floats` for the
+  rounding differences between two platforms, as it did on macOS for 40 of the 48 open tasks
+  of `suite-2027.1`: numbers in the JSON files may also differ by an absolute 1e-12 (D-245).
+  `--files` and `--regenerate` were not affected.
+- When the reader of the output has gone, as in `insbench suite verify DIR | head -1`, an
+  `insbench suite` command that has more to print ends with status 1 and without the
+  interpreter's message.
+  `verify` named the directory as unreadable before; `build`, `fetch` and `truth`, which
+  stop, now say that the output cannot be written (D-245).
 - `docs/suite.md`, `docs/api/cli.md` and the docstring of `load_part` say that `fetch` needs
   `--overwrite` to add cells, and that the floats of published files equal generated ones
   within a relative 1e-10 on another platform (D-245).

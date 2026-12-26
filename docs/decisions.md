@@ -8969,15 +8969,25 @@ evidence.
 
 ## D-245 · 2026-12-26 · Four small faults of 1.0.0 repaired
 
-- **`verify --full` and zero.** The full mode compared the floats of `card.json` and `task.json` with a
-  relative tolerance of 1e-10 only. The means and intercepts of centred components are zero up to
-  rounding, so two platforms disagree about them in every digit. The mode accepts an absolute
-  difference of 1e-12 too. Why 1e-12: among the 172,121 numbers other than zero in the 48 open cards of
-  `suite-2027.1` there is none between 1e-13 and 1e-6. The columns of the tables keep the purely
-  relative tolerance, and the digests of `--regenerate`, which the gates use, are unchanged.
-- **A closed pipe.** `suite verify` ends with status 1 and no message when the reader of its output has
-  gone. Status 0 would claim a check that did not finish. `build` and `fetch` still say that they
-  stopped, because they leave nothing in DIR then.
+- **`verify --full` and rounding.** The full mode compared the floats of `card.json` and `task.json`
+  with a relative tolerance of 1e-10 only. The means and intercepts of centred components are zero up to
+  rounding, so two platforms disagree about them in every digit: 40 of the 48 open cards of
+  `suite-2027.1` failed on macOS. Four of these cards also hold a small fit coefficient that differs by
+  more than the tolerance, by a relative 1.05e-10 to 3.44e-10 and an absolute 6e-15 to 1.6e-13 (tasks
+  L2-O04, L3-O04, L4-O08 and L4T-O07; coefficients of 1.7e-5 to 1.6e-3). The mode accepts an absolute
+  difference of 1e-12 too, which covers both. It is the wider of the two tolerances for every JSON
+  number below 0.01. Why 1e-12: among the 172,121 floats other than zero in these cards there is none
+  between 1e-13 and 1e-6, so no value that carries meaning can pass as zero, and the smallest of them
+  (5.6e-6) still has to agree in six digits. Cards are not data in the sense of `docs/stability.md`. The
+  columns of the tables keep the purely relative tolerance, and the digests of `--regenerate`, which the
+  gates use, are unchanged.
+- **A reader that has gone.** An `insbench suite` command that cannot print a line because its reader has
+  closed the pipe ends with status 1; status 0 would claim a report that nobody got. `verify` and the other commands that write no files
+  say nothing. `build`, `fetch` and `truth` stop and name the output, not DIR; `build` and `fetch` leave
+  DIR as it was. When only the last line is lost, their files are complete. Windows reports the closed
+  pipe as EINVAL (python/cpython#79935), which counts as the same. Any other failure of the output, such
+  as a full disk, is one line. The first version of this repair handled `verify` without `--quiet`
+  only; the review of the pull request found the rest.
 - **Pages.** `suite fetch` into a used directory needs `--overwrite`; `load_part` equals `open_task`
   bit for bit only on the platform that wrote the files.
 - **No change** of generated data, of a digest or of the public interface.
