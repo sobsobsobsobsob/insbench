@@ -15,6 +15,11 @@ not change within a major version, so "Data changes" stays empty in every
 
 ## [Unreleased]
 
+### Changed
+
+- The scoring environment of `suite-2027.1` installs insbench 1.0.0 from PyPI, pinned by
+  hash (D-244). The package itself is unchanged.
+
 ## [1.0.0] - 2026-12-25
 
 The first release of insbench. It generates synthetic motor-insurance portfolios
