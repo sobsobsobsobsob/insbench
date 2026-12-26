@@ -423,11 +423,11 @@ Tag the commit named as "Tagged commit" in the record, not the head of `main`:
 ```bash
 git switch main && git pull
 X1=$(git show origin/main:docs/release-records/1.0.0.md | sed -n 's/^- Tagged commit: //p')
-git tag -a v1.0.0 -m "insbench 1.0.0" "$X1"
+git tag -s v1.0.0 -m "insbench 1.0.0" "$X1"
 git push origin v1.0.0
 ```
 
-With a signing key, `-s` instead of `-a` signs the tag. The push starts `release.yml`. On its run: Review deployments → `pypi` → Approve. Then
+`-s` signs the tag; without a signing key write `-a` instead. The push starts `release.yml`. On its run: Review deployments → `pypi` → Approve. Then
 check `pip install insbench==1.0.0` in a fresh environment, and publish the draft
 GitHub release `v1.0.0` that the workflow prepared.
 

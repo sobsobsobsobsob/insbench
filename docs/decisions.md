@@ -8951,8 +8951,8 @@ evidence.
   a change of the package on `main` cannot reach the key. `suite-practice` keeps the job wheel: its key
   is public, and every version of insbench builds a practice suite.
 - **Runbook.** Corrected where the release showed a gap: a job without a runner, a secret that does
-  not match, a new numpy release between two steps, no second hidden build after step 20, the text of
-  the suite release, and `git tag -a`.
+  not match, a new numpy release between two steps, no second hidden build after step 20, and the text
+  of the suite release.
 - **Found by the review before the publication, for 1.0.1.** (a) `insbench suite verify DIR --full`
   on macOS reports `card.json: float floats` for 40 of the 48 open tasks. The card values in question
   are means and intercepts that are zero up to rounding (at most 4e-16 apart in the 8 cards measured),
