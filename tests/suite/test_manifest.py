@@ -1022,6 +1022,18 @@ def test_verify_compares_the_postcode_table(copied: Path, tmp_path: Path) -> Non
     ]
 
 
+def test_numbers_that_are_zero_up_to_rounding_are_close() -> None:
+    """Two platforms disagree about the mean of a centred component in every digit (D-245)."""
+    close = manifest_module._json_close
+    assert manifest_module.JSON_ATOL == 1e-12
+    assert close({"mean": -5.3e-17}, {"mean": 2.8e-16})
+    assert close([2.1e-17], [0.0])
+    assert not close([0.0], [2e-12])
+    assert not close([1e-6], [1.00001e-6])  # the smallest numbers of a card keep five digits
+    assert not close([1.0], [1.0 + 1e-9])
+    assert not close([0.0], [0])  # a float and an integer
+
+
 def test_full_mode_checks_the_files_of_every_task(
     copied: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1065,6 +1077,11 @@ def test_full_mode_names_the_kind_of_a_json_difference(copied: Path) -> None:
         "L0-O01/task.json: float floats"
     ]
     assert lines(lambda d: d["train"].update(n_claims=1)) == ["L0-O01/task.json: exact skeleton"]
+    rate = original["train"]["observed_frequency"]
+    for change, expected in ((1e-11, []), (1e-9, ["L0-O01/task.json: float floats"])):
+        assert lines(lambda d, c=change: d["train"].update(observed_frequency=rate * (1 + c))) == (
+            expected
+        )
     assert lines(lambda d: d.pop("ids")) == ["L0-O01/task.json: exact skeleton"]
     path.write_text("{", encoding="utf-8")
     # the manifest is given: else tables with other bytes than the packaged ones are read by the

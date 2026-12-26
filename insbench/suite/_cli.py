@@ -265,6 +265,19 @@ def _no_messages(prog: str, *, secret: bool, silent: bool = False) -> Iterator[N
         yield
 
 
+def _drop_output() -> None:
+    """Send the rest of standard output to the null device: its reader has closed the pipe.
+
+    Otherwise the interpreter reports the flush at exit as an ignored exception.
+    """
+    with contextlib.suppress(OSError, ValueError):  # a replaced stdout has no descriptor
+        null = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, sys.stdout.fileno())
+        finally:
+            os.close(null)
+
+
 def _handler(command: Command, prog: str) -> Callable[[argparse.Namespace], int]:
     """Return the handler of a command: its errors as one line each, never a traceback."""
 
@@ -279,6 +292,9 @@ def _handler(command: Command, prog: str) -> Callable[[argparse.Namespace], int]
             return REFUSED
         except _FailedError as error:
             _say(f"{prog}: {error}")
+            return FAILED
+        except BrokenPipeError:  # as in `insbench suite verify DIR | head -1`
+            _drop_output()
             return FAILED
         except Exception as error:  # a defect: its message could hold a seed
             _say(f"{prog}: error: {type(error).__name__}")
@@ -653,6 +669,8 @@ def _verify(args: argparse.Namespace, prog: str) -> int:
             if mode == "files" and key is None:  # nothing is generated: a refusal of the library
                 raise _RefusedError(_one_line(error)) from None
             raise _failure(error, waiting[0] if waiting else None, secret=True, action="") from None
+        except BrokenPipeError:  # the reader of the output has gone, DIR is not at fault
+            raise
         except Exception as error:
             label = waiting[0] if waiting else None
             action = f"read {root}"
