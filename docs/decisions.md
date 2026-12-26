@@ -8953,12 +8953,16 @@ evidence.
 - **Runbook.** Corrected where the release showed a gap: a job without a runner, a secret that does
   not match, a new numpy release between two steps, no second hidden build after step 20, and the text
   of the suite release.
-- **Found by the review before the publication, for 1.0.1.** (a) `insbench suite verify DIR --full`
-  on macOS reports `card.json: float floats` for 40 of the 48 open tasks. The card values in question
-  are means and intercepts that are zero up to rounding (at most 4e-16 apart in the 8 cards measured),
-  which a purely relative tolerance refuses; every table agrees, and the gates use `--regenerate`. (b) `docs/suite.md` promises
-  equality of `load_part` and `open_task` without naming the tolerance between platforms. (c) A second
-  `suite fetch` into a directory needs `--overwrite`, which the pages do not say. (d) `verify` names a
-  closed output pipe a damaged directory. None touches data.
+- **Found by the review before the publication, for 1.0.1.** None touches data.
+  (a) `insbench suite verify DIR --full` on macOS reports `card.json: float floats` for 40 of the 48
+  open tasks. The card values in question are means and intercepts that are zero up to rounding (at
+  most 4e-16 apart in the 8 cards measured), which a purely relative tolerance refuses; every table
+  agrees, and the gates use `--regenerate`.
+  (b) `docs/suite.md` promises equality of `load_part` and `open_task` without naming the tolerance
+  between platforms.
+  (c) A second `suite fetch` into a directory needs `--overwrite` even for other cells, because the
+  postcode table, `README.txt` and `manifest.json` are there already. `docs/suite.md` does not say so,
+  and `docs/api/cli.md` gives the general rule only.
+  (d) `verify` reports a closed output pipe as a directory that it cannot read.
 - **Alternatives:** the date of 1.0.0 kept in `CITATION.cff` beside the development version (rejected:
   it would date a version that does not exist).
