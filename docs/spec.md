@@ -9219,9 +9219,9 @@ task or cell, a missing, unreadable or refused key, a refusal of D-164, 3 for
 `score` only (§14.7.6), 130 Ctrl-C. The commands `pack`, `finalize`,
 `check-submission` and `score` are in §14.7.
 A line that standard output does not take (its reader has gone, or the disk is
-full) ends the command with status 1; `build`, `fetch` and `truth` say `error:
-cannot write the output: <reason>` when their progress line is refused, every
-command says it for another reason than a closed pipe (D-245).
+full) ends the command with status 1. The commands that write files say `error:
+cannot write the output: <reason>`; the others say it for another reason than a
+closed pipe only (D-245).
 
 ```text
 insbench suite list    [--suite NAME] [--json]

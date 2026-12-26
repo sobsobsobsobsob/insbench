@@ -29,8 +29,8 @@ not change within a major version, so "Data changes" stays empty in every
 - When the reader of the output has gone, as in `insbench suite verify DIR | head -1`, an
   `insbench suite` command that has more to print ends with status 1 and without the
   interpreter's message.
-  `verify` named the directory as unreadable before; `build`, `fetch` and `truth`, which
-  stop, now say that the output cannot be written (D-245).
+  `verify` named the directory as unreadable before. A command that writes files says that
+  the output cannot be written, and `keygen` and `reveal` leave no file then (D-245).
 - `docs/suite.md`, `docs/api/cli.md` and the docstring of `load_part` say that `fetch` needs
   `--overwrite` to add cells, and that the floats of published files equal generated ones
   within a relative 1e-10 on another platform (D-245).
