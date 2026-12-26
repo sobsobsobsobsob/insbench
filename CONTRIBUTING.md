@@ -66,6 +66,12 @@ middle of the verified numpy releases); `test-os` (the whole suite on macOS and 
 is pinned to a full commit SHA with its release named in a comment
 (`tests/test_hygiene.py`, `tests/test_release_files.py`).
 
+A pull request leaves macOS out of `golden-numpy` and of `Suite (open)`, because GitHub gives the
+project five macOS jobs at a time (D-246). They run after the merge. For a change that could differ
+between systems, such as one of the generator, the random streams or the numpy range, start them on
+the branch before the merge: `gh workflow run ci.yml --ref BRANCH` and
+`gh workflow run suite-open.yml --ref BRANCH`.
+
 The fast suite takes about 13 min in one process (7285 passed, 152 skipped with
 `pytest -q`, without coverage, on a laptop running other jobs, 2026-12-22, during
 the stage v1.0), with a peak resident set of 2.9 GB. In v0.4 it took about 400 s

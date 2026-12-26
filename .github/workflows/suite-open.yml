@@ -4,7 +4,8 @@ name: Suite (open)
 # suite-hidden.yml this is gate G5. Every cell rebuilds all tasks of suite-practice, hidden
 # ones included (their key is public), and the open tasks of suite-2027.1, and compares the
 # digests of their columns with the committed manifests: on three systems, at the lower
-# bounds (Python 3.11, numpy 2.1) and at the newest versions (Python 3.14). It does not use the
+# bounds (Python 3.11, numpy 2.1) and at the newest versions (Python 3.14); a pull request leaves
+# macOS out, which has few runners (D-246). It does not use the
 # scoring environment, because it tests the code of the checkout, and it holds no secret.
 # Actions are pinned to commit SHAs and runners to fixed labels. The timeout is provisional
 # until the first measured run.
@@ -40,6 +41,8 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
         python: ["3.11", "3.14"]
+        exclude:
+          - os: ${{ github.event_name == 'pull_request' && 'macos-15' || 'none' }}
         include:
           - python: "3.11"
             resolution: lowest-direct

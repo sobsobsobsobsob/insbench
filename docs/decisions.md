@@ -8984,3 +8984,23 @@ evidence.
 - **Alternatives:** for the first point the rule of the digests on the whole list of numbers (rejected:
   it would let a changed small number pass beside a large one); `fetch` that accepts equal shared
   files without the option (later: it changes what the command does).
+
+## D-246 · 2026-12-26 · Four macOS jobs on a pull request instead of nine
+
+- **Problem.** The free plan of GitHub runs five macOS jobs at a time (GitHub's page "Actions limits",
+  read 2026-12-26). A pull request that changes the package started nine, and the merge of another one
+  nine more. Jobs that got no runner within about 15 minutes were cancelled without a step, among them
+  the required check `Golden (macos-15, Python 3.14, highest)`; pull request #19 needed three attempts.
+- **Decision** (the owner's yes of 2026-12-26). A pull request keeps `golden` and `test-os` on macOS,
+  each at both ends of the supported range: every golden snapshot and the whole fast suite. The macOS
+  cells of `golden-numpy` (numpy 2.2, 2.3, 2.4) and of `Suite (open)` (both ends) run on pushes to
+  `main`, weekly and by hand. Linux and Windows are unchanged, and so are the required checks.
+- **What it costs.** A fault that only macOS shows, with a middle numpy release or in the digests of
+  the suites, can appear after a merge instead of before it. `main` runs all nine jobs after each merge,
+  and the gates G2 and G5 of a release count runs on `main`, so no release can pass without them.
+  `CONTRIBUTING.md` says when to start the jobs on a branch by hand.
+- **How.** An `exclude` entry in the two matrices whose value depends on the event; a test counts the
+  macOS jobs per event.
+- **Alternatives:** `golden-numpy` without macOS everywhere (rejected: it would take back D-243);
+  `test-os` after the merge instead (rejected: it is the only job that runs the command line, the files
+  and the baselines on macOS); a paid plan (rejected: Pro and Team have the same five macOS jobs).

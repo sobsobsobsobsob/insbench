@@ -11335,7 +11335,8 @@ cancel-in-progress: true}`: a new push to a pull request replaces the run
 before it, and every other run is on its own, so that a push to `main` never
 cancels a run that G5 counts. Job `reproduce`, `strategy.fail-fast: false`,
 matrix {`ubuntu-24.04`, `macos-15`, `windows-2025`} × {Python 3.11 with
-`--resolution lowest-direct`, Python 3.14 with `--resolution highest`}, 45
+`--resolution lowest-direct`, Python 3.14 with `--resolution highest`},
+without `macos-15` on `pull_request` (D-246), 45
 minutes *(prov.)*: checkout; `astral-sh/setup-uv` (`enable-cache: false`,
 `activate-environment: true`); `uv pip install --resolution <r> -e .`; a step
 that prints the versions of Python, numpy, scipy and pandas and the processor;
@@ -12055,7 +12056,8 @@ def check_numpy() -> None: ...
   `Verified numpy releases: <list>.` of `docs/stability.md`, which at rc1
   reads `Verified numpy releases: <list> (macOS arm64 only, CI pending).`).
 - Admission of a numpy minor after 1.0.0: the jobs `golden` and
-  `golden-numpy` and "Suite (open)" pass on it on the three systems; one
+  `golden-numpy` and "Suite (open)" pass on it on the three systems (start
+  both workflows by hand on the branch, D-246); one
   commit adds the pair to `VERIFIED_NUMPY`, the line of
   `docs/stability.md` and a CHANGELOG line; a patch release follows.
 
@@ -12479,7 +12481,7 @@ required check that never starts blocks a merge); `workflow_dispatch`;
 | `core-only` | `Core dependencies only (Python 3.12)` | `ubuntu-24.04`, Python 3.12 | `-e ".[dev]"`; asserts that statsmodels, patsy, lightgbm and pyarrow are absent | `python -m pytest` | 45 *(prov.)* |
 | `minimum-versions` | `Minimum versions (Linux, Python 3.11)` | `ubuntu-24.04`, Python 3.11 | `--resolution lowest-direct -e ".[dev,baselines]"` | `python -m pytest` | 60 *(prov.)* |
 | `golden` | `Golden (<os>, Python <p>, <resolution>)` | {`ubuntu-24.04`, `macos-15`, `windows-2025`} × {Python 3.11 with `lowest-direct` (numpy 2.1), Python 3.14 with `highest`}: 6 cells | `--resolution <resolution> -e ".[dev]"` (no LightGBM, so no OpenMP on macOS) | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py tests/test_reproducibility.py` | 30 *(prov.)* |
-| `golden-numpy` | `Golden (<os>, numpy <m>)` | {`ubuntu-24.04`, `macos-15`, `windows-2025`} × numpy 2.2, 2.3, 2.4, Python 3.13: 9 cells (D-243) | `-e ".[dev]" "numpy==<m>.*"` | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py` | 30 *(prov.)* |
+| `golden-numpy` | `Golden (<os>, numpy <m>)` | {`ubuntu-24.04`, `macos-15`, `windows-2025`} × numpy 2.2, 2.3, 2.4, Python 3.13: 9 cells (D-243), 6 on pull requests (no macOS, D-246) | `-e ".[dev]" "numpy==<m>.*"` | `python -m pytest tests/golden tests/test_rng.py tests/test_frozen.py` | 30 *(prov.)* |
 | `test-os` | `Test (<os>, Python <p>, <resolution>)` | {`macos-15`, `windows-2025`} × {Python 3.11 `lowest-direct` with `dev,baselines`; Python 3.14 `highest` with `dev,baselines,parquet`}: 4 cells; `brew install libomp` on macOS | as in the cell | `python -m pytest` | 90 *(prov.)* |
 | `docs` | `Documentation site` | `ubuntu-24.04`, Python 3.14 | `-e ".[docs]"` | `python -m leaderboard.build_site` with the arguments of its step in `pages.yml` (§14.9) and an empty results directory, then `mkdocs build --strict` | 20 *(prov.)* |
 | `package` | `Package` | `ubuntu-24.04`, Python 3.14; checkout with `fetch-depth: 0` | none before the build | `uv build --build-constraints leaderboard/env/build.txt --require-hashes`; `uvx --from twine==<X.Y.Z> twine check --strict dist/*`; `python tools/release_check.py dist dist`; `python tools/release_check.py source --dry-run`; the wheel smoke test below | 20 *(prov.)* |
@@ -12490,10 +12492,18 @@ required check that never starts blocks a merge); `workflow_dispatch`;
   pushes to `main`, by hand and weekly, and not on pull requests; every
   other job runs on every pull request, so the golden snapshots of all three
   systems at both ends of the range are checked on every pull request
-  (invariant 1). Once the repository is public the same file runs every job
-  on every pull request; no edit is made when it becomes public.
+  (invariant 1). Since the repository is public, `test-os` runs on every
+  pull request too.
+- **macOS on pull requests** (D-246). The free plan runs five macOS jobs at
+  a time. A pull request starts four: both ends of `golden` and of
+  `test-os`. An `exclude` entry whose value depends on
+  `github.event_name` leaves macOS out of `golden-numpy` and of `Reproduce`
+  (`suite-open.yml`) for the event `pull_request` only. Pushes to `main`,
+  the weekly runs and `workflow_dispatch` keep all nine, so the gates of a
+  release are unchanged.
 - **`golden-numpy` matrix** equals the pairs of `VERIFIED_NUMPY` other than
-  the first and the last (§14.11.4), each on the three systems (D-243);
+  the first and the last (§14.11.4), each on the three systems (D-243),
+  except macOS on pull requests (D-246);
   `tests/test_release_files.py` checks both.
 - **Wheel smoke test** (step of `package`):
   `uv venv "$RUNNER_TEMP/wheel-env"`, `uv pip install --python
