@@ -10,8 +10,8 @@ longer applies stays as "(void)".
 - Menu labels are GitHub's and PyPI's as read on 2026-12-17; a label may have been
   renamed since. The `gh` command beside a click does the same thing.
 - State of 2026-12-26 (D-244): insbench 1.0.0 and `suite-2027.1` are published. Steps 1-4, 7-13,
-  15 and 17-23 are done (5, 6 and 16 are void), and step 14 stays open until an outside person has
-  submitted (D-242). Step 24 is next for you, then 25 and 26.
+  15 and 17-24 are done (5, 6 and 16 are void), and step 14 stays open until an outside person has
+  submitted (D-242). Step 25 is next for you, then 26.
   Every step is yours; the lead carries one out only when you say so, as you did for steps 2, 4 and
   9-14 and for the fork setting of step 8. No agent ever creates, sees or stores the master key
   (step 17), approves the hidden build of `suite-2027.1` (19), publishes that suite (22) or the tag
@@ -439,6 +439,10 @@ run within 7 days; it asks for your approval again and uploads the files that we
 tried). Once a file is on PyPI, the version 1.0.0 is used up: PyPI never takes a file name twice.
 
 ### Step 24. Start 1.0.1.dev0
+
+(done by the owner on 2026-12-26: merge commit `22f08a4` of pull request #19. Afterwards
+`Suite (hidden)` in mode `verify` ran on `main` with the wheel 1.0.0 from PyPI:
+`verified 72 tasks: 0 mismatches`, run 51941052785)
 
 Merge the pull request "Start 1.0.1.dev0" (it pins the hash of the PyPI wheel in
 `leaderboard/env/suite-2027.1.txt`). From then on this wheel runs beside the key. So build it
