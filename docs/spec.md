@@ -1396,8 +1396,10 @@ baselines (D-057).
   tuning worlds (D-058).
 - **Worlds:** presets are tuned on `dgp_seed` 0–99 with `seed` 0 (§7); the
   criteria are checked on `dgp_seed` 1000–1019, which are not used while
-  tuning (D-023). The v0.3 criteria use `dgp_seed` 2000–2019 (§12.12,
-  D-090).
+  tuning (D-023). They had been run once before, with `seed` 0 and under the
+  first criterion of v0.1, before the generator and the criteria were changed;
+  the results below are those of the second run (D-250). The v0.3 criteria use
+  `dgp_seed` 2000–2019 (§12.12, D-090).
 - **Level 0**, in each world: linear ceiling ≥ 1 − 10⁻⁶ (the truth lies in
   the linear class, so it is its own projection; the ceiling falls short only
   if level 0 is not log-linear); `PoissonGLM` Score ≥ 0.95 (expected about
