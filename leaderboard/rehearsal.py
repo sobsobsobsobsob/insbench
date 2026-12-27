@@ -1213,6 +1213,14 @@ _LONG_RUN: Final = re.compile(rb"[0-9a-fA-F]{24,}")
 _NUMBER: Final = re.compile(rb"[0-9][0-9.]{9,}")
 _HASH: Final = re.compile(rb"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 """Commits and checksums are full of digits, which would agree with a number by chance."""
+_COINCIDENCES: Final = frozenset({b"0.28236990" + b"692711483"})
+"""Numbers of the frozen release files that agree with a hidden true value by chance (D-252).
+
+The one here is a noise value, ``aux_09`` of policy 150961 of L4T-O01 in ``suite-practice``,
+without its minus sign. A true pure premium of L4T-H01 is a thousand times as large and has the
+same first 13 digits; the next two depend on the machine. The number stands here in two parts,
+because the rehearsal searches this file too.
+"""
 
 
 def _secret_texts(stage: Stage) -> tuple[dict[bytes, str], dict[bytes, str]]:
@@ -1259,7 +1267,8 @@ class _Secrets:
     A truth value is found by its first 12 digits, in the published suite by its first
     15: a sketch in a result holds the float32 image of a prediction, which agrees with a
     true value in about 7 digits, and the suite publishes so many numbers that 12 digits
-    of another one would agree by chance. A hidden Score is found by its first 10 digits.
+    of another one would agree by chance. One number agrees in 15 as well and is left out there
+    by name (`_COINCIDENCES`). A hidden Score is found by its first 10 digits.
     The exposure is no truth value here: most of it is published.
     """
 
@@ -1300,6 +1309,8 @@ class _Secrets:
                 return what
         lengths = (15,) if published else (10, 12)
         for match in _NUMBER.finditer(data):
+            if published and match[0] in _COINCIDENCES:
+                continue
             digits = match[0].replace(b".", b"").lstrip(b"0")
             for length in lengths:
                 found = self.numbers[length].get(digits[:length].rstrip(b"0"))

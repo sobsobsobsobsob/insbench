@@ -7991,6 +7991,7 @@ Implements D-169 and D-170 (package LB, part 3; spec §14.8.3, §14.9.5,
 ## D-222 · 2026-12-22 · The rehearsal of a scoring round
 
 Implements the rehearsal of D-184 (package LB, part 4; spec §14.9.12).
+Amended by D-252 (2026-12-27): one published number is left out of the search for secrets.
 
 - **Three runs of the bot, not two.** Run 1 (mode `reference`) scores a row of
   the maintainers; then 25 rejections dated 40 days back are appended to the
@@ -9257,3 +9258,44 @@ evidence.
 - **Alternatives:** waiting for more changes (rejected: the false report hits everybody who runs the
   full check of the published files on a Mac); the scoring environment with 1.0.1 (rejected: no gain,
   and a new wheel beside the key); 1.1.0 (rejected: repairs only, `docs/stability.md`).
+
+## D-252 · 2026-12-27 · A chance match in the rehearsal, repaired before the tag of 1.0.1
+
+- **What happened.** The weekly run 52067985188 on the merge of "Release 1.0.1" (`7155f43`) had one
+  failed test in the job `slow`: the rehearsal on `suite-practice` reported "4 leaks", the first in
+  `clean_policies.csv.gz` of L4T-O01, "a value of pp_true of L4T-H01". All other tests of the job
+  passed, with both tests of the D-071 criterion, and so did the jobs `v03` and `v04`.
+- **Nothing had leaked.** The number is `aux_09` = -0.28236990692711483 of policy 150961, a noise
+  covariate of an open task, made without the key and negative, which no premium is. The true pure
+  premium it resembles is 282.3699069271 and further digits, in another world and a thousand times
+  as large. The search compares the first 15 digits without sign and decimal point (D-222). The
+  number is in two files of the task, and the release directory holds each of them twice, as a file
+  and in an archive.
+- **Why only now.** Hidden true values are not rounded, and their last digits depend on the machine:
+  the true values of the six hidden practice tasks differ by up to about 1e-13 (relative) between Python for
+  arm64 and Python for x86-64 on the same Mac. The match needs a shift of 2e-14. In both of these
+  builds digits 14 and 15 differ and the search finds nothing; the weekly runs of 2026-12-23 and
+  2026-12-25 found nothing either. The value on the runner that failed was not seen, because the
+  rehearsal prints no true value: the pair was found by comparing all numbers (below). With this one
+  true value moved by a relative 1.6e-14 on the Mac, the old search reports 4 leaks with the same
+  first one, and the repaired search none.
+- **The repair.** The search leaves out this one number, written with all its digits, and only inside
+  the release directory (`_COINCIDENCES` in `leaderboard/rehearsal.py`). The 15 digits and every other
+  part of the search stay as they are. The true value itself is still found in every form, and so is
+  a leak elsewhere in the same file (a test). In the source the number stands in two parts: the
+  rehearsal searches its own source as well, and found the number there when it was written in one.
+- **It is the only one.** All 18.9 million numbers with at least 10 digits in the six open practice
+  tasks were compared with all 720,000 hidden true values of the suite. This pair is the only one
+  within a relative 3e-13. The next, at 3.3e-13, needs a shift of a true value of L1-H01, and those
+  differ by 5e-15 between the two builds. The suite is frozen, so no other number can appear.
+- **The tag moves to the repair.** By the rule of D-235 every gate runs again on the merge of this
+  repair, which becomes the tagged commit of 1.0.1. Nothing in the package changes, only the README
+  that PyPI shows. The repair takes two texts along: the changelog of 1.0.1 did not say that
+  `insbench suite build` writes the files of `suite-2027.1` only with 1.0.0 (D-164), and the README
+  did not name the results on the hidden tasks.
+- **Alternatives:** running the job again until it is green (rejected: the machine decides, and the
+  next release would meet it again); 14 or 16 digits instead of 15 (rejected: it changes the search
+  for every number, and 14 would find this one on more machines); leaving out all negative numbers
+  (rejected: a true value with the sign turned would pass); comparing the size as well (rejected: a
+  true value in thousands would pass); rounding the true values (rejected: it changes what scoring
+  uses).

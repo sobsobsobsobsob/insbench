@@ -1116,7 +1116,7 @@ real insurance risk. **Do not use it to set real premiums.**
 
 - [Quickstart](https://sobsobsobsobsob.github.io/insbench/quickstart/): the whole path from a task to a Score.
 - [Suite](https://sobsobsobsobsob.github.io/insbench/suite/): the frozen task suite, its files and its cells.
-- [Results](https://sobsobsobsobsob.github.io/insbench/results/): the baselines on its open tasks.
+- [Results](https://sobsobsobsobsob.github.io/insbench/results/): the baselines on its open and hidden tasks.
 - [How to submit](https://sobsobsobsobsob.github.io/insbench/leaderboard/submit/) and the
   [rules](https://sobsobsobsobsob.github.io/insbench/leaderboard/rules/) of the leaderboard.
 - [Limitations](https://sobsobsobsobsob.github.io/insbench/limitations/): what insbench does not show.

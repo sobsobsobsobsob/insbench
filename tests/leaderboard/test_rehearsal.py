@@ -331,6 +331,22 @@ def test_zeros_at_the_end_do_not_hide_a_number() -> None:
     assert rehearsal._digits(0.25000000000000006, 12) == set()
 
 
+def test_only_the_known_coincidence_is_no_leak(played: Stage) -> None:
+    """The published number passes; the true value it resembles is found in every form (D-252)."""
+    secrets = rehearsal._Secrets(played)
+    true, what = 282.3699069271145, "a value of pp_true of L4T-H01"
+    for length in (12, 15):
+        secrets.numbers[length].update(dict.fromkeys(rehearsal._digits(true, length), what))
+    [noise] = rehearsal._COINCIDENCES
+    row = b"150961,0.5,-" + noise + b",1.25\n"
+    assert secrets.find(row, published=True) is None
+    # Outside the release files the number has no business, so it still counts there.
+    assert secrets.find(row) == what
+    for text in (repr(true), repr(true / 1000), f"{true:.12f}", f"-{true!r}", f"{noise.decode()}1"):
+        assert secrets.find(f"1,{text},2".encode("ascii"), published=True) == what
+    assert secrets.find(row + repr(true).encode("ascii"), published=True) == what
+
+
 def test_a_leak_is_found_wherever_it_is(played: Stage, tmp_path: Path) -> None:
     """In a file, packed, in a git object that nothing refers to, and in an output."""
     root = tmp_path / "copy"

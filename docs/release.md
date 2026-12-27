@@ -520,9 +520,10 @@ after 60 days without activity: `gh workflow enable leaderboard-score.yml` (like
 
 These are the steps of 1.0.1 (D-251). A later release puts its own version in their place.
 
-1. **You merge "Release 1.0.1"** ("Create a merge commit"). This merge is the commit that gets the tag. From here until the
-   tag nothing is merged into `main` but the record of point 3 (check T4). Entries on the
-   leaderboard are never merged, so scoring goes on.
+1. **You merge "Release 1.0.1"** ("Create a merge commit"). This merge is the commit that gets the
+   tag. From here until the tag nothing is merged into `main` but the record of point 3 (check T4)
+   and, if a gate is red, a repair: then every gate runs again on the merge of the repair, and that
+   commit gets the tag (D-252). Entries on the leaderboard are never merged, so scoring goes on.
 2. **The lead runs the gates on this commit.** `CI` and `Suite (open)` start by themselves. The two
    others are started by hand:
 
