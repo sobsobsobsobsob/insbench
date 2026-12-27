@@ -7377,6 +7377,7 @@ step of the owner runbook in `docs/release.md`):
 | `1.0.0rc2`, `1.0.0rc3`, … | repairs of findings of the gates on runners or of the practice round (X9, X10) | lead; the owner merges |
 | `1.0.0` | "Release 1.0.0", merged untagged (commit X, step 18); the manifest commit X+1 (step 20); the tag `v1.0.0` at X+1 after gates G1–G7 (§14.13), by the owner only (step 23) | owner |
 | `1.0.1.dev0` | "Start 1.0.1.dev0" (step 24) | lead; the owner merges |
+| `1.0.1` | "Release 1.0.1", the release merge itself, tagged after the gates (D-251; the runbook's section on a release without a new suite) | lead; the owner merges and tags |
 
 No rc version is tagged or uploaded: `release.yml` reacts to tags matching
 `v[0-9]+.[0-9]+.[0-9]+` only (D-181).

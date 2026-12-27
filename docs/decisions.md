@@ -9098,3 +9098,26 @@ evidence.
 - **What this completes.** X13, and with it the stage by the rule of `docs/acceptance.md`. X10 stays
   open: the overview's clause on an external participant is met only when an outside person has
   submitted without help. The preprint is the owner's (runbook step 26).
+
+## D-251 · 2026-12-26 · Release 1.0.1
+
+- **Why.** The owner said yes to 1.0.1 on 2026-12-26. In 1.0.0 `insbench suite verify --full` reports
+  `card.json: float floats` for 40 of the 48 open tasks of `suite-2027.1` on macOS although the files
+  are right, and a closed output pipe is reported as an unreadable directory (D-245).
+- **What is in the package.** Besides the version only `insbench/suite/_cli.py`, `_files.py` and
+  `_manifest.py` differ from 1.0.0. No generated value, Score or public name changes. The other lines of the changelog are about
+  the repository: the leaderboard, its scoring code and the checks on GitHub.
+- **Scoring stays with 1.0.0.** The scoring environment keeps the wheel 1.0.0, pinned by hash (D-244).
+  Its Scores equal those of 1.0.1, and nothing new runs beside the key. So "Suite (hidden)" in mode
+  `verify`, half of gate G5, says nothing about 1.0.1 itself. The golden tests on three systems and
+  "Suite (open)" do: they regenerate the data with the code of the release.
+- **Checked before the pull request**, on macOS arm64 with Python 3.14, on the published archives:
+  `verify --full` of the 48 open tasks reports 40 mismatches with the wheel 1.0.0 from PyPI, all
+  `card.json: float floats`, and none with the wheel 1.0.1 built from this tree.
+- **Writing the files of the suite** stays with 1.0.0 (D-164): 1.0.1 verifies `suite-2027.1`, but
+  `insbench suite build` refuses to write its files, as the page "Suite" says.
+- **Runbook.** The steps of a release without a new suite have their own section. Every gate runs again
+  on the release merge, which is the tagged commit.
+- **Alternatives:** waiting for more changes (rejected: the false report hits everybody who runs the full check of the
+  published files on a Mac); the scoring environment with 1.0.1 (rejected: no gain, and a new wheel
+  beside the key); 1.1.0 (rejected: repairs only, `docs/stability.md`).

@@ -15,6 +15,12 @@ not change within a major version, so "Data changes" stays empty in every
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-27
+
+Repairs of the command line. No generated value, no Score and no public name changes: code and
+files made with 1.0.0 stay valid. The leaderboard keeps scoring with insbench 1.0.0, whose
+Scores are the same (D-251).
+
 ### Added
 
 - The leaderboard of `suite-2027.1`, with seven reference rows on all 120 tasks. The practice round
