@@ -13,7 +13,7 @@ agent.
 | `paper.md` | the paper: pandoc Markdown with a YAML metadata block, citations as `[@key]`, mathematics as `$...$` |
 | `references.bib` | the bibliography; only entries whose source was opened and checked |
 | `make_tables.py` | the script that writes the tables of the next row and puts them into `paper.md` |
-| `tables/` | generated tables, one Markdown file per table block of `paper.md`: `levels`, `acceptance`, `base_open`, `family_risk` |
+| `tables/` | generated tables, one Markdown file per table block of `paper.md`: `levels`, `acceptance`, `base_open`, `family_risk`, `hidden` |
 
 ## Tables
 
@@ -21,7 +21,7 @@ From the root of the repository, with insbench installed:
 
 ```bash
 python -B docs/paper/make_tables.py             # write tables/*.md and fill their blocks in paper.md
-python -B docs/paper/make_tables.py --out DIR   # write the four files to DIR only
+python -B docs/paper/make_tables.py --out DIR   # write the five files to DIR only
 ```
 
 The script needs the standard library and insbench. It measures nothing and builds no world, and two
@@ -33,6 +33,7 @@ runs give the same bytes. `-B` keeps byte code out of this directory.
 | `acceptance` | the results of spec §9, §10.10, §12.12 and §13.12 and of D-179. The rows are text of the script; it stops when a number of a row is not in the sources that the row names |
 | `base_open` | `docs/results/suite-2027.1-open.md` |
 | `family_risk` | spec §14.3.7 and D-228 |
+| `hidden` | `docs/results/suite-2027.1-hidden.md`, which copies the seven reference rows of the leaderboard from the commit of the ledger that it names |
 
 When one of these documents changes, run the script again and read the prose around the table: the
 script does not update sentences. The two tables of the wider family are written by hand in
@@ -86,21 +87,23 @@ pandoc: they read `paper.md` and `references.bib` as text.
 
    Once `tables/<name>.md` exists, the block must hold exactly its content. The six blocks
    `levels`, `acceptance`, `base_open`, `family_risk`, `hidden` and `reproducibility` are required,
-   and only the last two may be pending. `make_tables.py` must reproduce the four files byte for
-   byte, and their numbers must occur in the documents that they name.
+   and only the last one may be pending. `make_tables.py` must reproduce the five files byte for
+   byte, and their numbers must occur in the documents that they name. The differences on the page of
+   the hidden results are computed again from the means and standard deviations of the two results
+   pages.
 4. **Sections.** Every section has an identifier (`# Results {#results}`), and a reference to it is
    a link that carries its number, `[Section 9](#results)`. The number must be that of the section.
 5. **Claims.** `MUST_NOT_CLAIM` in `tests/test_paper.py` lists statements that no Markdown file of
    this directory may make, each with its reason and with a sentence the pattern must catch and one
-   it must let pass. Extend the list rather than weakening a pattern.
+   it must let pass. Extend the list rather than weakening a pattern. When the reason of a rule lapses,
+   a rule for what would be wrong now takes its place: so `leaderboard-closed` and the two `hidden-`
+   rules came in when the leaderboard opened (D-247).
 6. **Authors.** The metadata block keeps the single author line of the placeholder until the owner
    sets the authors; no e-mail address appears in this directory.
 
 ## What is still a placeholder
 
 - The title, the authors and the date line.
-- The table `hidden`: the leaderboard of `suite-2027.1` is not open, so nothing is scored on its
-  hidden tasks.
 - The table `reproducibility`: the runs that count are those on the release commit (gate G2, package
   REL). The release record `docs/release-records/1.0.0.md` links them; the table is not written.
 - Figures: none yet. A figure enters with the script that draws it from recorded data.

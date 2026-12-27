@@ -4,7 +4,7 @@
 
 The Scores of the reference entries of the leaderboard on the open tasks of `suite-2027.1` (6 cells, 8 open worlds each, 200,000 policies per task). Score 1 is the oracle, 0 the best constant. Every entry is fitted on the published training part of a task and predicts its test part. The Scores of the hidden tasks come from the leaderboard only.
 
-Baseline Scores are results, not part of the stability contract: they depend on the versions of the libraries. These were computed with insbench 1.0.0.dev0, numpy 2.5.3, scipy 1.18.1, pandas 3.0.6, statsmodels 0.15.0, patsy 1.0.3, lightgbm 4.7.0, Python 3.12.15 on Darwin arm64.
+Baseline Scores are results, not part of the stability contract: they depend on the versions of the libraries. These were computed with insbench 1.0.0, numpy 2.5.3, scipy 1.18.1, pandas 3.0.6, statsmodels 0.15.0, patsy 1.0.3, lightgbm 4.7.0, Python 3.12.15 on Darwin arm64.
 
 To reproduce it, from a checkout of the repository with the extra `baselines` installed:
 
