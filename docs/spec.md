@@ -9891,9 +9891,10 @@ s_c = \sqrt{\frac{1}{H - 1}\sum_{w=1}^{H} (S^+_w - m_c)^2},
 n_\text{floored} = \#\{w : S_w < \texttt{floor}\},
 $$
 
-with `floor` = 0 (rules `2027.1-r1`). Sums use `math.fsum`. $s_c$ is the
-spread over worlds, not a standard error; it is 0.0 for $H = 1$ (the practice
-suites). Published:
+with `floor` = 0 (rules `2027.1-r1`; the leaderboard takes the constants of
+the version in force from its own table, §14.8.6). Sums use `math.fsum`.
+$s_c$ is the spread over worlds, not a standard error; it is 0.0 for $H = 1$
+(the practice suites). Published:
 
 | Part | `mean` | `sd` | `n_worlds` | `n_floored` | `per_world` |
 | --- | --- | --- | --- | --- | --- |
@@ -9956,7 +9957,8 @@ the caller to E900 (§14.9).
 - **Sort key** (frequency table): the mean of the six published hidden
   frequency cell means, computed exactly as $\big(\sum_c 100\,m_c\big)/6$
   over the integer hundredths, so its values are multiples of $0.01/6$;
-  displayed to three decimals and labelled "sort key", not "Score". Rows
+  displayed to three decimals, one more than the cells, so that two keys that
+  differ never look equal, and labelled "sort key", not "Score". Rows
   with all six hidden frequency cells are ranked by it, descending, with
   competition ranks ("1, 2, 2, 4"); among equal keys the earlier
   `scored_at` (of the revision shown) comes first. Rows that lack any of the
@@ -10064,13 +10066,17 @@ decision that uses it cannot race.
   Withdrawn results keep counting (a probe cannot be erased by
   withdrawing it). Reference rows and rescoring runs count against
   nothing.
-- E501, E502, E503 and E504 defer; they never reject, so the participant need
-  not push again.
+- E501, E502, E503 and E504 defer; they never reject. With E501, E502 and E503
+  the participant need not push again. With E504 the pull request is closed as
+  stale after `stale_days` (§14.9.6), and a head commit whose check run GitHub
+  has deleted needs a new commit if the ledger has no proof of the run
+  (§14.9.2, step 6).
 - E503 is asked before anything else, and the rejections that the same run of
   `plan` has already decided count. The author hears of it only if there is a
-  check run for the head commit, because nothing else shows, without a list of
-  the files, that the pull request is a submission. `validate` rejects after
-  `plan` has chosen, so one run can take an account beyond 10 (D-223).
+  check run for the head commit or a proof of one in the ledger (§14.9.2, step
+  6), because nothing else shows, without a list of the files, that the pull
+  request is a submission. `validate` rejects after `plan` has chosen, so one
+  run can take an account beyond 10 (D-223).
 - If the account's creation date cannot be read (API error), the label is
   required.
 - Results and prediction files of every scored entry are public, so every
@@ -10097,7 +10103,7 @@ latter, §14.9.12), read by every step of the pipeline but `truth`, and by
 `scored_per_utc_day`, `account_min_age_days`, `stale_days`,
 `comment_max_chars` and `link_hosts` are *(prov.)*; the other numbers are
 the owner-approved rules (O7). The practice files carry the same values
-and `false` marks. `rules` must name an entry of `RULES` (§14.8.2) and
+and `false` marks. `rules` must name an entry of `SCORING` (§14.8.6) and
 `licence` must be `"CC0-1.0"` (a test).
 
 #### 14.8.6 Rules versions
@@ -10105,21 +10111,42 @@ and `false` marks. `rules` must name an entry of `RULES` (§14.8.2) and
 A rules version is `<suite year>.<suite number>-r<k>`; `2027.1-r1` is
 owner-approved (O7); a new version is an owner decision.
 
-- Any change of a field of `Rules` (floor, decimals, power) makes a new entry
-  `RULES["2027.1-r2"]`; `RULES["2027.1-r1"]` is kept. Switching the rules file
-  to `r2` requires a run of `leaderboard-score.yml` in mode `rescore`
-  (§14.9.2), which writes for every result of the suite, but the withdrawn ones
-  and those named in `LB_SKIP`, a new revision `<submission_id>.r<K+1>.json`
-  with `"supersedes": K` under the new rules. Records of `r1` are kept; the
-  site shows the highest revision of each submission with a footnote naming the
+- **Where the constants are** (D-249). The leaderboard has its own table of the
+  constants (floor, decimals, power) by version, `SCORING` in
+  `leaderboard/ledger.py`, and a rules file may name the versions of this table
+  only. The scoring environment of a suite pins a released insbench, whose
+  `RULES` (§14.8.2) hold only the versions of its day; insbench 1.0.0 knows only
+  `2027.1-r1`. So a new version is an entry of `SCORING`, and neither the package
+  nor the pinned wheel has to change. `validate`, `score` and `check-pr` build
+  `Rules(version=..., ...)` from the entry. If the installed insbench knows the
+  version with other constants, or refuses a constant, `validate` exits 1
+  before it looks at the first candidate, and nobody is rejected. A test keeps
+  the two tables equal for every version that insbench has.
+- Any change of a constant makes a new entry `SCORING["2027.1-r2"]`;
+  `SCORING["2027.1-r1"]` is kept. Switching the rules file to `r2` requires a
+  run of `leaderboard-score.yml` in mode `rescore` (§14.9.2), which writes for
+  every result of the suite, but the withdrawn ones and those named in
+  `LB_SKIP`, a new revision `<submission_id>.r<K+1>.json` with
+  `"supersedes": K` under the new rules. Records of `r1` are kept; the site
+  shows the highest revision of each submission with a footnote naming the
   rules of each revision.
 - A change of the rules file alone (quotas, account age, stale days,
-  candidates, link hosts) also takes a new version string, whose `Rules`
+  candidates, link hosts) also takes a new version string, whose `SCORING`
   entry equals the previous one field by field; it needs no rescore. The
   one exception is the single write of `cells.<label>.family_informative`
   from `null` (§14.3.6), which is not a change of the rules.
 - Each record names the rules under which it was scored
-  (`scorer.rules`).
+  (`scorer.rules`). The comment and the site print its numbers with the decimals
+  of that version, so rows of two versions can stand next to each other. The
+  ranks compare the numbers as they are: after a change of the floor or the
+  decimals the rank of a row that `LB_SKIP` left out is not comparable, and a
+  maintainer says so with an amendment `annotate` (§14.9.5).
+- `leaderboard/README.md` ("Changing the rules") lists what else a new version
+  touches: texts that state a limit or a constant in words, and commands that
+  score with the default `Rules` of the installed insbench (`insbench suite
+  check-submission --score-open`, `insbench suite score`,
+  `leaderboard/baselines/run.py`). A test fails when the version in force has
+  other constants than these texts say.
 - A rescore under changed rules gives one more view of every stored
   submission at once; the analysis of §14.8.7 counts it as one scored
   submission per stored entry. The grid offset never changes.
@@ -10299,8 +10326,9 @@ withdrawal; the rules page states this line too. E502 is the limit that matters
   `suite-2027.1` is open (runbook step 25, D-247). The owner can switch it off
   with `LEADERBOARD_ENABLED`; no sweep runs then, so a waiting pull request
   stays open without a decision (§14.9.1). The stale days go on, and GitHub
-  deletes a check run, on which the place in the queue rests, after about 90
-  days (D-247).
+  deletes a check run after about 90 days. A pull request that a sweep deferred
+  with E501 or E502, or reserved, before does not need its run any more; one
+  without such an event then needs a new commit (§14.9.2, D-249).
   The owner's practice round on `suite-practice` (runbook steps 13 and 14,
   after rc1, for X10) set the same switch with `LEADERBOARD_SUITE` and
   `LEADERBOARD_ENV` naming the practice suite, and step 25 switched it off
@@ -10384,8 +10412,9 @@ packages only through the composite action of §14.9.7 (D-183; asserted by
   `suite`; the checked-out `insbench/` is imported from the
   working directory. `check-pr` finds the added directory from `git diff
   --name-status --no-renames HEAD^1 HEAD` (E401-E403), runs `read_submission`
-  and the open-task Scores (§14.8.2), writes the table or the problems to the
-  step summary and exits 1 when invalid. Its concurrency group is
+  and the open-task Scores (§14.8.2) under the rules file of the checkout
+  (`--rules`, default `leaderboard/rules`), writes the table or the problems to
+  the step summary and exits 1 when invalid. Its concurrency group is
   `submission-check-${{ github.event.pull_request.number }}` with
   `cancel-in-progress: true`. The job does not depend on repository variables,
   because they are reported to be empty in a `pull_request` run of a fork
@@ -10525,15 +10554,16 @@ are recorded).
 5. For each remaining pull request, in the order of the queue (below): in mode
    `sweep` first E503 (§14.8.5), before any file is listed; the rejections of
    this run count, and there is no event when the author has no check run for
-   the head commit. The rest happens inside a block that maps any exception to
-   E499 (rejected; exceptions below): `changed_files`, at most one file more
-   than the limit of E103; if no path starts with `leaderboard/submissions/`
-   (the `README.md` there does not count) it is not a submission and is ignored
-   without an event, with a line in the log if the list was cut. Then the pull
-   request is read again: it must be open at the same head, otherwise it is
-   left to the next sweep. Then E103 (the message has GitHub's own count of
-   changed files), E401, E402, E403, E105 on the directory name, E404 against
-   the results (withdrawn ones too) and pending reservations of the suite.
+   the head commit and the ledger has no proof of one (step 6). The rest happens
+   inside a block that maps any exception to E499 (rejected; exceptions below):
+   `changed_files`, at most one file more than the limit of E103; if no path
+   starts with `leaderboard/submissions/` (the `README.md` there does not
+   count) it is not a submission and is ignored without an event, with a line
+   in the log if the list was cut. Then the pull request is read again: it must
+   be open at the same head, otherwise it is left to the next sweep. Then E103
+   (the message has GitHub's own count of changed files), E401, E402, E403,
+   E105 on the directory name, E404 against the results (withdrawn ones too)
+   and pending reservations of the suite.
 6. E504 (check): there must be a run of `submission-check.yml` with `event`
    `pull_request` and `head_sha` equal to the head, `status` `completed`,
    `conclusion` `success` or `failure`, `head_repository` equal to the pull
@@ -10544,6 +10574,16 @@ are recorded).
    unknown (deleted fork) or whose author is unknown (GitHub's account `ghost`)
    gets E499. E504 (age): §14.8.5. Both reasons are examined; what holds goes
    into one comment, and the event has the code once.
+   **The proof in the ledger** (D-249): GitHub deletes a workflow run after 90
+   days, and a pull request can wait longer for a slot (E501). So no run has to
+   exist, and no job is looked up, if the ledger has an event of mode `sweep`
+   for the same suite, pull request and head commit that is `deferred` with E501
+   or E502, `reserved` or `void`: each of them was only possible after this step
+   had passed. Events with E503 (decided before this step) or E504, and events of
+   the modes `reference` and `rescore` (which skip it), prove nothing. The age
+   is examined in any case. A head commit without a run and without a proof,
+   for example because the leaderboard was off all the time, gets E504 and
+   needs a new commit.
 7. Quotas: E501 and E502 counted from the ledger (§14.8.5); these defer. A pull
    request that E504 defers is not asked about them.
 8. The first `max_candidates_per_sweep` (20) pull requests that pass are the
@@ -10569,18 +10609,26 @@ the time (`created_at`) of the first run of `submission-check.yml` that its
 author made for its present head commit from its head repository. A new commit
 therefore gets a new place. The opening of the pull request does not count,
 because it may be older than the files, nor does the date of the commit, which
-its author writes. There are three groups, one after the other:
+its author writes. The time (`at`) of the first event that proves the check
+(step 6) counts like the time of a run. It is later than the run, so it gives
+the place only once GitHub has deleted the run. A pull request can then fall
+behind others, by days if its run waited for an approval or the account for the
+label. Pull requests that got this event from the same scoring run have the same
+place; of these the lower number goes first. There are three groups, one after
+the other:
 
 - heads with a completed run (`status` `completed`, `conclusion` `success` or
-  `failure`) that have no `void` event;
-- heads with a completed run that were reserved before and ended `void`;
-- heads without a completed run, which cannot be scored yet (E504).
+  `failure`) or a proof in the ledger that have no `void` event;
+- heads with a completed run or a proof that were reserved before and ended
+  `void`;
+- heads with neither, which cannot be scored yet (E504).
 
 Inside a group the accounts take turns: the first pull request of every account
-by place, then the second of every account, and so on. A pull request whose
-runs could not be read waits without an event, with a line in the log. In mode
-`reference` the order is that of opening, in mode `rescore` that of the
-results.
+by place, then the second of every account, and so on. The runs of every waiting
+pull request are listed, for its place. One whose runs could not be read waits
+without an event, with a line in the log, unless the ledger has a proof: the
+time of the proof is its place then. In mode `reference` the order is that of
+opening, in mode `rescore` that of the results.
 
 **What rejects nobody** (D-220). E499 is terminal for a head commit, so it
 is only for faults of one pull request:
@@ -10593,6 +10641,9 @@ is only for faults of one pull request:
 - `validate` exits 1 and rejects nobody when the runner fails (disk, memory),
   when an open task cannot be rebuilt or when a result file of the ledger is
   damaged.
+- The version in the rules file is resolved once, before the first candidate is
+  looked at. An unknown version, or constants that the installed insbench does
+  not take, end the run with exit 1 (§14.8.6).
 
 `validate`, per candidate, inside a block that maps any other exception to
 E499: in a fresh bare repository under `$RUNNER_TEMP`, `git -c
@@ -10610,21 +10661,22 @@ materialised, and no byte is executed, imported or used as a path. Then
 reference row>, directory_name=<submission_id>)`, E405 (`files_sha256` equal to
 a result of the suite that no amendment withdraws; not asked in mode
 `rescore`), the open-task Scores (`score_submission(..., part="open")` with
-truth tables of the open tasks from their public seeds), the sketch and
-`derived_auto` (§14.9.6). For a valid candidate it writes the canonical files
-to `queue/<slot>/<k>.npy` under names chosen by the bot ($k$ = 0, 1, … in
-sorted file-name order; the slot is `<pr>`, in mode `rescore`
-`<pr>-<submission_id>`, because one pull request can have several results) and
-adds a `valid` decision with the metadata as validated, the name → index →
-SHA-256 table, the open scores, the sketches, `derived_auto` and `after` (empty
-in mode `rescore`): the pull requests of the valid candidates of this run with
-an earlier place in the queue (not only an earlier turn) that have the same
-submission id, identical files, or files that agree (§14.9.6) with those of
-another account's. Such a candidate waits for them (job `reserve`), because a
-copy is recognised against results only. Files are never compared with those of
-a withdrawn entry, so a submitter whose files were copied can hand them in
-again once the copy is withdrawn; the id of a withdrawn entry stays taken.
-Outputs `n_valid`, `n_decided`; neither counts a candidate with `after`.
+truth tables of the open tasks from their public seeds, and the constants of the
+rules file), the sketch and `derived_auto` (§14.9.6). For a valid candidate it
+writes the canonical files to `queue/<slot>/<k>.npy` under names chosen by the
+bot ($k$ = 0, 1, … in sorted file-name order; the slot is `<pr>`, in mode
+`rescore` `<pr>-<submission_id>`, because one pull request can have several
+results) and adds a `valid` decision with the metadata as validated, the name →
+index → SHA-256 table, the open scores, the sketches, `derived_auto` and
+`after` (empty in mode `rescore`): the pull requests of the valid candidates of
+this run with an earlier place in the queue (not only an earlier turn) that
+have the same submission id, identical files, or files that agree (§14.9.6)
+with those of another account's. Such a candidate waits for them (job
+`reserve`), because a copy is recognised against results only. Files are never
+compared with those of a withdrawn entry, so a submitter whose files were
+copied can hand them in again once the copy is withdrawn; the id of a withdrawn
+entry stays taken. Outputs `n_valid`, `n_decided`; neither counts a candidate
+with `after`.
 
 **Job `reserve`** (`python3 -m leaderboard.sweep reserve --queue
 "$RUNNER_TEMP/queue" --ledger ledger --out "$RUNNER_TEMP/reserved"`, env
@@ -10691,16 +10743,16 @@ downloads of `queue-<attempt>` and `reserved-<attempt>`; then
   of the run is then voided by `record`). For each reservation it re-checks
   every canonical file (size, the 128 header bytes, finiteness, range, SHA-256
   against `decisions.json`), reads the truth tables with `read_truth`, calls
-  `score_submission(..., part="hidden", rules=RULES[<rules file>])`, builds the
-  result record (§14.9.4), adds the MAC and writes `results/<slot>.json`. Any
-  exception for a submission makes it E900 for that submission. A submission is
-  also E900 unless the ledger checkout, whose MACs were verified, holds its
-  reservation of this run and attempt, or in mode `rescore` the result that it
-  replaces or the open reservation that it completes, with a `derived_auto`
-  that names nothing that the verified record lacks. It prints one line per
-  reservation, `<pr> scored` or `<pr> E900`, or the one line `score step
-  failed` when `reserved.json` or the variables cannot be read, and nothing
-  else. Exit 0 only if every reservation was scored.
+  `score_submission(..., part="hidden", rules=<constants of the rules file>)`
+  (§14.8.6), builds the result record (§14.9.4), adds the MAC and writes
+  `results/<slot>.json`. Any exception for a submission makes it E900 for that
+  submission. A submission is also E900 unless the ledger checkout, whose MACs
+  were verified, holds its reservation of this run and attempt, or in mode
+  `rescore` the result that it replaces or the open reservation that it
+  completes, with a `derived_auto` that names nothing that the verified record
+  lacks. It prints one line per reservation, `<pr> scored` or `<pr> E900`, or
+  the one line `score step failed` when `reserved.json` or the variables cannot
+  be read, and nothing else. Exit 0 only if every reservation was scored.
 - If `truth` fails, `score` does not run and `results` is empty: every
   reservation of the run becomes `void` (E900). This is the case when the
   environment no longer reproduces the suite (numpy drift, a changed
@@ -10990,9 +11042,9 @@ so.
   the fence is closed and the line `(cut; the run summary lists every
   problem)` is appended.
 - The result comment shows the hidden cell means and spreads per target and the
-  open cell means, names the entries of `derived_auto`, and links the record;
-  it does not repeat `method`, `authors`, `team`, `description`, `code_url` or
-  `paper_url`.
+  open cell means, with the decimals of the rules of the record, names the
+  entries of `derived_auto`, and links the record; it does not repeat `method`,
+  `authors`, `team`, `description`, `code_url` or `paper_url`.
 
 Fixed texts (`{…}` filled by the bot; `{record}` and `{site}` are links):
 
@@ -11008,7 +11060,9 @@ Fixed texts (`{…}` filled by the bot; `{record}` and `{site}` are links):
 request whose last event in the suite is `rejected`, or `deferred` with
 E504, for its current head, older than `stale_days` = 30 *(prov.)* days;
 `record` closes it with the stale text and writes no event. A reopened
-pull request with the same head is closed again by the next sweep.
+pull request with the same head is closed again by the next sweep. A pull
+request that waits because of E501 or E502 never becomes stale, however long
+it waits: the deletion of its check run does not lead to E504 (§14.9.2).
 
 #### 14.9.7 The scoring environment
 
@@ -11388,10 +11442,10 @@ What one hostile pull request, account or group of accounts can do:
 | Exfiltration of the key through logs | no pull-request byte is executed or imported where the key is; the key is in one step, which reads no submission and no ledger record and prints one fixed line; truth tables live in `$RUNNER_TEMP` for two steps and are deleted under `always()`; never uploaded |
 | Truth through error messages or timing | validation is complete before the key exists in any process; after the key only E900 exists; `task_score` is total on validated input; the run time is the regeneration of the queued cells |
 | A stalled queue: many pull requests of one account, stale ones, a head commit that fails `fsck` or always ends void, a deleted fork, an API error | paging over all open pull requests, terminal events dropped before any call; the accounts take turns, heads that ended `void` come after the others and heads without a completed check run after these (§14.9.2); every per-pull-request block maps an exception to E499, while an outage of GitHub or of the runner rejects nobody (§14.9.2); stale rejected and E504 pull requests closed after 30 days *(prov.)* |
-| Passing the approval gate: an expired approval run, a head commit shared with an approved pull request | E504 requires a completed run of the same head repository and actor with a started job; accounts younger than 30 days *(prov.)* need a maintainer's label; a deleted author gets E499 |
+| Passing the approval gate: an expired approval run, a head commit shared with an approved pull request | E504 requires a completed run of the same head repository and actor with a started job; an event of the ledger stands for the run only for the same suite, pull request and head commit, and the author and the head repository of a pull request cannot change; accounts younger than 30 days *(prov.)* need a maintainer's label; a deleted author gets E499 |
 | A free look at a Score before the quota is debited | `reserve` closes the pull request and writes the counting event before `score` runs |
 | Copying the top entry with tiny changes | E405 for identical files; the sketch sets `derived_auto` (badge "similar") when three quarters of the kept predictions agree; not caught, and stated so: averages, copies scaled by more than 0.1 %, copies with more than a quarter of the 64 public positions changed |
-| Overtaking: the public files of a waiting pull request handed in first under another account | the place in the queue is the first check run of the present head commit, so an old draft that receives the files is behind; a candidate waits for one with an earlier place whose files agree. Residual: while a run waits for approval (E504; with the strict setting of runbook step 8 every run of an outside contributor does), a copy whose check has completed can be scored first, and the original gets E405, which is final for its head commit. Then a maintainer withdraws the copy and the author pushes a new commit |
+| Overtaking: the public files of a waiting pull request handed in first under another account | the place in the queue is the first check run of the present head commit, so an old draft that receives the files is behind; a candidate waits for one with an earlier place whose files agree. Residual: while a run waits for approval (E504; with the strict setting of runbook step 8 every run of an outside contributor does), a copy whose check has completed can be scored first. And when two entries have waited so long that GitHub has deleted their check runs, the place is the time of the first proof (§14.9.2), which a copy can have earlier than the original, or from the same scoring run and with the lower number, as an old draft has. In both cases the original gets E405, which is final for its head commit. Then a maintainer withdraws the copy and the author pushes a new commit |
 | Marking the entry of somebody else as a copy | nobody can plant a file that agrees with later honest ones, except by handing in a model that others will fit too; constant files are not compared, the text gives the number of agreeing files and no verdict, and a withdrawn entry is compared with nothing |
 | Many pull requests or accounts | each head commit is decided once; the accounts take turns; E503 after 10 rejections in 7 days, before a file is listed (one comment per head commit remains); E502 bounds the scored submissions per day over all accounts; §14.8.7 bounds what selection and probing gain. Residual: every further account has a turn of its own, and 20 accounts older than 30 days that each close a pull request between `validate` and `reserve` fill a run without a slot debited |
 | A practice round spending real quota or breaking the MAC check | events, quotas, E404, E405 and `verify_ledger` are scoped to the suite |
@@ -11444,8 +11498,8 @@ environment (the key only in the environment of `truth`):
    `sweep score`, `record`, with the arguments of the workflow steps (`LB_ENV`
    is empty for `suite-tiny`, which has no environment on GitHub), in three
    runs: one in mode `reference` that scores a row of the maintainers; then,
-   after 25 rejections dated 40 days back are appended to the ledger, the sweep
-   over all cases; then a second sweep.
+   after 25 rejections dated `stale_days` + 10 days back are appended to the
+   ledger, the sweep over all cases; then a second sweep.
 5. **Site**: `build_site` on the local ledger.
 
 It asserts: each scored result equals `Task.evaluate*` on the regenerated
@@ -11484,8 +11538,8 @@ of D-223 and not repeated since.
 | `tests/suite/test_submission.py` (SUBMIT) | every rule of §14.7 and every message E101-E309 by a minimal bad input (exact text); `npy_header(n)` equals `numpy.lib.format.write_array_header_1_0` for the lengths of §14.7.1 at both ends of the numpy range; float32 bounds; `write_predictions` reorders by id, refuses a non-permutation and a wrong id digest, writes atomically; round trip write → read; hypothesis: arbitrary bytes and mappings raise only `SubmissionError` and never reach `numpy.load` or `pickle` (both monkeypatched to fail); no message depends on the truth or the key |
 | `tests/suite/test_scoring.py` (SUBMIT) | `task_score` equals `Report.score` of `Task.evaluate*` to $10^{-12}$ on open tasks of `suite-tiny` at levels 0-4 and the three targets; the truth scores 1; floor, mean, sd ($n - 1$), `n_floored`, half-even rounding equal to `round`; keys are cell labels and `L4`, `L4T` are distinct; hypothesis: range-limit predictions against extreme truths give a finite Score and no warning; the result holds only the published fields |
 | `tests/suite/test_cli.py` (CLI) | `pack`, `finalize` (missing `--declare`, `--licence` required, refresh keeps fields), `check-submission` (exit 0, 1, 2; `--json`; `--score-open`), `score` (exit 3 prints only E900; a key is never accepted as an argument value) on `suite-tiny`; `--help` says provisional |
-| `tests/leaderboard/test_sweep.py` (LB) | with `LocalForge`: every transition of §14.9.3; E401-E405, E499, E501-E504 at the window edges; reserve before score (a pull request reopened after reservation still costs a slot); a moved head at `reserve`; idempotence; the 20-candidate cap; the order of the queue (places, turns, `void` heads, heads without a completed run); E503 before the files are listed; candidates that wait for an earlier one with agreeing files; withdrawn entries; `LB_SKIP`; the stale rule; `n_decided` from `validate`; the variable-pair check; `truth` and `score` print only their fixed lines and map any exception (a truth source that raises with a secret in its message) to E900 |
-| `tests/leaderboard/test_ledger.py` (LB) | canonical JSON stable; event, result, rules and amendment schemas; append-only refusal; MAC verify, tamper detection, other suites not read; the sketch and agreement rule at its edges (48 of 64, constant files); the fixed reasons of `withdraw` |
+| `tests/leaderboard/test_sweep.py` (LB) | with `LocalForge`: every transition of §14.9.3; E401-E405, E499, E501-E504 at the window edges; reserve before score (a pull request reopened after reservation still costs a slot); a moved head at `reserve`; idempotence; the 20-candidate cap; the order of the queue (places, turns, `void` heads, heads without a completed run); waits that outlast the check run, and which events prove the check; a later version of the rules with an insbench that knows only `2027.1-r1`, with the same and with other constants; rules that insbench cannot use reject nobody; E503 before the files are listed; candidates that wait for an earlier one with agreeing files; withdrawn entries; `LB_SKIP`; the stale rule; `n_decided` from `validate`; the variable-pair check; `truth` and `score` print only their fixed lines and map any exception (a truth source that raises with a secret in its message) to E900 |
+| `tests/leaderboard/test_ledger.py` (LB) | canonical JSON stable; event, result, rules and amendment schemas; append-only refusal; MAC verify, tamper detection, other suites not read; the sketch and agreement rule at its edges (48 of 64, constant files); the fixed reasons of `withdraw`; the scoring constants of every version, equal to those of insbench and known to the pinned release |
 | `tests/leaderboard/test_comments.py` (LB) | hostile strings (mentions, links, images, fences, control and bidirectional characters, 32 kB values) stay inside the fence and are cut; the body cut |
 | `tests/leaderboard/test_build_site.py` (LB) | ordering, ties, incomplete rows, the three tables, open − hidden, amendments (each action), revisions, the mark and "mark pending"; `<script>`, `javascript:` and off-list hosts appear escaped or unlinked; the CSV prefix rule; an empty ledger builds |
 | `tests/leaderboard/test_forge.py` (LB) | `GitHubForge` against hand-written fixtures (§14.9.8); `LocalForge` equals it on the same scenario; outages and faults of one pull request are told apart; the bounds on lookups, fetches and listings; one listing of all check runs or one per head commit |

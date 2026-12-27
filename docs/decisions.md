@@ -9098,3 +9098,62 @@ evidence.
 - **What this completes.** X13, and with it the stage by the rule of `docs/acceptance.md`. X10 stays
   open: the overview's clause on an external participant is met only when an outside person has
   submitted without help. The preprint is the owner's (runbook step 26).
+
+## D-249 · 2026-12-26 · Long waits and later rules
+
+- **What was wrong.** D-243 and D-247 left two faults of the scoring code for later. Neither has hurt
+  an entry: the first cannot show before the end of March 2027, the second not before a second version
+  of the rules.
+- **Long waits.** GitHub deletes a workflow run after 90 days: that is the setting of this repository
+  and the most that GitHub allows a public one. `plan` took two facts from the run of "Submission check":
+  that it had run (E504) and the place in the queue. An account with three scored entries can wait 90
+  days for its next slot (E501), so its entry could get E504 just before its turn and be closed as stale
+  30 days later.
+- **The ledger as the proof.** Mode `sweep` writes E501, E502 and a reservation, and with it a `void`,
+  only for a head commit that has passed E504. So such an event of the same suite, pull request and
+  head commit now stands for the run (`check_proof` in `leaderboard/ledger.py`). No run has to exist and
+  no job is looked up; the runs are still listed for the place, and an entry with a proof goes on when
+  its runs cannot be read. E503 is decided before the check, E504 says that it is missing, and the
+  modes `reference` and `rescore` skip it: their events prove nothing. The age of the account is
+  examined as before.
+- **The place.** The time of the first such event counts like the time of a run. It is later than the
+  run, so nothing changes while the run exists. Afterwards an entry can fall behind others: by little if
+  the sweep after its check answered it, by days if the run had waited for an approval or the account for
+  the label. Entries that got the event from the same scoring run have the same place, and the lower
+  number goes first. So of two entries with the same files that both waited 90 days the copy can go
+  first; the specification names this residual (§14.9.11). A `void` head stays behind the others.
+- **What stays.** An entry that no scoring run answered with E501, E502 or E900 within 90 days, for
+  example because the leaderboard was off, still needs a new commit: nothing shows that its check has
+  run. Its comment is the usual one of E504, which speaks of an approval; the pages for participants
+  name the case.
+- **Abuse.** The proof can only be earned by passing the check, and it holds for one pull request, whose
+  author and head repository cannot change. The same head commit in another pull request has to pass the
+  check itself, a head that somebody else pushed never gets the proof, and the practice suite proves
+  nothing for `suite-2027.1`. Each case has a test.
+- **Later rules.** The lock file pins insbench 1.0.0, whose table of rules has only `2027.1-r1`, and
+  `validate` looked the version up inside the block that maps every fault of a pull request to E499. A
+  later version, even one that only changes a limit, would have rejected every entry, and E499 is final
+  for a head commit. The tree before this change did so in a trial with the wheel from PyPI and an
+  invented version: two valid entries, two times E499.
+- **The table of the leaderboard.** `SCORING` in `leaderboard/ledger.py` holds floor, decimals and power by
+  version, and the versions that a rules file may name follow from it. insbench gets the constants, not
+  the name of a version that it should know. The version is resolved before the first candidate. If the
+  pinned insbench knows it with other constants, or refuses one, the run stops and rejects nobody.
+  In the package only two docstrings changed: those of `Rules` and `RULES` spoke of a table of all versions.
+  In the same trial both entries were scored, once with the constants of `2027.1-r1` and once with the
+  floor -1 and three decimals for the hidden cells (on macOS, `suite-tiny`, the public practice key).
+- **Decimals.** The comment and the site printed two and four decimals whatever the rules said. They now
+  take them from the version of each record, and "Submission check" scores under the rules file. The
+  sort key has one decimal more than the cells, three as before: two keys that differ never look equal.
+  A record under a version that the table lacks stops the build of the site, and the error names it.
+- **No new version.** The rules in force stay `2027.1-r1`, and no result changes. `leaderboard/README.md`
+  ("Changing the rules") lists what a new version touches. The texts that state the floor and the
+  decimals in words stay by hand; a test fails when they no longer fit the version in force.
+- **Alternatives:** writing the place into every event (rejected: another schema for a ledger that only
+  grows, for the order of entries that have all waited 90 days); counting E503 and E504 as well
+  (rejected: they show no check); taking the time of an earlier E504 as the place once there is a proof
+  (not done: nearer to the run, but a second rule for a rare case); no rank for a row under older
+  constants (not done: only `LB_SKIP` leaves one, and a note of the row can say it); taking an old pull
+  request without a run and without a proof (rejected: E504 is the approval gate); a release of insbench
+  for every version of the rules (rejected: a new environment beside the key for a changed limit); only
+  moving the look-up out of the block (rejected: nobody is rejected then, but nobody is scored either).

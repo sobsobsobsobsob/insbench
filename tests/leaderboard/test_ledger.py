@@ -4,11 +4,13 @@ Every git repository of these tests is made in a temporary directory, and the "r
 bare repository next to it: nothing here uses the network or the repository of the project.
 """
 
+import dataclasses
 import hashlib
 import hmac
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta, timezone
@@ -98,8 +100,31 @@ def test_show_is_that_of_the_suite_library(value):
     assert lb.show(value) == _submission.show(value)
 
 
+def test_the_scoring_constants_of_every_version():
+    """What was published never changes; insbench may know fewer versions, but no other ones."""
+    assert lb.SCORING["2027.1-r1"] == lb.Scoring(0.0, 2, 4, 1.5)
+    assert tuple(lb.SCORING) == lb.KNOWN_RULES
+    assert set(_scoring.RULES) <= set(lb.SCORING)
+    for version, rules in _scoring.RULES.items():
+        ours = {"version": version, **dataclasses.asdict(lb.SCORING[version])}
+        assert ours == dataclasses.asdict(rules)
+    assert lb.scoring_of("2027.1-r1") is lb.SCORING["2027.1-r1"]
+    for unknown in ("2027.1-r0", "", None):
+        with pytest.raises(LedgerError, match=r"the rules version must be one of 2027\.1-r1"):
+            lb.scoring_of(unknown)
+
+
+def test_the_pinned_insbench_takes_every_scoring_constant():
+    """The scoring environment has a released insbench, not the one that runs this test."""
+    lock = (ROOT / "leaderboard" / "env" / f"{SUITE}.txt").read_text(encoding="utf-8")
+    [version] = re.findall(r"^insbench==(\S+)", lock, re.MULTILINE)
+    snapshot = ROOT / "tests" / "api" / f"public_api_{version}.json"
+    [signature] = re.findall(r'"Rules\(([^)]*)\)"', snapshot.read_text(encoding="utf-8"))
+    known = re.findall(r"(\w+)=", signature)
+    assert known == ["version", *(field.name for field in dataclasses.fields(lb.Scoring))]
+
+
 def test_constants_are_those_of_the_suite_library():
-    assert tuple(_scoring.RULES) == lb.KNOWN_RULES
     assert lb.TARGETS == _submission.TARGETS
     assert lb.LICENCE == _submission.LICENCE
     assert lb.SUBMISSION_ID.pattern == _submission.SUBMISSION_ID.pattern
@@ -246,6 +271,39 @@ def test_states_of_a_pull_request(event_document):
     lost = event(outcome="scored", result="ridge-glm-v2", mode="rescore", run_id=9)
     assert lb.has_terminal_event([*events, lost], 17, HEAD)
     assert lb.pending_reservations([*events, lost]) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "proves"),
+    [
+        ({"outcome": "deferred", "codes": ["E501"]}, True),
+        ({"outcome": "deferred", "codes": ["E502"]}, True),
+        ({"outcome": "reserved"}, True),
+        ({"outcome": "void", "codes": ["E900"]}, True),
+        ({"outcome": "deferred", "codes": ["E503"]}, False),
+        ({"outcome": "deferred", "codes": ["E504"]}, False),
+        ({"outcome": "rejected", "codes": ["E302"]}, False),
+        ({"mode": "reference", "outcome": "reserved"}, False),
+        ({"mode": "reference", "outcome": "void", "codes": ["E900"]}, False),
+        ({"mode": "rescore", "outcome": "void", "codes": ["E900"]}, False),
+        ({"mode": "rescore", "outcome": "deferred", "codes": ["E501"]}, False),
+        ({"outcome": "reserved", "pull_request": 18}, False),
+        ({"outcome": "reserved", "head_sha": "a" * 40}, False),
+    ],
+)
+def test_which_events_prove_the_check(event_document, changes, proves):
+    event = Event.from_json(event_document(**changes))
+    assert lb.check_proof([event], 17, HEAD) == (event if proves else None)
+    assert lb.check_proof([], 17, HEAD) is None
+
+
+def test_the_first_proof_counts(event_document):
+    late = [{"codes": ["E504"]}, {"codes": ["E503"]}, {"codes": ["E502"]}, {"codes": ["E501"]}]
+    events = [
+        Event.from_json(event_document(outcome="deferred", run_id=run, **changes))
+        for run, changes in enumerate(late, start=1)
+    ]
+    assert lb.check_proof(events, 17, HEAD) == events[2]
 
 
 # --- result records --------------------------------------------------------------------
@@ -457,14 +515,25 @@ def test_no_message_shows_a_key(tmp_path, record_document):
 # --- rules and amendments --------------------------------------------------------------
 
 
+@pytest.mark.parametrize("suite", ["suite-2027.1", "suite-practice"])
+def test_what_the_texts_say_of_the_constants_is_true(suite):
+    """Some texts state the constants in words; no code can take them from the table."""
+    constants = lb.scoring_of(lb.read_rules(RULES, suite).rules)
+    assert constants == lb.Scoring(0.0, 2, 4, 1.5), (
+        "the rules in force have other scoring constants: go through the list in "
+        'leaderboard/README.md, "Changing the rules", and then change this test'
+    )
+
+
 def test_rules_files_of_the_specification():
     names = sorted(path.name for path in RULES.iterdir())
     assert {"suite-2027.1.json", "suite-practice.json"} <= set(names)
     for name in names:
         rules = lb.read_rules(RULES, name.removesuffix(".json"))
-        assert rules.rules in _scoring.RULES
+        assert rules.rules == "2027.1-r1"
         assert rules.licence == "CC0-1.0"
-        # Rules 2027.1-r1 (spec §14.8.5, owner-approved: O7).
+        # The limits of 2027.1-r1 (spec §14.8.5, owner-approved: O7). Another limit needs
+        # another version (§14.8.6), so whoever changes one changes both here.
         assert rules.quotas == lb.Quotas(3, 90, 3, 10, 7)
         assert (rules.account_min_age_days, rules.stale_days) == (30, 30)
         assert (rules.max_candidates_per_sweep, rules.comment_max_chars) == (20, 20_000)
@@ -489,7 +558,7 @@ def rules_document():
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"rules": "2027.1-r2"}, "rules must be one of 2027.1-r1"),
+        ({"rules": "2027.1-r0"}, "rules must be one of 2027.1-r1"),
         ({"licence": "MIT"}, "licence must be one of CC0-1.0"),
         ({"extra": 1}, "unknown key 'extra'"),
         ({"stale_days": 0}, "stale_days must be an integer of at least 1"),

@@ -122,9 +122,11 @@ Every count is scoped to the suite.
 | E504 | the check "Submission check" of the current head commit has run and is completed, started by the author of the pull request | deferred until it has run; GitHub can ask a maintainer to approve the run, also after a new push |
 | E504 | the account was created at least 30 days *(prov.)* before the pull request was opened, or a maintainer adds the label `leaderboard:allow-new-account` | deferred until the label is added |
 
-Quotas defer a submission; they never reject it, so it need not be pushed again. There is one exception:
-GitHub deletes the runs of "Submission check" after about 90 days. An entry that waits longer gets E504
-and needs a new commit, which starts a new run. A reservation
+Quotas defer a submission; they never reject it, so it need not be pushed again. With E501 and E502
+this holds however long it waits. GitHub deletes the runs of "Submission check" after about 90 days, but
+once the bot has told a pull request E501, E502 or E900, its current head commit does not need the run
+any more. An entry that got none of these answers in all that time, for example because the
+leaderboard was off, gets E504 and needs a new commit, which starts a new run. A reservation
 counts from the moment it is made, before any Score exists; a reservation voided by an
 internal error (E900) does not count; withdrawn results keep counting, so a probe cannot be
 erased by withdrawing it. Reference rows and rescoring runs count against nothing. If the
@@ -134,10 +136,13 @@ A pull request whose last check rejected it, or that waits because of E504, is c
 days *(prov.)* without a new commit; push a new commit and open a new pull request to try again.
 
 **Order of the queue.** The place of a pull request is the time of the first "Submission check"
-run of its current head commit. A new commit takes a new place; the time at which the pull
-request was opened gives none. A scoring run takes the first pull request of every account, then
-the second of every account, and so on. A pull request whose scoring failed with E900 goes
-behind the others until it has a new commit.
+run of its current head commit. When GitHub has deleted that run, the place is the time at which a
+scoring run first told this commit E501 or E502 or reserved a slot for it. That is later than the
+run, so the entry can then fall behind others. Of two equal places the lower number of the pull
+request goes first. A new commit takes a new place; the time at which the pull request was opened
+gives none. A scoring run takes the first pull request of every account, then the second of every
+account, and so on. A pull request whose scoring failed with E900 goes behind the others until it
+has a new commit.
 
 If two pull requests in one scoring run have the same submission id or files that agree, the one
 with the earlier place is scored first, and the other one waits for the next run. There is no

@@ -32,6 +32,13 @@ not change within a major version, so "Data changes" stays empty in every
 
 ### Fixed
 
+- Leaderboard: an entry that waits for a slot (E501, E502) longer than GitHub keeps the run of
+  "Submission check", 90 days, stays in the queue and needs no new commit. Its place is then the time
+  of its first E501 or E502. An entry that no scoring run looked at in that time still needs a new
+  commit (D-249).
+- Leaderboard: a later version of the rules works with the pinned insbench 1.0.0, which knows only
+  `2027.1-r1`. The scoring constants of every version are now in `leaderboard/ledger.py`. Before, every
+  entry would have been rejected with E499. The rules in force did not change (D-249).
 - `insbench suite verify DIR --full` no longer reports `card.json: float floats` for the
   rounding differences between two platforms, as it did on macOS for 40 of the 48 open tasks
   of `suite-2027.1`: numbers in the JSON files may also differ by an absolute 1e-12 (D-245).

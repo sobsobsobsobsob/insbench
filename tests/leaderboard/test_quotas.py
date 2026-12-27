@@ -5,8 +5,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from leaderboard import quotas
-from leaderboard.ledger import Event, read_rules, time_text
-from tests.leaderboard.conftest import HEAD, NOW, ROOT, SUITE
+from leaderboard.ledger import Event, RulesFile, time_text
+from tests.leaderboard.conftest import HEAD, NOW, SUITE, first_rules
 
 SECOND = timedelta(seconds=1)
 ALICE = {"login": "alice", "user_id": 1234567}
@@ -14,7 +14,7 @@ ALICE = {"login": "alice", "user_id": 1234567}
 
 @pytest.fixture(scope="module")
 def rules():
-    return read_rules(ROOT / "leaderboard" / "rules", SUITE)
+    return RulesFile.from_json(first_rules(SUITE))
 
 
 @pytest.fixture

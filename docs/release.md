@@ -506,6 +506,8 @@ without a result (`-f mode=rescore -f pr=NUMBER` then completes it). If the key 
 only withdrawn (`leaderboard/amendments/README.md`). "Submission check" goes on for forks while the
 leaderboard is off; it sees no secret. After a pause of more than 30 days look at the waiting pull
 requests before you switch on again: the first sweep closes those that were rejected or had E504.
+After a pause of about 90 days GitHub has deleted check runs: a pull request that no sweep had answered
+with E501, E502 or E900 before the pause then gets E504 and needs a new commit (D-249).
 
 ### Step 26. Afterwards
 

@@ -13,8 +13,9 @@ holds
 * the schemas: `Event`, `check_result` and `Result`, `RulesFile`, `Amendment`;
 * reading: `read_events`, `iter_results`, `latest_revisions`, `read_rules`,
   `read_amendments`, `withdrawn_ids`;
+* the scoring constants of every rules version: `SCORING`, `scoring_of`;
 * the states of a pull request that follow from the events: `last_event`,
-  `has_terminal_event`, `has_deferral`, `pending_reservations`;
+  `has_terminal_event`, `has_deferral`, `check_proof`, `pending_reservations`;
 * appending: `check_additions` refuses everything but new files of the layout
   above, and `append` pushes them as one commit;
 * the MAC of the result records: `sign_result`, `verify_ledger`;
@@ -51,6 +52,7 @@ __all__ = [
     "MODES",
     "OUTCOMES",
     "REDACTABLE",
+    "SCORING",
     "SKETCH_SIZE",
     "SUBMISSION_ID",
     "SUITE",
@@ -63,9 +65,11 @@ __all__ = [
     "Quotas",
     "Result",
     "RulesFile",
+    "Scoring",
     "append",
     "canonical_json",
     "check_additions",
+    "check_proof",
     "check_result",
     "derived_auto",
     "event_file",
@@ -84,6 +88,7 @@ __all__ = [
     "result_file",
     "result_stem",
     "results_directory",
+    "scoring_of",
     "show",
     "sign_result",
     "sketch",
@@ -105,9 +110,6 @@ MODES: Final = ("sweep", "reference", "rescore")
 
 OUTCOMES: Final = ("rejected", "deferred", "reserved", "scored", "void")
 """The outcomes of an event (spec §14.9.3)."""
-
-KNOWN_RULES: Final = ("2027.1-r1",)
-"""The rules versions; a test keeps them equal to `insbench.suite._scoring.RULES`."""
 
 LICENCE: Final = "CC0-1.0"
 """The licence of every submission (owner-approved, O7)."""
@@ -789,6 +791,44 @@ def has_deferral(events: Iterable[Event], pull_request: int, head_sha: str, code
     )
 
 
+def check_proof(events: Iterable[Event], pull_request: int, head_sha: str) -> Event | None:
+    """Return the first event that shows that a head commit had passed E504 (check).
+
+    Mode ``sweep`` counts E501 and E502, and reserves a slot, only for a head
+    commit for which it has found a completed check run of the author. GitHub
+    deletes the run after 90 days; the event stays and stands in for it (spec
+    §14.9.2). The other events show nothing of the kind: E503 is decided before
+    E504, E504 says that a condition does not hold, and the modes ``reference``
+    and ``rescore`` ask for no run.
+
+    Parameters
+    ----------
+    events : iterable of Event
+        The events of one suite, oldest first (`read_events`).
+    pull_request : int
+        The number of the pull request. Another pull request with the same
+        head commit has to pass E504 itself.
+    head_sha : str
+        Its head commit.
+
+    Returns
+    -------
+    Event or None
+        The first event of mode ``sweep`` for the pair that is ``reserved``,
+        ``void`` or ``deferred`` with E501 or E502; None if there is none.
+    """
+    return next(
+        (
+            event
+            for event in events
+            if (event.pull_request, event.head_sha) == (pull_request, head_sha)
+            and event.mode == "sweep"
+            and (event.outcome in ("reserved", "void") or event.codes in (("E501",), ("E502",)))
+        ),
+        None,
+    )
+
+
 def pending_reservations(events: Iterable[Event]) -> list[Event]:
     """Return the reservations that no later event completed or cancelled.
 
@@ -1269,6 +1309,61 @@ def verify_ledger(ledger: Path, suite: str, key: bytes) -> None:
 
 
 # --- the rules file --------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Scoring:
+    """The scoring constants of a rules version (spec §14.8.2, §14.8.6).
+
+    The fields are those of `insbench.suite.Rules` but its version. A field
+    that the pinned insbench of a scoring environment does not know stops the
+    scoring run.
+    """
+
+    floor: float
+    """Every world Score below it counts as the floor in a cell mean."""
+    hidden_decimals: int
+    """Decimals of the published mean and spread of a hidden cell."""
+    open_decimals: int
+    """Decimals of the published numbers of an open cell."""
+    pure_premium_power: float
+    """The Tweedie power of the pure premium."""
+
+
+SCORING: Final[Mapping[str, Scoring]] = MappingProxyType(
+    {"2027.1-r1": Scoring(0.0, hidden_decimals=2, open_decimals=4, pure_premium_power=1.5)}
+)
+"""Rules version -> its scoring constants; what the leaderboard scores with.
+
+The scoring environment of a suite pins a released insbench, which knows only the versions of
+its day, so a later version is entered here (spec §14.8.6). An entry is never changed or
+removed: results of the ledger name it. A test keeps the versions that insbench knows too equal
+to `insbench.suite._scoring.RULES`.
+"""
+
+KNOWN_RULES: Final = tuple(SCORING)
+"""The rules versions that a rules file may name."""
+
+
+def scoring_of(version: str) -> Scoring:
+    """Return the scoring constants of a rules version.
+
+    Parameters
+    ----------
+    version : str
+        The version, as a rules file or a result record names it.
+
+    Returns
+    -------
+    Scoring
+        Its constants.
+
+    Raises
+    ------
+    LedgerError
+        If `SCORING` does not hold the version.
+    """
+    return SCORING[_one_of(version, SCORING, "the rules version")]
 
 
 @dataclass(frozen=True)

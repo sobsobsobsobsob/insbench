@@ -62,8 +62,8 @@ def _is_real(value: object) -> bool:
 class Rules:
     """The scoring constants of one rules version (spec §14.8.2, §14.8.6).
 
-    Any change of a field is a new rules version with a new entry of `RULES`;
-    the entry of a published version is never changed.
+    Any change of a field is a new rules version; the constants of a published
+    version are never changed. The leaderboard keeps the table of all versions.
 
     Attributes
     ----------
@@ -99,7 +99,10 @@ class Rules:
 
 
 RULES: Mapping[str, Rules] = MappingProxyType({"2027.1-r1": Rules()})
-"""Every rules version by its name (spec §14.8.6); ``2027.1-r1`` is owner-approved (O7)."""
+"""The rules versions that this release knows, by name (spec §14.8.6).
+
+``2027.1-r1`` is owner-approved (O7).
+"""
 
 _DEFAULT_RULES: Final = RULES["2027.1-r1"]
 
