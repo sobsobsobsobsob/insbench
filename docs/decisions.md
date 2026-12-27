@@ -1489,7 +1489,8 @@ uses them (weight > 0), so it then depends on `n_vehicle_models` and
 
 Replaces the expected-winner criterion (D-028, D-030, D-048). Amended by
 D-097: both classes stay on the ten base features; at level 3, 1 − additive
-also holds the vehicle-model and postcode effects.
+also holds the vehicle-model and postcode effects. The acceptance worlds had
+been run once before, under the expected-winner criterion (D-250).
 
 - **Decision:**
   - The ceiling of a model class C on a dataset D is the largest Score any
@@ -9098,3 +9099,76 @@ evidence.
 - **What this completes.** X13, and with it the stage by the rule of `docs/acceptance.md`. X10 stays
   open: the overview's clause on an external participant is met only when an outside person has
   submitted without help. The preprint is the owner's (runbook step 26).
+
+## D-250 · 2026-12-26 · Figures, the last table and the appendices of the draft preprint
+
+- **The last table.** `reproducibility` was the only pending table of the draft. `make_tables.py` writes
+  it from the release record of 1.0.0 (gates G2 and G5, checks L1 to L3), the page Acceptance (X8 and
+  X11) and the jobs of spec §14.13.2. The Python and numpy versions of the hidden run (3.12.15 and
+  2.5.3) are written in the script: they come from `leaderboard/env/suite-2027.1.txt` at commit
+  814fdd4, and that file can get other versions later. The text says what the table does not show: the
+  hidden tasks were built again on Linux only, and the cards are not compared, about which
+  `insbench suite verify --full` of 1.0.0 complains on macOS (D-244, D-245). No table may be pending
+  any more.
+- **Four figures,** in `docs/paper/figures/`: the path from a world to a Score, the class ceilings by
+  cell, the family prior against the limit of R-FR1, and the frequency Scores of the reference entries
+  on the hidden and the open worlds. `docs/paper/make_figures.py` draws them from the generated tables,
+  so a chart cannot hold another number than the table beside it. Nothing was measured or fitted for
+  them.
+- **Why SVG from the standard library.** The same input gives the same bytes on every run, so a test
+  can compare the committed files, as it does for the tables. A plotting library would be a new
+  dependency, and its output changes with its version. SVG is text: the tests read the position of
+  every mark and compare it with the results pages.
+- **Print and colour.** A series is told from another by shape or lightness, not by the hue alone, and
+  labels are about 8 pt high in the text column of LaTeX.
+- **What it costs.** The PDF of LaTeX needs the program `rsvg-convert` from now on. The HTML preview
+  needs pandoc only, and a browser can print it to a PDF file.
+- **Claims.** The rule `cross-platform` of the must-not-claim list rested on "gate G2 has not run", which
+  is no longer true. Two rules take its place: `gates-not-run` and `reproducible-everywhere`. The rules
+  now read the words of the figures too. The rules `released` and `pypi` forbade to say that insbench
+  is published, which is true since the release (D-244). Three rules take their place: `not-released`,
+  `later-release`, which lapses with the next release, and `preprint-published`.
+- **Four appendices,** after the references, each with a letter and a link from the text: A the
+  notation, B the knobs, C the card, D the acceptance protocols. The tables of B and C come from the
+  package. For the knobs the script reads the docstring and the messages with which the package refuses
+  a value, and a test tries the limits. A new knob or a new key of the card therefore fails a test until
+  the paper has it.
+- **What D adds** to the table of the criteria: the steps of a stage, the origin of the thresholds, and
+  what did not go as planned (D-028, D-071, D-090, D-098, D-125, D-140, D-217). It says that only
+  minutes to a few hours lay between the commit of the thresholds and the run.
+- **The first acceptance run of v0.1.** The worlds 1000-1019 were run twice. The first run, on
+  2026-12-12, was under the expected-winner criterion (D-028) with `seed` 0; it held at levels 0 to 2
+  in 20 of 20 worlds. After the design review of the same day the generator (D-051 to D-056, D-063) and
+  the criteria (D-057) were changed, and the same worlds were run again at 3f1a7fd with `seed` =
+  `dgp_seed` (D-058). "Run once" in D-057 means this second run. So the worlds were not fresh for the
+  present criteria of v0.1, nor for those of v0.2, which were written that evening. The result of the
+  first run was found in the text of pull request #2 only. The paper said that the criteria were fixed
+  before the worlds were generated; it now tells both runs in Section 5, in Appendix D and in the
+  limitations. The page Acceptance and spec §9 say it too, and the page no longer says that the
+  benchmark tools refuse every acceptance world (D-155).
+- **Statements that a review found wrong** and that rules of the must-not-claim list now keep out: that
+  all protocols ran again for 1.0.0 (those of v0.1 to v0.4 did; the rules of family risk were judged
+  once), that the tools refuse to tune on acceptance worlds (on 1000-1019 and 2000-2019 the score table
+  only warns, D-155), that a card gives the share of the variance of a component (its shares belong to
+  model classes, spec §5.6), and that FR1 rests on the code alone (it gets the true total).
+- **Tables have numbers.** Every table has a caption, an identifier and a link with its number, like the
+  figures. Subsections have identifiers too. The metadata block makes the cells smaller, for HTML and
+  for LaTeX: three tables lost their last column in a printed PDF, and in LaTeX cells ran into each
+  other.
+- **Names.** Figure 3 calls its rows "Level 0" to "Level 4", because `L0` to `L4` are cells with other
+  worlds. The "second line" of spec §14.3.3 is the "estimated reach of the code" in the paper. Appendix
+  A joins the entries of the leaderboard with their classes.
+- **The abstract** went from 437 to 273 words. The two rules, the standard error at level 3 and the
+  dropped family are in the text only.
+- **One meaning for a symbol.** The list of symbols showed four with two meanings, and some that were
+  used before they were explained. The hash of a descriptor is now $d$ and not $h$; the fields of the
+  HMAC are $x_1$ to $x_k$ and not $f$; the function $h$ has the arguments $a$ and $b$ and not $\mu$; the
+  power of the Tweedie deviance has no letter, because $p$ is the $p$-value. The specification keeps its
+  own letters. The local checks L1 to L3 of the release record are "local 1" to "local 3" in the paper,
+  where `L1` to `L3` are cells. Tests keep the list complete.
+- **Alternatives:** matplotlib (rejected: see above); PNG or PDF files (rejected: larger, and no test can
+  read a number from them); a chart of the wider family (rejected: its two tables carry the point, and
+  four figures are enough); hidden and open Scores in two figures (rejected: the reader has to compare
+  them); a table of the knobs typed by hand (rejected: it would drift from the package); the appendices
+  before the references (rejected: a reader looks for the references right after the text); every key of
+  the card down to the last level (rejected: spec §13.11 has them).

@@ -3,29 +3,38 @@
 Usage, from the root of the repository, with insbench installed::
 
     python docs/paper/make_tables.py             # tables/*.md and the blocks of paper.md
-    python docs/paper/make_tables.py --out DIR   # the five tables only, into DIR
+    python docs/paper/make_tables.py --out DIR   # the eight tables only, into DIR
 
-Five tables are written: ``levels``, ``acceptance``, ``base_open``, ``family_risk`` and
-``hidden``. The knobs come from ``insbench.list_levels()``. Every other number is read from a
-document of the repository: ``docs/spec.md``, ``docs/decisions.md`` or one of the two results
-pages ``docs/results/suite-2027.1-open.md`` and ``docs/results/suite-2027.1-hidden.md``.
-The wording of the acceptance table is written here, and the script stops when one of its
-numbers does not appear in the section that the row names. No world is built and nothing is
-measured. The output depends on the documents and on the presets only, so two runs give the
-same bytes; ``tests/test_paper.py`` compares them with the committed files.
+Eight tables are written: ``levels``, ``acceptance``, ``base_open``, ``family_risk``, ``hidden``
+and ``reproducibility`` of the main text, ``knobs`` and ``card`` of the appendices. The knobs come
+from the package: their values from ``insbench.list_levels()``, their meaning from the docstring
+of ``insbench.config.Knobs`` and their range from the message with which the package refuses a
+value. The keys of the card are those of ``insbench.Card``. Every other number is
+read from a document of the repository: ``docs/spec.md``, ``docs/decisions.md``, one of the two
+results pages ``docs/results/suite-2027.1-open.md`` and ``docs/results/suite-2027.1-hidden.md``,
+or, for ``reproducibility``, the release record ``docs/release-records/1.0.0.md`` and the page
+``docs/acceptance.md``.
+The wording of the tables ``acceptance``, ``reproducibility`` and ``card`` is written here, and so
+are the two versions of ``HIDDEN_RUN``. The script stops when a number or a phrase that a row rests
+on is not in its source, or when the card has other keys. No world is built and nothing is
+measured. The output depends on the documents and on the package only, so two runs give the same
+bytes; ``tests/test_paper.py`` compares them with the committed files.
 
-The block ``reproducibility`` of the paper stays pending and is not touched.
+``make_figures.py`` draws the figures from the tables that this script writes.
 """
 
 from __future__ import annotations
 
 import argparse
+import inspect
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import insbench
+from insbench.card import SCHEMA_VERSION
+from insbench.config import Knobs, resolve_knobs
 
 PAPER_DIR = Path(__file__).resolve().parent
 DOCS = PAPER_DIR.parent
@@ -34,6 +43,8 @@ SPEC = DOCS / "spec.md"
 DECISIONS = DOCS / "decisions.md"
 RESULTS = DOCS / "results" / "suite-2027.1-open.md"
 HIDDEN_RESULTS = DOCS / "results" / "suite-2027.1-hidden.md"
+RECORD = DOCS / "release-records" / "1.0.0.md"
+ACCEPTANCE_PAGE = DOCS / "acceptance.md"
 
 CELLS = ("L0", "L1", "L2", "L3", "L4", "L4T")
 FIXED_COLUMNS = ("level", "name", "since", "available", "structure", "description")
@@ -105,15 +116,21 @@ def _table(text: str, *header: str) -> list[dict[str, str]]:
 # --- Writing Markdown ------------------------------------------------------------------------
 
 
-def _markdown(caption: str, header: Row, rows: Sequence[Row], widths: Sequence[int]) -> str:
-    """Return a pandoc pipe table; ``widths`` are the relative widths of wrapped columns."""
+def _markdown(
+    label: str, caption: str, header: Row, rows: Sequence[Row], widths: Sequence[int]
+) -> str:
+    """Return a pandoc pipe table; ``widths`` are the relative widths of wrapped columns.
+
+    The table stands in a division with the identifier ``tbl-<label>``, to which the text links:
+    pandoc gives a pipe table no identifier of its own.
+    """
     if any(len(row) != len(header) for row in (*rows, widths)):
-        raise ValueError(f"table {caption[:40]!r}: rows and widths need {len(header)} columns")
-    lines = [f"Table: {caption}", ""]
+        raise ValueError(f"table {label}: rows and widths need {len(header)} columns")
+    lines = [f"::: {{#tbl-{label}}}", f"Table: {caption}", ""]
     lines.append("| " + " | ".join(header) + " |")
     lines.append("| " + " | ".join("-" * width for width in widths) + " |")
     lines.extend("| " + " | ".join(row) + " |" for row in rows)
-    return "\n".join(lines)
+    return "\n".join([*lines, ":::"])
 
 
 # --- levels ------------------------------------------------------------------------------------
@@ -158,6 +175,7 @@ def levels() -> str:
     header = ["Knob", "Meaning", *(f"{record['level']} `{record['name']}`" for record in records)]
     rows = [[f"`{name}`", KNOB_MEANINGS[name], *values[name]] for name in varying]
     table = _markdown(
+        "levels",
         "The knobs that differ between the levels, from `insbench.list_levels()`.",
         header,
         rows,
@@ -165,6 +183,186 @@ def levels() -> str:
     )
     fixed = ", ".join(f"`{name}` {values[name][0]}" for name in knobs if name not in varying)
     return f"{table}\n\nThe other knobs have one value at every level: {fixed}.\n"
+
+
+# --- knobs -------------------------------------------------------------------------------------
+
+DEFAULT_LEVEL = int(inspect.signature(insbench.make_task).parameters["level"].default)
+
+# What the first sentence of a docstring holds besides the meaning of the knob: the accepted values,
+# which have a column of their own, references, and the letter that the specification uses.
+_LEFT_OUT = (
+    r" \((?:see|spec) [^)]*\)",
+    r",? in ``[\[(][^`]*[\])]``",
+    r": 0 \(off[^)]*\) or an integer .*",
+    r", from 0 to .*",
+    r": each ``>= 0``.*",
+    r"[,:] ``\"\w+\"``.*",
+    r"; a positive value requires .*",
+    r" with the id ``[^`]*``",
+    r"(?<=Drift|ation) ``\w+``(?= of)",
+    r"^(?:Observation knob ``\w+``|In ``\[[^`]*\]``): (?:the (?=probability))?",
+)
+# A docstring that gives the two values only.
+_BEFORE = {"interaction_order": "size of an interaction term: "}
+
+
+def _knob_meanings() -> dict[str, str]:
+    """Return the first sentence of every knob in the docstring of ``Knobs``."""
+    text = str(inspect.getdoc(Knobs)).split("Parameters\n----------\n")[1]
+    entries = re.findall(r"^(\w+) : .+\n((?: {4}.*\n|\n)+)", text, re.MULTILINE)
+    meanings = {}
+    for name, body in entries:
+        sentence = re.split(r"\.(?: |$)", " ".join(body.split()), maxsplit=1)[0]
+        for pattern in _LEFT_OUT:
+            sentence = re.sub(pattern, "", sentence)
+        sentence = _BEFORE.get(name, "") + sentence.replace("``", "`")
+        meanings[name] = sentence[0].upper() + sentence[1:]
+    return meanings
+
+
+def _refusal(**overrides: object) -> str:
+    """Return the message with which the package refuses these values; no world is built."""
+    try:
+        resolve_knobs(DEFAULT_LEVEL, overrides)
+    except ValueError as error:
+        return str(error)
+    raise LookupError(f"the package accepts {overrides}")
+
+
+def _spelled(number: str) -> str:
+    """Write a limit without an exponent; no line may break between its thousands."""
+    value = float(number)
+    if value >= 10_000:
+        return f"{value:,.0f}".replace(",", "\u00a0")
+    return f"{value:.6f}".rstrip("0") if 0 < abs(value) < 0.001 else number
+
+
+def _allowed(name: str, default: object) -> str:
+    """Return the values that a knob accepts, read from the refusal of a value outside."""
+    if name == "weights":
+        for wrong, reason in (((-1, 1, 1), ">= 0"), ((1, 1, 1), "sum to 1"), ((1, 0), "three")):
+            _found(rf"({reason})", _refusal(weights=wrong), "the refusal of weights")
+        return "three numbers of at least 0 with the sum 1"
+    if name == "n_interactions":
+        pairs, triples = (
+            _found(
+                r"from (0 to \d+)", _refusal(n_interactions=-5, interaction_order=order), "Knobs"
+            )
+            for order in (2, 3)
+        )
+        return f"{pairs} pairs or {triples} triples"
+    if isinstance(default, str):
+        message = _refusal(**{name: "none of them"}).split(", got ")[0]
+        *first, last = (f"`{value}`" for value in re.findall(r"'(\w+)'", message))
+        return f"{', '.join(first)} or {last}"
+    message = _refusal(**{name: -5}).split(", got ")[0]
+    interval = re.fullmatch(rf"{name} must be in ([\[(])(\S+), (\S+)\]", message)
+    if interval:
+        low, high = _spelled(interval[2]), _spelled(interval[3])
+        return f"above {low}, at most {high}" if interval[1] == "(" else f"{low} to {high}"
+    return _found(rf"^{name} must be (.+)$", message, "the refusal of a knob")
+
+
+def knobs() -> str:
+    """Return every knob with its default, the values that it accepts and its meaning."""
+    presets = insbench.list_levels().set_index("level")
+    names = [name for name in presets.columns if name not in FIXED_COLUMNS]
+    default, meanings = presets.loc[DEFAULT_LEVEL], _knob_meanings()
+    if list(meanings) != names:
+        raise LookupError("the docstring of Knobs and list_levels() name other knobs")
+    table = _markdown(
+        "knobs",
+        f"The {len(names)} knobs of a world, from the package: the value of level {DEFAULT_LEVEL}, "
+        "which `make_task` uses when no level is given, the values that a knob accepts and what it "
+        "sets.",
+        ["Knob", "Default", "Accepted values", "What it sets"],
+        [
+            [f"`{name}`", _knob(default[name]), _allowed(name, default[name]), meanings[name]]
+            for name in names
+        ],
+        [23, 11, 24, 52],
+    )
+    for wrong, reason in (
+        ({"weights": (0.5, 0, 0.5), "n_interactions": 0}, "must be at least 1 when the inter"),
+        ({"vehicle_model_weight": 0.1}, "requires n_vehicle_models > 0"),
+        ({"postcode_weight": 0.1}, "requires n_postcodes > 0"),
+        ({"frailty_var": 1, "freq_sev_dependence": -0.5}, r"must be > -1/\(2 frailty_var\)"),
+    ):
+        _found(f"({reason})", _refusal(**wrong), "the refusal of two knobs")
+    note = (
+        "Three rules tie knobs together. A positive weight of `inter` needs at least one "
+        "interaction term. A positive weight of the vehicle models or of the postcodes needs a "
+        "positive number of them. With a positive `frailty_var`, `freq_sev_dependence` must be "
+        "larger than -0.5 divided by `frailty_var`."
+    )
+    return f"{table}\n\n{note}\n"
+
+
+# --- card --------------------------------------------------------------------------------------
+
+# The keys of a card in their order, and what a reader of the paper needs to know of each. The
+# names inside a text are keys of that part; tests/test_paper.py looks them up in a real card.
+CARD: Sequence[tuple[tuple[str, ...], str]] = (
+    (("schema_version",), f"the version of this layout, {SCHEMA_VERSION}"),
+    (("insbench_version", "numpy_version"), "the versions that generated the task"),
+    (("level",), "the level whose knobs were the starting point"),
+    (("n_policies",), "the number of policies"),
+    (("dgp_seed", "seed"), "the seed of the world and the seed of the sample"),
+    (("knobs",), "the values of all {knobs} knobs, changes against the level included"),
+    (
+        ("feature_dag",),
+        "how the clean records are drawn: the rating features, vehicle models, postcodes and start "
+        "dates in `features`, then `noise_features` and `exposure`",
+    ),
+    (
+        ("world",),
+        "the truth: every constant of the frequency, among them the `components` with their "
+        "weights, coefficients and curves, the intercept `beta_0` and the `linear_coefficients`; "
+        "the same for the amounts in `severity`; the calendar with drift and inflation in "
+        "`timeline`; and statistics on the reference sample in `reference`, among them the "
+        "`shares` of the variance: `linear`, `nonlinear`, `vehicle_model`, `postcode` and "
+        "`interaction`",
+    ),
+    (
+        ("corruption",),
+        "how the data defects are made, one block each for `errors`, `exposure`, `missing` and "
+        "`duplicates`; empty (null) when every defect is switched off",
+    ),
+    (
+        ("calibration",),
+        "`targets`, what the knobs aim at, and `achieved`, what the portfolio has: for example "
+        "`expected_frequency`, `observed_frequency`, `oracle_gini`, the figures `by_start_year` "
+        "and the defects that occurred in `observed`",
+    ),
+    (("data_license",), "`CC0-1.0`"),
+    (("disclaimer",), "the data are synthetic and must not be used to set real premiums"),
+)
+
+
+def card() -> str:
+    """Return the keys of a card with what they hold."""
+    values = resolve_knobs(DEFAULT_LEVEL).to_dict()
+    # A card with an empty world, which gives the keys in the order of the file.
+    empty = insbench.Card("1", "1", DEFAULT_LEVEL, 1, 0, 0, values, {}, {}, {}).to_dict()
+    if [key for keys, _ in CARD for key in keys] != list(empty):
+        raise LookupError(f"CARD and the keys of a card differ: {list(empty)}")
+    if (("data_license",), f"`{empty['data_license']}`") not in CARD:
+        raise LookupError(f"the licence of a card is {empty['data_license']}")
+    return (
+        _markdown(
+            "card",
+            f"The keys of `card.json` in their order (schema {SCHEMA_VERSION}, from "
+            "`insbench.Card`). Names in the second column are keys inside the part.",
+            ["Key", "What it holds"],
+            [
+                [", ".join(f"`{key}`" for key in keys), text.format(knobs=len(values))]
+                for keys, text in CARD
+            ],
+            [32, 78],
+        )
+        + "\n"
+    )
 
 
 # --- acceptance --------------------------------------------------------------------------------
@@ -335,7 +533,7 @@ ACCEPTANCE: Sequence[tuple[str, str, str, str, str, tuple[str, ...]]] = (
     (
         "v0.4",
         "L4.3: vehicle-model and postcode share at least 0.08; one minus additive at least "
-        "0.08; the oracle frozen in time loses out of time; the severity tail is on",
+        "0.08; the frozen-time oracle loses out of time; the severity tail is on",
         "3000-3019",
         "smallest share 0.160; smallest value 0.268; smallest loss 0.0098; tail on in 20 of 20 "
         "worlds",
@@ -379,6 +577,7 @@ def acceptance() -> str:
     if rerun not in _plain(_source("§13.12")):
         raise LookupError(f"{rerun!r} is not in §13.12")
     table = _markdown(
+        "acceptance",
         "The acceptance criteria of v0.1 to v0.4 and their recorded results. A criterion must "
         "hold in every world of the row unless it names a smaller number. Worlds are given by "
         "their `dgp_seed`.",
@@ -426,6 +625,7 @@ def base_open() -> str:
     header = ["Entry", *CELLS]
     widths = [22, *[18] * len(CELLS)]
     scores = _markdown(
+        "open-frequency",
         "Frequency Scores on the open tasks of `suite-2027.1`: mean ± standard deviation over "
         "the 8 open worlds of a cell, one fit per world. A Score below 0 counts as 0; (n*) is "
         "the number of worlds in which that happened. The last two rows are class ceilings, not "
@@ -436,6 +636,7 @@ def base_open() -> str:
     )
     above = ", ".join(f"{_worlds_above(page['Frequency'], cell)} (`{cell}`)" for cell in CELLS)
     amounts = _markdown(
+        "open-amounts",
         "Severity and pure premium on the same tasks, in the same form. The Score of "
         "`baseline-null` is 0 in every cell and is left out.",
         ["Target", *header],
@@ -451,6 +652,7 @@ def base_open() -> str:
     halves = _table(_slice(RESULTS, "Resolution, frequency$"), "Pair", *CELLS)
     names = [f"{first} {MINUS} {second}" for first, second in PAIRS]
     resolution = _markdown(
+        "open-pairs",
         "Paired differences of the frequency Score, first entry minus second: mean ± standard "
         "deviation over the 8 open worlds, and in brackets the half-width of the 95 % interval "
         "(Student t) that a mean difference over the 12 hidden worlds of the cell would have if "
@@ -502,6 +704,7 @@ def family_risk() -> str:
             ]
         )
     prior = _markdown(
+        "prior",
         "The rule R-FR1 (run W3 of the specification) on the 1000 family worlds 10000-10999 of "
         "each level. The limit is "
         f"{reference} minus 0.08, with {reference} from the tuning worlds 0-19. The standard "
@@ -522,6 +725,7 @@ def family_risk() -> str:
     )
     informative = {"true": "yes", "false": "no"}
     dictionary = _markdown(
+        "dictionary",
         "The rule R-FR2 (run W4 of the specification) on the 8 open tasks of each cell, and the "
         "resulting mark. R-FR2 "
         "holds when FR2 is at most -0.02. A cell is marked when one of the two rules fails.",
@@ -564,6 +768,7 @@ def hidden() -> str:
     header = ["Entry", *CELLS]
     widths = [22, *[18] * len(CELLS)]
     scores = _markdown(
+        "hidden-frequency",
         "Frequency Scores of the reference entries on the hidden tasks of `suite-2027.1`, as the "
         "leaderboard publishes them: mean ± standard deviation over the 12 hidden worlds of a "
         "cell, to two decimals. A Score below 0 counts as 0; (n*) is the number of worlds in "
@@ -573,6 +778,7 @@ def hidden() -> str:
         widths,
     )
     amounts = _markdown(
+        "hidden-amounts",
         "Severity and pure premium on the same tasks, in the same form. The Score of "
         "`baseline-null` is 0 in every cell and is left out.",
         ["Target", *header],
@@ -587,6 +793,7 @@ def hidden() -> str:
     gap = f"Open {MINUS} hidden"
     gaps = [(target, row) for target in TARGETS for row in _table(page[target], gap, *CELLS)]
     differences = _markdown(
+        "differences",
         "Mean Score over the 8 open worlds minus mean Score over the 12 hidden worlds; a plus "
         "sign means a lower Score on the hidden worlds. In brackets the same difference in "
         "standard errors, from the two standard deviations over worlds.",
@@ -600,6 +807,7 @@ def hidden() -> str:
         _slice(HIDDEN_RESULTS, "Differences of more than two standard errors$"), *columns
     )
     exceptions = _markdown(
+        "exceptions",
         "The differences of more than two standard errors. The last column is the range that is "
         "left when the hidden mean and the hidden standard deviation are each up to 0.005 away "
         "from the printed number.",
@@ -616,6 +824,108 @@ def hidden() -> str:
     return f"{scores}\n\n{amounts}\n\n{differences}\n\n{exceptions}\n\n{note}\n"
 
 
+# --- reproducibility -----------------------------------------------------------------------------
+
+SYSTEMS = {"Linux": "ubuntu-24.04", "macOS": "macos-15", "Windows": "windows-2025"}
+# Python and numpy of the hidden run of G5, from leaderboard/env/suite-2027.1.txt as it was at the
+# commit of the run. They are written here because that file can get other versions later.
+HIDDEN_RUN = ("814fdd4", "3.12.15", "2.5.3")
+
+
+def _found(pattern: str, text: str, where: str) -> str:
+    """Return the first group of ``pattern`` in ``text``, or stop."""
+    match = re.search(pattern, " ".join(text.split()))
+    if match is None:
+        raise LookupError(f"{where} does not say {pattern!r}")
+    return match.group(1)
+
+
+def _runs(gate: Mapping[str, str]) -> list[str]:
+    """Return the runs of a green gate of the release record as links."""
+    if gate["Result"] != "green":
+        raise LookupError(f"{gate['Gate']} is not green in {RECORD.name}")
+    return [
+        f"[{number}]({url}{number})"
+        for url, number in re.findall(r"(https://\S+?/actions/runs/)(\d+)", gate["Run"])
+    ]
+
+
+def reproducibility() -> str:
+    """Return what gates G2 and G5 and the local checks of 1.0.0 (L1 to L3) compared."""
+    record = _read(RECORD)
+    gates = {row["Gate"]: row for row in _table(record, "Gate", "Run", "Result")}
+    local = {row["Check"]: row for row in _table(record, "Check", "Versions", "Result")}
+    tagged = _found(r"Tagged commit: ([0-9a-f]{7})", record, RECORD.name)
+    before = _found(r"at commit ([0-9a-f]{7}), on macOS arm64", record, RECORD.name)
+    numpys = _found(r"Verified numpy releases: ([\d., ]*\d)", record, RECORD.name).split(", ")
+    lowest, *middle, newest = numpys
+
+    # What the jobs of G2 cover: the cells that the specification lists
+    jobs = {row["Job"].strip("`"): row for row in _table(_source("§14.13.2"), "Job", "Cells")}
+    for job in ("golden", "golden-numpy"):
+        for image in SYSTEMS.values():
+            _found(rf"(`{image}`)", jobs[job]["Cells"], f"spec §14.13.2, {job}")
+    cells, where = jobs["golden"]["Cells"], "spec §14.13.2, golden"
+    old = _found(
+        rf"Python ([\d.]+) with `lowest-direct` \(numpy {re.escape(lowest)}\)", cells, where
+    )
+    new = _found(r"Python ([\d.]+) with `highest`", cells, where)
+    between = _found(
+        rf"numpy {re.escape(', '.join(middle))}, Python ([\d.]+)",
+        jobs["golden-numpy"]["Cells"],
+        "spec §14.13.2, golden-numpy",
+    )
+    page = _read(ACCEPTANCE_PAGE)
+    done = "48 open tasks on three systems and 72 hidden tasks, (0 mismatches)"
+    clean = _found(done, page, ACCEPTANCE_PAGE.name)
+    commit, *pinned = HIDDEN_RUN
+    if commit != tagged:
+        raise LookupError(f"HIDDEN_RUN is of {commit}, but {RECORD.name} is of {tagged}")
+
+    snapshots = "every golden snapshot and the frozen digests of version 1"
+    columns = "tasks of `suite-2027.1` built again; the digest of every column against the manifest"
+    (golden,), (opened, hidden_run) = _runs(gates["G2"]), _runs(gates["G5"])
+    three, ends = ", ".join(SYSTEMS), [f"{old}, {new}", f"{lowest}, {newest}"]
+    rows = [
+        ["G2", three, old, f"{lowest} (lowest)", snapshots, "green"],
+        ["G2", three, between, ", ".join(middle), snapshots, "green"],
+        ["G2", three, new, f"{newest} (newest)", snapshots, "green"],
+        ["G5", three, *ends, f"the 48 open {columns}", f"green, {clean}"],
+        ["G5", "Linux", *pinned, f"the 72 hidden {columns}", f"green, {clean}"],
+    ]
+    compared = {
+        "L1": ("macOS on arm64", "the whole fast suite"),
+        "L2": ("macOS on arm64", "the frozen-data tests"),
+        "L3": ("macOS, x86-64 build under emulation", "the frozen-data tests"),
+    }
+    for number, (check, (system, tests)) in enumerate(compared.items(), start=1):
+        what = _found(rf"\| X8 \| ({tests}) [^|]*\({check}\)", page, ACCEPTANCE_PAGE.name)
+        versions = local[check]["Versions"]
+        python = _found(r"Python ([\d.]+)", versions, f"{RECORD.name}, {check}")
+        numpy = _found(r"numpy ([\d.]+(?:, [\d.]+)*(?: and [\d.]+)?)", versions, RECORD.name)
+        if ("x86-64" in versions) != ("x86-64" in system):
+            raise LookupError(f"{RECORD.name}, {check}: another processor than in the table")
+        numpy = numpy.replace(" and ", ", ")
+        # The paper does not use the names L1 to L3, which are also names of cells.
+        rows.append([f"local {number}", system, python, numpy, what, local[check]["Result"]])
+    images = ", ".join(f"`{image}`" for image in SYSTEMS.values())
+    table = _markdown(
+        "platforms",
+        "Where the data of insbench 1.0.0 were generated again and compared. G2 and G5 are gates "
+        f"of the release: runs of GitHub Actions on the tagged commit `{tagged}`, on the machines "
+        f"{images}. The three local checks were made before the release, on commit `{before}`; "
+        "they do not stand in for a gate.",
+        ["Check", "System", "Python", "numpy", "What was compared", "Result"],
+        rows,
+        [8, 17, 10, 13, 34, 18],
+    )
+    note = (
+        f"The runs: {golden} for G2, {opened} for the open tasks of G5 and {hidden_run} for the "
+        "hidden ones."
+    )
+    return f"{table}\n\n{note}\n"
+
+
 # --- Command line ----------------------------------------------------------------------------
 
 TABLES: Mapping[str, Callable[[], str]] = {
@@ -624,6 +934,9 @@ TABLES: Mapping[str, Callable[[], str]] = {
     "base_open": base_open,
     "family_risk": family_risk,
     "hidden": hidden,
+    "reproducibility": reproducibility,
+    "knobs": knobs,
+    "card": card,
 }
 
 

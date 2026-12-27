@@ -21,6 +21,13 @@ not change within a major version, so "Data changes" stays empty in every
   has ended: an entry for `suite-practice` is no longer scored, and the guide "How to submit" uses
   `suite-2027.1` (D-247).
 - `docs/results/suite-2027.1-hidden.md`: the results of the reference rows on the hidden tasks (D-247).
+- The draft preprint in `docs/paper`, still not published, has four figures and the table of the
+  platforms, which was the last one missing. `docs/paper/make_figures.py` draws the figures from the
+  tables with the standard library; a test compares the files byte for byte (D-250).
+- Four appendices of the draft preprint: the notation, the 29 knobs with the values that they accept,
+  the keys of `card.json` and the acceptance protocols with their failures. The tables of the knobs
+  and of the card are written from the package. The draft also tells that the acceptance worlds of
+  v0.1 were run twice, which only a pull request had recorded (D-250).
 
 ### Changed
 

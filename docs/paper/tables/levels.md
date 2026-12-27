@@ -1,3 +1,4 @@
+::: {#tbl-levels}
 Table: The knobs that differ between the levels, from `insbench.list_levels()`.
 
 | Knob | Meaning | 0 `glm` | 1 `smooth` | 2 `interactions` | 3 `geography` | 4 `real_life` |
@@ -20,5 +21,6 @@ Table: The knobs that differ between the levels, from `insbench.list_levels()`.
 | `error_rate` | probability of an input error in an eligible cell | 0 | 0 | 0 | 0 | 0.045 |
 | `duplicate_rate` | probability that a policy has a duplicate record | 0 | 0 | 0 | 0 | 0.01 |
 | `exposure_error_rate` | probability that a recorded exposure is an artefact | 0 | 0 | 0 | 0 | 0.0124 |
+:::
 
 The other knobs have one value at every level: `target_freq` 0.1, `signal_strength` 0.6, `interaction_order` 2, `dependence_strength` 1, `full_year_share` 0.25, `target_sev` 2000, `sev_signal_strength` 0.3, `severity_family` `gamma`, `tail_alpha` 2.5, `freq_sev_dependence` 0, `spatial_range` 0.15.

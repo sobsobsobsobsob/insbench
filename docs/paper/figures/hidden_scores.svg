@@ -1,0 +1,445 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="554" viewBox="0 0 640 554" role="img" aria-labelledby="hidden_scores-title hidden_scores-desc" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif" font-size="15">
+<title id="hidden_scores-title">Frequency Scores of the reference entries on the hidden and the open worlds</title>
+<desc id="hidden_scores-desc">From docs/paper/tables/hidden.md and docs/paper/tables/base_open.md. The entry baseline-null has 0 everywhere and is left out. Written by docs/paper/make_figures.py; do not edit.</desc>
+<rect x="0" y="0" width="640" height="554" fill="#ffffff" stroke="none"/>
+<circle cx="20" cy="15" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="4" y1="15" x2="36" y2="15" stroke="#0f4a96" stroke-width="2.5"/>
+<text x="44" y="20" text-anchor="start" fill="#191919">12 hidden worlds</text>
+<line x1="184" y1="15" x2="216" y2="15" stroke="#191919" stroke-width="1.2"/>
+<polygon points="195.5,15 200,10.5 204.5,15 200,19.5" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+<text x="224" y="20" text-anchor="start" fill="#191919">8 open worlds</text>
+<text x="636" y="20" text-anchor="end" fill="#555555">whisker: ± one standard deviation</text>
+<g id="panel-L0">
+<text x="140" y="56" text-anchor="start" font-weight="bold" fill="#191919">L0</text>
+<text x="172" y="56" text-anchor="start" fill="#191919">glm</text>
+<line x1="146.91" y1="66" x2="146.91" y2="252" stroke="#d9d9d9" stroke-width="1"/>
+<text x="146.91" y="269" text-anchor="middle" fill="#555555">0</text>
+<line x1="216" y1="66" x2="216" y2="252" stroke="#d9d9d9" stroke-width="1"/>
+<text x="216" y="269" text-anchor="middle" fill="#555555">0.5</text>
+<line x1="285.09" y1="66" x2="285.09" y2="252" stroke="#d9d9d9" stroke-width="1"/>
+<text x="285.09" y="269" text-anchor="middle" fill="#555555">1</text>
+<text x="4" y="86.5" text-anchor="start" fill="#191919">baseline-glm</text>
+<g>
+<title>baseline-glm, L0, hidden: 0.99 ± 0.00</title>
+<circle cx="283.71" cy="75.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="283.71" y1="75.5" x2="283.71" y2="75.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glm, L0, open: 0.9904 ± 0.0019</title>
+<line x1="283.5" y1="87.5" x2="284.03" y2="87.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="279.26,87.5 283.76,83 288.26,87.5 283.76,92" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<text x="4" y="117.5" text-anchor="start" fill="#191919">baseline-gam</text>
+<g>
+<title>baseline-gam, L0, hidden: 0.97 ± 0.00</title>
+<circle cx="280.95" cy="106.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="280.95" y1="106.5" x2="280.95" y2="106.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-gam, L0, open: 0.9758 ± 0.0043</title>
+<line x1="281.15" y1="118.5" x2="282.34" y2="118.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="277.25,118.5 281.75,114 286.25,118.5 281.75,123" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<text x="4" y="148.5" text-anchor="start" fill="#191919">baseline-lightgbm</text>
+<g>
+<title>baseline-lightgbm, L0, hidden: 0.93 ± 0.01</title>
+<circle cx="275.42" cy="137.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="274.04" y1="137.5" x2="276.8" y2="137.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-lightgbm, L0, open: 0.9338 ± 0.0089</title>
+<line x1="274.71" y1="149.5" x2="277.17" y2="149.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="271.44,149.5 275.94,145 280.44,149.5 275.94,154" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<text x="4" y="179.5" text-anchor="start" fill="#191919">baseline-glmm</text>
+<g>
+<title>baseline-glmm, L0, hidden: 0.99 ± 0.00</title>
+<circle cx="283.71" cy="168.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="283.71" y1="168.5" x2="283.71" y2="168.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glmm, L0, open: 0.9904 ± 0.0019</title>
+<line x1="283.5" y1="180.5" x2="284.03" y2="180.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="279.26,180.5 283.76,176 288.26,180.5 283.76,185" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<text x="4" y="210.5" text-anchor="start" fill="#191919">family-prior</text>
+<g>
+<title>family-prior, L0, hidden: 0.90 ± 0.07</title>
+<circle cx="271.27" cy="199.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="261.6" y1="199.5" x2="280.95" y2="199.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-prior, L0, open: 0.9306 ± 0.0245</title>
+<line x1="272.12" y1="211.5" x2="278.89" y2="211.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="271,211.5 275.5,207 280,211.5 275.5,216" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<text x="4" y="241.5" text-anchor="start" fill="#191919">family-dictionary</text>
+<g>
+<title>family-dictionary, L0, hidden: 0.93 ± 0.01</title>
+<circle cx="275.42" cy="230.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="274.04" y1="230.5" x2="276.8" y2="230.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-dictionary, L0, open: 0.9358 ± 0.0082</title>
+<line x1="275.09" y1="242.5" x2="277.35" y2="242.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="271.72,242.5 276.22,238 280.72,242.5 276.22,247" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+</g>
+<g id="panel-L1">
+<text x="310" y="56" text-anchor="start" font-weight="bold" fill="#191919">L1</text>
+<text x="342" y="56" text-anchor="start" fill="#191919">smooth</text>
+<line x1="316.91" y1="66" x2="316.91" y2="252" stroke="#d9d9d9" stroke-width="1"/>
+<text x="316.91" y="269" text-anchor="middle" fill="#555555">0</text>
+<line x1="386" y1="66" x2="386" y2="252" stroke="#d9d9d9" stroke-width="1"/>
+<text x="386" y="269" text-anchor="middle" fill="#555555">0.5</text>
+<line x1="455.09" y1="66" x2="455.09" y2="252" stroke="#d9d9d9" stroke-width="1"/>
+<text x="455.09" y="269" text-anchor="middle" fill="#555555">1</text>
+<g>
+<title>baseline-glm, L1, hidden: 0.78 ± 0.08</title>
+<circle cx="424.69" cy="75.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="413.64" y1="75.5" x2="435.75" y2="75.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glm, L1, open: 0.8397 ± 0.0244</title>
+<line x1="429.57" y1="87.5" x2="436.31" y2="87.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="428.44,87.5 432.94,83 437.44,87.5 432.94,92" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-gam, L1, hidden: 0.97 ± 0.04</title>
+<circle cx="450.95" cy="106.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="445.42" y1="106.5" x2="456.47" y2="106.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-gam, L1, open: 0.9817 ± 0.0022</title>
+<line x1="452.26" y1="118.5" x2="452.87" y2="118.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="448.06,118.5 452.56,114 457.06,118.5 452.56,123" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-lightgbm, L1, hidden: 0.95 ± 0.01</title>
+<circle cx="448.18" cy="137.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="446.8" y1="137.5" x2="449.56" y2="137.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-lightgbm, L1, open: 0.9511 ± 0.0036</title>
+<line x1="447.84" y1="149.5" x2="448.83" y2="149.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="443.83,149.5 448.33,145 452.83,149.5 448.33,154" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-glmm, L1, hidden: 0.78 ± 0.08</title>
+<circle cx="424.69" cy="168.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="413.64" y1="168.5" x2="435.75" y2="168.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glmm, L1, open: 0.8397 ± 0.0244</title>
+<line x1="429.57" y1="180.5" x2="436.31" y2="180.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="428.44,180.5 432.94,176 437.44,180.5 432.94,185" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>family-prior, L1, hidden: 0.93 ± 0.10</title>
+<circle cx="445.42" cy="199.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="431.6" y1="199.5" x2="459.24" y2="199.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-prior, L1, open: 0.9595 ± 0.0216</title>
+<line x1="446.51" y1="211.5" x2="452.48" y2="211.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="444.99,211.5 449.49,207 453.99,211.5 449.49,216" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>family-dictionary, L1, hidden: 0.95 ± 0.01</title>
+<circle cx="448.18" cy="230.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="446.8" y1="230.5" x2="449.56" y2="230.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-dictionary, L1, open: 0.9463 ± 0.0063</title>
+<line x1="446.8" y1="242.5" x2="448.54" y2="242.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="443.17,242.5 447.67,238 452.17,242.5 447.67,247" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+</g>
+<g id="panel-L2">
+<text x="480" y="56" text-anchor="start" font-weight="bold" fill="#191919">L2</text>
+<text x="512" y="56" text-anchor="start" fill="#191919">interactions</text>
+<line x1="486.91" y1="66" x2="486.91" y2="252" stroke="#d9d9d9" stroke-width="1"/>
+<text x="486.91" y="269" text-anchor="middle" fill="#555555">0</text>
+<line x1="556" y1="66" x2="556" y2="252" stroke="#d9d9d9" stroke-width="1"/>
+<text x="556" y="269" text-anchor="middle" fill="#555555">0.5</text>
+<line x1="625.09" y1="66" x2="625.09" y2="252" stroke="#d9d9d9" stroke-width="1"/>
+<text x="625.09" y="269" text-anchor="middle" fill="#555555">1</text>
+<g>
+<title>baseline-glm, L2, hidden: 0.72 ± 0.03</title>
+<circle cx="586.4" cy="75.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="582.25" y1="75.5" x2="590.55" y2="75.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glm, L2, open: 0.7014 ± 0.0481</title>
+<line x1="577.18" y1="87.5" x2="590.48" y2="87.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="579.33,87.5 583.83,83 588.33,87.5 583.83,92" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-gam, L2, hidden: 0.74 ± 0.02</title>
+<circle cx="589.16" cy="106.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="586.4" y1="106.5" x2="591.93" y2="106.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-gam, L2, open: 0.7343 ± 0.0372</title>
+<line x1="583.24" y1="118.5" x2="593.52" y2="118.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="583.88,118.5 588.38,114 592.88,118.5 588.38,123" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-lightgbm, L2, hidden: 0.90 ± 0.01</title>
+<circle cx="611.27" cy="137.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="609.89" y1="137.5" x2="612.65" y2="137.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-lightgbm, L2, open: 0.8998 ± 0.0237</title>
+<line x1="607.97" y1="149.5" x2="614.52" y2="149.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="606.75,149.5 611.25,145 615.75,149.5 611.25,154" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-glmm, L2, hidden: 0.72 ± 0.03</title>
+<circle cx="586.4" cy="168.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="582.25" y1="168.5" x2="590.55" y2="168.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glmm, L2, open: 0.7014 ± 0.0481</title>
+<line x1="577.18" y1="180.5" x2="590.48" y2="180.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="579.33,180.5 583.83,176 588.33,180.5 583.83,185" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>family-prior, L2, hidden: 0.76 ± 0.02</title>
+<circle cx="591.93" cy="199.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="589.16" y1="199.5" x2="594.69" y2="199.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-prior, L2, open: 0.7272 ± 0.0590</title>
+<line x1="579.24" y1="211.5" x2="595.55" y2="211.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="582.89,211.5 587.39,207 591.89,211.5 587.39,216" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>family-dictionary, L2, hidden: 0.92 ± 0.03</title>
+<circle cx="614.04" cy="230.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="609.89" y1="230.5" x2="618.18" y2="230.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-dictionary, L2, open: 0.9166 ± 0.0131</title>
+<line x1="611.76" y1="242.5" x2="615.38" y2="242.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="609.07,242.5 613.57,238 618.07,242.5 613.57,247" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+</g>
+<g id="panel-L3">
+<text x="140" y="308" text-anchor="start" font-weight="bold" fill="#191919">L3</text>
+<text x="172" y="308" text-anchor="start" fill="#191919">geography</text>
+<line x1="146.91" y1="318" x2="146.91" y2="504" stroke="#d9d9d9" stroke-width="1"/>
+<text x="146.91" y="521" text-anchor="middle" fill="#555555">0</text>
+<line x1="216" y1="318" x2="216" y2="504" stroke="#d9d9d9" stroke-width="1"/>
+<text x="216" y="521" text-anchor="middle" fill="#555555">0.5</text>
+<line x1="285.09" y1="318" x2="285.09" y2="504" stroke="#d9d9d9" stroke-width="1"/>
+<text x="285.09" y="521" text-anchor="middle" fill="#555555">1</text>
+<text x="4" y="338.5" text-anchor="start" fill="#191919">baseline-glm</text>
+<g>
+<title>baseline-glm, L3, hidden: 0.12 ± 0.07</title>
+<circle cx="163.49" cy="327.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="153.82" y1="327.5" x2="173.16" y2="327.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glm, L3, open: 0.1514 ± 0.0691</title>
+<line x1="158.28" y1="339.5" x2="177.38" y2="339.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="163.33,339.5 167.83,335 172.33,339.5 167.83,344" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<text x="4" y="369.5" text-anchor="start" fill="#191919">baseline-gam</text>
+<g>
+<title>baseline-gam, L3, hidden: 0.13 ± 0.08</title>
+<circle cx="164.87" cy="358.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="153.82" y1="358.5" x2="175.93" y2="358.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-gam, L3, open: 0.1626 ± 0.0722</title>
+<line x1="159.4" y1="370.5" x2="179.35" y2="370.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="164.88,370.5 169.38,366 173.88,370.5 169.38,375" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<text x="4" y="400.5" text-anchor="start" fill="#191919">baseline-lightgbm</text>
+<g>
+<title>baseline-lightgbm, L3, hidden: 0.77 ± 0.03</title>
+<circle cx="253.31" cy="389.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="249.16" y1="389.5" x2="257.45" y2="389.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-lightgbm, L3, open: 0.7692 ± 0.0223</title>
+<line x1="250.12" y1="401.5" x2="256.28" y2="401.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="248.7,401.5 253.2,397 257.7,401.5 253.2,406" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<text x="4" y="431.5" text-anchor="start" fill="#191919">baseline-glmm</text>
+<g>
+<title>baseline-glmm, L3, hidden: 0.65 ± 0.03</title>
+<circle cx="236.73" cy="420.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="232.58" y1="420.5" x2="240.87" y2="420.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glmm, L3, open: 0.6683 ± 0.0152</title>
+<line x1="237.16" y1="432.5" x2="241.36" y2="432.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="234.76,432.5 239.26,428 243.76,432.5 239.26,437" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<text x="4" y="462.5" text-anchor="start" fill="#191919">family-prior</text>
+<g>
+<title>family-prior, L3, hidden: 0.60 ± 0.05</title>
+<circle cx="229.82" cy="451.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="222.91" y1="451.5" x2="236.73" y2="451.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-prior, L3, open: 0.6279 ± 0.0448</title>
+<line x1="227.48" y1="463.5" x2="239.86" y2="463.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="229.17,463.5 233.67,459 238.17,463.5 233.67,468" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<text x="4" y="493.5" text-anchor="start" fill="#191919">family-dictionary</text>
+<g>
+<title>family-dictionary, L3, hidden: 0.77 ± 0.03</title>
+<circle cx="253.31" cy="482.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="249.16" y1="482.5" x2="257.45" y2="482.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-dictionary, L3, open: 0.7727 ± 0.0359</title>
+<line x1="248.72" y1="494.5" x2="258.64" y2="494.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="249.18,494.5 253.68,490 258.18,494.5 253.68,499" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+</g>
+<g id="panel-L4">
+<text x="310" y="308" text-anchor="start" font-weight="bold" fill="#191919">L4</text>
+<text x="342" y="308" text-anchor="start" fill="#191919">real_life</text>
+<line x1="316.91" y1="318" x2="316.91" y2="504" stroke="#d9d9d9" stroke-width="1"/>
+<text x="316.91" y="521" text-anchor="middle" fill="#555555">0</text>
+<line x1="386" y1="318" x2="386" y2="504" stroke="#d9d9d9" stroke-width="1"/>
+<text x="386" y="521" text-anchor="middle" fill="#555555">0.5</text>
+<line x1="455.09" y1="318" x2="455.09" y2="504" stroke="#d9d9d9" stroke-width="1"/>
+<text x="455.09" y="521" text-anchor="middle" fill="#555555">1</text>
+<g>
+<title>baseline-glm, L4, hidden: 0.02 ± 0.04</title>
+<circle cx="319.67" cy="327.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="314.15" y1="327.5" x2="325.2" y2="327.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glm, L4, open: 0.0519 ± 0.0709</title>
+<line x1="314.28" y1="339.5" x2="333.88" y2="339.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="319.58,339.5 324.08,335 328.58,339.5 324.08,344" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-gam, L4, hidden: 0.06 ± 0.06</title>
+<circle cx="325.2" cy="358.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="316.91" y1="358.5" x2="333.49" y2="358.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-gam, L4, open: 0.0832 ± 0.0843</title>
+<line x1="316.76" y1="370.5" x2="340.05" y2="370.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="323.91,370.5 328.41,366 332.91,370.5 328.41,375" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-lightgbm, L4, hidden: 0.66 ± 0.02</title>
+<circle cx="408.11" cy="389.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="405.35" y1="389.5" x2="410.87" y2="389.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-lightgbm, L4, open: 0.6734 ± 0.0368</title>
+<line x1="404.88" y1="401.5" x2="415.05" y2="401.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="405.46,401.5 409.96,397 414.46,401.5 409.96,406" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-glmm, L4, hidden: 0.54 ± 0.03</title>
+<circle cx="391.53" cy="420.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="387.38" y1="420.5" x2="395.67" y2="420.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glmm, L4, open: 0.5693 ± 0.0255</title>
+<line x1="392.05" y1="432.5" x2="399.1" y2="432.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="391.08,432.5 395.58,428 400.08,432.5 395.58,437" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>family-prior, L4, hidden: 0.52 ± 0.05</title>
+<circle cx="388.76" cy="451.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="381.85" y1="451.5" x2="395.67" y2="451.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-prior, L4, open: 0.5291 ± 0.0489</title>
+<line x1="383.26" y1="463.5" x2="396.78" y2="463.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="385.52,463.5 390.02,459 394.52,463.5 390.02,468" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>family-dictionary, L4, hidden: 0.64 ± 0.02</title>
+<circle cx="405.35" cy="482.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="402.58" y1="482.5" x2="408.11" y2="482.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-dictionary, L4, open: 0.6476 ± 0.0337</title>
+<line x1="401.74" y1="494.5" x2="411.05" y2="494.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="401.9,494.5 406.4,490 410.9,494.5 406.4,499" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+</g>
+<g id="panel-L4T">
+<text x="480" y="308" text-anchor="start" font-weight="bold" fill="#191919">L4T</text>
+<text x="520" y="308" text-anchor="start" fill="#191919">out of time</text>
+<line x1="486.91" y1="318" x2="486.91" y2="504" stroke="#d9d9d9" stroke-width="1"/>
+<text x="486.91" y="521" text-anchor="middle" fill="#555555">0</text>
+<line x1="556" y1="318" x2="556" y2="504" stroke="#d9d9d9" stroke-width="1"/>
+<text x="556" y="521" text-anchor="middle" fill="#555555">0.5</text>
+<line x1="625.09" y1="318" x2="625.09" y2="504" stroke="#d9d9d9" stroke-width="1"/>
+<text x="625.09" y="521" text-anchor="middle" fill="#555555">1</text>
+<g>
+<title>baseline-glm, L4T, hidden: 0.01 ± 0.02</title>
+<circle cx="488.29" cy="327.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="485.53" y1="327.5" x2="491.05" y2="327.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glm, L4T, open: 0.0018 ± 0.0034</title>
+<line x1="486.69" y1="339.5" x2="487.63" y2="339.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="482.66,339.5 487.16,335 491.66,339.5 487.16,344" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-gam, L4T, hidden: 0.02 ± 0.03</title>
+<circle cx="489.67" cy="358.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="485.53" y1="358.5" x2="493.82" y2="358.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-gam, L4T, open: 0.0231 ± 0.0286</title>
+<line x1="486.15" y1="370.5" x2="494.05" y2="370.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="485.6,370.5 490.1,366 494.6,370.5 490.1,375" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-lightgbm, L4T, hidden: 0.65 ± 0.02</title>
+<circle cx="576.73" cy="389.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="573.96" y1="389.5" x2="579.49" y2="389.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-lightgbm, L4T, open: 0.6439 ± 0.0235</title>
+<line x1="572.64" y1="401.5" x2="579.13" y2="401.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="571.38,401.5 575.88,397 580.38,401.5 575.88,406" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>baseline-glmm, L4T, hidden: 0.54 ± 0.03</title>
+<circle cx="561.53" cy="420.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="557.38" y1="420.5" x2="565.67" y2="420.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>baseline-glmm, L4T, open: 0.5388 ± 0.0252</title>
+<line x1="557.88" y1="432.5" x2="564.84" y2="432.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="556.86,432.5 561.36,428 565.86,432.5 561.36,437" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>family-prior, L4T, hidden: 0.52 ± 0.05</title>
+<circle cx="558.76" cy="451.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="551.85" y1="451.5" x2="565.67" y2="451.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-prior, L4T, open: 0.4732 ± 0.0488</title>
+<line x1="545.55" y1="463.5" x2="559.04" y2="463.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="547.8,463.5 552.3,459 556.8,463.5 552.3,468" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+<g>
+<title>family-dictionary, L4T, hidden: 0.61 ± 0.02</title>
+<circle cx="571.2" cy="482.5" r="4" fill="#0f4a96" stroke="#ffffff" stroke-width="1"/>
+<line x1="568.44" y1="482.5" x2="573.96" y2="482.5" stroke="#0f4a96" stroke-width="2.5"/>
+</g>
+<g>
+<title>family-dictionary, L4T, open: 0.6099 ± 0.0331</title>
+<line x1="566.61" y1="494.5" x2="575.76" y2="494.5" stroke="#191919" stroke-width="1.2"/>
+<polygon points="566.69,494.5 571.19,490 575.69,494.5 571.19,499" fill="#ffffff" stroke="#191919" stroke-width="1.3"/>
+</g>
+</g>
+<text x="386" y="544" text-anchor="middle" fill="#191919">Frequency Score (0: best constant, 1: truth)</text>
+</svg>
