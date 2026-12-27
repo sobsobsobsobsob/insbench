@@ -7379,7 +7379,7 @@ step of the owner runbook in `docs/release.md`):
 | `1.0.0rc2`, `1.0.0rc3`, … | repairs of findings of the gates on runners or of the practice round (X9, X10) | lead; the owner merges |
 | `1.0.0` | "Release 1.0.0", merged untagged (commit X, step 18); the manifest commit X+1 (step 20); the tag `v1.0.0` at X+1 after gates G1–G7 (§14.13), by the owner only (step 23) | owner |
 | `1.0.1.dev0` | "Start 1.0.1.dev0" (step 24) | lead; the owner merges |
-| `1.0.1` | "Release 1.0.1", the release merge itself, tagged after the gates (D-251; the runbook's section on a release without a new suite) | lead; the owner merges and tags |
+| `1.0.1` | "Release 1.0.1", then a repair, whose merge is tagged after the gates (D-251, D-252; the runbook's section on a release without a new suite) | lead; the owner merges and tags |
 
 No rc version is tagged or uploaded: `release.yml` reacts to tags matching
 `v[0-9]+.[0-9]+.[0-9]+` only (D-181).
@@ -11521,7 +11521,9 @@ inside `DIR/release/`) and the first 10 of a Score, cut and rounded: the
 sketch of a published record holds the float32 image of a prediction, which
 agrees with a true value in about 7 digits. A number printed with fewer
 digits is not found. `exposure` is not searched, because most of it is
-published, and `leaderboard/practice.key` itself is exempt.
+published, and `leaderboard/practice.key` itself is exempt. Two published noise
+values of `suite-practice` that agree with a truth value by chance are left out by
+name, inside `DIR/release/` only (D-252).
 
 Exit 0: rehearsed; 1: a step or a check failed, and DIR is kept; 2: invalid
 arguments, such as a DIR that is not empty. Without `--keep` DIR is emptied
@@ -12664,10 +12666,11 @@ concurrency: {group: release, cancel-in-progress: false}
 **Gates.** A version `X.Y.Z` is tagged only when G1-G7 hold and the
 release record on `main` says so (§14.13.8). The tagged commit is, for
 1.0.0, the manifest commit X+1 of §14.13.7 (D-164) or a repair that follows
-it (D-235), and for a release without a new suite the release merge. G1-G3, G5 and G6 run on the tagged
-commit; G4 and G7 run on it or, for 1.0.0, on X (X..X+1 changes only the
-manifest and `CHANGELOG.md`, M1), so that the weekly jobs can start while
-the hidden build waits for approval.
+it (D-235), and for a release without a new suite the release merge or a repair
+that follows it (D-252). G1-G3, G5 and G6 run on the tagged commit; G4 and
+G7 run on it or, for 1.0.0, on X (X..X+1 changes only the manifest and
+`CHANGELOG.md`, M1), so that the weekly jobs can start while the hidden build
+waits for approval.
 
 | Gate | Check | Where |
 | --- | --- | --- |
@@ -12806,7 +12809,8 @@ action is named.
   manifest records the builder commit X and the hash of the dependency
   lock, not the hash of the wheel that contains it (§14.6).
 - A release without a new suite (1.0.1 and later) has no 7b and 7c: the
-  release merge is the tagged commit, and the record is merged after it.
+  release merge is the tagged commit, or a repair that follows it (D-252),
+  and the record is merged after that commit.
 - Nothing but X+1 is merged between X and X+1 (M1), and nothing but the
   record after the tagged commit (T4). A repair that changes no generated
   data may follow X+1. Then all gates G1-G7 run again on the repair commit,

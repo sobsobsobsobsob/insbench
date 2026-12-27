@@ -37,8 +37,8 @@ The tag of 1.0.0 goes on the manifest commit X+1 (step 20), never on the head of
 - Runs on `stage/v1.0` or on a release candidate show progress; they are not gate
   evidence (X9 of spec §14.14 needs them on the release commit).
 - A release without a new suite (1.0.1 and later) has no steps 17, 19, 20 and 22:
-  the release merge is the tagged commit, every gate runs on it, and the record is
-  merged after it. Its steps stand in ["Release without a new suite"](#release-without-a-new-suite).
+  the release merge is the tagged commit, or a repair that follows it (D-252), every gate
+  runs on that commit, and the record is merged after it. Its steps stand in ["Release without a new suite"](#release-without-a-new-suite).
 
 ## Now
 
@@ -520,9 +520,10 @@ after 60 days without activity: `gh workflow enable leaderboard-score.yml` (like
 
 These are the steps of 1.0.1 (D-251). A later release puts its own version in their place.
 
-1. **You merge "Release 1.0.1"** ("Create a merge commit"). This merge is the commit that gets the tag. From here until the
-   tag nothing is merged into `main` but the record of point 3 (check T4). Entries on the
-   leaderboard are never merged, so scoring goes on.
+1. **You merge "Release 1.0.1"** ("Create a merge commit"). This merge is the commit that gets the
+   tag. From here until the tag nothing is merged into `main` but the record of point 3 (check T4)
+   and, if a gate is red, a repair: then every gate runs again on the merge of the repair, and that
+   commit gets the tag (D-252). Entries on the leaderboard are never merged, so scoring goes on.
 2. **The lead runs the gates on this commit.** `CI` and `Suite (open)` start by themselves. The two
    others are started by hand:
 

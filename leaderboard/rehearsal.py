@@ -1213,6 +1213,16 @@ _LONG_RUN: Final = re.compile(rb"[0-9a-fA-F]{24,}")
 _NUMBER: Final = re.compile(rb"[0-9][0-9.]{9,}")
 _HASH: Final = re.compile(rb"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])")
 """Commits and checksums are full of digits, which would agree with a number by chance."""
+_COINCIDENCES: Final = (b"-0.282369" + b"90692711", b"-1.611832" + b"6127376")
+"""Numbers of the frozen release files that agree with a hidden true value by chance (D-252).
+
+Both are noise values of ``suite-practice`` with a minus sign, which no true value has:
+``aux_09`` of policy 150961 of L4T-O01, close to a true pure premium of L4T-H01, and ``aux_03``
+of policy 6555 of L3-H01, close to a true claim amount of L2-H01, each true value a thousand times
+as large. The last digits of all four depend on the machine, and so does whether the first 15 of
+a pair agree. Here stand the sign and the first 14 digits of each number, in two parts, because
+the rehearsal searches this file too.
+"""
 
 
 def _secret_texts(stage: Stage) -> tuple[dict[bytes, str], dict[bytes, str]]:
@@ -1259,7 +1269,8 @@ class _Secrets:
     A truth value is found by its first 12 digits, in the published suite by its first
     15: a sketch in a result holds the float32 image of a prediction, which agrees with a
     true value in about 7 digits, and the suite publishes so many numbers that 12 digits
-    of another one would agree by chance. A hidden Score is found by its first 10 digits.
+    of another one would agree by chance. Two numbers can agree in 15 as well and are left out
+    there by name (`_COINCIDENCES`). A hidden Score is found by its first 10 digits.
     The exposure is no truth value here: most of it is published.
     """
 
@@ -1300,6 +1311,8 @@ class _Secrets:
                 return what
         lengths = (15,) if published else (10, 12)
         for match in _NUMBER.finditer(data):
+            if published and data.startswith(_COINCIDENCES, max(0, match.start() - 1)):
+                continue
             digits = match[0].replace(b".", b"").lstrip(b"0")
             for length in lengths:
                 found = self.numbers[length].get(digits[:length].rstrip(b"0"))

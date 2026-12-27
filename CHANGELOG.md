@@ -39,6 +39,8 @@ leaderboard keeps scoring with insbench 1.0.0, whose Scores are the same (D-251)
 
 - The scoring environment of `suite-2027.1` installs insbench 1.0.0 from PyPI, pinned by
   hash (D-244).
+- `insbench suite build` refuses to write the files of `suite-2027.1`, which only insbench 1.0.0 may
+  do (D-164). Use `insbench suite fetch` instead; the practice suites are built as before.
 - On a pull request `golden-numpy` and "Suite (open)" run without macOS, of which GitHub gives
   the project five jobs at a time. Pushes to `main`, the weekly runs and runs by hand keep it
   (D-246).
@@ -58,6 +60,8 @@ leaderboard keeps scoring with insbench 1.0.0, whose Scores are the same (D-251)
   `--overwrite` to add cells, and that the floats of published files equal generated ones
   within a relative 1e-10 on another platform (D-245). The docstrings of `Rules` and `RULES` say
   that the leaderboard keeps the table of all rules versions (D-249).
+- The rehearsal of the leaderboard could take a published noise value of `suite-practice` for a
+  hidden true value, on some machines and for two of the values (D-252). Nothing had leaked.
 - Leaderboard: an entry that waits for a slot (E501, E502) longer than GitHub keeps the run of
   "Submission check", 90 days, stays in the queue and needs no new commit. Its place is then the time
   of its first E501 or E502. An entry that no scoring run looked at in that time still needs a new

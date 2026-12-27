@@ -331,6 +331,45 @@ def test_zeros_at_the_end_do_not_hide_a_number() -> None:
     assert rehearsal._digits(0.25000000000000006, 12) == set()
 
 
+@pytest.mark.parametrize(
+    ("published", "true"),
+    [
+        ("-0.28236990692711483", 282.3699069271145),
+        ("-1.611832612737678", 1611.8326127376658),
+    ],
+)
+def test_only_the_known_coincidences_are_no_leak(
+    played: Stage, published: str, true: float
+) -> None:
+    """The published number passes; the true value it resembles is found (D-252)."""
+    from insbench.suite._truth import read_truth
+
+    secrets, what = rehearsal._Secrets(played), "a value of a hidden task"
+    for length in (12, 15):
+        secrets.numbers[length].update(dict.fromkeys(rehearsal._digits(true, length), what))
+    row = f"6555,0.5,{published},1.25\n"
+    # The last digit of the published number may be another one on another machine.
+    for text in (row, published, row.replace(published, published[:-1] + "9")):
+        assert secrets.find(text.encode("ascii"), published=True) is None
+    # Outside the release files the number has no business, so it still counts there.
+    assert secrets.find(row.encode("ascii")) == what
+    for text in (
+        repr(true),
+        repr(-true),
+        repr(true / 1000),
+        f"{true:.12f}",
+        published.removeprefix("-"),
+        published.replace("-", "-0"),
+        row + repr(true),
+        repr(true) + row,
+    ):
+        assert secrets.find(f"1,{text},2".encode("ascii"), published=True) == what
+    # No other number with a minus sign is left out, neither below one nor above.
+    table = read_truth(played.answers / "L0-H01.truth.npz")
+    for other in (table.lambda_true[7], table.mu_true[7]):
+        assert secrets.find(f"1,-{float(other)!r},2".encode("ascii"), published=True) is not None
+
+
 def test_a_leak_is_found_wherever_it_is(played: Stage, tmp_path: Path) -> None:
     """In a file, packed, in a git object that nothing refers to, and in an output."""
     root = tmp_path / "copy"

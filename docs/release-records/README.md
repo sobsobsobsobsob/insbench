@@ -43,7 +43,7 @@ Exactly this, with the values in angle brackets filled in:
 
 - **Tagged commit** is the full SHA of the commit that receives the tag. For 1.0.0 it
   is the manifest commit X+1 (D-164), or a repair that followed it (D-235); for a release without a new suite it is the
-  release merge. T3 compares it with the checked-out commit of the tag.
+  release merge, or a repair that followed it (D-252). T3 compares it with the checked-out commit of the tag.
 - **Release merge (X)** is the merge of the pull request "Release X.Y.Z". The line
   **Manifest commit (X+1)** exists only when a suite manifest becomes complete in the
   release; `python tools/release_check.py manifest-commit --suite <suite>` holds for it
