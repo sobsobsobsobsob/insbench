@@ -15,12 +15,25 @@ not change within a major version, so "Data changes" stays empty in every
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-27
+
+Repairs of the command line, and in the repository of the scoring code of the leaderboard. No
+generated value, no Score and no public name changes: code and files made with 1.0.0 stay valid. The
+leaderboard keeps scoring with insbench 1.0.0, whose Scores are the same (D-251).
+
 ### Added
 
 - The leaderboard of `suite-2027.1`, with seven reference rows on all 120 tasks. The practice round
   has ended: an entry for `suite-practice` is no longer scored, and the guide "How to submit" uses
   `suite-2027.1` (D-247).
 - `docs/results/suite-2027.1-hidden.md`: the results of the reference rows on the hidden tasks (D-247).
+- The draft preprint in `docs/paper`, still not published, has four figures and the table of the
+  platforms, which was the last one missing. `docs/paper/make_figures.py` draws the figures from the
+  tables with the standard library; a test compares the files byte for byte (D-250).
+- Four appendices of the draft preprint: the notation, the 29 knobs with the values that they accept,
+  the keys of `card.json` and the acceptance protocols with their failures. The tables of the knobs
+  and of the card are written from the package. The draft also tells that the acceptance worlds of
+  v0.1 were run twice, which only a pull request had recorded (D-250).
 
 ### Changed
 
@@ -43,7 +56,15 @@ not change within a major version, so "Data changes" stays empty in every
   the output cannot be written, and `keygen` and `reveal` leave no file then (D-245).
 - `docs/suite.md`, `docs/api/cli.md` and the docstring of `load_part` say that `fetch` needs
   `--overwrite` to add cells, and that the floats of published files equal generated ones
-  within a relative 1e-10 on another platform (D-245).
+  within a relative 1e-10 on another platform (D-245). The docstrings of `Rules` and `RULES` say
+  that the leaderboard keeps the table of all rules versions (D-249).
+- Leaderboard: an entry that waits for a slot (E501, E502) longer than GitHub keeps the run of
+  "Submission check", 90 days, stays in the queue and needs no new commit. Its place is then the time
+  of its first E501 or E502. An entry that no scoring run looked at in that time still needs a new
+  commit (D-249).
+- Leaderboard: a later version of the rules works with the pinned insbench 1.0.0, which knows only
+  `2027.1-r1`. The scoring constants of every version are now in `leaderboard/ledger.py`. Before, every
+  entry would have been rejected with E499. The rules in force did not change (D-249).
 
 ## [1.0.0] - 2026-12-25
 

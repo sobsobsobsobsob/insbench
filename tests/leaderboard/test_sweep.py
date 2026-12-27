@@ -18,6 +18,7 @@ import sys
 import warnings
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -37,7 +38,7 @@ from leaderboard.forge import (
 )
 from leaderboard.ledger import Event, LedgerError
 from leaderboard.sweep import Run, SweepError
-from tests.leaderboard.conftest import KEY, NOW, RECORD, ROOT, merged
+from tests.leaderboard.conftest import KEY, NOW, RECORD, ROOT, first_rules, merged
 from tests.leaderboard.test_forge import commit, git
 
 SUITE = "suite-tiny"
@@ -127,8 +128,7 @@ class Bench:
         commit(self.base, {"README.md": b"main\n"}, "refs/heads/main")
         self.rules = root / "rules"
         self.rules.mkdir()
-        rules = json.loads((ROOT / "leaderboard/rules/suite-practice.json").read_bytes())
-        self.write_rules({**rules, "suite": SUITE})
+        self.write_rules({**first_rules("suite-practice"), "suite": SUITE})
         self.amendments = root / "amendments"
         self.amendments.mkdir()
         self.lock = root / "lock.txt"
@@ -1044,6 +1044,138 @@ def test_a_runner_that_fails_rejects_nobody(bench, monkeypatch, error):
     assert bench.sweep()["score"].lines == ["17 scored", "18 scored"]
 
 
+# --- a later version of the rules ------------------------------------------------------
+
+
+@pytest.fixture
+def later(bench, monkeypatch, later_rules):
+    """Return a function that puts a later version of the rules in force.
+
+    insbench stays the pinned one of the scoring environment: it knows only ``2027.1-r1``.
+    """
+    first = MappingProxyType({"2027.1-r1": _scoring.Rules()})
+    monkeypatch.setattr(_scoring, "RULES", first)
+
+    def enter(**constants: Any) -> str:
+        version = later_rules(**constants)
+        bench.write_rules({**bench.rules_document, "rules": version})
+        return version
+
+    return enter
+
+
+@pytest.mark.parametrize(
+    ("constants", "row"),
+    [
+        ({}, ["0.00", "0.00", "1/1", "0.0000"]),
+        ({"floor": -0.15}, ["-0.15", "0.00", "0/1", "-0.1500"]),
+        ({"floor": -1.0, "hidden_decimals": 3}, ["-0.147", "0.000", "0/1", "-0.1600"]),
+        ({"floor": -0.1, "open_decimals": 2}, ["-0.10", "0.00", "1/1", "-0.10"]),
+    ],
+)
+def test_the_pinned_insbench_scores_under_a_later_version(bench, later, constants, row):
+    version = later(**constants)
+    bench.submit(17)
+    steps = bench.sweep()
+    assert {name: step.status for name, step in steps.items()} == dict.fromkeys(steps, 0)
+    assert steps["score"].lines == ["17 scored"]
+    kept = bench.results_of()["ridge-glm"]
+    assert kept["scorer"]["rules"] == version
+    [comment] = bench.forge.comments(17)
+    assert comment.startswith(f"Scored under rules {version} in run ")
+    assert ["frequency", "L0", *row] in [line.split() for line in comment.splitlines()]
+
+
+def test_a_rescore_under_a_later_version(bench, later):
+    """The first revision keeps the version and the numbers that it was scored with."""
+    bench.submit(17)
+    bench.sweep()
+    version = later(floor=-1.0, hidden_decimals=3)
+    bench.now += DAY
+    steps = bench.sweep("rescore")
+    assert steps["record"].lines == ["17 scored"]
+    kept = bench.results_of()
+    old, new = kept["ridge-glm"], kept["ridge-glm.r2"]
+    assert [record["scorer"]["rules"] for record in (old, new)] == ["2027.1-r1", version]
+    means = [record["scores"]["hidden"]["frequency"]["L0"]["mean"] for record in (old, new)]
+    assert means == [0.0, -0.147]
+
+
+def test_a_version_without_constants_stops_the_run_before_anything_is_read(bench):
+    bench.submit(17, {"submission.json": b"broken"})
+    bench.start()
+    known = bench.rules_document
+    bench.write_rules({**known, "rules": "2027.1-r99"})
+    done = bench.plan()
+    assert (done.status, done.outputs) == (1, {})
+    assert "rules must be one of 2027.1-r1" in done.errors
+    bench.write_rules(known)
+    bench.plan()
+    bench.write_rules({**known, "rules": "2027.1-r99"})
+    done = bench.validate()
+    assert (done.status, done.outputs) == (1, {})
+    assert "rules must be one of 2027.1-r1" in done.errors
+    assert sweep.read_decisions(bench.queue, Run.from_environment()) == []
+
+
+@dataclasses.dataclass(frozen=True)
+class OlderRules:
+    """The `Rules` of an insbench that lacks a constant of a later version."""
+
+    version: str
+    floor: float
+    hidden_decimals: int
+    open_decimals: int
+
+
+@pytest.mark.parametrize("damage", ["other constants", "no such constant", "bad constant"])
+def test_rules_that_insbench_cannot_use_reject_nobody(bench, monkeypatch, later_rules, damage):
+    """A look-up inside the block of a candidate would reject everybody with E499 (D-249)."""
+    bench.submit(17)
+    bench.submit(18, {"submission.json": b"broken"}, directory="bob-id", login="bob")
+    known = bench.rules_document
+    bench.start()
+    assert bench.plan().outputs == {"n_candidates": 2, "n_decided": 0}
+    version, message = "2027.1-r1", "this insbench cannot score under the rules 2027.1-r1\n"
+    with monkeypatch.context() as patch:
+        if damage == "other constants":
+            rules = _scoring.Rules(floor=-1.0)
+            patch.setattr(_scoring, "RULES", MappingProxyType({version: rules}))
+            message = f"this insbench has other scoring constants for the rules {version}\n"
+        elif damage == "no such constant":
+            patch.setattr(_scoring, "Rules", OlderRules)
+        else:
+            version = later_rules(pure_premium_power=2.0)
+            bench.write_rules({**bench.rules_document, "rules": version})
+            message = f"this insbench cannot score under the rules {version}\n"
+        done = bench.validate()
+        assert (done.status, done.outputs, done.errors) == (1, {}, message)
+        assert sweep.read_decisions(bench.queue, Run.from_environment()) == []
+        with pytest.raises(SweepError):
+            sweep._scoring_rules(version)
+    # Once the damage is repaired, both are decided as ever.
+    bench.write_rules(known)
+    bench.sweep()
+    assert [outcome[:2] for outcome in bench.outcomes()] == [
+        (17, "reserved"),
+        (17, "scored"),
+        (18, "rejected"),
+    ]
+
+
+def test_the_rules_are_resolved_before_the_first_candidate(bench, monkeypatch):
+    """Damaged rules stop the run also when no entry of it gets as far as a Score."""
+    bench.submit(17, {"submission.json": b"broken"})
+    bench.start()
+    bench.plan()
+    damaged = MappingProxyType({"2027.1-r1": _scoring.Rules(floor=-1.0)})
+    with monkeypatch.context() as patch:
+        patch.setattr(_scoring, "RULES", damaged)
+        done = bench.validate()
+    assert (done.status, done.outputs) == (1, {})
+    assert sweep.read_decisions(bench.queue, Run.from_environment()) == []
+
+
 # --- deferrals -------------------------------------------------------------------------
 
 
@@ -1195,7 +1327,9 @@ def test_the_last_event_tells_why_a_head_waits_now(bench):
     bench.add(*map(lb.event_file, late))
     bench.sweep()
     bench.sweep()
-    (bench.hub / "runs" / "1017.json").unlink()
+    # GitHub no longer tells the age of the account. (The other reason of E504, a check run
+    # that is missing, does not come back after E501.)
+    (bench.hub / "accounts.json").write_text("{}", encoding="ascii")
     bench.now += SECOND
     bench.sweep()
     bench.sweep()
@@ -1446,6 +1580,251 @@ def test_the_lookups_of_jobs_are_bounded(bench, planned, monkeypatch):
         bench.forge.register_run(dataclasses.replace(run, run_id=run_id))
     assert planned() == ([17], [])
     assert looked == [1049, 1048]
+
+
+# --- longer than GitHub keeps a check run ----------------------------------------------
+
+
+def forget(bench, *run_ids: int) -> None:
+    """Delete check runs, as GitHub does after 90 days."""
+    for run_id in run_ids:
+        (bench.hub / "runs" / f"{run_id}.json").unlink()
+
+
+def waited(pull: PullRequest, code: str = "E501", **changes: Any) -> Event:
+    """Return the event of a sweep that deferred the head of a pull request."""
+    values = {
+        "pull_request": pull.number,
+        "head_sha": pull.head_sha,
+        "login": pull.user_login,
+        "user_id": pull.user_id,
+        "submission_id": None,
+        "outcome": "deferred",
+        "codes": (code,),
+        "run_id": 50,
+    }
+    return event(**{**values, **changes})
+
+
+def test_an_entry_that_outlives_its_check_run_is_scored(bench, monkeypatch):
+    """E501 can last as long as GitHub keeps the run, and the run is older than the wait."""
+    bench.add(*map(lb.event_file, reservations(3, NOW - SECOND)))
+    bench.submit(17)
+    assert bench.sweep()["plan"].lines == ["17 deferred E501"]
+    forget(bench, 1017)
+    asked = []
+    monkeypatch.setattr(LocalForge, "job_started", lambda self, run: asked.append(run))
+    bench.now = NOW + 90 * DAY - 2 * SECOND  # the last second before the slot opens
+    assert bench.sweep()["plan"].lines == ["17 deferred E501"]
+    assert len(bench.forge.comments(17)) == 1  # nobody is told to wait for an approval
+    bench.now += SECOND
+    steps = bench.sweep()
+    assert steps["score"].lines == ["17 scored"]
+    assert [step.status for step in steps.values()] == [0] * 6
+    assert asked == []
+
+
+def test_an_entry_that_no_run_looked_at_needs_a_new_commit(bench):
+    """The leaderboard was off for longer than GitHub keeps a run: nothing shows the check."""
+    bench.submit(17)
+    forget(bench, 1017)
+    bench.now += 91 * DAY
+    assert bench.sweep()["plan"].lines == ["17 deferred E504"]
+    # That event proves nothing either; a new commit is checked again.
+    assert bench.sweep()["plan"].lines == ["17 deferred E504"]
+    bench.submit(17, submission(value=0.2), run_at=bench.now)
+    assert bench.sweep()["score"].lines == ["17 scored"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "passes"),
+    [
+        ({}, True),
+        ({"codes": ("E502",)}, True),
+        ({"outcome": "void", "codes": ("E900",), "submission_id": "ridge-glm"}, True),
+        ({"codes": ("E503",)}, False),
+        ({"codes": ("E504",)}, False),
+        ({"mode": "reference"}, False),
+        ({"mode": "reference", "outcome": "void", "codes": ("E900",)}, False),
+        ({"suite": "suite-practice"}, False),
+        ({"pull_request": 18}, False),
+        ({"head_sha": "1" * 40}, False),
+    ],
+)
+def test_what_stands_for_a_deleted_run(bench, planned, changes, passes):
+    pull = bench.submit(17, checked=False)
+    changes = {"submission_id": "ridge-glm", **changes}
+    assert planned(waited(pull, **changes)) == (
+        ([17], []) if passes else ([], ["17 deferred E504"])
+    )
+
+
+def test_the_same_head_commit_in_another_pull_request(bench, planned):
+    """Attack: a pull request with the public head commit of one that has waited long."""
+    pull = bench.submit(17, checked=False)
+    twin = dataclasses.replace(
+        pull, number=18, user_login="bob", user_id=IDS["bob"], head_repo="bob/repo"
+    )
+    bench.forge.register(twin, bench.forge.changed_files(17))
+    proof = waited(pull, at=NOW - 80 * DAY)
+    assert planned(proof) == ([17], ["18 deferred E504"])
+    # With a check run of its own it passes, at the place of that run.
+    run = CheckRun(5, twin.head_sha, "bob/repo", "bob", "completed", "success", NOW - 70 * DAY)
+    bench.forge.register_run(run)
+    assert planned(proof) == ([17, 18], [])
+
+
+def test_a_head_that_somebody_else_pushed_proves_nothing(bench):
+    """Its run has another actor, so E504 stays, however often a sweep looks at it."""
+    bench.add(*map(lb.event_file, reservations(3, NOW - DAY)))
+    pull = bench.submit(17, checked=False)
+    run = CheckRun(5, pull.head_sha, "alice/repo", "bob", "completed", "success", NOW)
+    bench.forge.register_run(run)
+    for _ in range(3):
+        assert bench.sweep()["plan"].lines == ["17 deferred E504"]
+        bench.now += DAY
+
+
+def test_the_proof_gives_the_place_when_the_run_is_gone(bench, planned):
+    first = bench.submit(17, login="alice", run_at=NOW - 80 * DAY)
+    bench.submit(18, login="bob", directory="bob-id", run_at=NOW - 79 * DAY)
+    # While the run is there it is the earlier one, so the event changes nothing.
+    assert planned(waited(first, at=NOW - 78 * DAY)) == ([17, 18], [])
+    forget(bench, 1017)
+    assert planned() == ([18, 17], [])
+    # The first of several events counts.
+    assert planned(waited(first, at=NOW - 79 * DAY - SECOND, run_id=51)) == ([17, 18], [])
+    # A run that the author started again later takes nothing away.
+    again = CheckRun(2000, first.head_sha, "alice/repo", "alice", "completed", "success", NOW)
+    bench.forge.register_run(again)
+    assert planned() == ([17, 18], [])
+
+
+def test_a_new_run_takes_nothing_from_the_proof(bench, planned, monkeypatch):
+    """The author opened the pull request again, and the new run waits for an approval."""
+    pull = bench.submit(17, checked=False)
+    bench.submit(18, login="bob", directory="bob-id")
+    run = CheckRun(1, pull.head_sha, "alice/repo", "alice", "in_progress", None, NOW)
+    real, asked = LocalForge.job_started, []
+
+    def counted(self, run):
+        asked.append(run.run_id)
+        return real(self, run)
+
+    monkeypatch.setattr(LocalForge, "job_started", counted)
+    bench.forge.register_run(run, job_started=False)
+    assert planned(waited(pull, at=NOW - 80 * DAY)) == ([17, 18], [])
+    waits = dataclasses.replace(run, run_id=2, status="completed", conclusion="action_required")
+    bench.forge.register_run(waits, job_started=False)
+    assert planned() == ([17, 18], [])
+    # Nobody approved it in time: it is completed, and no job of it ever started.
+    late = dataclasses.replace(waits, run_id=3, conclusion="failure")
+    bench.forge.register_run(late, job_started=False)
+    assert planned() == ([17, 18], [])
+    assert asked == [1018] * 3  # the run of 18 alone
+
+
+@pytest.mark.parametrize(("copied", "first", "second"), [(79, 18, 17), (81, 17, 18)])
+def test_the_place_of_the_proof_decides_between_equal_files(bench, copied, first, second):
+    """Pull request 18 was opened 90 days ago; its first proof is 80 days old, its run is gone."""
+    opened, proved = NOW - 90 * DAY, NOW - 80 * DAY
+    pull = bench.submit(18, checked=False, created_at=opened)
+    files, at = submission("copy-id"), NOW - copied * DAY
+    bench.submit(17, files, directory="copy-id", login="bob", created_at=opened, run_at=at)
+    bench.add(lb.event_file(waited(pull, at=proved)))
+    steps = bench.sweep()
+    planned = json.loads((bench.queue / "plan.json").read_bytes())["candidates"]
+    places = {candidate["pull_request"]: candidate["place"] for candidate in planned}
+    assert places == {18: lb.time_text(proved), 17: lb.time_text(at)}
+    decisions = sweep.read_decisions(bench.queue, Run.from_environment())
+    assert {item["pull_request"]: item["after"] for item in decisions} == {
+        first: [],
+        second: [first],
+    }
+    assert steps["score"].lines == [f"{first} scored"]
+
+
+def test_a_place_can_fall_back_when_the_run_is_gone(bench, planned):
+    """The rules say so: a proof is later than its run, by days if that waited for approval."""
+    first = bench.submit(18, login="alice", run_at=NOW - 90 * DAY)
+    second = bench.submit(17, login="bob", directory="bob-id", run_at=NOW - 89 * DAY)
+    third = bench.submit(16, login="carol", directory="carol-id", run_at=NOW - 88 * DAY)
+    unapproved = waited(first, "E504", at=NOW - 89 * DAY, run_id=50)
+    together = [waited(pull, at=NOW - 80 * DAY, run_id=51) for pull in (first, third)]
+    assert planned(unapproved, waited(second, at=NOW - 88 * DAY), *together) == ([18, 17, 16], [])
+    forget(bench, 1016, 1017, 1018)
+    # Two proofs of one scoring run have the same time, and the lower number goes first.
+    assert planned() == ([17, 16, 18], [])
+
+
+def test_a_proof_stands_for_runs_that_cannot_be_read(bench, planned, monkeypatch, capfd):
+    pull = bench.submit(17, run_at=NOW - 80 * DAY)
+    bench.submit(18, login="bob", directory="bob-id", run_at=NOW - 79 * DAY)
+    bench.submit(19, login="carol", directory="carol-id", run_at=NOW - 90 * DAY)
+    real = LocalForge.check_runs
+
+    def lost(self, pulls):
+        found = real(self, pulls)
+        del found[17], found[19]
+        return found
+
+    monkeypatch.setattr(LocalForge, "check_runs", lost)
+    capfd.readouterr()
+    assert planned(waited(pull, at=NOW - 78 * DAY)) == ([18, 17], [])
+    assert capfd.readouterr().out == "19 waits: its check runs could not be read\n"
+
+
+def test_events_that_prove_nothing_give_no_place(bench, planned):
+    first = bench.submit(17, login="alice", run_at=NOW - 3 * SECOND)
+    bench.submit(18, login="bob", directory="bob-id", run_at=NOW - 4 * SECOND)
+    early = [waited(first, code, at=NOW - DAY + SECOND) for code in ("E503", "E504")]
+    assert planned(*(dataclasses.replace(e, run_id=60 + k) for k, e in enumerate(early))) == (
+        [18, 17],
+        [],
+    )
+
+
+def test_a_void_head_without_a_run_stays_behind_the_others(bench, planned):
+    pulls = [
+        bench.submit(number, directory=f"entry-{number}", login=login, checked=number != 17)
+        for number, login in ((17, "alice"), (18, "bob"), (19, "carol"))
+    ]
+    bench.submit(20, directory="entry-20", login="dave", checked=False)
+    void = {"outcome": "void", "codes": ("E900",), "submission_id": "entry-17"}
+    reserved = {"outcome": "reserved", "codes": (), "submission_id": "entry-17"}
+    late = [waited(pulls[0], at=NOW - 100 * DAY, **each) for each in (reserved, void)]
+    assert planned(*late) == ([18, 19, 17], ["20 deferred E504"])
+
+
+def test_the_age_is_examined_also_with_a_proof(bench, planned):
+    pull = bench.submit(17, checked=False)
+    bench.forge.register_account("alice", pull.created_at - 30 * DAY + SECOND)
+    assert planned(waited(pull)) == ([], ["17 deferred E504"])
+    [decision] = plan_decisions(bench)
+    assert [message for _, message in decision["problems"]] == [
+        "account 'alice' was created less than 30 days before this pull request; a maintainer "
+        "has to add the label leaderboard:allow-new-account"
+    ]
+
+
+def plan_decisions(bench) -> list[dict[str, Any]]:
+    """Return what `plan` decides on the ledger of the fixture `planned`."""
+    _, decisions = sweep.plan(
+        bench.forge,
+        Run(SUITE, "sweep", None, 1, 1),
+        ledger=bench.root / "plain",
+        rules=lb.read_rules(bench.rules, SUITE),
+        max_files=MAX_FILES,
+        now=NOW,
+    )
+    return decisions
+
+
+def test_e503_is_said_also_when_the_run_is_gone(bench, planned):
+    """The event that followed the check shows that the pull request is a submission."""
+    pull = bench.submit(17, checked=False)
+    assert planned(*refusals(10)) == ([], [])
+    assert planned(waited(pull)) == ([], ["17 deferred E503"])
 
 
 # --- E503 before anything is read ------------------------------------------------------
@@ -2709,7 +3088,10 @@ def test_check_pr(bench, merge):
         root = merge(files)
         summary = bench.root / "check.md"
         summary.unlink(missing_ok=True)
-        done = bench.step(sweep.main, "check-pr", "--root", root, "--summary", summary)
+        done = bench.step(
+            sweep.main,
+            *("check-pr", "--root", root, "--summary", summary, "--rules", bench.rules),
+        )
         text = summary.read_text(encoding="ascii")
         shutil.rmtree(root)
         return done, text
@@ -2734,6 +3116,15 @@ def test_check_pr(bench, merge):
     assert text.count("`") == 6
     done, text = check({"README.md": b"changed\n"})
     assert (done.status, text) == (0, "The pull request holds no submission.\n")
+
+
+def test_check_pr_uses_the_rules_in_force(bench, merge, later):
+    files = {f"{SUBMISSIONS}/ridge-glm/{name}": data for name, data in submission().items()}
+    root = merge(files)
+    command = ("check-pr", "--root", root, "--rules", bench.rules)
+    assert "frequency     L0       0.0000" in bench.step(sweep.main, *command).lines
+    later(floor=-1.0, open_decimals=3)
+    assert "frequency     L0       -0.160" in bench.step(sweep.main, *command).lines
 
 
 def test_check_pr_before_the_hidden_build(bench, merge, monkeypatch):

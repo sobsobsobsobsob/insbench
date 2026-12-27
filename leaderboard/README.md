@@ -6,7 +6,7 @@ The code and the data behind the leaderboard of the benchmark suites. **The lead
 - Rules: [docs/leaderboard/rules.md](../docs/leaderboard/rules.md).
 - Submission format: [docs/leaderboard/submit.md](../docs/leaderboard/submit.md).
 - Specification: [docs/spec.md](../docs/spec.md), §14.8 (scoring and rules) and §14.9 (pipeline,
-  ledger and site); decisions D-166 to D-170, D-186, D-202, D-219 to D-225 and D-247 in
+  ledger and site); decisions D-166 to D-170, D-186, D-202, D-219 to D-225, D-247 and D-249 in
   [docs/decisions.md](../docs/decisions.md).
 
 This directory is not part of the package `insbench`: it is neither installed nor in the source
@@ -66,6 +66,14 @@ the date of a commit: a new commit takes a new place.
    reserved a quota for it and did not finish.
 3. Those without a completed run come last. They are never taken; they are told E504.
 
+GitHub deletes a run after 90 days. An event of the ledger then stands for it: mode `sweep` writes
+E501, E502, `reserved` or `void` for a head commit only after it has found a completed run
+(`check_proof` in `ledger.py`). Such a head belongs to the first or second group, no run of it has to
+exist or to be readable, and no job is looked up. The time of the first such event counts like the
+time of a run. It is later than the run, so a pull request can fall behind others when its run is
+gone; of equal places the lower number goes first. A head without such an event, for example because
+the leaderboard was off all the time, gets E504 and needs a new commit.
+
 An account with `rejected_per_account` rejections in `rejected_window_days` days gets E503 before
 the files of its pull requests are listed, and the rejections of the running `plan` count. When
 two pull requests of one run have the same submission id or the same files, the one with the
@@ -102,6 +110,45 @@ it is. An id that has no result is an error.
 
 `plan` and `validate` read which results are withdrawn from `leaderboard/amendments` of the
 checkout, or from the directory given with `--amendments`.
+
+## Changing the rules
+
+A new version of the rules is a decision of the owner (specification, section 14.8.6). The scoring
+environment of a suite pins a released insbench, which knows only the versions of its day. So the
+scoring constants (floor, decimals, power) of every version are in `SCORING` of `ledger.py`, and
+insbench need not change. For every new version, also when only a limit changes:
+
+1. Add the version to `SCORING`. When only a limit changes, its constants are those of the version
+   before. Never change or remove an entry: the results of the ledger name it.
+2. Set `rules` and the limits in every file of `leaderboard/rules`.
+3. Change the texts that name the version or a limit: `docs/leaderboard/rules.md` (title, table),
+   its title in `mkdocs.yml`, `docs/leaderboard/submit.md`, `submissions/README.md` (E503),
+   `docs/release.md` (stale days, account age), `docs/stability.md` and section 14.8.5 of the
+   specification. No test finds a limit that you forget there.
+4. Change `test_rules_files_of_the_specification`, which states the version and the limits. The other
+   tests keep the limits of the first version (`FIRST_RULES` in `tests/leaderboard/conftest.py`).
+   `CASES` of `rehearsal.py` are made for the limits in force: with another number of scored entries
+   per account the entries of one account have to change.
+
+A new floor, other decimals or another power need more:
+
+5. Some texts say the constants in words: `_READING` in `build_site.py`, `baselines/README.md`,
+   `baselines/run.py` with the page that it writes (`docs/results/suite-2027.1-open.md`),
+   `docs/leaderboard/rules.md`, `docs/leaderboard/submit.md`, sections 14.8.2 and 14.8.3 of the
+   specification and `docs/paper/paper.md`. The test
+   `test_what_the_texts_say_of_the_constants_is_true` fails until you have gone through them.
+6. `insbench suite check-submission --score-open`, `insbench suite score` and `baselines/run.py` score
+   with the default rules of the installed insbench. They show the Scores of `2027.1-r1` until a
+   release has another default, so do not check a record of the new version with them. "Submission
+   check" and the scoring run use the version in force.
+7. Switch the leaderboard off, merge, start the mode `rescore`, read the table, and switch it on again.
+   Otherwise a sweep can put an entry under the new version next to entries under the old one. The
+   table shows the version of every row, and the decimals of its cells and its sort key follow from it.
+   The ranks compare all rows. An entry that `LB_SKIP` left out keeps its old numbers, so its rank is
+   not comparable: say so in a note of the row (`annotate`, [amendments](amendments/README.md)).
+
+`validate` stops, and rejects nobody, when the pinned insbench has the version with other constants
+or does not take a constant, for example a new one that it does not know.
 
 ## Tests
 

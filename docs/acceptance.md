@@ -25,8 +25,14 @@ day with its seven reference rows (D-247, D-248).
 | 5000–5019 | the D-071 criterion | D-179 |
 | 1000–1019, 2000–2019, 3000–3019 | the criteria of v0.1–v0.4, unchanged, with the D-071 criterion at 1,000,000 policies on 1000–1019 | D-023, D-090, D-129 |
 
-These worlds are generated only by their registered tests and tools; the benchmark tools refuse
-them, and tuning and probes use `dgp_seed` 0–99 only.
+Tuning uses `dgp_seed` 0–99 only. The benchmark tools refuse 3000–3019 and the ranges registered later
+outside their protocol. For changed knobs on 1000–1019 and 2000–2019 `score_table.py` and
+`learning_curves.py` only warn (D-155).
+
+The worlds 1000–1019 were not fresh for the criteria of v0.1 and v0.2. On 2026-12-12 they had been run
+once under the first criterion of v0.1, which held in all of them. After a design review the generator
+and the criteria were changed on the same day, and the same worlds were run again (D-057, D-250). Probes
+made during the design of v0.3 also looked at them, so v0.3 got worlds of its own (D-090).
 
 ## The D-071 severity criterion
 

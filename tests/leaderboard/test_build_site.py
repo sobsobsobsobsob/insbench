@@ -40,7 +40,7 @@ from leaderboard.build_site import (
     visible,
 )
 from leaderboard.ledger import WITHDRAWALS, LedgerError, file_bytes, result_file
-from tests.leaderboard.conftest import NOW, ROOT, SUITE, merged
+from tests.leaderboard.conftest import NOW, ROOT, SUITE, first_rules, merged
 
 LABELS = ("L0", "L1", "L2", "L3", "L4", "L4T")
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -81,6 +81,7 @@ class Ledger:
         self.amendments.mkdir()
         self.rules = root / "rules"
         shutil.copytree(RULES, self.rules)
+        (self.rules / f"{SUITE}.json").write_bytes(file_bytes(first_rules(SUITE)))
         self._document = record_document
         self._count = 0
 
@@ -348,6 +349,21 @@ def test_the_sort_key_is_the_exact_mean_of_the_published_hundredths(ledger):
     assert keys == [0.342, 0.34, 0.34]  # 205/600 = 0.34167 and 204/600
 
 
+def test_two_sort_keys_that_differ_never_look_equal(ledger, later_rules):
+    """The key has one decimal more than the cells, under every version of the rules."""
+    version = later_rules(hidden_decimals=3)
+    for name, step, rules in (("old", 0.01, "2027.1-r1"), ("new", 0.001, version)):
+        more = {"frequency": cells({**flat(0.5), "L4T": 0.5 + step})}
+        ledger.add(f"{name}-more", more, scorer={"rules": rules})
+        ledger.add(f"{name}-less", frequency(0.5), scorer={"rules": rules})
+    site = ledger.build()
+    assert site.ids == ["old-more", "new-more", "old-less", "new-less"]
+    found = [(line["Rank"], line["Sort key"]) for line in site.table("frequency")]
+    assert found == [("1", "0.502"), ("2", "0.5002"), ("3", "0.500"), ("3", "0.5000")]
+    keys = [row["summary"]["frequency"]["sort_key"] for row in site.json["rows"]]
+    assert keys == [0.502, 0.5002, 0.5, 0.5]
+
+
 def test_severity_and_pure_premium_have_their_own_order_and_no_rank(ledger):
     for name, *means in (("first", 0.9, 0.2, 0.5), ("second", 0.8, 0.6, 0.4)):
         targets = ("frequency", "severity", "pure_premium")
@@ -572,7 +588,8 @@ def test_marks_on_the_headers(ledger):
     assert "mark pending" not in ledger.build().page
 
 
-def test_the_highest_revision_is_shown_with_the_rules_of_each(ledger):
+def test_the_highest_revision_is_shown_with_the_rules_of_each(ledger, later_rules):
+    later_rules("2027.1-r2")
     ledger.add("entry", frequency(0.9))
     ledger.add("entry", frequency(0.3), revision=2, scorer={"rules": "2027.1-r2"})
     ledger.add("other", frequency(0.5))
@@ -589,6 +606,35 @@ def test_the_highest_revision_is_shown_with_the_rules_of_each(ledger):
     assert note.text == f"entry: {text}"
     assert "#note-1" in hrefs(site.section("severity"))
     assert "entry.r2.json" in site.page
+
+
+def test_the_decimals_are_those_of_the_rules_of_a_row(ledger, later_rules):
+    """A row that was not scored again keeps its version next to rows of a later one."""
+    version = later_rules(hidden_decimals=3, open_decimals=5)
+    opened = {"frequency": cells({"L0": 0.6234}, sd=0.08, n_worlds=8, part="open")}
+    ledger.add("old", frequency(0.5), opened)
+    ledger.add("new", frequency(0.625), opened, scorer={"rules": version})
+    site = ledger.build()
+    found = [(list(row.values())[3], row["Versions"]) for row in site.table("frequency")]
+    assert [mean for mean, _ in found] == ["0.625 ± 0.050", "0.50 ± 0.05"]
+    assert f"rules {version} " in found[0][1]
+    assert "rules 2027.1-r1 " in found[1][1]
+    view = [list(row.values())[2:] for row in site.view("frequency", "L0")]
+    assert view == [
+        ["0.625 ± 0.050", "0.62340 ± 0.08000"],
+        ["0.50 ± 0.05", "0.6234 ± 0.0800"],
+    ]
+
+
+@pytest.mark.parametrize("revision", [1, 2])
+def test_a_result_under_unknown_rules_is_an_error_that_names_it(ledger, revision):
+    ledger.add("fine", frequency(0.5))
+    for number in (1, 2):
+        rules = "2027.1-r99" if number == revision else "2027.1-r1"
+        ledger.add("entry", frequency(0.9), revision=number, scorer={"rules": rules})
+    name = "entry" if revision == 1 else r"entry\.r2"
+    with pytest.raises(LedgerError, match=rf"^{name}: the rules version must be one of 2027\.1-r1"):
+        ledger.build()
 
 
 def test_withdraw(ledger):

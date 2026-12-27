@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="310" viewBox="0 0 640 310" role="img" aria-labelledby="ceilings-title ceilings-desc" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif" font-size="15">
+<title id="ceilings-title">Class ceilings of the frequency Score by cell</title>
+<desc id="ceilings-desc">Means over the 8 open worlds of each cell, from docs/paper/tables/base_open.md. Written by docs/paper/make_figures.py; do not edit.</desc>
+<rect x="0" y="0" width="640" height="310" fill="#ffffff" stroke="none"/>
+<defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#ececec"/><line x1="0" y1="0" x2="0" y2="7" stroke="#555555" stroke-width="1.4"/></pattern></defs>
+<line x1="150" y1="56" x2="150" y2="260" stroke="#d9d9d9" stroke-width="1"/>
+<text x="150" y="277" text-anchor="middle" fill="#555555">0</text>
+<line x1="220" y1="56" x2="220" y2="260" stroke="#d9d9d9" stroke-width="1"/>
+<text x="220" y="277" text-anchor="middle" fill="#555555">0.2</text>
+<line x1="290" y1="56" x2="290" y2="260" stroke="#d9d9d9" stroke-width="1"/>
+<text x="290" y="277" text-anchor="middle" fill="#555555">0.4</text>
+<line x1="360" y1="56" x2="360" y2="260" stroke="#d9d9d9" stroke-width="1"/>
+<text x="360" y="277" text-anchor="middle" fill="#555555">0.6</text>
+<line x1="430" y1="56" x2="430" y2="260" stroke="#d9d9d9" stroke-width="1"/>
+<text x="430" y="277" text-anchor="middle" fill="#555555">0.8</text>
+<line x1="500" y1="56" x2="500" y2="260" stroke="#d9d9d9" stroke-width="1"/>
+<text x="500" y="277" text-anchor="middle" fill="#555555">1</text>
+<rect x="4" y="8" width="22" height="14" fill="#0f4a96" stroke="none"/>
+<text x="33" y="21" text-anchor="start" fill="#191919">linear class</text>
+<rect x="132" y="8" width="22" height="14" fill="#6aabf1" stroke="none"/>
+<text x="161" y="21" text-anchor="start" fill="#191919">added by the additive class</text>
+<rect x="362" y="8" width="22" height="14" fill="url(#hatch)" stroke="none"/>
+<text x="391" y="21" text-anchor="start" fill="#191919">outside both classes</text>
+<text x="636" y="21" text-anchor="end" font-weight="bold" fill="#191919">Ceiling</text>
+<text x="566" y="44" text-anchor="end" fill="#555555">linear</text>
+<text x="636" y="44" text-anchor="end" fill="#555555">additive</text>
+<text x="4" y="78" text-anchor="start" font-weight="bold" fill="#191919">L0</text>
+<text x="44" y="78" text-anchor="start" fill="#191919">glm</text>
+<g>
+<title>L0: linear ceiling 1.0000, additive ceiling 1.0000</title>
+<rect x="150" y="63" width="350" height="20" fill="#0f4a96" stroke="none"/>
+</g>
+<text x="566" y="78" text-anchor="end" fill="#191919">1.00</text>
+<text x="636" y="78" text-anchor="end" fill="#191919">1.00</text>
+<text x="4" y="112" text-anchor="start" font-weight="bold" fill="#191919">L1</text>
+<text x="44" y="112" text-anchor="start" fill="#191919">smooth</text>
+<g>
+<title>L1: linear ceiling 0.8480, additive ceiling 1.0000</title>
+<rect x="150" y="97" width="296.8" height="20" fill="#0f4a96" stroke="none"/>
+<rect x="448.8" y="97" width="51.2" height="20" fill="#6aabf1" stroke="none"/>
+</g>
+<text x="566" y="112" text-anchor="end" fill="#191919">0.85</text>
+<text x="636" y="112" text-anchor="end" fill="#191919">1.00</text>
+<text x="4" y="146" text-anchor="start" font-weight="bold" fill="#191919">L2</text>
+<text x="44" y="146" text-anchor="start" fill="#191919">interactions</text>
+<g>
+<title>L2: linear ceiling 0.7163, additive ceiling 0.7894</title>
+<rect x="150" y="131" width="250.71" height="20" fill="#0f4a96" stroke="none"/>
+<rect x="402.71" y="131" width="23.58" height="20" fill="#6aabf1" stroke="none"/>
+<rect x="428.29" y="131" width="71.71" height="20" fill="url(#hatch)" stroke="none"/>
+</g>
+<text x="566" y="146" text-anchor="end" fill="#191919">0.72</text>
+<text x="636" y="146" text-anchor="end" fill="#191919">0.79</text>
+<text x="4" y="180" text-anchor="start" font-weight="bold" fill="#191919">L3</text>
+<text x="44" y="180" text-anchor="start" fill="#191919">geography</text>
+<g>
+<title>L3: linear ceiling 0.6128, additive ceiling 0.6683</title>
+<rect x="150" y="165" width="214.48" height="20" fill="#0f4a96" stroke="none"/>
+<rect x="366.48" y="165" width="17.42" height="20" fill="#6aabf1" stroke="none"/>
+<rect x="385.9" y="165" width="114.1" height="20" fill="url(#hatch)" stroke="none"/>
+</g>
+<text x="566" y="180" text-anchor="end" fill="#191919">0.61</text>
+<text x="636" y="180" text-anchor="end" fill="#191919">0.67</text>
+<text x="4" y="214" text-anchor="start" font-weight="bold" fill="#191919">L4</text>
+<text x="44" y="214" text-anchor="start" fill="#191919">real_life</text>
+<g>
+<title>L4: linear ceiling 0.6247, additive ceiling 0.6781</title>
+<rect x="150" y="199" width="218.64" height="20" fill="#0f4a96" stroke="none"/>
+<rect x="370.64" y="199" width="16.69" height="20" fill="#6aabf1" stroke="none"/>
+<rect x="389.34" y="199" width="110.66" height="20" fill="url(#hatch)" stroke="none"/>
+</g>
+<text x="566" y="214" text-anchor="end" fill="#191919">0.62</text>
+<text x="636" y="214" text-anchor="end" fill="#191919">0.68</text>
+<text x="4" y="248" text-anchor="start" font-weight="bold" fill="#191919">L4T</text>
+<text x="44" y="248" text-anchor="start" fill="#191919">out of time</text>
+<g>
+<title>L4T: linear ceiling 0.5924, additive ceiling 0.6486</title>
+<rect x="150" y="233" width="207.34" height="20" fill="#0f4a96" stroke="none"/>
+<rect x="359.34" y="233" width="17.67" height="20" fill="#6aabf1" stroke="none"/>
+<rect x="379.01" y="233" width="120.99" height="20" fill="url(#hatch)" stroke="none"/>
+</g>
+<text x="566" y="248" text-anchor="end" fill="#191919">0.59</text>
+<text x="636" y="248" text-anchor="end" fill="#191919">0.65</text>
+<text x="325" y="300" text-anchor="middle" fill="#191919">Score (0: best constant, 1: truth)</text>
+</svg>

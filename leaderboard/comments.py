@@ -21,7 +21,7 @@ from decimal import Decimal
 from types import MappingProxyType
 from typing import Any, Final, NamedTuple
 
-from leaderboard.ledger import BRANCH, SUITE, TARGETS, result_stem, show
+from leaderboard.ledger import BRANCH, SUITE, TARGETS, result_stem, scoring_of, show
 
 __all__ = [
     "CUT_LINE",
@@ -399,9 +399,10 @@ def agreements(similar: Sequence[Mapping[str, Any]], n_files: int) -> list[str]:
 def scored(record: Mapping[str, Any], *, record_link: str, site_link: str, max_chars: int) -> str:
     """Return the comment on a scored submission.
 
-    It shows the published numbers and none of the texts of the submission
-    (method, authors, team, description, URLs), and names the entries of other
-    accounts with agreeing files.
+    It shows the published numbers, with the decimals of the rules of the
+    record, and none of the texts of the submission (method, authors, team,
+    description, URLs), and names the entries of other accounts with agreeing
+    files.
 
     Parameters
     ----------
@@ -418,6 +419,7 @@ def scored(record: Mapping[str, Any], *, record_link: str, site_link: str, max_c
         The Markdown text.
     """
     scores, scorer = record["scores"], record["scorer"]
+    scoring = scoring_of(scorer["rules"])
     rows = [("target", "cell", "hidden mean", "sd", "floored", "open mean")]
     for target in TARGETS:
         opened = scores["open"].get(target, {})
@@ -426,10 +428,12 @@ def scored(record: Mapping[str, Any], *, record_link: str, site_link: str, max_c
                 (
                     target,
                     label,
-                    _decimals(cell["mean"], 2),
-                    _decimals(cell["sd"], 2),
+                    _decimals(cell["mean"], scoring.hidden_decimals),
+                    _decimals(cell["sd"], scoring.hidden_decimals),
                     f"{cell['n_floored']}/{cell['n_worlds']}",
-                    _decimals(opened[label]["mean"], 4) if label in opened else "-",
+                    _decimals(opened[label]["mean"], scoring.open_decimals)
+                    if label in opened
+                    else "-",
                 )
             )
     widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]

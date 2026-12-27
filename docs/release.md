@@ -38,7 +38,7 @@ The tag of 1.0.0 goes on the manifest commit X+1 (step 20), never on the head of
   evidence (X9 of spec §14.14 needs them on the release commit).
 - A release without a new suite (1.0.1 and later) has no steps 17, 19, 20 and 22:
   the release merge is the tagged commit, every gate runs on it, and the record is
-  merged after it.
+  merged after it. Its steps stand in ["Release without a new suite"](#release-without-a-new-suite).
 
 ## Now
 
@@ -506,6 +506,8 @@ without a result (`-f mode=rescore -f pr=NUMBER` then completes it). If the key 
 only withdrawn (`leaderboard/amendments/README.md`). "Submission check" goes on for forks while the
 leaderboard is off; it sees no secret. After a pause of more than 30 days look at the waiting pull
 requests before you switch on again: the first sweep closes those that were rejected or had E504.
+After a pause of about 90 days GitHub has deleted check runs: a pull request that no sweep had answered
+with E501, E502 or E900 before the pause then gets E504 and needs a new commit (D-249).
 
 ### Step 26. Afterwards
 
@@ -513,6 +515,43 @@ Preprint: read `docs/paper/`, set the authors, decide whether and where to publi
 any announcement is yours. GitHub disables scheduled workflows of a public repository
 after 60 days without activity: `gh workflow enable leaderboard-score.yml` (likewise
 `nightly.yml`, `ci.yml`, `suite-open.yml` and `suite-hidden.yml` if they were disabled).
+
+## Release without a new suite
+
+These are the steps of 1.0.1 (D-251). A later release puts its own version in their place.
+
+1. **You merge "Release 1.0.1"** ("Create a merge commit"). This merge is the commit that gets the tag. From here until the
+   tag nothing is merged into `main` but the record of point 3 (check T4). Entries on the
+   leaderboard are never merged, so scoring goes on.
+2. **The lead runs the gates on this commit.** `CI` and `Suite (open)` start by themselves. The two
+   others are started by hand:
+
+   ```bash
+   gh workflow run nightly.yml --ref main
+   gh workflow run suite-hidden.yml --ref main -f mode=verify -f suite=suite-2027.1
+   ```
+
+   `Suite (hidden)` rebuilds the hidden tasks with the pinned wheel of the scoring environment,
+   insbench 1.0.0. It shows that scoring still works; that the new version makes the same data is
+   shown by the golden tests and by `Suite (open)`. If a gate is red, see step 21.
+3. **You merge the record** `docs/release-records/1.0.1.md`, which the lead writes when all gates
+   are green. The pull request changes only that file.
+4. **You tag and publish.** This cannot be undone: PyPI never takes a version twice.
+
+   ```bash
+   git switch main && git pull
+   C=$(git show origin/main:docs/release-records/1.0.1.md | sed -n 's/^- Tagged commit: //p')
+   git switch --detach "$C" && python3 tools/release_check.py source --tag v1.0.1; git switch main
+   git tag -a v1.0.1 -m "insbench 1.0.1" "$C"
+   git push origin v1.0.1
+   ```
+
+   Go on to the tag only if the check says `every check holds (S1-S10, T1-T5) for v1.0.1`. The push
+   starts the workflow "Release": on its run, Review deployments → `pypi` → Approve. Then check
+   `pip install insbench==1.0.1` in a fresh environment and publish the draft GitHub release
+   `v1.0.1`. If something is red: step 23.
+5. **You merge "Start 1.0.2.dev0"**, which the lead prepares. The scoring environment keeps the
+   wheel 1.0.0: the Scores are the same, and nothing new runs beside the key.
 
 ## Dry run of the release workflow
 

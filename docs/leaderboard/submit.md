@@ -220,14 +220,18 @@ a new branch: one pull request is one entry.
    [quota](rules.md#accounts-and-quotas) makes your entry wait. The runs so far took 5 to 7 minutes on
    this suite, and longer when GitHub was short of machines. Your place in the queue is the time of
    the first "Submission check" run of your current head commit, so every new commit takes a new place.
+   GitHub deletes that run after about 90 days; the [rules](rules.md#accounts-and-quotas) say which time
+   counts then.
 3. The bot closes the pull request before it scores the entry, and writes a comment afterwards.
    **Closed and not merged is the success.** The comment has the Scores of the hidden cells, a link to
    the record and a link to the [table](index.md).
 
 **If the entry has to wait**, the comment says "This submission is queued; it is decided by a later run."
 with a reason, E501 to E504 ([Common problems](#common-problems)). Do nothing: a later run takes the
-entry by itself, and a new commit would lose its place. Only an entry that waits longer than about 90 days
-needs a new commit, because GitHub deletes its "Submission check" run then.
+entry by itself, and a new commit would lose its place. With E501 or E502 this holds however long the
+entry waits. With E504 the pull request is closed after 30 days if nothing changes. GitHub deletes a
+"Submission check" run after about 90 days: an entry that has had none of E501, E502 and E900 by then,
+for example because the leaderboard was off, gets E504 and needs a new commit.
 
 **If the entry is not valid**, the pull request stays open and the comment lists the problems. Correct them
 and push a new commit to the same branch. After 30 days without a new commit the pull request is closed.
@@ -323,7 +327,7 @@ L0 frequency, open tasks: Score 0.9832, sd 0.0000, 1 worlds, 0 below the floor
 | E405 | Your entry has exactly the files of an entry that is already scored, your own entries included. If another account copied your files, open a dispute ([Rules](rules.md#accounts-and-quotas)). |
 | E501, E502 | Your account has 3 scored entries in 90 days, or 3 entries of all accounts were scored today (UTC). The entry waits and is scored later without a new commit. |
 | E503 | 10 entries of your account were rejected in 7 days. The entry waits until fewer lie in the last 7 days. |
-| E504 | "Submission check" has not run yet, or your account is younger than 30 days. The entry waits for a maintainer. |
+| E504 | "Submission check" has not run yet, or your account is younger than 30 days. The entry waits for a maintainer. If the check ran more than about 90 days ago, GitHub has deleted its run: push a new commit. |
 | E900 | The scoring failed on our side. The entry stays in the queue and does not count. |
 | `PoissonGLM` warns about columns without claims (`L3`, `L4`, `L4T`) | Not an error: rare postcodes and vehicle models have no claims in the training part. |
 

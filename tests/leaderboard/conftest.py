@@ -6,9 +6,12 @@ tools/release_check.py): there this directory is not collected. Nothing here imp
 """
 
 import copy
+import dataclasses
+import json
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -33,6 +36,29 @@ def merged(base: Mapping[str, Any], changes: Mapping[str, Any]) -> dict[str, Any
         nested = isinstance(value, Mapping) and isinstance(out.get(key), dict)
         out[key] = merged(out[key], value) if nested else copy.deepcopy(value)
     return out
+
+
+FIRST_RULES = {
+    "rules": "2027.1-r1",
+    "account_min_age_days": 30,
+    "stale_days": 30,
+    "max_candidates_per_sweep": 20,
+    "comment_max_chars": 20_000,
+    "quotas": {
+        "scored_per_account": 3,
+        "scored_window_days": 90,
+        "scored_per_utc_day": 3,
+        "rejected_per_account": 10,
+        "rejected_window_days": 7,
+    },
+}
+"""The limits of the first version, for which the edges of the tests are made (`first_rules`)."""
+
+
+def first_rules(suite: str) -> dict[str, Any]:
+    """Return the rules file of a suite with the limits of ``2027.1-r1``, whatever is in force."""
+    path = ROOT / "leaderboard" / "rules" / f"{suite}.json"
+    return merged(json.loads(path.read_text(encoding="utf-8")), FIRST_RULES)
 
 
 EVENT = {
@@ -138,6 +164,25 @@ def record_document() -> Callable[..., dict[str, Any]]:
         return merged(base, changes)
 
     return make
+
+
+@pytest.fixture
+def later_rules(monkeypatch: pytest.MonkeyPatch) -> Callable[..., str]:
+    """Return a function that enters a later rules version into the table of the leaderboard.
+
+    Its constants are those of ``2027.1-r1`` with changes, and its name is one that no real
+    version will have.
+    """
+    from leaderboard import ledger
+
+    def enter(version: str = "2027.1-r99", **constants: Any) -> str:
+        first = ledger.SCORING["2027.1-r1"]
+        table = {**ledger.SCORING, version: dataclasses.replace(first, **constants)}
+        monkeypatch.setattr(ledger, "SCORING", MappingProxyType(table))
+        monkeypatch.setattr(ledger, "KNOWN_RULES", tuple(table))
+        return version
+
+    return enter
 
 
 @pytest.fixture

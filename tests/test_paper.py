@@ -8,16 +8,27 @@ The checks read the Markdown and the BibTeX file as text and need no pandoc:
   ``[text]{.measured src="..."}`` or ``[text]{.fixed src="..."}`` whose text appears verbatim in
   the cited section of ``docs/spec.md``, entry of ``docs/decisions.md`` or generated table of
   ``docs/paper/tables``;
-- every pending table block names its producer, and a generated table, once it exists, is the
-  block's content;
+- every table block names its producer and holds exactly the generated table; none is pending;
 - ``docs/paper/make_tables.py`` reproduces the committed tables byte for byte, and the numbers of
   those tables occur in the documents that they name;
+- the table of the platforms says what the workflows of gates G2 and G5 run and what the release
+  record holds;
+- ``docs/paper/make_figures.py`` reproduces the committed figures byte for byte; the marks of a
+  figure stand where the numbers of the results pages put them, its labels are large enough and do
+  not overlap, and every figure has a caption, an alternative text and a reference in the text;
 - the numbers of the abstract, of the two hand-written tables of the wider family and of the
   paragraphs that quote a generated table are those of the cells that the text names;
 - the comparison on the page of the hidden results, from which a table of the paper is read,
   follows from the means and standard deviations of the two results pages, and the overview
   ``docs/results/index.md`` rounds them;
-- every reference to a section of the paper is a link whose number is that of the section;
+- every reference to a section of the paper is a link whose number is that of the section or
+  subsection, and the text refers to every appendix by its letter;
+- every table has a caption and an identifier, and the text refers to it by its number;
+- Appendix A explains every symbol of the formulas, every short name and the models behind the
+  entries, and names the section in which a symbol comes first;
+- the text gives the addresses of the repository, the package, the suite and the leaderboard;
+- the package accepts and refuses the values that the table of the knobs says, and a card has the
+  keys that the table of the card names;
 - no sentence of the must-not-claim list (``MUST_NOT_CLAIM``) occurs in any Markdown file of
   ``docs/paper``, and each pattern of the list is itself tested on a sentence it must catch and
   one it must let pass;
@@ -27,16 +38,24 @@ The checks read the Markdown and the BibTeX file as text and need no pandoc:
 
 from __future__ import annotations
 
+import ast
 import math
 import re
 import runpy
+import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
+from xml.etree import ElementTree
 
 import pytest
+import yaml
 from scipy import stats
+
+from insbench import make_task
+from insbench.config import KNOB_NAMES, resolve_knobs
 
 ROOT = Path(__file__).resolve().parents[1]
 PAPER_DIR = ROOT / "docs" / "paper"
@@ -45,6 +64,11 @@ README = PAPER_DIR / "README.md"
 BIB = PAPER_DIR / "references.bib"
 TABLES = PAPER_DIR / "tables"
 MAKE_TABLES = PAPER_DIR / "make_tables.py"
+FIGURES = PAPER_DIR / "figures"
+MAKE_FIGURES = PAPER_DIR / "make_figures.py"
+RELEASE_RECORD = ROOT / "docs" / "release-records" / "1.0.0.md"
+ACCEPTANCE_PAGE = ROOT / "docs" / "acceptance.md"
+WORKFLOWS = ROOT / ".github" / "workflows"
 RESULTS = ROOT / "docs" / "results" / "suite-2027.1-open.md"
 HIDDEN_RESULTS = ROOT / "docs" / "results" / "suite-2027.1-hidden.md"
 RESULTS_INDEX = ROOT / "docs" / "results" / "index.md"
@@ -75,6 +99,10 @@ REQUIRED_SECTIONS = (
     "Limitations",
     "Availability",
     "References",
+    "Appendix A. Notation",
+    "Appendix B. The knobs of a world",
+    "Appendix C. The card",
+    "Appendix D. The acceptance protocols",
 )
 
 # Packages that may produce a table of the paper (spec §14, notation: package names).
@@ -82,7 +110,7 @@ KNOWN_PRODUCERS = frozenset({"BASE", "CLOSE", "LB", "REL", "PAPER"})
 # The tables of the paper with the package whose numbers they hold: the open baseline results
 # (BASE, D-182, D-234), family risk after its confirmation run (CLOSE, D-228, D-234), the hidden
 # cells of the reference rows as the leaderboard published them (LB, D-247) and the platforms of
-# gate G2 (its runs exist, the table is not written, D-185).
+# gates G2 and G5 (REL, D-250).
 # The wide family was not adopted (D-217): its numbers are quoted from spec §14.2 and §14.3.7.
 REQUIRED_TABLES = {
     "base_open": "BASE",
@@ -91,9 +119,11 @@ REQUIRED_TABLES = {
     "levels": "PAPER",
     "acceptance": "PAPER",
     "reproducibility": "REL",
+    "knobs": "PAPER",
+    "card": "PAPER",
 }
-# The tables that docs/paper/make_tables.py writes; the others wait for a run of their producer.
-SCRIPT_TABLES = frozenset({"levels", "acceptance", "base_open", "family_risk", "hidden"})
+# The figures of the paper in their order; docs/paper/make_figures.py draws them (D-250).
+REQUIRED_FIGURES = ("path", "ceilings", "family_prior", "hidden_scores")
 
 # --- BibTeX -------------------------------------------------------------------------------
 
@@ -317,7 +347,7 @@ _TABLE_BLOCK = re.compile(
 
 def _without_generated_tables(text: str, generated: frozenset[str]) -> str:
     """Blank every table block whose generated file exists: its numbers are read from that file,
-    which ``test_table_blocks_are_pending_or_generated`` compares with the block."""
+    which ``test_table_blocks_hold_the_generated_tables`` compares with the block."""
 
     def blank(match: re.Match[str]) -> str:
         return _blank(match) if match.group("name") in generated else match.group(0)
@@ -416,29 +446,36 @@ MUST_NOT_CLAIM: tuple[Claim, ...] = (
         "Five teams have submitted predictions to the leaderboard.",
         "Submissions are pull requests that are never merged.",
     ),
-    Claim(
-        "released",
-        r"\b(?:insbench|the package|the library|the suite|the benchmark|the preprint|this paper"
-        r"|this draft|v1\.0|version 1\.0(?:\.0)?|suite-2027\.1|the hidden half|the release)\b"
-        rf"{_gap(40)}\b(?:is|are|has been|have been|was|were) (?:now )?"
-        r"(?:released|published|uploaded|tagged|public|publicly available"
-        r"|available for download)\b"
-        r"|\bwe (?:have )?(?:now )?(?:release[ds]?|publish(?:ed|es)?|upload(?:ed|s)?) "
-        r"(?:insbench|the package|the library|the suite|the benchmark|the code|the data)\b",
-        "the stage creates no release, tag, upload or anything public; publication is the owner's "
-        "(spec §14.1, D-157)",
-        "The suite has been released with its manifest.",
-        "No release, no tag and no upload to a package index exists.",
+    Claim(  # with the next two in the place of "released" and "pypi", which lapsed (D-244)
+        "not-released",
+        r"\b(?:insbench(?! \d)|(?:insbench|version) 1\.0\.[01]|the package|the library|the suite"
+        rf"|suite-2027\.1)\b{_gap(30)}\b(?:is|are|was|has|have) (?:still )?not (?:yet )?(?:been )?"
+        r"(?:released|published|uploaded|tagged|public|available|on PyPI)\b"
+        r"|\b(?:insbench|the package|the library|the suite|suite-2027\.1) (?:will|is to) be "
+        r"(?:released|published|uploaded)\b"
+        r"|\bno (?:release|tag|upload)\b[^.]{0,60}\bexists?\b",
+        "insbench 1.0.0 is on PyPI and suite-2027.1 is published since 2026-12-26 (D-244)",
+        "The suite has not been released.",
+        "insbench 1.0.0 is on PyPI and suite-2027.1 is published.",
     ),
     Claim(
-        "pypi",
-        r"\b(?:available|installable|installed|downloadable) (?:on|from|via|through) PyPI\b"
-        r"|\bpip install insbench\b"
-        r"|\b(?:is|are|was|were|has been|now) (?:on|in) PyPI\b"
-        r"|(?<!not )(?<!never )\b(?:uploaded|published|released|pushed) (?:to|on) PyPI\b",
-        "the package is not uploaded to PyPI; the upload is the owner's (runbook step 23)",
-        "insbench is available on PyPI.",
-        "No upload to a package index exists.",
+        "later-release",
+        r"\b(?:insbench|version|package) v?1\.(?:0\.(?:[2-9]|[1-9]\d)|[1-9]\d*(?:\.\d+)?)\b"
+        rf"{_gap(30)}\b(?:is|was|has been) (?:now )?"
+        r"(?:released|published|uploaded|tagged|available|on PyPI)\b",
+        "1.0.1 is the newest version (D-251). The rule moves on with every release",
+        "insbench 1.0.2 has been released.",
+        "insbench 1.0.2 has not been released.",
+    ),
+    Claim(
+        "preprint-published",
+        r"\b(?:this|the|our) (?:draft|paper|preprint|article|manuscript)\b"
+        rf"{_gap(30)}\b(?:is|was|has been|will be) (?:now )?"
+        r"(?:released|published|posted|submitted|accepted|uploaded|available)\b"
+        r"|\b(?:posted|available|uploaded|appears?|published) (?:on|to|in|at) arXiv\b|\barXiv:\d",
+        "the draft is not published; whether, when and where is the owner's decision (D-180, X14)",
+        "This preprint has been posted on a public server.",
+        "This is a working draft; its publication is the owner's decision.",
     ),
     Claim(
         "hidden-unbreakable",
@@ -528,15 +565,32 @@ MUST_NOT_CLAIM: tuple[Claim, ...] = (
         "The baselines were carefully tuned.",
         "The baselines use fixed settings of the library; they are reference points.",
     ),
+    # The next two are in the place of "cross-platform", whose reason lapsed when the gates of the
+    # release commit had run (D-250).
     Claim(
-        "cross-platform",
-        r"\b(?:identical|reproduced|reproducible|reproduces|match(?:es|ed)?|pass(?:es|ed)?"
-        rf"|verified|green)\b{_gap(40)}\b(?:on|across) (?:all |every |each )?"
-        r"(?:three |several |multiple )?(?:operating systems|platforms|systems)\b"
-        r"|\bcross-platform (?:identical|reproducib\w*|verified)\b",
-        "gate G2 has not run on runners (D-185)",
-        "The golden snapshots pass on all three operating systems.",
+        "gates-not-run",
+        r"\b(?:gates?(?: G[25])?|G2|G5|cross-platform (?:gate|check|runs?))\b"
+        rf"{_gap(40)}\b(?:(?:has|have) not (?:yet )?(?:run|been run)|(?:is|are) (?:still )?pending"
+        r"|(?:is|are) not (?:yet )?(?:quoted|green))\b"
+        r"|\bCI (?:is )?pending\b",
+        "gates G2 and G5 were green on the tagged commit of 1.0.0 (docs/release-records/1.0.0.md)",
         "The cross-platform gate has not run.",
+        "Gate G2 was green on three systems.",
+    ),
+    Claim(
+        "reproducible-everywhere",
+        r"\b(?:identical|reproduced|reproducible|reproduces|match(?:es|ed)?|agrees?|the same"
+        rf"|verified|green)\b{_gap(40)}\b(?:on|across) (?:all|every|each|any) (?:other )?"
+        r"(?:operating systems?|platforms?|systems?|machines?|computers?|processors?|numpy)\b"
+        rf"|\b(?:bit[- ](?:for[- ]bit|identical)|byte for byte)\b{_gap(40)}\b(?:on|across) "
+        r"(?:(?:the|all|every|three|several) )*(?:operating systems?|platforms?|systems?)\b"
+        rf"|\bhidden (?:half|part|tasks?|worlds?)\b{_gap(60)}\b(?:on|across) (?:all |the )?"
+        r"(?:three|several|both) (?:operating )?(?:systems|platforms)\b",
+        "the gates cover one machine image each of Linux, macOS and Windows and numpy 2.1 to 2.5; "
+        "floats agree within a relative 1e-10, and the hidden half was rebuilt on Linux only "
+        "(spec §14.11.2, §14.13.5)",
+        "The data are identical on every platform.",
+        "The open tasks were built again on three systems, the hidden ones on Linux only.",
     ),
     Claim(
         "actuaries",
@@ -644,6 +698,48 @@ MUST_NOT_CLAIM: tuple[Claim, ...] = (
         "GLMs fail at levels 3 and 4.",
         "The two low rows are the price of an unpenalised coefficient, not a verdict on GLMs.",
     ),
+    Claim(
+        "criteria-before-the-worlds",
+        r"criteria (?:that )?(?:were|was|are) (?:fixed|written|set)[^.;]{0,20} before "
+        r"(?:their|the|its|any)(?: of the)?(?: acceptance)? worlds? "
+        r"(?:were|was|is|are) (?:generated|built|run|used)",
+        "the worlds 1000-1019 had been run once under the first criterion of v0.1 before the "
+        "present criteria of v0.1 and those of v0.2 were written (pull request #2, D-250)",
+        "Five levels whose criteria were fixed before their acceptance worlds were generated.",
+        "Five levels whose present criteria were fixed before the acceptance run that is reported.",
+    ),
+    Claim(
+        "every-protocol-again",
+        r"protocols? of (?:all|every|each)(?: the)? stages?\b",
+        "the rules of family risk (v1.0) were judged once and not run again for the release; the "
+        "weekly run of gate G4 covers v0.1 to v0.4",
+        "The protocols of all stages ran again on GitHub Actions for the release of 1.0.0.",
+        "The protocols of v0.1 to v0.4 ran again on GitHub Actions.",
+    ),
+    Claim(
+        "tools-refuse-to-tune",
+        r"tools? (?:always )?(?:refuses?|forbids?|prevents?) (?:to )?tun(?:e|ing)",
+        "on the worlds 1000-1019 and 2000-2019 the score table only warns of changed knobs (D-155)",
+        "Since v0.3 the benchmark tools refuse to tune on acceptance worlds.",
+        "The tool refuses changed knobs on the worlds of v0.4 and only warns on the earlier ones.",
+    ),
+    Claim(
+        "share-of-a-component",
+        r"shares? of the variance (?:that|of) (?:a|an|the|each|every) (?:single )?components?\b"
+        r"|variance shares? of (?:a|the|each|every) components?\b",
+        "the shares of a card belong to model classes, not to the components with similar names "
+        "(spec §5.6): at level 1 the weight of lin is 0.1 and the linear share about 0.8",
+        "The card gives the share of the variance that a component has.",
+        "The card gives the share of the variance that a linear design explains.",
+    ),
+    Claim(
+        "code-alone",
+        r"\b(?:from|by|with|on) the (?:generator )?code (?:alone|only)\b",
+        "FR1 is rescaled to the true total of the world and the entry family-prior to the training "
+        "claims, which the code does not give",
+        "What a prediction made from the code alone reaches.",
+        "A prediction from the code and the true total of a world, without any single claim.",
+    ),
 )
 
 
@@ -664,13 +760,31 @@ MORE_CATCHES: dict[str, tuple[str, ...]] = {
         "In L1-H03 the GLM has a Score of 0.55.",
         "The hidden mean is 0.7812.",
     ),
+    "gates-not-run": (
+        "The runs of G2 are pending.",
+        "The gates of the release commit are not quoted.",
+    ),
+    "reproducible-everywhere": (
+        "The snapshots match on all platforms.",
+        "Generated data agree bit for bit across the three systems.",
+        "The hidden tasks were reproduced on three systems.",
+    ),
     "hidden-outside-entries": (
         "A participant scored 0.92 on the hidden tasks.",
         "Two teams achieved a higher mean on the hidden cells than the baselines.",
     ),
     "leaderboard-participants": ("The leaderboard has 12 entries.",),
-    "released": ("insbench 1.0.0 was released in 2027.", "We release the suite under CC0."),
-    "pypi": ("insbench is on PyPI.", "The package was uploaded to PyPI."),
+    "not-released": (
+        "insbench is not on PyPI.",
+        "insbench 1.0.0 is not yet published.",
+        "The package will be published by the owner.",
+        "No release, no tag and no upload to a package index exists.",
+    ),
+    "later-release": ("insbench 1.1 is on PyPI.", "Version 1.0.10 was published in 2027."),
+    "preprint-published": (
+        "The paper was submitted to a journal.",
+        "A copy is available on arXiv.",
+    ),
     "hidden-unbreakable": ("The hidden seeds can never be recovered.",),
     "realistic": ("The generator mirrors real portfolios.", "It reproduces real claims."),
     "leaderboard-secure": ("Hidden worlds are secure.",),
@@ -678,6 +792,9 @@ MORE_CATCHES: dict[str, tuple[str, ...]] = {
     "mark-separates-cells": ("Four of the six cells are marked.",),
     "no-go-without-cost": ("Dropping the wider family costs little.",),
     "verdict-on-glms": ("An additive model cannot handle postcodes.",),
+    "criteria-before-the-worlds": ("Its criteria were set before any of the worlds was built.",),
+    "tools-refuse-to-tune": ("The tool prevents tuning on these worlds.",),
+    "share-of-a-component": ("It holds the variance shares of the components.",),
 }
 MORE_PASSES: dict[str, tuple[str, ...]] = {
     "leaderboard-closed": (
@@ -692,7 +809,13 @@ MORE_PASSES: dict[str, tuple[str, ...]] = {
         "The reference entries were scored on the hidden tasks before the leaderboard was opened "
         "to participants.",
     ),
-    "pypi": ("insbench is not on PyPI.", "The package was not uploaded to PyPI."),
+    "not-released": (
+        "The hidden worlds are not published.",
+        "Draft as of insbench 1.0.0, not published.",
+        "insbench 1.0.2 is not released.",
+    ),
+    "later-release": ("insbench 1.0.1 is on PyPI.", "numpy 2.1 was released in 2024."),
+    "preprint-published": ("The paper is a draft and is not published.",),
     "realistic": ("Generative models that imitate a real portfolio pursue another aim.",),
     "validated-on-real": ("No real portfolio was used for validation.",),
 }
@@ -705,8 +828,12 @@ def _claim_text(text: str) -> str:
     return " ".join(text.split())
 
 
-def _markdown_files() -> list[Path]:
-    return sorted(PAPER_DIR.rglob("*.md"))
+def _claiming_texts() -> dict[Path, str]:
+    """Every Markdown file of the directory, and the words of every figure."""
+    texts = {path: _read(path) for path in sorted(PAPER_DIR.rglob("*.md"))}
+    for path in sorted(FIGURES.glob("*.svg")):
+        texts[path] = " ".join(ElementTree.parse(path).getroot().itertext())
+    return texts
 
 
 # --- Tests: files and front matter ---------------------------------------------------------
@@ -727,8 +854,10 @@ def test_authors_are_the_owners_placeholder() -> None:
 
 
 def test_no_email_address_in_the_paper_directory() -> None:
+    # The build outputs are in .gitignore; a PDF is no text, and all come from the files read here.
+    built = {PAPER_DIR / f"paper.{suffix}" for suffix in ("pdf", "html", "tex")}
     for path in sorted(PAPER_DIR.rglob("*")):
-        if path.is_file():
+        if path.is_file() and path not in built:
             found = _EMAIL.findall(_read(path))
             assert not found, f"{path.relative_to(ROOT)} holds an e-mail address"
 
@@ -757,21 +886,126 @@ def test_required_sections_in_order() -> None:
     assert headings == list(REQUIRED_SECTIONS)
 
 
-_HEADING = re.compile(r"^# (?P<title>.+?)\s+\{(?P<attributes>[^}]*)\}\s*$", re.M)
-_SECTION_LINK = re.compile(r"\[Section (?P<number>\d+)\]\(#(?P<id>[a-z-]+)\)")
+_HEADING = re.compile(r"^(?P<marks>##?) (?P<title>.+?)\s+\{(?P<attributes>[^}]*)\}\s*$", re.M)
+_SECTION_LINK = re.compile(r"\[Section (?P<number>\d+(?:\.\d+)?)\]\(#(?P<id>[a-z-]+)\)")
 
 
 def test_section_references_point_to_their_sections() -> None:
     text = _without_code_and_comments(_read(PAPER))
-    headings = [m.group("attributes") for m in _HEADING.finditer(text)]
-    assert len(headings) == len(REQUIRED_SECTIONS), "every section needs an identifier {#...}"
-    numbered = [attributes for attributes in headings if attributes != "-"]
-    numbers = {attributes.lstrip("#"): n for n, attributes in enumerate(numbered, start=1)}
+    headings = list(_HEADING.finditer(text))
+    assert len(headings) == len(re.findall(r"^##? ", text, re.M)), "a heading has no {#...}"
+    assert sum(m["marks"] == "#" for m in headings) == len(REQUIRED_SECTIONS)
+    numbers: dict[str, str] = {}
+    section = part = 0
+    for heading in headings:
+        # The references and the appendices have no number: their attributes end with a hyphen.
+        if heading["attributes"].endswith("-"):
+            continue
+        if heading["marks"] == "#":
+            section, part = section + 1, 0
+        else:
+            part += 1
+        identifier = heading["attributes"].lstrip("#")
+        assert identifier not in numbers, f"{identifier} occurs twice"
+        numbers[identifier] = f"{section}.{part}" if part else str(section)
     links = list(_SECTION_LINK.finditer(text))
     assert links, "the paper has no reference to a section"
     for link in links:
-        assert numbers.get(link.group("id")) == int(link.group("number")), link.group(0)
+        assert numbers.get(link["id"]) == link["number"], link.group(0)
+    # Section 9 is long: a reference names the part that it means.
+    assert "[Section 9]" not in text
     assert not re.search(r"\bSections? \d", _SECTION_LINK.sub(" ", text)), "a bare section number"
+
+
+_APPENDIX = re.compile(r"^# Appendix (?P<letter>[A-Z])\. .+ \{#(?P<id>[a-z-]+) -\}$", re.M)
+_APPENDIX_LINK = re.compile(r"\[Appendix (?P<letter>[A-Z])\]\(#(?P<id>[a-z-]+)\)")
+
+
+def test_the_text_refers_to_every_appendix() -> None:
+    text = _without_code_and_comments(_read(PAPER))
+    appendices = {m["letter"]: m["id"] for m in _APPENDIX.finditer(text)}
+    assert "".join(appendices) == "ABCD"
+    for link in _APPENDIX_LINK.finditer(text):
+        assert appendices.get(link["letter"]) == link["id"], link.group(0)
+    # The overview at the end of the introduction is not enough: a second place needs each of them.
+    body = text[text.index("\n# Related work") : text.index("\n# References")]
+    assert {link["letter"] for link in _APPENDIX_LINK.finditer(body)} >= set("BCD")
+    assert "[Appendix A](#notation)" in text[: text.index("\n# Related work")]
+    left = _APPENDIX_LINK.sub(" ", _APPENDIX.sub(" ", text))
+    assert not re.search(r"\bAppendix [A-Z]\b", left), "a reference to an appendix without a link"
+
+
+_MATHS = re.compile(r"\$\$(.+?)\$\$|\$([^$]+)\$", re.S)
+_SYMBOL = re.compile(
+    r"\\(?:texttt|text|operatorname)\{[^}]*\}|\\(?:hat|tilde)\\[a-z]+|\\[A-Za-z]+|[A-Za-z]"
+)
+# Commands of LaTeX that are no symbols of the paper, and words inside a formula.
+_NO_SYMBOL = re.compile(
+    r"\\(?:frac|log|min|sum|sim|in|dots|qquad|ge|texttt\{.*|text\{(?:Poisson|suite|task)\})"
+)
+_SHORT_NAME = re.compile(r"\b(?:R-FR\d|FR\d|[WG]\d|L\dT|[LA]\d(?:\.\d)?)(?![\w-])")
+
+
+def _symbols(text: str) -> set[str]:
+    formulas = " ".join(display or inline for display, inline in _MATHS.findall(text))
+    return {symbol for symbol in _SYMBOL.findall(formulas) if not _NO_SYMBOL.fullmatch(symbol)}
+
+
+def test_notation_explains_every_symbol_where_it_comes_first() -> None:
+    text = _without_code_and_comments(_read(PAPER))
+    body = text[: text.index("\n# References")]
+    appendix = text[text.index("\n# Appendix A.") : text.index("\n# Appendix B.")]
+    rows = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in appendix.split("Table: Names.")[0].splitlines()
+        if line.startswith("| $")
+    ]
+    explained = [_symbols(row[0]) for row in rows]
+    assert set().union(*explained) == _symbols(body)
+    sections = re.split(r"^# .+$", body, flags=re.M)
+    for row, symbols in zip(rows, explained, strict=True):
+        link = _SECTION_LINK.fullmatch(row[2])
+        assert link is not None, row
+        assert symbols <= _symbols(sections[int(link["number"])]), row
+        new = symbols - _symbols(" ".join(sections[: int(link["number"])]))
+        assert new or row[0] == r"$\lambda_i \mu_i$", f"{row[0]} comes first in an earlier section"
+
+
+def test_notation_explains_every_short_name() -> None:
+    text = _COMMENT.sub(" ", _FENCED.sub(" ", _read(PAPER)))
+    # Everything but Appendix A itself: the text and the appendices B to D.
+    body = text[: text.index("\n# References")] + text[text.index("\n# Appendix B.") :]
+    names = text[text.index("Table: Names.") : text.index("\n# Appendix B.")]
+    explained = set(_SHORT_NAME.findall(names))
+    for first, last in re.findall(r"`?([LA]\d(?:\.\d)?)`? to `?([LA]\d(?:\.\d)?)`?", names):
+        stem = first[:-1]
+        explained |= {f"{stem}{n}" for n in range(int(first[-1]), int(last[-1]) + 1)}
+    used = set(_SHORT_NAME.findall(body))
+    assert {"FR1", "R-FR2", "W3", "G5", "G7", "L3.2", "A3", "L4T"} <= used
+    assert used <= explained, f"not in Appendix A: {sorted(used - explained)}"
+
+
+_MODEL_CLASS = re.compile(r"`(Null|(?:Poisson|Gamma|LightGBM)[A-Za-z]+)`")
+
+
+def test_notation_joins_every_entry_with_its_classes() -> None:
+    # Some tables name a model by its class, others by its entry on the leaderboard.
+    text = _read(PAPER)
+    names = text[text.index("Table: Names.") : text.index("\n# Appendix B.")]
+    rows = [[c.strip() for c in line.strip("|").split("|")] for line in names.splitlines()]
+    listed = {row[0].strip("`"): set(_MODEL_CLASS.findall(row[1])) for row in rows if len(row) > 1}
+    page = _rows(_parts(RESULTS, "Entries")["Entries"], "Entry", "Frequency", "Declared true")
+    for entry, row in page.items():
+        classes = set(re.findall(r"\b(\w+)\(", f"{row['Frequency']} {row['Severity']}"))
+        classes |= set(re.findall(r"\b(\w+)\(", row["Pure premium"]))
+        if entry.startswith("family"):
+            assert f"`{entry}`" in names
+        else:
+            assert listed[entry] == classes, entry
+    outside = text.replace(names, "")
+    assert set(_MODEL_CLASS.findall(outside)) <= set().union(*listed.values())
+    for term in ("flat", "oracle", "frozen-time oracle", "estimated reach of the code"):
+        assert f"\n| {term} | " in names, term
 
 
 # --- Tests: citations ----------------------------------------------------------------------
@@ -857,6 +1091,7 @@ def test_span_text_appears_in_its_source(span: Span) -> None:
 def test_every_number_of_the_prose_has_a_source() -> None:
     text = _without_generated_tables(_read(PAPER), _generated_tables())
     prose = _without_code_and_comments(text)
+    prose = _SECTION_LINK.sub(_blank, prose)  # the number of a subsection, such as 9.2
     prose = _LINK_TARGET.sub("]", prose)
     prose = _CITATION_GROUP.sub(_blank, prose)
     prose = _SPAN.sub(_blank, prose)
@@ -905,6 +1140,32 @@ def test_table_blocks_name_their_producer() -> None:
         assert block.producer in KNOWN_PRODUCERS, f"table {block.name}: unknown producer"
 
 
+_NUMBERED_TABLE = re.compile(
+    r"^::: \{#(?P<id>tbl-[a-z-]+)\}\nTable: (?P<caption>.+)\n\n(?:\|.*\n){3,}:::$", re.M
+)
+_TABLE_LINK = re.compile(r"\[Table (?P<number>\d+)\]\(#(?P<id>tbl-[a-z-]+)\)")
+
+
+def test_every_table_has_a_caption_and_is_referred_to_by_its_number() -> None:
+    # LaTeX counts captions, and the style of the HTML does the same, so no table may lack one.
+    text = _COMMENT.sub("", _read(PAPER))
+    tables = list(_NUMBERED_TABLE.finditer(text))
+    rules = re.findall(r"^\|(?: ?-+ ?\|)+$", text, re.M)
+    assert len(tables) == len(rules), "a table has no caption"
+    numbers = {table["id"]: number for number, table in enumerate(tables, start=1)}
+    assert len(numbers) == len(tables), "an identifier occurs twice"
+    links = list(_TABLE_LINK.finditer(text))
+    for link in links:
+        assert numbers.get(link["id"]) == int(link["number"]), link.group(0)
+    assert {link["id"] for link in links} == set(numbers), "a table without a reference"
+    left = _TABLE_LINK.sub(" ", text)
+    assert not re.search(r"\bTables? \d", left), "a bare table number"
+    assert not re.search(r"\b(?:next|first|second|last part of the) table\b", left), "a position"
+    style = _front_matter(text)
+    for tag, counter in (("figcaption", "figure"), ("caption", "table")):
+        assert f"  {tag}::before {{ counter-increment: {counter};" in style
+
+
 def test_generated_table_blocks_are_left_out_of_the_number_check() -> None:
     text = (
         "Before.\n<!-- table: base_open | producer: BASE | source: x -->\n| 0.9 |\n"
@@ -917,16 +1178,19 @@ def test_generated_table_blocks_are_left_out_of_the_number_check() -> None:
     assert left.count("\n") == text.count("\n")
 
 
-def test_table_blocks_are_pending_or_generated() -> None:
-    for block in _table_blocks(_read(PAPER)):
-        generated = TABLES / f"{block.name}.md"
-        if generated.is_file():
-            assert block.body == _read(generated).strip(), (
-                f"table {block.name}: the block must be the content of {generated.name}"
-            )
-        else:
-            assert block.body.startswith("Pending:"), f"table {block.name}: pending text"
-            assert block.producer in block.body, f"table {block.name}: name the producer"
+def test_table_blocks_hold_the_generated_tables() -> None:
+    blocks = _table_blocks(_read(PAPER))
+    assert {block.name for block in blocks} == _generated_tables()
+    for block in blocks:
+        assert block.body == _read(TABLES / f"{block.name}.md").strip(), (
+            f"table {block.name}: the block must be the content of {block.name}.md"
+        )
+
+
+def test_no_table_is_pending() -> None:
+    # Since D-250 every table of the paper exists; a new one enters together with its file.
+    assert _generated_tables() == set(REQUIRED_TABLES)
+    assert not re.search(r"\bpending\b", _read(PAPER), re.I)
 
 
 def test_make_tables_reproduces_the_committed_tables(
@@ -937,7 +1201,7 @@ def test_make_tables_reproduces_the_committed_tables(
     main = runpy.run_path(str(MAKE_TABLES))["main"]
     assert main(["--out", str(tmp_path)]) == 0
     capsys.readouterr()
-    assert {path.stem for path in tmp_path.iterdir()} == SCRIPT_TABLES
+    assert {path.stem for path in tmp_path.iterdir()} == set(REQUIRED_TABLES)
     for path in sorted(tmp_path.iterdir()):
         committed = TABLES / path.name
         assert committed.is_file(), f"run {MAKE_TABLES.relative_to(ROOT)}: {path.name} is missing"
@@ -945,14 +1209,6 @@ def test_make_tables_reproduces_the_committed_tables(
             f"{path.name} is out of date: run python {MAKE_TABLES.relative_to(ROOT)}"
         )
     assert PAPER.read_bytes() == paper
-
-
-def test_only_the_tables_without_a_run_are_pending() -> None:
-    pending = {
-        block.name for block in _table_blocks(_read(PAPER)) if block.body.startswith("Pending:")
-    }
-    assert pending == set(REQUIRED_TABLES) - _generated_tables()
-    assert _generated_tables() >= SCRIPT_TABLES
 
 
 def _numbers_missing(text: str, source: str) -> list[str]:
@@ -1001,6 +1257,223 @@ def test_worlds_above_the_additive_ceiling_are_counted_from_the_results() -> Non
         cells.append(f"{sum(above)} of {len(above)} (`{rows[0][0]}`)")
     assert len(cells) == 6
     assert f"in this many open worlds: {', '.join(cells)}." in _read(TABLES / "base_open.md")
+
+
+_GATE_FILES = ("ci", "suite-open", "suite-hidden")
+
+
+def test_reproducibility_table_says_what_the_gates_ran() -> None:
+    # The script reads the specification; this test reads the workflows and the release record.
+    # The record calls the local checks L1 to L3. The paper does not, because L1 to L3 are cells.
+    text = _read(TABLES / "reproducibility.md")
+    rows = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in text.splitlines()
+        if re.match(r"\| (?:G|local )\d \|", line)
+    ]
+    workflow = {name: yaml.safe_load(_read(WORKFLOWS / f"{name}.yml")) for name in _GATE_FILES}
+    ci, reproduce = workflow["ci"]["jobs"], workflow["suite-open"]["jobs"]["reproduce"]
+    names = {"ubuntu-24.04": "Linux", "macos-15": "macOS", "windows-2025": "Windows"}
+
+    def systems(job: dict[str, Any]) -> str:
+        return ", ".join(names[image] for image in job["strategy"]["matrix"]["os"])
+
+    ends, middle = ci["golden"]["strategy"]["matrix"], ci["golden-numpy"]
+    python = {cell["resolution"]: cell["python"] for cell in ends["include"]}
+    (middle_python,) = {
+        step["with"]["python-version"]
+        for step in middle["steps"]
+        if "python-version" in step.get("with", {})
+    }
+    record = _read(RELEASE_RECORD)
+    (verified,) = re.findall(r"^- Verified numpy releases: (.+)$", record, re.M)
+    lowest, *between, newest = verified.split(", ")
+    assert between == middle["strategy"]["matrix"]["numpy"]
+    assert reproduce["strategy"]["matrix"]["python"] == ends["python"] == list(python.values())
+    # The hidden run of G5 is of commit 814fdd4. Its versions are those of the lock file
+    # leaderboard/env/suite-2027.1.txt at that commit; the file itself may change later.
+    pinned = ["3.12.15", "2.5.3"]
+    expected = [
+        ["G2", systems(ci["golden"]), python["lowest-direct"], f"{lowest} (lowest)"],
+        ["G2", systems(middle), middle_python, ", ".join(between)],
+        ["G2", systems(ci["golden"]), python["highest"], f"{newest} (newest)"],
+        ["G5", systems(reproduce), ", ".join(ends["python"]), f"{lowest}, {newest}"],
+        ["G5", names[workflow["suite-hidden"]["jobs"]["generate"]["runs-on"]], *pinned],
+    ]
+    assert [row[:4] for row in rows if row[0][0] == "G"] == expected
+
+    gates = _rows(record, "Gate", "Run", "Result")
+    assert gates["G2"]["Result"] == gates["G5"]["Result"] == "green"
+    links = re.findall(r"\[(\d+)\]\((https://\S+?)\)", text)
+    assert [url for _, url in links] == [gates["G2"]["Run"], *gates["G5"]["Run"].split("; ")]
+    assert all(url.endswith(f"/runs/{number}") for number, url in links)
+    (tagged,) = re.findall(r"^- Tagged commit: (\w+)$", record, re.M)
+    commits = re.findall(r"commit `(\w+)`", text)
+    assert tagged.startswith(commits[0])
+    assert commits[0] == "814fdd4"
+    assert f"at commit {commits[1]}, on macOS arm64" in record
+    assert "48 open tasks on three systems and 72 hidden tasks, 0 mismatches" in _read(
+        ACCEPTANCE_PAGE
+    )
+    local = _rows(record, "Check", "Versions", "Result")
+    assert [row[0] for row in rows[len(expected) :]] == ["local 1", "local 2", "local 3"]
+    for name, system, python_version, numpy_version, _, result in rows[len(expected) :]:
+        check = name.replace("local ", "L")
+        versions = local[check]["Versions"].replace(" and ", ", ")
+        assert f"Python {python_version}" in versions
+        assert versions.endswith(f"numpy {numpy_version}")
+        assert ("x86-64" in system) == ("x86-64" in versions)
+        assert result == local[check]["Result"]
+
+
+def _accepted(name: str, value: object, **others: object) -> bool:
+    """Whether the package takes this value of a knob at level 0; no world is built."""
+    try:
+        resolve_knobs(0, {name: value, **others})
+    except ValueError:
+        return False
+    return True
+
+
+# A knob whose values the package judges together with another one.
+_COMPANIONS: dict[str, dict[str, object]] = {
+    "vehicle_model_weight": {"n_vehicle_models": 400},
+    "postcode_weight": {"n_postcodes": 2000},
+    "freq_sev_dependence": {"frailty_var": 0},
+}
+
+
+def test_knob_table_says_what_the_package_accepts() -> None:
+    # The script reads the messages of the package; this test tries the values.
+    text = _read(TABLES / "knobs.md")
+    rows = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in text.replace("\u00a0", " ").splitlines()
+        if line.startswith("| `")
+    ]
+    names = [row[0].strip("`") for row in rows]
+    assert names == list(KNOB_NAMES)
+    assert f"The {len(names)} knobs" in text
+    assert f"lists all {len(names)}" in _read(PAPER)
+    presets = resolve_knobs(0).to_dict()
+    tried = set()
+    for name, (_, default, allowed, meaning) in zip(names, rows, strict=True):
+        value = presets[name]
+        written = " / ".join(f"{w:g}" for w in value) if name == "weights" else str(value)
+        assert default.strip("`") == written or float(default) == value, name
+        assert meaning, name
+        assert not re.search(r"``|spec|\(see|^\W", meaning), f"{name}: {meaning}"
+        others = _COMPANIONS.get(name, {})
+        numbers = [
+            float(number.replace(" ", "").replace("\u2212", "-"))
+            for number in re.findall(r"\u2212?\d+(?: \d{3})*(?:\.\d+)?", allowed)
+        ]
+        if match := re.fullmatch(r"(above )?\S+(?:, at most| to) [\d ]+(?:\.\d+)?", allowed):
+            low, high = numbers
+            step = (high - low) / 1e6
+            assert _accepted(name, low, **others) == (match[1] is None), name
+            assert _accepted(name, low + step, **others), name
+            assert not _accepted(name, low - step, **others), name
+            assert _accepted(name, high, **others), name
+            assert not _accepted(name, high + step, **others), name
+        elif re.fullmatch(r"(?:0 or )?an integer from \d+ to \d+", allowed):
+            low, high = (int(number) for number in numbers[-2:])
+            assert _accepted(name, low)
+            assert _accepted(name, high)
+            assert not _accepted(name, low - 1)
+            assert not _accepted(name, high + 1)
+            assert not _accepted(name, low + 0.5)
+            assert _accepted(name, 0)
+        elif allowed.startswith("`"):
+            choices = re.findall(r"`(\w+)`", allowed)
+            assert all(_accepted(name, choice) for choice in choices)
+            assert not _accepted(name, choices[0].swapcase())
+        else:
+            tried.add(name)
+    assert tried == {"weights", "n_interactions", "interaction_order"}
+    by_name = dict(zip(names, (row[2] for row in rows), strict=True))
+    assert by_name["interaction_order"] == "2 or 3"
+    assert [n for n in range(6) if _accepted("interaction_order", n)] == [2, 3]
+    assert by_name["n_interactions"] == "0 to 8 pairs or 0 to 4 triples"
+    for order, most in ((2, 8), (3, 4)):
+        accepted = [
+            n for n in range(-1, 12) if _accepted("n_interactions", n, interaction_order=order)
+        ]
+        assert accepted == list(range(most + 1))
+    assert by_name["weights"] == "three numbers of at least 0 with the sum 1"
+    assert _accepted("weights", (0.25, 0.75, 0))
+    for weights in ((0.5, 0.6, 0), (1.5, -0.5, 0), (0.5, 0.5)):
+        assert not _accepted("weights", weights)
+    # The three rules of the note below the table.
+    assert not _accepted("weights", (0.5, 0, 0.5), n_interactions=0)
+    assert _accepted("weights", (0.5, 0, 0.5), n_interactions=1)
+    assert not _accepted("vehicle_model_weight", 0.1)
+    assert not _accepted("postcode_weight", 0.1)
+    assert not _accepted("freq_sev_dependence", -0.5, frailty_var=1)
+    assert _accepted("freq_sev_dependence", -0.49, frailty_var=1)
+
+
+def test_appendix_b_counts_the_groups_of_knobs() -> None:
+    text = " ".join(_read(PAPER).split())
+    assert (
+        "ten for the portfolio and the frequency, six for the severity, eight for vehicle models, "
+        "postcodes and time, and five for the data defects" in text
+    )
+    starts = ("target_freq", "target_sev", "n_vehicle_models", "missing_rate")
+    assert [KNOB_NAMES.index(name) for name in starts] == [0, 10, 16, 24]
+    assert len(KNOB_NAMES) == 29
+
+
+def _keys(part: object) -> set[str]:
+    """Every key inside a part of a card, at any depth."""
+    if isinstance(part, dict):
+        return set(part).union(*map(_keys, part.values()))
+    return set().union(*map(_keys, part)) if isinstance(part, list) else set()
+
+
+def test_card_table_names_the_keys_of_a_real_card() -> None:
+    task = make_task(4, n_policies=1000, dgp_seed=0, seed=0)
+    card = task.card()
+    values = card.to_dict()
+    lines = [line for line in _read(TABLES / "card.md").splitlines() if line.startswith("| `")]
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines]
+    named = [re.findall(r"`(\w+)`", key) for key, _ in rows]
+    assert [key for keys in named for key in keys] == list(values)
+    held = {keys[0]: text for keys, (_, text) in zip(named, rows, strict=True)}
+    assert held["schema_version"].endswith(f" {values['schema_version']}")
+    assert held["data_license"] == f"`{values['data_license']}`"
+    inside = {key: set(re.findall(r"`(\w+)`", text)) for key, text in held.items()}
+    parts = {key: names for key, names in inside.items() if names}
+    assert set(parts) == {"feature_dag", "world", "corruption", "calibration"}
+    for key, names in parts.items():
+        assert names <= _keys(values[key]), f"{key}: {names - _keys(values[key])}"
+    assert values["disclaimer"].startswith("Synthetic data")
+    assert "must not be used to set real premiums" in values["disclaimer"]
+    assert "must not be used to set real premiums" in held["disclaimer"]
+    assert make_task(0, n_policies=100, dgp_seed=0, seed=0).card().to_dict()["corruption"] is None
+    # Appendix C: the call that makes the data again from the card.
+    again = make_task(
+        card.level,
+        n_policies=card.n_policies,
+        dgp_seed=card.dgp_seed,
+        seed=card.seed,
+        overrides=card.knobs,
+    )
+    assert again.card() == card
+    assert again.data.X.equals(task.data.X)
+
+
+def test_appendix_b_tells_the_shares_from_the_weights() -> None:
+    text = " ".join(_read(PAPER).split())
+    assert "it is no share of the variance" in text
+    card = make_task(1, n_policies=100, dgp_seed=0, seed=0).card()
+    shares = card.world["reference"]["shares"]
+    assert card.knobs["weights"][0] == 0.1
+    assert shares["linear"] > 0.5, "a linear design explains most of the variance at level 1"
+    # The two numbers of the text: the weight of lin and the linear share of level 1.
+    section = _section(SPEC, "7")
+    assert _rows(section, "linear", "nonlinear", "interaction")["1"]["linear"].split()[0] == "0.789"
+    assert "| 1 | `smooth` | 0.1 / 0.9 / 0 |" in " ".join(section.split())
 
 
 # --- Tests: the numbers of the text against the cells that it names ---------------------------
@@ -1074,17 +1547,50 @@ class _Page:
 def test_abstract_rounds_the_numbers_of_the_body() -> None:
     (abstract,) = re.findall(r"^abstract: \|\n(.*?)^\S", _read(PAPER), re.S | re.M)
     prior = _rows(_section(SPEC, "14.3.7"), "FR1", "R-FR1 (W3)")
-    sref = r"$S_\text{ref}$"
-    levels = ("0", "1", "4")
-    cells = [prior[level]["FR1"] for level in levels] + [prior[level][sref] for level in levels]
+    cells = [prior["1"]["FR1"], prior["1"][r"$S_\text{ref}$"]]
     assert [span.text for span in _spans(abstract)] == [f"{float(c.split()[0]):.2f}" for c in cells]
-    assert {prior[level]["R-FR1 (W3)"] for level in levels} == {"fails"}
-    (worlds,) = {row[r"$N_\text{w}$"] for row in prior.values()}
-    assert f"on {worlds} registered worlds per level" in " ".join(abstract.split())
-    # "at level 3 by less than the standard error of the difference", over 8 open worlds
-    mean, sd, _ = _Page().pair("baseline-lightgbm", "family-dictionary", "L3")
-    assert "at level 3 by less than the standard error" in " ".join(abstract.split())
-    assert -float(sd) / math.sqrt(8) < float(mean) < 0
+    plain = " ".join(_SPAN.sub(r"\1", abstract).split())
+    assert "At level 1 a prediction from the code and the true total of a world" in plain
+    # arXiv refuses an abstract of more than 1920 characters.
+    assert len(plain) <= 1920
+    assert len(plain.split()) <= 280
+    # "At levels 2 and 3 ... is ahead of every fitted baseline on average, at level 3 by little"
+    marks = _rows(_section(SPEC, "14.3.7"), "Cell", "R-FR2 (W4)")
+    ahead = {cell for cell, row in marks.items() if float(row["FR2"]) > 0}
+    assert ahead == {"L2", "L3"}
+    assert float(marks["L3"]["FR2"]) < 0.005
+    # "every part of the benchmark carries a mark"
+    assert {row["family_informative"] for row in marks.values()} == {"true"}
+
+
+def test_the_text_tells_the_first_run_of_v01() -> None:
+    # The only record of that run was the text of pull request #2; D-250 has it since.
+    paragraph = " ".join(_paragraphs(_read(PAPER))["The first run of v0.1."].split())
+    for words in ("1000-1019 were not fresh", "run once under the first criterion", "D-250"):
+        assert words in paragraph
+    failures = _read(PAPER).split("Table: Failures and changes")[1].split("\n:::")[0]
+    assert sum(line.startswith("| v0.1 |") for line in failures.splitlines()) == 2
+    entry = " ".join(_decision("D-250").split())
+    assert "pull request #2" in entry
+    assert "1000-1019" in entry
+
+
+def test_the_text_gives_the_addresses() -> None:
+    text = _read(PAPER)
+    notice = text[text.index("::: {.draft-notice}") : text.index("\n# Introduction")]
+    available = text[text.index("\n# Availability") : text.index("\n# References")]
+    urls = tomllib.loads(_read(ROOT / "pyproject.toml"))["project"]["urls"]
+    (site,) = re.findall(r"^site_url: (\S+)$", _read(MKDOCS), re.M)
+    repository = urls["Source"].rstrip("/")
+    assert f"<{repository}>" in notice
+    for address in (
+        repository,
+        "https://pypi.org/project/insbench/",
+        f"{repository}/releases/tag/suite-2027.1",
+        site,
+        f"{site}leaderboard/",
+    ):
+        assert f"<{address}>" in available, address
 
 
 def test_wider_family_tables_quote_the_cells_that_they_name() -> None:
@@ -1260,7 +1766,13 @@ def test_paragraphs_quote_the_cells_that_they_name() -> None:
     largest = max(exceptions.values(), key=lambda row: abs(float(row[3])))
     assert largest is exceptions["frequency", gam, "L0"]
     flat = exceptions["frequency", glm, "L1"]
+    ceilings = [spread(name, cell) for name in (linear, additive) for cell in _CELLS]
     expected = {
+        "The levels seen through their ceilings.": [
+            m(linear, "L1"),
+            m(additive, "L2"),
+            max(ceilings),  # the caption of the figure
+        ],
         "Levels 0 to 2.": [m(glm, "L0"), m(gam, "L1"), m(boosted, "L2"), m(additive, "L2")],
         "Levels 3 and 4: the two flat models.": [
             m(glm, "L3"),
@@ -1287,6 +1799,7 @@ def test_paragraphs_quote_the_cells_that_they_name() -> None:
             fr1["1"]["FR1"],
             fr1["1"][r"$S_\text{ref}$"].split()[0],
             closest["FR1 - cap"],
+            max(row["Standard error"] for row in errors.values()),  # the caption of the figure
             fr1["4"]["FR1"],
             m(prior, "L4"),
             pair(boosted, prior, "L4")[0],
@@ -1327,13 +1840,12 @@ def test_paragraphs_quote_the_cells_that_they_name() -> None:
         "What it cannot show.": [
             m(prior, "L0"),
             m(glm, "L0"),
-            m(prior, "L1"),
-            m(gam, "L1"),
             min(behind),
             max(behind),
         ],
         "Why the Score needs the two family rows.": [
             m(prior, "L1"),
+            m(gam, "L1"),
             m(boosted, "L1"),
             *pair(boosted, prior, "L1")[:2],
             m(dictionary, "L2"),
@@ -1372,6 +1884,227 @@ def test_paragraphs_quote_the_cells_that_they_name() -> None:
         assert best - max(float(m(prior, cell)), float(m(dictionary, cell))) < 0.06
 
 
+# --- Tests: figures --------------------------------------------------------------------------
+
+_FIGURE = re.compile(
+    r"<!-- figure: (?P<name>[a-z_]+) \| source: (?P<source>[^>]+?) -->\n"
+    r"!\[(?P<caption>.+?)\]\((?P<path>figures/[a-z_]+\.svg)\)"
+    r"\{#(?P<id>[a-z-]+)\s+alt=\"(?P<alt>[^\"]+)\"\}",
+    re.S,
+)
+_FIGURE_LINK = re.compile(r"\[Figure (?P<number>\d+)\]\(#(?P<id>[a-z-]+)\)")
+_SVG = "{http://www.w3.org/2000/svg}"
+
+
+def _figure(name: str) -> ElementTree.Element:
+    return ElementTree.parse(FIGURES / f"{name}.svg").getroot()
+
+
+def _items(part: ElementTree.Element) -> dict[str, ElementTree.Element]:
+    """The groups of marks by their titles, which hold the numbers as the source writes them."""
+    return {
+        str(group.findtext(f"{_SVG}title")): group
+        for group in part.iter(f"{_SVG}g")
+        if group.find(f"{_SVG}title") is not None
+    }
+
+
+def _axis(part: ElementTree.Element) -> Callable[[str], float]:
+    """The position of a number, from the labels below the axis."""
+    ticks = {
+        float(str(text.text)): float(text.attrib["x"])
+        for text in part.iter(f"{_SVG}text")
+        if re.fullmatch(r"\d(?:\.\d)?", str(text.text)) and text.get("text-anchor") == "middle"
+    }
+    (low, left), (high, right) = min(ticks.items()), max(ticks.items())
+    unit = (right - left) / (high - low)
+    for value, x in ticks.items():
+        assert x == pytest.approx(left + (value - low) * unit, abs=0.02), "the axis is not linear"
+    return lambda number: left + (float(number) - low) * unit
+
+
+def _marks(group: ElementTree.Element, tag: str) -> list[dict[str, float]]:
+    """The numeric attributes of the marks with this tag."""
+    return [
+        {k: float(v) for k, v in mark.attrib.items() if re.fullmatch(r"-?[\d.]+", v)}
+        for mark in group.iter(f"{_SVG}{tag}")
+    ]
+
+
+def _middle(polygon: ElementTree.Element) -> float:
+    xs = [float(point.split(",")[0]) for point in polygon.attrib["points"].split()]
+    return (min(xs) + max(xs)) / 2
+
+
+def _at(*positions: float) -> Any:
+    """Positions in a file have two decimals; the axis is read from its labels."""
+    return pytest.approx(list(positions), abs=0.03)
+
+
+def test_make_figures_reproduces_the_committed_figures(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main = runpy.run_path(str(MAKE_FIGURES))["main"]
+    assert main(["--out", str(tmp_path)]) == 0
+    capsys.readouterr()
+    names = {f"{name}.svg" for name in REQUIRED_FIGURES}
+    assert {path.name for path in tmp_path.iterdir()} == names
+    assert {path.name for path in FIGURES.iterdir()} == names
+    for path in tmp_path.iterdir():
+        assert path.read_bytes() == (FIGURES / path.name).read_bytes(), (
+            f"{path.name} is out of date: run python {MAKE_FIGURES.relative_to(ROOT)}"
+        )
+
+
+def test_make_figures_needs_the_standard_library_only() -> None:
+    nodes = list(ast.walk(ast.parse(_read(MAKE_FIGURES))))
+    names = [alias.name for node in nodes if isinstance(node, ast.Import) for alias in node.names]
+    names += [str(node.module) for node in nodes if isinstance(node, ast.ImportFrom)]
+    assert {name.split(".")[0] for name in names} <= sys.stdlib_module_names
+
+
+def test_every_figure_is_explained_and_referred_to() -> None:
+    text = _read(PAPER)
+    figures = list(_FIGURE.finditer(text))
+    assert tuple(figure["name"] for figure in figures) == REQUIRED_FIGURES
+    assert text.count("![") == text.count("<!-- figure:") == len(figures), "a figure is malformed"
+    numbers = {}
+    for number, figure in enumerate(figures, start=1):
+        assert figure["path"] == f"figures/{figure['name']}.svg"
+        assert figure["id"] == f"fig-{figure['name'].replace('_', '-')}"
+        assert len(figure["caption"]) > 100
+        assert len(figure["alt"]) > 100
+        for source in re.findall(r"docs/[\w./-]+\.md", figure["source"]):
+            assert (ROOT / source).is_file(), source
+        assert f"[Figure {number}](#{figure['id']})" in text[: figure.start()], "refer to it first"
+        numbers[figure["id"]] = number
+    for link in _FIGURE_LINK.finditer(text):
+        assert numbers.get(link["id"]) == int(link["number"]), link.group(0)
+    assert not re.search(r"\bFigures? \d", _FIGURE_LINK.sub(" ", text)), "a bare figure number"
+    captions = {figure["name"]: " ".join(figure["caption"].split()) for figure in figures}
+    assert "are not standard errors" in captions["hidden_scores"]
+    assert "with a standard deviation of at most" in captions["ceilings"]
+
+
+def test_ceilings_figure_draws_the_open_results() -> None:
+    page, figure = _Page(), _figure("ceilings")
+    x, items = _axis(figure), _items(figure)
+    printed = [text.text for text in figure.iter(f"{_SVG}text")]
+    assert len(items) == len(_CELLS)
+    for cell in _CELLS:
+        linear, additive = page.mean("linear ceiling", cell), page.mean("additive ceiling", cell)
+        group = items[f"{cell}: linear ceiling {linear}, additive ceiling {additive}"]
+        bars = _marks(group, "rect")
+        assert bars[0]["x"] == pytest.approx(x("0"), abs=0.03)
+        ends = [x(value) for value in dict.fromkeys((linear, additive, "1.0000"))]
+        assert [bar["x"] + bar["width"] for bar in bars] == _at(*ends)
+        row = printed.index(cell)
+        assert printed[row + 2 : row + 4] == [f"{float(v):.2f}" for v in (linear, additive)]
+
+
+def test_family_prior_figure_draws_the_confirmation_run() -> None:
+    prior, figure = _rows(_section(SPEC, "14.3.7"), "FR1", "R-FR1 (W3)"), _figure("family_prior")
+    x, items = _axis(figure), _items(figure)
+    printed = [text.text for text in figure.iter(f"{_SVG}text")]
+    assert len(items) == len(_LEVELS)
+    for level in _LEVELS:
+        row = prior[level]
+        fr1, limit, best = row["FR1"], row["Cap"], row[r"$S_\text{ref}$"].split()[0]
+        group = items[f"Level {level}: FR1 {fr1}, limit {limit}, best fitted baseline {best}"]
+        (bar,), (line,), (dot,) = (_marks(group, tag) for tag in ("rect", "line", "circle"))
+        assert [bar["x"], bar["x"] + bar["width"], line["x1"], line["x2"]] == _at(
+            x(limit), x(best), x(limit), x(limit)
+        )
+        (diamond,) = group.iter(f"{_SVG}polygon")
+        assert [dot["cx"], _middle(diamond)] == _at(x(fr1), x(best))
+        # The rows are levels. The names L0 to L4 are cells of the suite, with other worlds.
+        assert printed[printed.index(f"Level {level}") + 2] == row["R-FR1 (W3)"]
+        assert f"L{level}" not in printed
+        assert (float(fr1) <= float(limit)) == (row["R-FR1 (W3)"] == "holds")
+        error = _rows(_decision("D-228"), "Level", "Standard error")[level]["Standard error"]
+        assert x(error) - x("0") < dot["r"], "the caption: less than the size of the dot"
+
+
+def test_hidden_scores_figure_draws_the_two_results_pages() -> None:
+    page, figure = _Page(), _figure("hidden_scores")
+    entries = list(_rows(page.hidden_parts["Frequency"], "Entry", *_CELLS))
+    entries.remove("baseline-null")
+    panels = {group.get("id"): group for group in figure.iter(f"{_SVG}g") if group.get("id")}
+    assert list(panels) == [f"panel-{cell}" for cell in _CELLS]
+    for cell in _CELLS:
+        panel = panels[f"panel-{cell}"]
+        x, items = _axis(panel), _items(panel)
+        assert len(items) == 2 * len(entries)
+        for entry in entries:
+            hidden = page.hidden(entry, cell)
+            open_ = (page.mean(entry, cell), page.spread(entry, cell))
+            for part, (mean, spread) in (("hidden", hidden), ("open", open_)):
+                group = items[f"{entry}, {cell}, {part}: {mean} ± {spread}"]
+                (whisker,) = _marks(group, "line")
+                assert [whisker["x1"], whisker["x2"]] == _at(
+                    *(x(str(float(mean) + sign * float(spread))) for sign in (-1, 1))
+                )
+                if part == "hidden":
+                    (centre,) = (dot["cx"] for dot in _marks(group, "circle"))
+                else:
+                    centre = _middle(next(group.iter(f"{_SVG}polygon")))
+                assert centre == pytest.approx(x(mean), abs=0.03)
+
+
+def _label_box(text: ElementTree.Element, size: float) -> tuple[float, float, float, float]:
+    """The box of a label: left, top, right and bottom, with rough widths of Helvetica."""
+    label = str(text.text)
+    widths = {**dict.fromkeys("iljtfrI.,:;-()| ", 0.31), **dict.fromkeys("mwMW", 0.86)}
+    width = size * sum(widths.get(c, 0.69 if c.isupper() else 0.555) for c in label)
+    if text.get("font-weight") == "bold":
+        width *= 1.06
+    left = float(text.attrib["x"])
+    left -= {"start": 0.0, "middle": width / 2, "end": width}[text.attrib["text-anchor"]]
+    base = float(text.attrib["y"])
+    return left, base - 0.75 * size, left + width, base + 0.22 * size
+
+
+@pytest.mark.parametrize("name", REQUIRED_FIGURES)
+def test_figures_are_legible(name: str) -> None:
+    root = _figure(name)
+    width, height = float(root.attrib["width"]), float(root.attrib["height"])
+    size = float(root.attrib["font-size"])
+    # 345 pt is the text column of the LaTeX class article at 10 pt.
+    assert size * 345 / width >= 8, "the text is too small in print"
+    assert _read(FIGURES / f"{name}.svg").count("font-size") == 1, "one size for every label"
+    title, description = root.findtext(f"{_SVG}title"), root.findtext(f"{_SVG}desc")
+    assert title, "a title"
+    assert description, "a description"
+    boxes = [(text.text, _label_box(text, size)) for text in root.iter(f"{_SVG}text")]
+    for index, (label, (left, top, right, bottom)) in enumerate(boxes):
+        assert left >= 0, f"{label!r} leaves the canvas"
+        assert top >= 0, f"{label!r} leaves the canvas"
+        assert right <= width, f"{label!r} leaves the canvas"
+        assert bottom <= height, f"{label!r} leaves the canvas"
+        for other, box in boxes[index + 1 :]:
+            apart = right <= box[0] or box[2] <= left or bottom <= box[1] or box[3] <= top
+            assert apart, f"{label!r} and {other!r} overlap"
+
+
+def test_figures_work_without_colour() -> None:
+    # Relative luminance of WCAG 2; two fills that name two things differ in a grey print too.
+    def luminance(colour: str) -> float:
+        parts = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
+        return sum(w * c for w, c in zip((0.2126, 0.7152, 0.0722), linear, strict=True))
+
+    bars = _items(_figure("ceilings"))
+    group = next(group for title, group in bars.items() if title.startswith("L2:"))
+    dark, middle, pattern = (str(bar.get("fill")) for bar in group.iter(f"{_SVG}rect"))
+    assert pattern == "url(#hatch)"
+    assert (luminance(middle) + 0.05) / (luminance(dark) + 0.05) >= 3
+    # In the two other charts a filled circle stands against a hollow diamond.
+    for name in ("family_prior", "hidden_scores"):
+        diamonds = list(_figure(name).iter(f"{_SVG}polygon"))
+        assert diamonds
+        assert {diamond.get("fill") for diamond in diamonds} == {"#ffffff"}
+
+
 # --- Tests: claims -------------------------------------------------------------------------
 
 
@@ -1394,8 +2127,8 @@ def test_must_not_claim_list_is_consistent() -> None:
 @pytest.mark.parametrize("claim", MUST_NOT_CLAIM, ids=lambda c: c.name)
 def test_paper_does_not_claim(claim: Claim) -> None:
     regex = re.compile(claim.pattern, re.I)
-    for path in _markdown_files():
-        found = regex.search(_claim_text(_read(path)))
+    for path, text in _claiming_texts().items():
+        found = regex.search(_claim_text(text))
         assert found is None, (
             f"{path.relative_to(ROOT)} says {found.group(0)!r} ({claim.name}): {claim.reason}"
         )

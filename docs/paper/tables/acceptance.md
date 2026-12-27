@@ -1,3 +1,4 @@
+::: {#tbl-acceptance}
 Table: The acceptance criteria of v0.1 to v0.4 and their recorded results. A criterion must hold in every world of the row unless it names a smaller number. Worlds are given by their `dgp_seed`.
 
 | Stage | Criterion | Worlds | Recorded result | Verdict | Source |
@@ -21,7 +22,8 @@ Table: The acceptance criteria of v0.1 to v0.4 and their recorded results. A cri
 | v0.4 | A3: every evaluation uses the clean truth, and the oracle scores exactly 1 | 3000-3019 | no failure, both splits, three targets | holds | §13.12 |
 | v0.4 | L4.1: every baseline fits the defective data and predicts finite positive values | 3000-3019 | every fit in every world | holds | §13.12 |
 | v0.4 | L4.2: each of six models scores lower with the defects than without, in at least 18 of the 20 worlds | 3000-3019 | 20 of 20 worlds for each model; smallest drop 0.033 (`PoissonGAM` without the two columns) | holds | §13.12 |
-| v0.4 | L4.3: vehicle-model and postcode share at least 0.08; one minus additive at least 0.08; the oracle frozen in time loses out of time; the severity tail is on | 3000-3019 | smallest share 0.160; smallest value 0.268; smallest loss 0.0098; tail on in 20 of 20 worlds | holds | §13.12 |
+| v0.4 | L4.3: vehicle-model and postcode share at least 0.08; one minus additive at least 0.08; the frozen-time oracle loses out of time; the severity tail is on | 3000-3019 | smallest share 0.160; smallest value 0.268; smallest loss 0.0098; tail on in 20 of 20 worlds | holds | §13.12 |
 | v0.4 | Level 4: claim frequency of 1 000 000 policies within ±2 % of its expectation | 3000 | −1.04 % | holds | §13.12 |
+:::
 
 The criteria of v0.1 to v0.3 were run again with the code of v0.4 (§13.12): 4493 passed and 1 failed, the failure being the severity criterion in world 1015; the drift criterion was run separately.
