@@ -217,7 +217,7 @@ a new branch: one pull request is one entry.
    may wait for a maintainer to approve the run, also after a new push. You need do nothing. There is no
    promised time for the approval.
 2. A scoring run starts after each such check and also once a day. It scores your entry, unless a
-   [quota](rules.md#accounts-and-quotas) makes your entry wait. The runs so far took 6 to 7 minutes on
+   [quota](rules.md#accounts-and-quotas) makes your entry wait. The runs so far took 5 to 7 minutes on
    this suite, and longer when GitHub was short of machines. Your place in the queue is the time of
    the first "Submission check" run of your current head commit, so every new commit takes a new place.
 3. The bot closes the pull request before it scores the entry, and writes a comment afterwards.
@@ -226,7 +226,8 @@ a new branch: one pull request is one entry.
 
 **If the entry has to wait**, the comment says "This submission is queued; it is decided by a later run."
 with a reason, E501 to E504 ([Common problems](#common-problems)). Do nothing: a later run takes the
-entry by itself, and a new commit would lose its place.
+entry by itself, and a new commit would lose its place. Only an entry that waits longer than about 90 days
+needs a new commit, because GitHub deletes its "Submission check" run then.
 
 **If the entry is not valid**, the pull request stays open and the comment lists the problems. Correct them
 and push a new commit to the same branch. After 30 days without a new commit the pull request is closed.

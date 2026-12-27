@@ -9040,9 +9040,9 @@ evidence.
 - **Time.** The run with six entries took 6.7 minutes: `validate` 2.2 of its limit of 20 minutes,
   `score` 3.1 of 30, of which most rebuilds the 72 hidden tasks. A run with one entry needs about
   as long, so the limits stay.
-- **Branches of the entries.** The seven branches held about 190 MB, which every plain `git clone` would have
-  loaded; without them a clone is 15 MB. They were deleted after the scoring. GitHub keeps the files at `refs/pull/<N>/head`; a file
-  fetched by the commit of an entry equals the original.
+- **Branches of the entries.** The seven branches held about 190 MB, which every plain `git clone`
+  would have loaded; without them a clone is 15 MB. They were deleted after the scoring. GitHub keeps
+  the files at `refs/pull/<N>/head`; a file fetched by the commit of an entry equals the original.
 - **End of the practice round.** One switch and one suite at a time (D-202), so the practice suite is
   scored no longer. Its two results stay in the ledger, the site does not show them, and the practice
   suites remain for trials on one's own computer. The fallback of "Submission check" is `suite-2027.1`
@@ -9050,8 +9050,15 @@ evidence.
 - **X10.** Nobody outside took part in the practice round. The clause of the overview asks for "an
   external participant", not for a suite, so the first outside entry for `suite-2027.1` that needs no
   help of a maintainer meets it. Until then X10 is open.
-- **Not tried on GitHub:** a pull request from a fork. An account cannot fork its own repository, so
-  the first outside entry is also the first test of this path. The lead reads its runs.
+- **Not tried on GitHub:** a pull request from a fork to this repository. An account cannot fork its own
+  repository into itself; the owner could fork it into an organization and send an invalid entry, or
+  wait for the first outside entry, whose runs the lead reads. A review ran the unchanged code that
+  reads pull requests on those of another public project that came from forks, and found the settings
+  of this repository right.
+- **Known limits of waiting.** GitHub deletes workflow runs after 90 days. The proof of the check (E504)
+  and the place in the queue rest on such a run, so an entry that waits longer needs a new commit. This
+  cannot happen before the end of March 2027. The lead lets a deferral in the ledger count as the proof
+  before then, together with the later versions of the rules (D-243).
 - **Texts ahead of the facts.** The pages for users say that the leaderboard is open. That is true from
   the owner's command after the merge. The roadmap, the checklist and the runbook claim it later, with
   the next pull request (as in D-243).

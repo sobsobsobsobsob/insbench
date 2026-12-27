@@ -122,7 +122,9 @@ Every count is scoped to the suite.
 | E504 | the check "Submission check" of the current head commit has run and is completed, started by the author of the pull request | deferred until it has run; GitHub can ask a maintainer to approve the run, also after a new push |
 | E504 | the account was created at least 30 days *(prov.)* before the pull request was opened, or a maintainer adds the label `leaderboard:allow-new-account` | deferred until the label is added |
 
-Quotas defer a submission; they never reject it, so it need not be pushed again. A reservation
+Quotas defer a submission; they never reject it, so it need not be pushed again. There is one exception:
+GitHub deletes the runs of "Submission check" after about 90 days. An entry that waits longer gets E504
+and needs a new commit, which starts a new run. A reservation
 counts from the moment it is made, before any Score exists; a reservation voided by an
 internal error (E900) does not count; withdrawn results keep counting, so a probe cannot be
 erased by withdrawing it. Reference rows and rescoring runs count against nothing. If the
@@ -221,4 +223,5 @@ every printed digit could be used, probing would gain about 0.02 in a month and 
   the pull request and its files; the submission id stays taken, and the submission still counts
   for the quotas.
 - **Operation**: scoring is unattended. The owner can switch it off. While it is off, the scoring runs
-  do not look at waiting pull requests; these stay open and keep their places in the queue.
+  do not look at waiting pull requests, and these stay open. The 30 days for rejected entries and for
+  E504 go on.

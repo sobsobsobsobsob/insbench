@@ -10298,7 +10298,9 @@ withdrawal; the rules page states this line too. E502 is the limit that matters
   environment `suite-2027-1` has no required reviewer). The leaderboard of
   `suite-2027.1` is open (runbook step 25, D-247). The owner can switch it off
   with `LEADERBOARD_ENABLED`; no sweep runs then, so a waiting pull request
-  stays open without a decision and keeps its place in the queue (§14.9.1).
+  stays open without a decision (§14.9.1). The stale days go on, and GitHub
+  deletes a check run, on which the place in the queue rests, after about 90
+  days (D-247).
   The owner's practice round on `suite-practice` (runbook steps 13 and 14,
   after rc1, for X10) set the same switch with `LEADERBOARD_SUITE` and
   `LEADERBOARD_ENV` naming the practice suite, and step 25 switched it off

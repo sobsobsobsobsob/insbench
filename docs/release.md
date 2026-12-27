@@ -229,7 +229,8 @@ site", open the address that it shows and check that the table page names `suite
 
 (ended with step 25 without an outside person: the files were published, the pull request "Practice
 round" merged and two reference rows scored; D-241, D-242. X10 stays open: the first outside entry for
-`suite-2027.1` that needs no help meets it, and the first two checks below wait for it; D-247.)
+`suite-2027.1` that needs no help meets it. Of the checks below, the first three and the second attempt
+of a check run have not been seen on GitHub yet; D-247.)
 
 The acceptance clause "an external participant submits without help" (X10).
 `gh workflow run suite-hidden.yml --ref main -f mode=build -f suite=suite-practice`.
@@ -483,8 +484,27 @@ cell of `leaderboard/rules/suite-2027.1.json` on `main` has `family_informative`
 the leaderboard opens; D-170, D-174). Merge the pull request "Open the leaderboard", which the lead
 prepares: it replaces the notes on the practice round and makes `suite-2027.1` the fallback of
 `submission-check.yml` again (D-240). Then
-`gh variable set LEADERBOARD_ENABLED --body true`. Waiting runs and the label for a young account:
+`gh variable set LEADERBOARD_ENABLED --body true`. The variable starts nothing by itself, so start one
+sweep: `gh workflow run leaderboard-score.yml --ref main -f mode=sweep`. Without an open entry it runs
+only the jobs "Wheel" and "Validate" and writes nothing. Waiting runs and the label for a young account:
 step 14.
+
+**To stop the leaderboard at once:**
+
+```bash
+gh variable set LEADERBOARD_ENABLED --body false
+gh run list --workflow leaderboard-score.yml --limit 5
+gh run cancel RUN_ID
+```
+
+The variable stops every new run, but not one that is going on; the last command does that. Its job
+"Record" still runs, on purpose: it opens the pull requests again whose scoring did not finish, with
+E900 and without using a quota. Do not force the cancellation, or a pull request stays closed
+without a result (`-f mode=rescore -f pr=NUMBER` then completes it). If the key may be known to somebody:
+`gh secret delete INSBENCH_SUITE_KEY --env suite-2027-1`. A result that is in the ledger cannot be removed,
+only withdrawn (`leaderboard/amendments/README.md`). "Submission check" goes on for forks while the
+leaderboard is off; it sees no secret. After a pause of more than 30 days look at the waiting pull
+requests before you switch on again: the first sweep closes those that were rejected or had E504.
 
 ### Step 26. Afterwards
 
