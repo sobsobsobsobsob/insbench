@@ -38,9 +38,10 @@ exclude_docs: |
   PROJECT_OVERVIEW.md
   paper/
 
-# Pages that are built but deliberately left out of the navigation: the generated table of the
-# baseline results (package BASE, linked from results/index.md) and the release record of each
-# tagged version (linked from the runbook). Every other page must be in `nav` (strict build).
+# Pages that are built but deliberately left out of the navigation: the tables of the baseline
+# results on the open and on the hidden tasks (packages BASE and LB, linked from results/index.md)
+# and the release record of each tagged version (linked from the runbook). Every other page must
+# be in `nav` (strict build).
 not_in_nav: |
   /results/suite-*.md
   /release-records/[0-9]*.md

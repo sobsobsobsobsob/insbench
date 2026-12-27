@@ -13,10 +13,10 @@ The suite `suite-2027.1` is a frozen set of 48 open and 72 hidden tasks. The ope
 tasks can be used from the package, and the provisional command
 `insbench suite fetch` downloads the files of all tasks
 ([Suite](https://sobsobsobsobsob.github.io/insbench/suite/)).
-The leaderboard of this suite opens after the release of 1.0.0; until then a
-practice round scores the suite `suite-practice`. The page
-[How to submit](https://sobsobsobsobsob.github.io/insbench/leaderboard/submit/)
-says which suite is scored now. Read the
+The [leaderboard](https://sobsobsobsobsob.github.io/insbench/leaderboard/) of
+this suite is open:
+[How to submit](https://sobsobsobsobsob.github.io/insbench/leaderboard/submit/).
+The practice suites are for trying things out and are not scored. Read the
 [scope and known limitations](https://sobsobsobsobsob.github.io/insbench/limitations/) first.
 
 insbench generates synthetic motor-insurance portfolios in which the true

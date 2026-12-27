@@ -9024,3 +9024,66 @@ evidence.
 - **Alternatives:** `golden-numpy` without macOS everywhere (rejected: it would take back D-243);
   `test-os` after the merge instead (rejected: it is the only job that runs the tests of the command
   line, of the files and of the baselines on macOS); a paid plan (rejected: Pro and Team have the same five macOS jobs).
+
+## D-247 · 2026-12-26 · The leaderboard of `suite-2027.1` opens
+
+- **The owner's part.** On 2026-12-26 the owner said yes to preparing the opening (runbook step 25,
+  O7). The opening itself is a second, separate step of the owner: after the merge of the pull request
+  "Open the leaderboard" they set `LEADERBOARD_ENABLED` to `true`. Until then nothing but the
+  reference rows is scored.
+- **Reference rows.** The seven rows of D-170 were fitted with insbench 1.0.0 on the published files of
+  all 120 tasks. On `main` at `54bc129` with the wheel 1.0.0 from PyPI, GitHub scored `baseline-null`
+  (pull request #22, run 52040793819) and then the other six (#23 to #28, run 52041359766). Their open
+  Scores equal those computed before the upload, and the ledger names the SHA-256 of the same files.
+- **One row first.** The ledger only grows. A fault of the environment in the first run would have left
+  a void event for every entry in it, so the first run had one entry.
+- **Time.** The run with six entries took 6.7 minutes: `validate` 2.2 of its limit of 20 minutes,
+  `score` 3.1 of 30, of which most rebuilds the 72 hidden tasks. A run with one entry needs about
+  as long, so the limits stay.
+- **Branches of the entries.** The seven branches held about 190 MB, which every plain `git clone`
+  would have loaded; without them a clone is 15 MB. They were deleted after the scoring. GitHub keeps
+  the files at `refs/pull/<N>/head`; a file fetched by the commit of an entry equals the original.
+- **End of the practice round.** One switch and one suite at a time (D-202), so the practice suite is
+  scored no longer. Its two results stay in the ledger, the site does not show them, and the practice
+  suites remain for trials on one's own computer. The fallback of "Submission check" is `suite-2027.1`
+  again (D-240).
+- **X10.** Nobody outside took part in the practice round. The clause of the overview asks for "an
+  external participant", not for a suite, so the first outside entry for `suite-2027.1` that needs no
+  help of a maintainer meets it. Until then X10 is open.
+- **Not tried on GitHub:** a pull request from a fork to this repository. An account cannot fork its own
+  repository into itself; the owner could fork it into an organization and send an invalid entry, or
+  wait for the first outside entry, whose runs the lead reads. A review ran the unchanged code that
+  reads pull requests on those of another public project that came from forks, and found the settings
+  of this repository right.
+- **Known limits of waiting.** GitHub deletes workflow runs after 90 days. The proof of the check (E504)
+  and the place in the queue rest on such a run, so an entry that waits longer needs a new commit. This
+  cannot happen before the end of March 2027. The lead lets a deferral in the ledger count as the proof
+  before then, together with the later versions of the rules (D-243).
+- **Texts ahead of the facts.** The pages for users say that the leaderboard is open. That is true from
+  the owner's command after the merge. The roadmap, the checklist and the runbook claim it later, with
+  the next pull request (as in D-243).
+- **The spread in `L1`.** `family-prior`, `baseline-glm` and `baseline-gam` vary much more over the 12
+  hidden worlds of `L1` than over the 8 open ones (0.10, 0.08 and 0.04 against 0.0216, 0.0244 and
+  0.0022); `baseline-lightgbm` does not. The lead checked whether worlds with 128-bit seeds, as the
+  hidden ones have, differ from those with small seeds: 600 worlds per level at levels 0 and 1, whose
+  seeds are the first 16 bytes of the SHA-256 of `diagnostic 2026-12-26 <level> <i>`, `i` = 0 to 599,
+  scored on the common sample with the family prior of the worlds 0-99, against the 1000 worlds of
+  D-228. Mean and standard deviation: 0.9483 and 0.0432 against 0.9508 and 0.0364 at level 1, 0.9196
+  and 0.0355 against 0.9177 and 0.0362 at level 0; Kolmogorov-Smirnov p = 0.93 and 0.75. So the seeds
+  are not the cause. Among 400,000 draws of 12 of these 1600 worlds, 0.3 % have a standard deviation that
+  rounds to 0.10 or more at level 1, and 2 % one that rounds to 0.07 or more at level 0. The mean linear
+  ceiling of the 600 worlds of level 1 is 0.82, against 0.8480 on the open worlds of `L1`. No hidden task
+  was built, and nothing was tuned with these worlds.
+- **How to submit, read by a newcomer.** An agent that had only the site followed the page up to the
+  local commit with a model of its own. The page now says how to correct a scored entry (the same files
+  with another name give E405), what a waiting entry looks like, and how to see which name and address a
+  commit makes public.
+- **Declaration `uses_generator_code`.** The pages Home, Quickstart and Suite tell every visitor how the
+  levels are built, so by the letter nobody could have declared `false`. Knowing these pages is not such
+  use; the specification, the calibration record and the source code are. This makes the declaration
+  clear and changes no limit, so the rules stay 2027.1-r1.
+- **Hidden results in documents.** `docs/results/suite-2027.1-hidden.md` and the draft paper quote the
+  seven rows in the published precision, with the commit of the ledger. The table on the site counts.
+- **Alternatives:** all seven rows in the first run (rejected: see above); keeping the branches
+  (rejected: the size of a clone); the practice leaderboard beside the real one (rejected: two switches,
+  two tables and one ledger, for a suite whose key is public).

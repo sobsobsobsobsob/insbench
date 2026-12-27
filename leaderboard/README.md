@@ -1,13 +1,12 @@
 # Leaderboard tooling
 
-The code and the data behind the leaderboard of the benchmark suites. **A practice round runs with
-`suite-practice`**; the leaderboard of `suite-2027.1` is switched off until the owner of the project
-opens it, and no entry for that suite is scored before that.
+The code and the data behind the leaderboard of the benchmark suites. **The leaderboard of
+`suite-2027.1` is open.** The practice suites are for tests and rehearsals and are not scored.
 
 - Rules: [docs/leaderboard/rules.md](../docs/leaderboard/rules.md).
 - Submission format: [docs/leaderboard/submit.md](../docs/leaderboard/submit.md).
 - Specification: [docs/spec.md](../docs/spec.md), §14.8 (scoring and rules) and §14.9 (pipeline,
-  ledger and site); decisions D-166 to D-170, D-186, D-202 and D-219 to D-225 in
+  ledger and site); decisions D-166 to D-170, D-186, D-202, D-219 to D-225 and D-247 in
   [docs/decisions.md](../docs/decisions.md).
 
 This directory is not part of the package `insbench`: it is neither installed nor in the source

@@ -1766,8 +1766,8 @@ def pull_request(work: Path, files: Mapping[str, str]) -> None:
 
 
 ENTRY = "leaderboard/submissions/alice-gam/submission.json"
-SCORED_NOW = "suite-practice"
-"""The fallback of the check: the practice round, then ``suite-2027.1`` (runbook step 25)."""
+SCORED_NOW = "suite-2027.1"
+"""The fallback of the check: the suite that the leaderboard scores (runbook step 25, D-247)."""
 
 
 @ON_POSIX
@@ -1780,7 +1780,7 @@ SCORED_NOW = "suite-practice"
         ("", {ENTRY: '{"suite": "suite-2027.1"}'}, "suite-2027.1"),
         # Anything else is checked against the suite of the leaderboard.
         ("", {}, SCORED_NOW),
-        ("", {"leaderboard/notes.json": '{"suite": "suite-2027.1"}'}, SCORED_NOW),
+        ("", {"leaderboard/notes.json": '{"suite": "suite-practice"}'}, SCORED_NOW),
         ("", {ENTRY: '{"suite": "build"}'}, SCORED_NOW),
         ("", {ENTRY: '{"suite": "../env/suite-2027.1"}'}, SCORED_NOW),
         ("", {ENTRY: '{"suite": "suite-2027.1\\nx=y"}'}, SCORED_NOW),

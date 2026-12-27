@@ -15,6 +15,13 @@ not change within a major version, so "Data changes" stays empty in every
 
 ## [Unreleased]
 
+### Added
+
+- The leaderboard of `suite-2027.1`, with seven reference rows on all 120 tasks. The practice round
+  has ended: an entry for `suite-practice` is no longer scored, and the guide "How to submit" uses
+  `suite-2027.1` (D-247).
+- `docs/results/suite-2027.1-hidden.md`: the results of the reference rows on the hidden tasks (D-247).
+
 ### Changed
 
 - The scoring environment of `suite-2027.1` installs insbench 1.0.0 from PyPI, pinned by

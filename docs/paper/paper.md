@@ -26,10 +26,13 @@ abstract: |
   than the standard error of the difference. By these two rules all six cells of the task suite
   carry a mark: a high Score there can come from knowledge of the generator instead of the data. A
   structurally wider family of worlds failed criteria fixed in advance and was dropped, which gave
-  up some protection against readers of the code. We report seven reference entries on 48 open
-  tasks, with the resolution that 12 hidden worlds per cell will give. No entry has been scored on
-  the 72 hidden tasks. Most constants of the generator have no source, no real portfolio was used
-  for validation, and a Score says nothing about a real portfolio.
+  up some protection against readers of the code. We report seven reference entries on the 48 open
+  and the 72 hidden tasks, and the resolution of a comparison over 12 hidden worlds. The hidden
+  means agree with the open ones within two standard errors in most comparisons; the clearest
+  exception is the GLM at level 1, which scores lower on the hidden worlds for a reason that we do
+  not know. No entry of an outside participant is included. Most constants of the generator have no
+  source, no real portfolio was used for validation, and a Score says nothing about a real
+  portfolio.
 bibliography: references.bib
 link-citations: true
 ---
@@ -39,7 +42,7 @@ link-citations: true
 D-180). Authorship, venue and publication are the owner's decisions. A decimal number in the
 text is either a constant of the specification or a measurement recorded in the specification
 (`docs/spec.md`), in the decision log (`docs/decisions.md`) or in a generated table of this text,
-and is marked with its source. Two tables are still pending and say why. References of the form
+and is marked with its source. One table is still pending and says why. References of the form
 "specification §n" and "D-nnn" point to those two files.
 :::
 
@@ -78,12 +81,12 @@ the benchmark built on it. Its contributions are:
    leaderboard in which the precision of the published numbers, the fields returned and the
    number of submissions are treated as security parameters ([Section 7](#suite) and
    [Section 8](#leaderboard));
-6. results of seven reference entries on the 48 open tasks of the suite, with the resolution that a
-   comparison on the hidden tasks will have ([Section 9](#results)).
+6. results of seven reference entries on the 48 open and the 72 hidden tasks of the suite, with the
+   resolution of a comparison on the hidden tasks ([Section 9](#results)).
 
-At the time of writing the definition of the suite, the digests of its tasks, the results on the
-open tasks and the results on family risk exist. The opening of the leaderboard is a step that only
-the owner takes ([Section 13](#availability)), so this text holds no result on a hidden task.
+The leaderboard is open ([Section 13](#availability)). The seven reference entries were scored on
+the hidden tasks before the opening, and their results are the only results on hidden tasks in this
+text. No entry of an outside participant is quoted.
 
 # Related work {#related-work}
 
@@ -518,22 +521,26 @@ the site says "declared track".
 
 **Operation.** Scoring is unattended and runs in a workflow in which one step of one job sees the
 key; results are recorded in a ledger authenticated with a key derived from the master key, and a
-static site shows the tables (specification §14.9, D-168, D-169). A scoring round has been rehearsed
-with the practice key on a local stand-in for the hosting service, which does not test the service
-itself (D-222). The leaderboard of `suite-2027.1` is switched off until the owner opens it
-(D-167); a practice round with the public key tests the process (D-239).
+static site shows the tables (specification §14.9, D-168, D-169). The process was rehearsed with the
+practice key, first on a local stand-in for the hosting service (D-222) and then in a practice round
+on the service itself, in which nobody from outside took part (D-239, D-247). The seven reference
+rows of `suite-2027.1` were scored next, and after them the leaderboard was opened to participants
+(D-247). No pull request from a fork had been tried by then, so the first entry from outside is also
+the first test of that path.
 
 # Results {#results}
 
 The results on the open tasks and those of the rule R-FR1 come from one machine (macOS on arm64,
-Python 3.12.15, numpy 2.5.3; D-228, D-234). The tables of the first two parts are generated from the
-documents of the repository by `docs/paper/make_tables.py`; the two tables of the third part quote
-the specification and the decision log.
+Python 3.12.15, numpy 2.5.3; D-228, D-234). The hidden cells were scored by the workflow of
+[Section 8](#leaderboard). The tables of the first two parts and those of the part on the hidden
+cells are generated from the documents of the repository by `docs/paper/make_tables.py`; the two
+tables of the third part quote the specification and the decision log.
 
 ## Baselines on the open tasks
 
 Seven reference entries were fitted once, on 2026-12-22, on the training part of each of the 48 open
-tasks (D-234). Five of them see only the data of the task: a constant, a Poisson GLM, a Poisson
+tasks (D-234). A second run with insbench 1.0.0 on the published files gave the same Scores (D-247).
+Five of them see only the data of the task: a constant, a Poisson GLM, a Poisson
 additive model, a boosted tree model and a Poisson mixed model. The two `family` entries use the
 code of the generator. `family-prior` is the prior of FR1 with its total set from the training
 claims, and `family-dictionary` is the model of FR2. All models have the default settings of the
@@ -763,11 +770,101 @@ family and these constants. It does not say that no wider family can meet the cr
 
 ## Hidden cells
 
-<!-- table: hidden | producer: LB | source: the scoring workflow after the leaderboard opens -->
-Pending: no result on a hidden task of `suite-2027.1` exists, because its leaderboard is not open.
-The reference entries will be scored on the hidden cells by the workflow like any other entry
-(D-182). Package LB provides the site that shows them.
+The scoring workflow scored the seven reference entries on 2026-12-27 (UTC), before the leaderboard
+was opened to participants (D-247). The tables hold these seven rows as the leaderboard published
+them, and no entry of an outside participant. The table on the project site is the authoritative
+one; `docs/results/suite-2027.1-hidden.md` names the commit of the ledger and the two scoring runs.
+
+<!-- table: hidden | producer: LB | source: docs/results/suite-2027.1-hidden.md -->
+
+Table: Frequency Scores of the reference entries on the hidden tasks of `suite-2027.1`, as the leaderboard publishes them: mean ± standard deviation over the 12 hidden worlds of a cell, to two decimals. A Score below 0 counts as 0; (n*) is the number of worlds in which that happened.
+
+| Entry | L0 | L1 | L2 | L3 | L4 | L4T |
+| ---------------------- | ------------------ | ------------------ | ------------------ | ------------------ | ------------------ | ------------------ |
+| `baseline-null` | 0.00 ± 0.00 (12*) | 0.00 ± 0.00 (12*) | 0.00 ± 0.00 (12*) | 0.00 ± 0.00 (12*) | 0.00 ± 0.00 (12*) | 0.00 ± 0.00 (12*) |
+| `baseline-glm` | 0.99 ± 0.00 | 0.78 ± 0.08 | 0.72 ± 0.03 | 0.12 ± 0.07 (1*) | 0.02 ± 0.04 (6*) | 0.01 ± 0.02 (9*) |
+| `baseline-gam` | 0.97 ± 0.00 | 0.97 ± 0.04 | 0.74 ± 0.02 | 0.13 ± 0.08 (1*) | 0.06 ± 0.06 (3*) | 0.02 ± 0.03 (5*) |
+| `baseline-lightgbm` | 0.93 ± 0.01 | 0.95 ± 0.01 | 0.90 ± 0.01 | 0.77 ± 0.03 | 0.66 ± 0.02 | 0.65 ± 0.02 |
+| `baseline-glmm` | 0.99 ± 0.00 | 0.78 ± 0.08 | 0.72 ± 0.03 | 0.65 ± 0.03 | 0.54 ± 0.03 | 0.54 ± 0.03 |
+| `family-prior` | 0.90 ± 0.07 | 0.93 ± 0.10 | 0.76 ± 0.02 | 0.60 ± 0.05 | 0.52 ± 0.05 | 0.52 ± 0.05 |
+| `family-dictionary` | 0.93 ± 0.01 | 0.95 ± 0.01 | 0.92 ± 0.03 | 0.77 ± 0.03 | 0.64 ± 0.02 | 0.61 ± 0.02 |
+
+Table: Severity and pure premium on the same tasks, in the same form. The Score of `baseline-null` is 0 in every cell and is left out.
+
+| Target | Entry | L0 | L1 | L2 | L3 | L4 | L4T |
+| -------------- | ---------------------- | ------------------ | ------------------ | ------------------ | ------------------ | ------------------ | ------------------ |
+| severity | `baseline-glm` | 0.96 ± 0.01 | 0.84 ± 0.03 | 0.72 ± 0.03 | 0.61 ± 0.03 | 0.43 ± 0.07 | 0.36 ± 0.08 |
+| pure premium | `baseline-glm` | 0.99 ± 0.00 | 0.82 ± 0.04 | 0.79 ± 0.03 | 0.40 ± 0.04 | 0.26 ± 0.06 | 0.26 ± 0.04 |
+| pure premium | `baseline-lightgbm` | 0.81 ± 0.03 | 0.89 ± 0.01 | 0.79 ± 0.02 | 0.68 ± 0.03 | 0.51 ± 0.04 | 0.50 ± 0.05 |
+
+Table: Mean Score over the 8 open worlds minus mean Score over the 12 hidden worlds; a plus sign means a lower Score on the hidden worlds. In brackets the same difference in standard errors, from the two standard deviations over worlds.
+
+| Target | Entry | L0 | L1 | L2 | L3 | L4 | L4T |
+| -------------- | ---------------------- | ------------------ | ------------------ | ------------------ | ------------------ | ------------------ | ------------------ |
+| frequency | `baseline-glm` | 0.00 (+0.6) | +0.06 (+2.4) | −0.02 (−1.0) | +0.03 (+1.0) | +0.03 (+1.2) | −0.01 (−1.4) |
+| frequency | `baseline-gam` | +0.01 (+3.8) | +0.01 (+1.0) | −0.01 (−0.4) | +0.03 (+0.9) | +0.02 (+0.7) | 0.00 (+0.2) |
+| frequency | `baseline-lightgbm` | 0.00 (+0.9) | 0.00 (+0.3) | 0.00 (0.0) | 0.00 (−0.1) | +0.01 (+0.9) | −0.01 (−0.6) |
+| frequency | `baseline-glmm` | 0.00 (+0.6) | +0.06 (+2.4) | −0.02 (−1.0) | +0.02 (+1.8) | +0.03 (+2.3) | 0.00 (−0.1) |
+| frequency | `family-prior` | +0.03 (+1.4) | +0.03 (+1.0) | −0.03 (−1.5) | +0.03 (+1.3) | +0.01 (+0.4) | −0.05 (−2.1) |
+| frequency | `family-dictionary` | +0.01 (+1.4) | 0.00 (−1.0) | 0.00 (−0.3) | 0.00 (+0.2) | +0.01 (+0.6) | 0.00 (0.0) |
+| severity | `baseline-glm` | 0.00 (−0.3) | +0.01 (+0.8) | −0.01 (−1.1) | −0.02 (−2.0) | +0.02 (+0.7) | +0.05 (+1.6) |
+| pure premium | `baseline-glm` | 0.00 (−0.5) | +0.03 (+2.3) | −0.02 (−1.1) | −0.01 (−0.8) | +0.04 (+1.8) | 0.00 (−0.2) |
+| pure premium | `baseline-lightgbm` | +0.01 (+0.5) | 0.00 (+0.8) | 0.00 (+0.2) | −0.01 (−1.2) | +0.01 (+0.3) | −0.01 (−0.5) |
+
+Table: The differences of more than two standard errors. The last column is the range that is left when the hidden mean and the hidden standard deviation are each up to 0.005 away from the printed number.
+
+| Target | Entry | Cell | Hidden | Open | Open − hidden | In standard errors | Range given the rounding |
+| -------------- | ---------------------- | ------ | -------------- | ------------------ | ---------- | ---------- | ---------------- |
+| frequency | `baseline-glm` | L1 | 0.78 ± 0.08 | 0.8397 ± 0.0244 | +0.06 | +2.42 | +2.1 to +2.8 |
+| frequency | `baseline-gam` | L0 | 0.97 ± 0.00 | 0.9758 ± 0.0043 | +0.01 | +3.82 | +0.4 to +7.1 |
+| frequency | `baseline-glmm` | L4 | 0.54 ± 0.03 | 0.5693 ± 0.0255 | +0.03 | +2.34 | +1.8 to +3.0 |
+| frequency | `family-prior` | L4T | 0.52 ± 0.05 | 0.4732 ± 0.0488 | −0.05 | −2.08 | −2.4 to −1.8 |
+| severity | `baseline-glm` | L3 | 0.61 ± 0.03 | 0.5885 ± 0.0170 | −0.02 | −2.04 | −2.8 to −1.4 |
+| pure premium | `baseline-glm` | L1 | 0.82 ± 0.04 | 0.8509 ± 0.0197 | +0.03 | +2.29 | +1.8 to +2.9 |
+
+6 of 51 differences are larger than two standard errors. In `L0` to `L2` `baseline-glmm` is the same model as `baseline-glm` and is counted once.
+
 <!-- end table: hidden -->
+
+**Open and hidden means.** The two parts of a cell hold different worlds of the same level. Most of
+the means agree within what 8 and 12 worlds allow: [6 of 51]{.measured src="table:hidden"}
+differences are larger than two standard errors, where chance alone would give about three. The
+differences share their worlds, so they are not independent, and this is no test. For five of the
+six the rounding of the hidden numbers matters. The largest one in standard errors,
+[+3.82]{.measured src="table:hidden"} for the additive model in `L0`, can be as small as
+[+0.4]{.measured src="table:hidden"}, because the hidden mean and its standard deviation are known
+to two decimals only. One difference is larger than two standard errors whatever the rounding: that
+of the GLM in `L1`, with a mean of [0.78]{.measured src="table:hidden"} on the hidden worlds against
+[0.8397]{.measured src="table:hidden"} on the open ones, [+2.42]{.measured src="table:hidden"}
+standard errors.
+
+**Spread over the worlds.** In `L1` three models vary much more over the hidden worlds than over the
+open ones. The standard deviation is [0.08]{.measured src="table:hidden"} against
+[0.0244]{.measured src="table:base_open"} for the GLM, [0.04]{.measured src="table:hidden"} against
+[0.0022]{.measured src="table:base_open"} for the additive model and
+[0.10]{.measured src="table:hidden"} against [0.0216]{.measured src="table:base_open"} for the
+family prior. In other cells the hidden worlds vary less, for example
+[0.02]{.measured src="table:hidden"} against [0.0590]{.measured src="table:base_open"} for the
+family prior in `L2`. We looked for a fault in the way hidden worlds are drawn and found
+none: the family prior has the same distribution of Scores on
+[600]{.measured src="decisions:D-247"} other worlds with 128-bit seeds as on
+[1000]{.measured src="decisions:D-247"} worlds with small seeds. A spread as large as that of the
+family prior in `L1` occurs in about [0.3 %]{.measured src="decisions:D-247"} of the draws of twelve
+worlds from this family. The Scores of single hidden worlds are not published, so the numbers do not
+say whether one world or several made the difference. This matters for the resolution. The spread of a difference between two entries is at least the difference of
+their spreads. The boosted model has a hidden spread of [0.01]{.measured src="table:hidden"} in
+`L1`, so its difference to the GLM varies there by more than the
+[0.0220]{.measured src="table:base_open"} of the open worlds. The half-width of
+[0.0140]{.measured src="table:base_open"} in the table of the open tasks, in the row of the boosted
+and the mixed model, which is the GLM in `L1`, is therefore too small.
+
+**The two family rows.** On the hidden worlds of `L1` the family prior has a mean of
+[0.93]{.measured src="table:hidden"} and the boosted model one of
+[0.95]{.measured src="table:hidden"}. On the open worlds the prior was ahead. Both differences are
+small against the spread of the prior. The dictionary model has the highest mean in `L2`,
+[0.92]{.measured src="table:hidden"}, and in `L3` the same mean as the boosted model,
+[0.77]{.measured src="table:hidden"}. The marks of the cells were set before the hidden tasks were
+scored and are not judged again.
 
 ## Reproducibility across platforms
 
@@ -792,27 +889,28 @@ same worlds with a stated resolution. These statements concern a method under a 
 stay valid when everybody can read the generator.
 
 **What it cannot show.** A high Score does not show that a method learned it from the data of the
-task. Hidden seeds keep the truth of a world from being looked up. They do not hide the family. In
-every cell an entry that uses the code comes within [0.06]{.measured src="decisions:D-234"} of the
-best fitted baseline, and in two cells it has a higher mean Score (D-234). Not all of this is owed
-to the code. `family-dictionary` is also fitted to the claims of the task, and in `L0` and `L1` it
-takes nothing from other worlds. `family-prior`, which uses the code and hardly anything else, is
-close to the best fitted baseline in `L0` ([0.9306]{.measured src="table:base_open"} against
-[0.9904]{.measured src="table:base_open"}) and `L1` ([0.9595]{.measured src="table:base_open"}
-against [0.9817]{.measured src="table:base_open"}). In the other four cells it is
-[0.1413]{.measured src="table:base_open"} to [0.1725]{.measured src="table:base_open"} below the
-boosted model. The tracks ask entrants to declare what they used, but no code is run and a
-declaration cannot be checked. A ranking on insbench is a ranking of methods on one constructed
-family, among entrants who may know that family.
+task. Hidden seeds keep the truth of a world from being looked up. They do not hide the family. On
+the open tasks an entry that uses the code comes in every cell within
+[0.06]{.measured src="decisions:D-234"} of the best fitted baseline, and in two cells it has a
+higher mean Score (D-234). Not all of this is owed to the code. `family-dictionary` is also fitted
+to the claims of the task, and in `L0` and `L1` it takes nothing from other worlds. `family-prior`,
+which uses the code and hardly anything else, is close to the best fitted baseline in `L0`
+([0.9306]{.measured src="table:base_open"} against [0.9904]{.measured src="table:base_open"}) and
+`L1` ([0.9595]{.measured src="table:base_open"} against [0.9817]{.measured src="table:base_open"}).
+In the other four cells it is [0.1413]{.measured src="table:base_open"} to
+[0.1725]{.measured src="table:base_open"} below the boosted model. The tracks ask entrants to
+declare what they used, but no code is run and a declaration cannot be checked. A ranking on
+insbench is a ranking of methods on one constructed family, among entrants who may know that family.
 
 **Why the Score needs the two family rows.** The zero of the Score is the best constant prediction.
 Everything that the worlds of a level share is therefore credited to an entry as if the entry had
-learned it. In `L1` the entry `family-prior` has a mean of
+learned it. On the open tasks of `L1` the entry `family-prior` has a mean of
 [0.9595]{.measured src="table:base_open"}, and it uses no claim of the task except their total. The
 boosted model, trained on the 160 000 policies of the training part, has
 [0.9511]{.measured src="table:base_open"}, and the paired difference of
 [-0.0085]{.measured src="table:base_open"} is smaller than its standard deviation of
-[0.0205]{.measured src="table:base_open"}. Read alone, a Score of this size looks close to perfect.
+[0.0205]{.measured src="table:base_open"}; on the hidden tasks the boosted model is the one ahead
+([Section 9](#results)). Read alone, a Score of this size looks close to perfect.
 Read next to the prior, it says that the fitted model reached what the code of the generator already
 gives. The prior row marks what the code gives without data, and the dictionary row what the code
 and the data give together with one simple method. An entry that uses the code has to be read
@@ -836,21 +934,24 @@ boosted trees for pricing.
   [0.033]{.measured src="table:acceptance"} ([Section 5](#levels)).
 
 **Resolution with 12 hidden worlds.** Whether twelve worlds separate two entries depends on the
-pair. The boosted model and the mixed model differ in `L3` by
+pair. On the open tasks the boosted model and the mixed model differ in `L3` by
 [0.1009]{.measured src="table:base_open"}, with a half-width of
 [0.0118]{.measured src="table:base_open"}. The boosted model and the dictionary model differ there
 by [-0.0034]{.measured src="table:base_open"}, with a half-width of
-[0.0129]{.measured src="table:base_open"}; twelve worlds will not settle a difference of that size.
-Three weaknesses remain. The half-widths assume that the hidden worlds vary like the open ones, and
-their standard deviations come from eight worlds and one fit per world. Close variants of one model
-vary less between worlds than models of different kinds, so the half-widths above do not carry over
-to them. And a paired comparison needs the Score of every world, which the leaderboard does not
-publish for hidden cells: its reader sees a mean and a standard deviation to
-[0.01]{.fixed src="spec:14.8.2"} (specification §14.8.2). Differences of
+[0.0129]{.measured src="table:base_open"}; twelve worlds do not settle a difference of that size.
+The hidden means in `L3` fit this: [0.77]{.measured src="table:hidden"} for the boosted model,
+[0.77]{.measured src="table:hidden"} for the dictionary model and
+[0.65]{.measured src="table:hidden"} for the mixed model. Three weaknesses remain. The half-widths
+assume that the hidden worlds vary like the open ones, which three models did not do in `L1`
+([Section 9](#results)), and their standard deviations come from eight worlds and one fit per world.
+Close variants of one model vary less between worlds than models of different kinds, so the
+half-widths above do not carry over to them. And a paired comparison needs the Score of every world,
+which the leaderboard does not publish for hidden cells: its reader sees a mean and a standard
+deviation to [0.01]{.fixed src="spec:14.8.2"} (specification §14.8.2). Differences of
 [0.01 to 0.02]{.measured src="spec:14.8.7"} between two entries are not evidence: twelve worlds
-leave them open, and many submissions can add as much ([Section 8](#leaderboard)). The
-generator can make any number of further open worlds, and a finer comparison is possible there,
-outside the leaderboard.
+leave them open, and many submissions can add as much ([Section 8](#leaderboard)). The generator can
+make any number of further open worlds, and a finer comparison is possible there, outside the
+leaderboard.
 
 **No real portfolio.** insbench has not been validated on a real portfolio. The checks of this text
 are internal: the generator does what its specification says, and the levels have the structure that
@@ -918,13 +1019,14 @@ The page `docs/limitations.md` of the repository has the full list; these are th
 # Availability {#availability}
 
 The source code is under the MIT licence and generated data are dedicated to the public domain under
-`CC0-1.0` (the files `LICENSE` and `DATA_LICENSE` of the repository). The repository is
-public, and its releases page lists the versions of the package and the files of the suites. The
-definition of `suite-2027.1` and the digests of its 48 open and 72 hidden tasks are part of the
-package. The leaderboard of `suite-2027.1` is switched off until the owner opens it. Where the code,
-the suite and this text are archived, and under which identifiers, is decided by the owner at
-publication. An open task of the suite is reproduced by one call with the seeds that the suite
-definition records for it, for example
+`CC0-1.0` (the files `LICENSE` and `DATA_LICENSE` of the repository). The repository is public, and
+its releases page lists the versions of the package and the files of the suites. The definition of
+`suite-2027.1` and the digests of its 48 open and 72 hidden tasks are part of the package. The
+leaderboard of `suite-2027.1` is open and takes entries as pull requests
+([Section 8](#leaderboard)); the branch `leaderboard-data` of the repository holds the records of
+its results. Where the code, the suite and this text are archived, and under which identifiers, is
+decided by the owner at publication. An open task of the suite is reproduced by one call with the
+seeds that the suite definition records for it, for example
 `make_task(2, n_policies=200_000, dgp_seed=27102003, seed=27102503)` followed by
 `.split("random", 0.2)` (specification §14.4).
 

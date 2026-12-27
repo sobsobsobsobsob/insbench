@@ -332,7 +332,8 @@ Besides the items above (spec §14 and §14.12.8):
   only with a new major version and a new suite;
 - learning curves on the cells of a suite (a cell has one size, 200 000 policies; `benchmarks/learning_curves.py`
   computes curves over the number of policies for levels 0–4);
-- baseline results on the hidden cells of a suite before the leaderboard opens;
+- baseline results on the hidden cells of a suite: they came after the release, and the
+  [leaderboard](leaderboard/index.md) shows them as reference rows;
 - enforcement of the blind track: tracks are declared, not verified (D-170);
 - a wider family of worlds: it was tried and not adopted
   ([The family of worlds is public](#the-family-of-worlds-is-public), D-217).

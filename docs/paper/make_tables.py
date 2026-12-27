@@ -3,17 +3,18 @@
 Usage, from the root of the repository, with insbench installed::
 
     python docs/paper/make_tables.py             # tables/*.md and the blocks of paper.md
-    python docs/paper/make_tables.py --out DIR   # the four tables only, into DIR
+    python docs/paper/make_tables.py --out DIR   # the five tables only, into DIR
 
-Four tables are written: ``levels``, ``acceptance``, ``base_open`` and ``family_risk``. The
-knobs come from ``insbench.list_levels()``. Every other number is read from a document of the
-repository: ``docs/spec.md``, ``docs/decisions.md`` or ``docs/results/suite-2027.1-open.md``.
+Five tables are written: ``levels``, ``acceptance``, ``base_open``, ``family_risk`` and
+``hidden``. The knobs come from ``insbench.list_levels()``. Every other number is read from a
+document of the repository: ``docs/spec.md``, ``docs/decisions.md`` or one of the two results
+pages ``docs/results/suite-2027.1-open.md`` and ``docs/results/suite-2027.1-hidden.md``.
 The wording of the acceptance table is written here, and the script stops when one of its
 numbers does not appear in the section that the row names. No world is built and nothing is
 measured. The output depends on the documents and on the presets only, so two runs give the
 same bytes; ``tests/test_paper.py`` compares them with the committed files.
 
-The blocks ``hidden`` and ``reproducibility`` of the paper stay pending and are not touched.
+The block ``reproducibility`` of the paper stays pending and is not touched.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ PAPER = PAPER_DIR / "paper.md"
 SPEC = DOCS / "spec.md"
 DECISIONS = DOCS / "decisions.md"
 RESULTS = DOCS / "results" / "suite-2027.1-open.md"
+HIDDEN_RESULTS = DOCS / "results" / "suite-2027.1-hidden.md"
 
 CELLS = ("L0", "L1", "L2", "L3", "L4", "L4T")
 FIXED_COLUMNS = ("level", "name", "since", "available", "structure", "description")
@@ -551,6 +553,69 @@ def family_risk() -> str:
     return f"{prior}\n\n{dictionary}\n"
 
 
+# --- hidden --------------------------------------------------------------------------------------
+
+TARGETS = ("Frequency", "Severity", "Pure premium")
+
+
+def hidden() -> str:
+    """Return the reference results on the hidden tasks, from their results page."""
+    page = {name: _slice(HIDDEN_RESULTS, f"{name}$") for name in TARGETS}
+    header = ["Entry", *CELLS]
+    widths = [22, *[18] * len(CELLS)]
+    scores = _markdown(
+        "Frequency Scores of the reference entries on the hidden tasks of `suite-2027.1`, as the "
+        "leaderboard publishes them: mean ± standard deviation over the 12 hidden worlds of a "
+        "cell, to two decimals. A Score below 0 counts as 0; (n*) is the number of worlds in "
+        "which that happened.",
+        header,
+        [[row[name] for name in header] for row in _table(page["Frequency"], "Entry", *CELLS)],
+        widths,
+    )
+    amounts = _markdown(
+        "Severity and pure premium on the same tasks, in the same form. The Score of "
+        "`baseline-null` is 0 in every cell and is left out.",
+        ["Target", *header],
+        [
+            [target.lower(), *(row[name] for name in header)]
+            for target in TARGETS[1:]
+            for row in _table(page[target], "Entry", *CELLS)
+            if row["Entry"] != "`baseline-null`"
+        ],
+        [14, *widths],
+    )
+    gap = f"Open {MINUS} hidden"
+    gaps = [(target, row) for target in TARGETS for row in _table(page[target], gap, *CELLS)]
+    differences = _markdown(
+        "Mean Score over the 8 open worlds minus mean Score over the 12 hidden worlds; a plus "
+        "sign means a lower Score on the hidden worlds. In brackets the same difference in "
+        "standard errors, from the two standard deviations over worlds.",
+        ["Target", *header],
+        [[target.lower(), row[gap], *(row[cell] for cell in CELLS)] for target, row in gaps],
+        [14, *widths],
+    )
+    columns = ["Target", "Entry", "Cell", "Hidden", "Open", gap, "In standard errors"]
+    columns.append("Range given the rounding")
+    beyond = _table(
+        _slice(HIDDEN_RESULTS, "Differences of more than two standard errors$"), *columns
+    )
+    exceptions = _markdown(
+        "The differences of more than two standard errors. The last column is the range that is "
+        "left when the hidden mean and the hidden standard deviation are each up to 0.005 away "
+        "from the printed number.",
+        columns,
+        [[row[name] for name in columns] for row in beyond],
+        [14, 22, 6, 14, 18, 10, 10, 16],
+    )
+    # In L0 to L2 the mixed model is the same model as the GLM and is counted once.
+    count = len(gaps) * len(CELLS) - 3
+    note = (
+        f"{len(beyond)} of {count} differences are larger than two standard errors. In `L0` to "
+        "`L2` `baseline-glmm` is the same model as `baseline-glm` and is counted once."
+    )
+    return f"{scores}\n\n{amounts}\n\n{differences}\n\n{exceptions}\n\n{note}\n"
+
+
 # --- Command line ----------------------------------------------------------------------------
 
 TABLES: Mapping[str, Callable[[], str]] = {
@@ -558,6 +623,7 @@ TABLES: Mapping[str, Callable[[], str]] = {
     "acceptance": acceptance,
     "base_open": base_open,
     "family_risk": family_risk,
+    "hidden": hidden,
 }
 
 

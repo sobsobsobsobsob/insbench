@@ -14,6 +14,9 @@ The checks read the Markdown and the BibTeX file as text and need no pandoc:
   those tables occur in the documents that they name;
 - the numbers of the abstract, of the two hand-written tables of the wider family and of the
   paragraphs that quote a generated table are those of the cells that the text names;
+- the comparison on the page of the hidden results, from which a table of the paper is read,
+  follows from the means and standard deviations of the two results pages, and the overview
+  ``docs/results/index.md`` rounds them;
 - every reference to a section of the paper is a link whose number is that of the section;
 - no sentence of the must-not-claim list (``MUST_NOT_CLAIM``) occurs in any Markdown file of
   ``docs/paper``, and each pattern of the list is itself tested on a sentence it must catch and
@@ -33,6 +36,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from scipy import stats
 
 ROOT = Path(__file__).resolve().parents[1]
 PAPER_DIR = ROOT / "docs" / "paper"
@@ -42,6 +46,8 @@ BIB = PAPER_DIR / "references.bib"
 TABLES = PAPER_DIR / "tables"
 MAKE_TABLES = PAPER_DIR / "make_tables.py"
 RESULTS = ROOT / "docs" / "results" / "suite-2027.1-open.md"
+HIDDEN_RESULTS = ROOT / "docs" / "results" / "suite-2027.1-hidden.md"
+RESULTS_INDEX = ROOT / "docs" / "results" / "index.md"
 SPEC = ROOT / "docs" / "spec.md"
 DECISIONS = ROOT / "docs" / "decisions.md"
 MKDOCS = ROOT / "mkdocs.yml"
@@ -75,7 +81,8 @@ REQUIRED_SECTIONS = (
 KNOWN_PRODUCERS = frozenset({"BASE", "CLOSE", "LB", "REL", "PAPER"})
 # The tables of the paper with the package whose numbers they hold: the open baseline results
 # (BASE, D-182, D-234), family risk after its confirmation run (CLOSE, D-228, D-234), the hidden
-# cells (after the leaderboard opens) and the platforms of gate G2 (after its runs, D-185).
+# cells of the reference rows as the leaderboard published them (LB, D-247) and the platforms of
+# gate G2 (its runs exist, the table is not written, D-185).
 # The wide family was not adopted (D-217): its numbers are quoted from spec §14.2 and §14.3.7.
 REQUIRED_TABLES = {
     "base_open": "BASE",
@@ -86,7 +93,7 @@ REQUIRED_TABLES = {
     "reproducibility": "REL",
 }
 # The tables that docs/paper/make_tables.py writes; the others wait for a run of their producer.
-SCRIPT_TABLES = frozenset({"levels", "acceptance", "base_open", "family_risk"})
+SCRIPT_TABLES = frozenset({"levels", "acceptance", "base_open", "family_risk", "hidden"})
 
 # --- BibTeX -------------------------------------------------------------------------------
 
@@ -355,6 +362,22 @@ def _gap(width: int) -> str:
     return rf"(?:(?!\b{_NEGATION}\b)(?:[^.;:!?]|(?<=\d)\.(?=\d))){{0,{width}}}?"
 
 
+_HIDDEN = r"hidden (?:cells?|tasks?|worlds?|half|part|means?|Scores?)"
+# "in all 12 hidden worlds", "in 9 of the 12 hidden worlds", "in every hidden world"
+_IN_HIDDEN_WORLDS = (
+    r"in (?:every|each|all|most|many|several|some|one|two|three|four|five|six|seven|eight|nine|ten"
+    r"|eleven|twelve|\d+)(?: of)?(?: the)?(?: (?:\d+|twelve))? hidden (?:worlds?|tasks?)"
+)
+_COMPARED = (
+    r"(?:above|below|higher|lower|ahead|behind|better|worse|exceeds?|leads?|scores?|reaches)"
+)
+_OUTSIDER = (
+    r"(?:participants?|entrants?|submitters?|teams?"
+    r"|(?:outside|external|independent) (?:entr(?:y|ies)|models?|submissions?|persons?|users?))"
+)
+_SCORED = r"(?:scored|scores?|reached|reaches|achieved|achieves|averaged|obtained)"
+
+
 @dataclass(frozen=True)
 class Claim:
     """A statement the draft must not make, with a sentence it must catch and one it must pass."""
@@ -367,15 +390,18 @@ class Claim:
 
 
 MUST_NOT_CLAIM: tuple[Claim, ...] = (
-    Claim(
-        "leaderboard-open",
-        rf"\bleaderboard\b{_gap(30)}\b(?:is|are|has been|was) (?:now )?"
-        r"(?:open|live|launched|online|running|accepting)\b"
-        rf"|\bleaderboard\b{_gap(30)}\b(?:has |have )?(?:opened|launched|went live|gone live)\b"
-        r"|\b(?:opened|launched) (?:the|our|its|a public) leaderboard\b",
-        "the leaderboard stays switched off until the owner opens it (D-167, runbook step 25)",
-        "The leaderboard is now open for entries.",
+    Claim(  # in the place of "leaderboard-open", whose reason lapsed with the opening (D-247)
+        "leaderboard-closed",
+        rf"\bleaderboard\b{_gap(40)}\b(?:is|stays|remains) (?:still )?(?:switched off|off|closed)\b"
+        rf"|\bleaderboard\b{_gap(40)}\b(?:is|has) not (?:yet )?(?:been )?"
+        r"(?:open|opened|live|launched)\b"
+        r"|\bleaderboard (?:will|is to) (?:open|be opened|go live)\b"
+        r"|\b(?:before|until|when|once|after) (?:the|its|this|our) leaderboard "
+        r"(?:opens|goes live)\b"
+        r"|\buntil the owner (?:opens|switches)\b",
+        "the leaderboard was opened after the reference rows had been scored (D-247)",
         "The leaderboard is switched off until the owner opens it.",
+        "The leaderboard was opened after the reference rows had been scored.",
     ),
     Claim(
         "leaderboard-participants",
@@ -386,7 +412,7 @@ MUST_NOT_CLAIM: tuple[Claim, ...] = (
         r"|\b(?:top|leading|best) (?:entry|team|participant) (?:is|was)\b"
         rf"|\bleaderboard\b{_gap(20)}\b(?:has|had|lists?|shows?) "
         r"(?:\d+|several|many|some|its first) (?:entries|submissions|participants|teams)\b",
-        "no participant has used the real suite and the leaderboard has no entries (spec §14.12.8)",
+        "nobody from outside has an entry: the only rows are the seven reference rows (D-247)",
         "Five teams have submitted predictions to the leaderboard.",
         "Submissions are pull requests that are never merged.",
     ),
@@ -556,13 +582,29 @@ MUST_NOT_CLAIM: tuple[Claim, ...] = (
         "The scoring pipeline is fully secure.",
         "The protection is a protocol whose effect is estimated, not proven.",
     ),
+    # The next two are in the place of "hidden-results": the reference rows have hidden results
+    # since D-247, but only as cells, and nobody else has any.
     Claim(
-        "hidden-results",
-        rf"\bhidden (?:cells?|tasks?|worlds?|half|part)\b{_gap(60)}"
-        r"\b(?:scored|reached|achieved|averaged|obtained) (?:a |an )?(?:Score|mean|value)s? of\b",
-        "no hidden-cell result exists before the leaderboard opens (D-182)",
-        "On the hidden cells LightGBM reached a mean of 0.9.",
-        "No hidden-cell result exists before the leaderboard opens.",
+        "hidden-per-world",
+        rf"\b{_COMPARED}\b{_gap(60)}\b{_IN_HIDDEN_WORLDS}\b"
+        rf"|\b{_IN_HIDDEN_WORLDS}\b{_gap(60)}\b{_COMPARED}\b"
+        r"|\b(?:best|worst|smallest|largest|lowest|highest|median) (?:Score (?:of|in|on|over) )?"
+        r"(?:(?:a|the|all|any|its|\d+|twelve) ){0,2}hidden (?:worlds?|tasks?)\b"
+        rf"|\bL(?:[0-4]|4T)-H\d\d\b{_gap(60)}\b\d\.\d"
+        r"|\bhidden (?:cell )?(?:mean|Score|value)s? (?:of |is |was )?\d\.\d{3,}",
+        "a hidden cell is published as a mean, a standard deviation and a count of floored worlds, "
+        "to two decimals and never per world (spec §14.8.2)",
+        "The boosted model is above the additive ceiling in all 12 hidden worlds.",
+        "The hidden mean is 0.78 over 12 worlds; the Scores of single hidden worlds are secret.",
+    ),
+    Claim(
+        "hidden-outside-entries",
+        rf"\b{_OUTSIDER}\b{_gap(40)}\b{_SCORED}\b{_gap(60)}\b{_HIDDEN}\b"
+        rf"|\b{_HIDDEN}\b{_gap(60)}\b{_OUTSIDER}\b{_gap(40)}\b{_SCORED}\b",
+        "the only results on hidden cells are those of the seven reference rows of the maintainers "
+        "(D-247)",
+        "On the hidden cells an outside entry reached a mean of 0.9.",
+        "No entry of an outside participant is quoted; the hidden results are the reference rows.",
     ),
     Claim(
         "validated-on-real",
@@ -608,11 +650,23 @@ MUST_NOT_CLAIM: tuple[Claim, ...] = (
 # Further sentences each pattern must catch (close variants of its example), and negated
 # sentences it must let pass; the list is extended, never shortened.
 MORE_CATCHES: dict[str, tuple[str, ...]] = {
-    "leaderboard-open": (
-        "The leaderboard opened on 1 March.",
-        "The leaderboard has opened.",
-        "We opened the leaderboard in March.",
-        "The leaderboard went live.",
+    "leaderboard-closed": (
+        "The leaderboard of suite-2027.1 is not open.",
+        "The leaderboard has not opened.",
+        "The leaderboard stays off.",
+        "The leaderboard will open after the release.",
+        "No hidden-cell result exists before the leaderboard opens.",
+    ),
+    "hidden-per-world": (
+        "In every hidden world the GLM scores below the boosted model.",
+        "The dictionary model is ahead in 9 of the 12 hidden worlds.",
+        "The worst hidden world has a Score of 0.5.",
+        "In L1-H03 the GLM has a Score of 0.55.",
+        "The hidden mean is 0.7812.",
+    ),
+    "hidden-outside-entries": (
+        "A participant scored 0.92 on the hidden tasks.",
+        "Two teams achieved a higher mean on the hidden cells than the baselines.",
     ),
     "leaderboard-participants": ("The leaderboard has 12 entries.",),
     "released": ("insbench 1.0.0 was released in 2027.", "We release the suite under CC0."),
@@ -626,9 +680,17 @@ MORE_CATCHES: dict[str, tuple[str, ...]] = {
     "verdict-on-glms": ("An additive model cannot handle postcodes.",),
 }
 MORE_PASSES: dict[str, tuple[str, ...]] = {
-    "leaderboard-open": (
-        "The leaderboard has not opened.",
-        "It stays off until the owner opens it.",
+    "leaderboard-closed": (
+        "The leaderboard of suite-2027.1 is open.",
+        "The owner can switch the leaderboard off.",
+    ),
+    "hidden-per-world": (
+        "The GLM scores lower on the hidden worlds than on the open ones.",
+        "Nine of its hidden worlds were floored at zero.",
+    ),
+    "hidden-outside-entries": (
+        "The reference entries were scored on the hidden tasks before the leaderboard was opened "
+        "to participants.",
     ),
     "pypi": ("insbench is not on PyPI.", "The package was not uploaded to PyPI."),
     "realistic": ("Generative models that imitate a real portfolio pursue another aim.",),
@@ -919,6 +981,9 @@ def test_result_tables_quote_their_sources() -> None:
     counts = "is above the additive ceiling in this many open worlds"
     kept = [line for line in _read(TABLES / "base_open.md").splitlines() if counts not in line]
     assert not _numbers_missing("\n".join(kept), _read(RESULTS))
+    counts = "differences are larger than two standard errors"
+    kept = [line for line in _read(TABLES / "hidden.md").splitlines() if counts not in line]
+    assert not _numbers_missing("\n".join(kept), _read(HIDDEN_RESULTS))
     risk = _read(TABLES / "family_risk.md")
     source = " ".join(map(_source_text, ("spec:14.3.4", "spec:14.3.7", "decisions:D-228")))
     assert not _numbers_missing(risk, source)
@@ -970,23 +1035,33 @@ def _paragraphs(text: str) -> dict[str, str]:
     return {" ".join(lead[1].split()): part for lead, part in leads if lead}
 
 
+_TARGETS = ("Frequency", "Severity", "Pure premium")
+
+
+def _parts(path: Path, *names: str) -> dict[str, str]:
+    """The text below each heading of ``names``, up to the next heading of any level."""
+    text = _read(path)
+    return {name: re.split(rf"^#+ {name}$", text, flags=re.M)[1].split("\n#")[0] for name in names}
+
+
 class _Page:
-    """The numbers of the results page, as they are written there."""
+    """The numbers of the two results pages, as they are written there."""
 
     def __init__(self) -> None:
-        text = _read(RESULTS)
-        self.parts = {
-            name: re.split(rf"^#+ {name}$", text, flags=re.M)[1].split("\n#")[0]
-            for name in (
-                "Frequency",
-                "Pure premium",
-                "Paired differences, frequency",
-                "Resolution, frequency",
-            )
-        }
+        paired = ("Paired differences, frequency", "Resolution, frequency")
+        self.parts = _parts(RESULTS, *_TARGETS, *paired)
+        self.hidden_parts = _parts(HIDDEN_RESULTS, *_TARGETS)
 
     def mean(self, entry: str, cell: str, target: str = "Frequency") -> str:
         return _rows(self.parts[target], "Entry", *_CELLS)[entry][cell].split()[0]
+
+    def spread(self, entry: str, cell: str, target: str = "Frequency") -> str:
+        return _rows(self.parts[target], "Entry", *_CELLS)[entry][cell].split()[2]
+
+    def hidden(self, entry: str, cell: str, target: str = "Frequency") -> tuple[str, str]:
+        """Mean and standard deviation over the hidden worlds."""
+        found = _rows(self.hidden_parts[target], "Entry", *_CELLS)[entry][cell].split()
+        return found[0], found[2]
 
     def pair(self, first: str, second: str, cell: str) -> tuple[str, str, str]:
         """Mean, standard deviation and half-width of the paired difference."""
@@ -1073,6 +1148,99 @@ def _normalise_lines(text: str) -> list[str]:
     return [_normalise(line) for line in text.splitlines()]
 
 
+def _signed(value: float, decimals: int) -> str:
+    text = f"{value:+.{decimals}f}"
+    return text if float(text) else text[1:]
+
+
+def _in_standard_errors(
+    mean: str, spread: str, hidden_mean: str, hidden_spread: str
+) -> tuple[float, float, float]:
+    """Open minus hidden mean over its standard error, and its range given the rounding."""
+    m, s, hm, hs = map(float, (mean, spread, hidden_mean, hidden_spread))
+
+    def ratio(at: float, sd: float) -> float:
+        return (m - at) / math.sqrt(s**2 / 8 + sd**2 / 12)
+
+    half = 0.005
+    corners = [ratio(hm + a * half, max(hs + b * half, 0.0)) for a in (-1, 1) for b in (-1, 1)]
+    return ratio(hm, hs), min(corners), max(corners)
+
+
+def _exceptions() -> dict[tuple[str, str, str], list[str]]:
+    """The rows of the page on differences of more than two standard errors."""
+    name = "Differences of more than two standard errors"
+    lines = _normalise_lines(_parts(HIDDEN_RESULTS, name)[name].replace("`", ""))
+    rows = [[c.strip() for c in line.strip("|").split("|")] for line in lines if line[:1] == "|"]
+    assert rows[0][:5] == ["Target", "Entry", "Cell", "Hidden", "Open"]
+    return {(row[0], row[1], row[2]): row[3:] for row in rows[2:]}
+
+
+def test_hidden_results_page_follows_from_the_published_numbers() -> None:
+    page = _Page()
+    within, beyond, certain, undecided, by_chance = 0, {}, [], 0, 0.0
+    for target in _TARGETS:
+        cells = _rows(page.hidden_parts[target], "Entry", *_CELLS)
+        assert list(cells) == list(_rows(page.parts[target], "Entry", *_CELLS))[: len(cells)]
+        assert set(cells.pop("baseline-null").values()) == {"baseline-null", "0.00 ± 0.00 (12*)"}
+        gaps = _rows(page.hidden_parts[target], "Open - hidden", *_CELLS)
+        assert list(gaps) == list(cells)
+        for entry in cells:
+            for cell in _CELLS:
+                open_, hidden = (
+                    (page.mean(entry, cell, target), page.spread(entry, cell, target)),
+                    page.hidden(entry, cell, target),
+                )
+                gap = _signed(float(open_[0]) - float(hidden[0]), 2)
+                ratio, low, high = _in_standard_errors(*open_, *hidden)
+                assert gaps[entry][cell] == f"{gap} ({_signed(ratio, 1)})", (target, entry, cell)
+                if entry == "baseline-glmm" and cell in ("L0", "L1", "L2"):
+                    assert cells[entry][cell] == cells["baseline-glm"][cell]
+                    continue  # the same model as the GLM, counted once
+                key = (target.lower(), entry, cell)
+                least = 0.0 if low < 0 < high else min(abs(low), abs(high))
+                if abs(ratio) > 2:
+                    spread = f"{_signed(low, 1)} to {_signed(high, 1)}"
+                    beyond[key] = [
+                        *map(" ± ".join, (hidden, open_)),
+                        gap,
+                        _signed(ratio, 2),
+                        spread,
+                    ]
+                else:
+                    within += 1
+                    undecided += max(abs(low), abs(high)) > 2
+                if least > 2:
+                    certain.append(key)
+                a, b = float(open_[1]) ** 2 / 8, float(hidden[1]) ** 2 / 12
+                by_chance += 2 * float(stats.t.sf(2, (a + b) ** 2 / (a**2 / 7 + b**2 / 11)))
+    assert _exceptions() == beyond
+    assert certain == [("frequency", "baseline-glm", "L1")]
+    text = " ".join(_read(HIDDEN_RESULTS).split())
+    for sentence in (
+        f"There are {within + len(beyond)} comparisons",
+        f"In {within} of them the difference is at most two standard errors, in {len(beyond)} it",
+        f"about {by_chance:.0f} of {within + len(beyond)} would be expected",
+        f"for {undecided} of the {within}, the rounding leaves both answers open",
+    ):
+        assert sentence in text
+    count = (
+        f"{len(beyond)} of {within + len(beyond)} differences are larger than two standard errors"
+    )
+    assert count in _read(TABLES / "hidden.md")
+    assert f"In {within} of {within + len(beyond)} comparisons" in _read(RESULTS_INDEX)
+
+
+def test_results_index_rounds_the_two_pages() -> None:
+    page = _Page()
+    rows = _rows(_read(RESULTS_INDEX), "Entry", *_CELLS)
+    assert len(rows) == 6
+    for entry, row in rows.items():
+        for cell in _CELLS:
+            both = f"{float(page.mean(entry, cell)):.2f} / {page.hidden(entry, cell)[0]}"
+            assert row[cell] == both, (entry, cell)
+
+
 def test_paragraphs_quote_the_cells_that_they_name() -> None:
     page = _Page()
     glm, gam, boosted, mixed = (f"baseline-{name}" for name in ("glm", "gam", "lightgbm", "glmm"))
@@ -1088,6 +1256,10 @@ def test_paragraphs_quote_the_cells_that_they_name() -> None:
     mixed_halves = [pair(boosted, mixed, cell)[2] for cell in ("L3", "L4", "L4T")]
     behind = [pair(boosted, prior, cell)[0] for cell in ("L2", "L3", "L4", "L4T")]
     closest = min(errors.values(), key=lambda row: abs(float(row["FR1 - cap"])))
+    exceptions, hidden, spread = _exceptions(), page.hidden, page.spread
+    largest = max(exceptions.values(), key=lambda row: abs(float(row[3])))
+    assert largest is exceptions["frequency", gam, "L0"]
+    flat = exceptions["frequency", glm, "L1"]
     expected = {
         "Levels 0 to 2.": [m(glm, "L0"), m(gam, "L1"), m(boosted, "L2"), m(additive, "L2")],
         "Levels 3 and 4: the two flat models.": [
@@ -1129,6 +1301,29 @@ def test_paragraphs_quote_the_cells_that_they_name() -> None:
             marks["L4"]["FR2"],
             pair(boosted, dictionary, "L4")[1],
         ],
+        "Open and hidden means.": [
+            f"{len(exceptions)} of 51",  # both counted in the test of the page
+            largest[3],
+            largest[4].split()[0],
+            hidden(glm, "L1")[0],
+            m(glm, "L1"),
+            flat[3],
+        ],
+        "Spread over the worlds.": [
+            *(
+                number
+                for entry, cell in ((glm, "L1"), (gam, "L1"), (prior, "L1"), (prior, "L2"))
+                for number in (hidden(entry, cell)[1], spread(entry, cell))
+            ),
+            hidden(boosted, "L1")[1],
+            *pair(boosted, mixed, "L1")[1:],
+        ],
+        "The two family rows.": [
+            hidden(prior, "L1")[0],
+            hidden(boosted, "L1")[0],
+            hidden(dictionary, "L2")[0],
+            hidden(dictionary, "L3")[0],
+        ],
         "What it cannot show.": [
             m(prior, "L0"),
             m(glm, "L0"),
@@ -1149,6 +1344,9 @@ def test_paragraphs_quote_the_cells_that_they_name() -> None:
             pair(boosted, mixed, "L3")[2],
             pair(boosted, dictionary, "L3")[0],
             pair(boosted, dictionary, "L3")[2],
+            hidden(boosted, "L3")[0],
+            hidden(dictionary, "L3")[0],
+            hidden(mixed, "L3")[0],
         ],
     }
     paragraphs = _paragraphs(_read(PAPER))
@@ -1160,6 +1358,14 @@ def test_paragraphs_quote_the_cells_that_they_name() -> None:
     in_errors = float(closest["FR1 - cap"]) / float(closest["Standard error"])
     without_data = " ".join(paragraphs["The prior without data."].split())
     assert f"at level {closest['Level']}, which is {in_errors:.0f} standard errors" in without_data
+    # The statements of the part on the hidden cells
+    fitted = (glm, gam, boosted, mixed, prior)
+    assert float(hidden(dictionary, "L2")[0]) > max(float(hidden(e, "L2")[0]) for e in fitted)
+    assert hidden(dictionary, "L3")[0] == hidden(boosted, "L3")[0]
+    assert float(m(prior, "L1")) > float(m(boosted, "L1"))
+    assert float(hidden(prior, "L1")[0]) < float(hidden(boosted, "L1")[0])
+    least = float(hidden(glm, "L1")[1]) - float(hidden(boosted, "L1")[1]) - 0.01  # the rounding
+    assert least > float(pair(boosted, mixed, "L1")[1]), "the spread of the difference in L1"
     # "within 0.06 of the best fitted baseline in every cell"
     for cell, row in marks.items():
         best = float(row[r"$S_\text{ref}(T_\text{cell})$"].split()[0])

@@ -7224,6 +7224,7 @@ entry is marked owner-approved in `docs/decisions.md`):
   `suite-practice` (runbook steps 13 and 14) is the owner's own switch-on (D-202;
   D-167; the licence field of D-166 and the pipeline of
   D-168; §14.7–§14.9).
+  State: the leaderboard of `suite-2027.1` is open (D-247).
 - **O8.** D-071 (D-179). The criterion "Severity coefficients" of §10.10 runs on
   1 000 000 policies. The decision was taken after the failure of world
   1015 at 200 000 policies (p = 1.06e-4) and is argued from the tuning
@@ -7359,11 +7360,11 @@ step of the owner runbook in `docs/release.md`):
 | Task suite `suite-2027.1`: levels × worlds, part of the worlds hidden | the definition of `suite-2027.1`: six cells × 20 worlds, 48 open and 72 hidden tasks (D-158, §14.4); its open half built and its manifest committed with `status` `"open-only"` (D-164, §14.6); the practice suites `suite-practice` and `suite-tiny` (§14.4); `insbench.suite` and `insbench suite`, provisional (§14.10) | creating the key (step 17); the hidden build (step 19); merging the manifest pull request (step 20); publishing the release `suite-2027.1` (step 22) |
 | Hidden worlds: unpublished random 128-bit seeds kept in CI secrets; only the features, the exposure and the start date of the test part published; the sample seed of a hidden world secret | the derivation of every hidden seed from $K$ (D-159, §14.5); keyed sample streams `"hmac-sha256-v1"` for every hidden task, the secret relabelling and the renumbering of claims (D-160, §14.5); the published files and the manifest (D-161, §14.6); no stored truth and the truth gate (D-162, §14.6); the pinned scoring environment (D-163, §14.9) | creating $K$ in the owner's own terminal and storing it as the secret `INSBENCH_SUITE_KEY` of the environments `suite-2027-1` and `suite-2027-1-build`, with one offline copy (step 17; D-186) |
 | Widening of the structural randomisation, or separate open and blind tracks | the tracks `blind`, `open` and `reference` by declaration (D-170, §14.8); the family-risk statistics and the mark `family-informative` (D-173, §14.3). Widening was tried in two tuning passes and not adopted (D-171 to D-174, D-217, §14.2) | nothing further (the route and its no-go rule are owner-approved) |
-| Leaderboard: predictions by pull request, scored in GitHub Actions, a table on GitHub Pages | the submission format (D-166, §14.7); the rules `2027.1-r1` (D-167, §14.8); the workflows, the ledger and the site (D-168, D-169, §14.9); the rehearsal with `LocalForge` and the practice key (X5 of §14.14) | Actions billing (step 1) and the public repository (step 8), both done on 2026-12-22 (D-238); action pinning and token settings (steps 2–3), rulesets, vulnerability reporting, Pages, environments, variables and labels (steps 9–13), all in place since 2026-12-22 (D-239); opening the leaderboard of `suite-2027.1` (step 25) |
-| Published results of the baseline models | the seven reference rows of D-170 on the 48 open tasks, with the class ceilings and the standard deviations of paired differences, in `docs/results/suite-2027.1-open.md` (D-182) | none: the reference entries on the hidden cells are scored by the leaderboard when it opens (step 25) |
+| Leaderboard: predictions by pull request, scored in GitHub Actions, a table on GitHub Pages | the submission format (D-166, §14.7); the rules `2027.1-r1` (D-167, §14.8); the workflows, the ledger and the site (D-168, D-169, §14.9); the rehearsal with `LocalForge` and the practice key (X5 of §14.14) | Actions billing (step 1) and the public repository (step 8), both done on 2026-12-22 (D-238); action pinning and token settings (steps 2–3), rulesets, vulnerability reporting, Pages, environments, variables and labels (steps 9–13), all in place since 2026-12-22 (D-239); opening the leaderboard of `suite-2027.1` (step 25, D-247) |
+| Published results of the baseline models | the seven reference rows of D-170 on the 48 open tasks, with the class ceilings and the standard deviations of paired differences, in `docs/results/suite-2027.1-open.md` (D-182) | none: the reference entries on the hidden cells are scored by the leaderboard (step 25) |
 | Draft preprint with the methodology; the human publishes it | the draft in `docs/paper/` (D-180) | authors, whether and where to publish, any announcement (step 26) |
 | API stabilisation and the switch to semantic versioning | the public interface and the card, still schema 4 (D-175, D-178, D-217, §14.10); the stability contract and `VERIFIED_NUMPY` (D-176, §14.11); `release.yml` and `tools/release_check.py` (D-181, §14.13) | the PyPI pending publisher (step 15, done on 2026-12-22); merging "Release 1.0.0" (step 18); the tag `v1.0.0` and the approval of the PyPI run (step 23); merging "Start 1.0.1.dev0" (step 24) |
-| Acceptance: an external participant submits a result without help from a maintainer | the practice suites, the documentation site and the practice leaderboard | finding one outside person and the practice round in public (step 14; X10) |
+| Acceptance: an external participant submits a result without help from a maintainer | the practice suites, the documentation site, the practice leaderboard and, since D-247, the leaderboard of `suite-2027.1` | an outside person; the practice round (step 14) ended without one (X10) |
 | Acceptance: generation of the whole suite is reproduced in CI | `suite-open.yml` and the verify mode of `suite-hidden.yml` (§14.9, §14.13) | starting gate G5 on the release commit (step 21; X11) |
 
 **Version line** (D-157, D-164, D-181). PEP 440 versions in
@@ -8194,7 +8195,7 @@ def open_task(task: str, *, suite: str = "suite-2027.1") -> Task
   `ValueError("task L2-H03 is hidden: its seeds are not published")`.
 
 **Practice suites** (D-158). Defined like `suite-2027.1` and built by the
-same code, for tests, rehearsals and the practice leaderboard. They use the
+same code, for tests, rehearsals and the practice round, which ended with D-247. They use the
 public practice key `000102…1f` (§14.5) and carry `"practice": true`.
 
 | | `suite-practice` | `suite-tiny` |
@@ -10006,7 +10007,7 @@ The declarations, as the rules page states them:
 
 | Key | `true` means |
 | --- | --- |
-| `uses_generator_code` | the code, the specification or the documentation of the generator of insbench (worlds, portfolios, claims, observation layer; spec §1-§14) informed the predictions, the features, the model structure or the priors. Building the files of a practice suite with `insbench suite build` (D-240), loading files with `load_part`, writing with `write_predictions`, scoring open tasks, and fitting the classes of `insbench.baselines` as published are not such use |
+| `uses_generator_code` | the code, the specification or the documentation of the generator of insbench (worlds, portfolios, claims, observation layer; spec §1-§14) informed the predictions, the features, the model structure or the priors. Building the files of a practice suite with `insbench suite build` (D-240), loading files with `load_part`, writing with `write_predictions`, scoring open tasks, and fitting the classes of `insbench.baselines` as published are not such use. Neither is knowing what the pages Home, Quickstart and Suite of the site say about the levels (D-247) |
 | `uses_other_worlds` | fitted state from data of any world other than the task's own training part enters the predictions of a task: parameters, priors, embeddings, pre-training or tuning on other tasks' files or on worlds generated with insbench. Choosing the method and its fixed settings while looking at one's own Scores on open tasks is not such use (D-170) |
 | `uses_open_truth` | the per-policy truth (`truth.csv.gz`: `lambda_true`, `mu_true`, `pp_true`) or the card (`card.json`) of an open task was used as model input or training target |
 | `uses_external_data` | data other than the published files of the suite (real portfolios included) were used |
@@ -10294,12 +10295,16 @@ withdrawal; the rules page states this line too. E502 is the limit that matters
   a defect applies to every entry that is not withdrawn (mode `rescore`,
   §14.9.2).
 - **Mode of operation** (owner-approved, O7): scoring is unattended (the
-  environment `suite-2027-1` has no required reviewer); the leaderboard of
-  `suite-2027.1` stays switched off (`LEADERBOARD_ENABLED` unset) until the
-  owner switches it on (runbook step 25). The owner's practice round on
-  `suite-practice` (runbook steps 13 and 14, after rc1, for X10) sets the same
-  switch with `LEADERBOARD_SUITE` and `LEADERBOARD_ENV` naming the practice
-  suite, and step 25 switches it off before changing the suite (D-202).
+  environment `suite-2027-1` has no required reviewer). The leaderboard of
+  `suite-2027.1` is open (runbook step 25, D-247). The owner can switch it off
+  with `LEADERBOARD_ENABLED`; no sweep runs then, so a waiting pull request
+  stays open without a decision (§14.9.1). The stale days go on, and GitHub
+  deletes a check run, on which the place in the queue rests, after about 90
+  days (D-247).
+  The owner's practice round on `suite-practice` (runbook steps 13 and 14,
+  after rc1, for X10) set the same switch with `LEADERBOARD_SUITE` and
+  `LEADERBOARD_ENV` naming the practice suite, and step 25 switched it off
+  before changing the suite (D-202).
 - Disclaimer on the page: synthetic data; a rank says nothing about real
   tariffs.
 
@@ -10362,7 +10367,7 @@ packages only through the composite action of §14.9.7 (D-183; asserted by
 - The guard of `leaderboard-score.yml` lets a maintainer's dispatch in mode
   `reference` or `rescore` run while the switch is off, so the reference rows
   are scored and read before the owner opens the table (runbook step 25);
-  event-driven and scheduled sweeps do nothing until `LEADERBOARD_ENABLED` is
+  event-driven and scheduled sweeps do nothing unless `LEADERBOARD_ENABLED` is
   `true`. A skipped job never starts a runner. The job `record` asks for `main`
   and a successful `validate` only, not for the switch: if the leaderboard is
   switched off while a run is going on, the reserved pull requests would
@@ -10388,8 +10393,8 @@ packages only through the composite action of §14.9.7 (D-183; asserted by
   every participant from outside at E504. It therefore runs for a fork whatever
   the switch says, and the suite is `vars.LEADERBOARD_SUITE` or, if that is
   empty, the key `suite` of the added `submission.json` when a lock file of
-  that name exists, else the suite that is scored: `suite-practice` in the practice
-  round, `suite-2027.1` from runbook step 25 on (D-240). The scoring run, which has
+  that name exists, else `suite-2027.1`, the suite that is scored (D-247; in the
+  practice round it was `suite-practice`, D-240). The scoring run, which has
   the variables, compares the suite again (E207).
 - In each of the two workflows that name `INSBENCH_SUITE_KEY`, the secret
   appears in exactly one step of one job (`suite-hidden.yml`: one step
@@ -11191,8 +11196,9 @@ class Forge(Protocol):
   variables, never as an argument. Tested against JSON fixtures written by hand
   from the documented format, not recorded, and without network: pagination,
   `action_required` runs are not completed, a run without a started job,
-  `head.repo` null, a closed pull request read again. The behaviour against
-  GitHub itself is not verified before the practice round.
+  `head.repo` null, a closed pull request read again. Pull requests of the
+  repository itself were scored on GitHub in the practice round and at the
+  opening (D-241, D-247); one from a fork has not been tried yet.
 - `check_runs` lists `GET
   /repos/{o}/{r}/actions/workflows/submission-check.yml/runs`, 100 runs a page,
   with at most 200 requests *(prov.)* in all: one listing of every run of the
@@ -12407,9 +12413,9 @@ $\kappa$ 11.5 at level 0, 13.7 at level 1 and 22.7 at levels 2–4, and no
 | --- | --- | --- |
 | The hidden half of `suite-2027.1`, its manifest, and the clause "generation of the whole suite is reproduced in CI" (gate G5) | it needs the owner's master key, which the lead never creates (D-186), and runners (D-185) | the owner's release steps: hidden build at the merge of "Release 1.0.0", the manifest commit, G5, then the tag (D-164); checklist X11 (§14.14) |
 | Gates G1–G4 and G6 on runners, including the cross-platform run of the golden snapshots of v0.3 and v0.4 (G2) | they count on the release commit only; on `stage/v1.0` they run since 2026-12-22 (D-238), and rc1 is reported "accepted locally" with the links of those runs | X9 (§14.14) |
-| A live leaderboard | built and rehearsed with `LocalForge` and the practice key; the leaderboard of `suite-2027.1` stays off (`LEADERBOARD_ENABLED` unset) until the owner switches it on at runbook step 25; only the owner's practice round on `suite-practice` runs before (D-167, D-186, D-202) | X13 |
-| Baseline results on the hidden cells | scored by the leaderboard workflow like any entry, after the hidden build and the publication of the suite; the stage commits the table of the 48 open tasks (D-182) | the reference entries when the leaderboard opens |
-| An outside participant on `suite-2027.1` | the real suite exists only after the release; the clause "an external participant submits a result without help" is shown on the practice leaderboard by an outside person whom the owner finds | X10; on `suite-2027.1` by the first submission after the release |
+| A live leaderboard | built and rehearsed with `LocalForge` and the practice key; the owner opens the leaderboard of `suite-2027.1` after the release, at runbook step 25; only the owner's practice round on `suite-practice` ran before (D-167, D-186, D-202) | X13; open (D-247) |
+| Baseline results on the hidden cells | scored by the leaderboard workflow like any entry, after the hidden build and the publication of the suite; the stage commits the table of the 48 open tasks (D-182) | the reference entries on the leaderboard (runbook step 25) |
+| An outside participant on `suite-2027.1` | the real suite exists only after the release; the clause "an external participant submits a result without help" was to be shown on the practice leaderboard, whose round ended without an outside person (D-247) | X10: the first outside entry for `suite-2027.1` that needs no help |
 | Learning curves on suite cells | a cell has one size (200 000 policies, D-158); curves over $n$ for levels 0–4 can be computed as described in §9, §10.10, §12.12 and §13.12 (D-182) | — |
 | Review by practising actuaries (the overview's mitigation of "this is toy data") | none took place; the freeze takes the constants as design choices (O6); the preprint states that no such review took place | the owner; a change it suggests needs a new major version or a knob off by default |
 | Co-maintainers (the overview's mitigation of the one-person risk) | none recorded | the owner |
@@ -12948,7 +12954,7 @@ generator is tuned to FR1 or FR2 (D-173, D-177).
 | X7 | Release rehearsal: `uv build`, `twine check --strict`, `tools/release_check.py`, wheel smoke test (check L4); `mkdocs build --strict` (check L5); the API snapshot `tests/api/public_api.json` | lead, local | `1.0.0rc1` |
 | X8 | Local reproducibility L1–L3 (§14.13): lower bounds; numpy 2.2, 2.3 and 2.4; x86-64 under Rosetta 2 | lead, local | `1.0.0rc1` |
 | X9 | Actions runs (since 2026-12-22, D-238); gates G1–G4 and G6 green on runners on the release commit | owner (step 1; starts the runs in steps 18 and 21); CI | `1.0.0` |
-| X10 | Practice round in public, after the repository becomes public at rc1: an outside person submits to the practice leaderboard using only the documentation; no maintainer answers a question; what the person had to ask is recorded | owner (steps 8, 14); lead records | nothing since D-242; `1.0.0` before |
+| X10 | Practice round in public, after the repository becomes public at rc1: an outside person submits to the practice leaderboard (since D-247 to that of `suite-2027.1`) using only the documentation; no maintainer answers a question; what the person had to ask is recorded | owner (steps 8, 14); lead records | nothing since D-242; `1.0.0` before |
 | X11 | Gate G5 on the release commit X+1: the open half on three systems at both numpy ends, compared by column digest; the hidden half in verify mode | CI; owner starts (step 21) | `1.0.0` |
 | X12 | The D-071 criterion as decided on 2026-12-17 has been run on 1000–1019 and 5000–5019 at 1 000 000 policies and its result reported, pass or fail (gate G7) | lead, local | `1.0.0` |
 | X13 | Tag `v1.0.0`, PyPI, suite release `suite-2027.1` published, reference entries scored, leaderboard switched on | owner (steps 17–25) | the end of the stage |
