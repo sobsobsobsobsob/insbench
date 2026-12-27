@@ -37,8 +37,8 @@ The tag of 1.0.0 goes on the manifest commit X+1 (step 20), never on the head of
 - Runs on `stage/v1.0` or on a release candidate show progress; they are not gate
   evidence (X9 of spec §14.14 needs them on the release commit).
 - A release without a new suite (1.0.1 and later) has no steps 17, 19, 20 and 22:
-  the release merge is the tagged commit, every gate runs on it, and the record is
-  merged after it. Its steps stand in ["Release without a new suite"](#release-without-a-new-suite).
+  the release merge is the tagged commit, or a repair that follows it (D-252), every gate
+  runs on that commit, and the record is merged after it. Its steps stand in ["Release without a new suite"](#release-without-a-new-suite).
 
 ## Now
 

@@ -60,8 +60,8 @@ leaderboard keeps scoring with insbench 1.0.0, whose Scores are the same (D-251)
   `--overwrite` to add cells, and that the floats of published files equal generated ones
   within a relative 1e-10 on another platform (D-245). The docstrings of `Rules` and `RULES` say
   that the leaderboard keeps the table of all rules versions (D-249).
-- The rehearsal of the leaderboard took one published noise value of `suite-practice` for a hidden true
-  value on some machines (D-252). Nothing had leaked.
+- The rehearsal of the leaderboard could take a published noise value of `suite-practice` for a
+  hidden true value, on some machines and for two of the values (D-252). Nothing had leaked.
 - Leaderboard: an entry that waits for a slot (E501, E502) longer than GitHub keeps the run of
   "Submission check", 90 days, stays in the queue and needs no new commit. Its place is then the time
   of its first E501 or E502. An entry that no scoring run looked at in that time still needs a new

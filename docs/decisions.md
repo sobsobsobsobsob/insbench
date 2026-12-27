@@ -7991,7 +7991,7 @@ Implements D-169 and D-170 (package LB, part 3; spec §14.8.3, §14.9.5,
 ## D-222 · 2026-12-22 · The rehearsal of a scoring round
 
 Implements the rehearsal of D-184 (package LB, part 4; spec §14.9.12).
-Amended by D-252 (2026-12-27): one published number is left out of the search for secrets.
+Amended by D-252 (2026-12-27): two published numbers are left out of the search for secrets.
 
 - **Three runs of the bot, not two.** Run 1 (mode `reference`) scores a row of
   the maintainers; then 25 rejections dated 40 days back are appended to the
@@ -9235,6 +9235,8 @@ evidence.
 
 ## D-251 · 2026-12-26 · Release 1.0.1
 
+Amended by D-252 (2026-12-27): the merge of the repair gets the tag, not the release merge.
+
 - **Why.** The owner said yes to 1.0.1 on 2026-12-26. In 1.0.0 `insbench suite verify --full` reports
   `card.json: float floats` for 40 of the 48 open tasks of `suite-2027.1` on macOS although the files
   are right, and a closed output pipe is reported as an unreadable directory (D-245).
@@ -9259,7 +9261,7 @@ evidence.
   full check of the published files on a Mac); the scoring environment with 1.0.1 (rejected: no gain,
   and a new wheel beside the key); 1.1.0 (rejected: repairs only, `docs/stability.md`).
 
-## D-252 · 2026-12-27 · A chance match in the rehearsal, repaired before the tag of 1.0.1
+## D-252 · 2026-12-27 · Chance matches in the rehearsal, repaired before the tag of 1.0.1
 
 - **What happened.** The weekly run 52067985188 on the merge of "Release 1.0.1" (`7155f43`) had one
   failed test in the job `slow`: the rehearsal on `suite-practice` reported "4 leaks", the first in
@@ -9272,22 +9274,31 @@ evidence.
   number is in two files of the task, and the release directory holds each of them twice, as a file
   and in an archive.
 - **Why only now.** Hidden true values are not rounded, and their last digits depend on the machine:
-  the true values of the six hidden practice tasks differ by up to about 1e-13 (relative) between Python for
-  arm64 and Python for x86-64 on the same Mac. The match needs a shift of 2e-14. In both of these
-  builds digits 14 and 15 differ and the search finds nothing; the weekly runs of 2026-12-23 and
-  2026-12-25 found nothing either. The value on the runner that failed was not seen, because the
-  rehearsal prints no true value: the pair was found by comparing all numbers (below). With this one
-  true value moved by a relative 1.6e-14 on the Mac, the old search reports 4 leaks with the same
-  first one, and the repaired search none.
-- **The repair.** The search leaves out this one number, written with all its digits, and only inside
-  the release directory (`_COINCIDENCES` in `leaderboard/rehearsal.py`). The 15 digits and every other
-  part of the search stay as they are. The true value itself is still found in every form, and so is
-  a leak elsewhere in the same file (a test). In the source the number stands in two parts: the
-  rehearsal searches its own source as well, and found the number there when it was written in one.
-- **It is the only one.** All 18.9 million numbers with at least 10 digits in the six open practice
-  tasks were compared with all 720,000 hidden true values of the suite. This pair is the only one
-  within a relative 3e-13. The next, at 3.3e-13, needs a shift of a true value of L1-H01, and those
-  differ by 5e-15 between the two builds. The suite is frozen, so no other number can appear.
+  between Python for arm64 and Python for x86-64 on the same Mac those of the six hidden practice
+  tasks differ by up to about 1e-13 (relative). This match needs a shift of about 1.4e-14. In both of
+  these builds digits 14 and 15 differ and the search finds nothing; the weekly runs of 2026-12-23
+  and 2026-12-25 ran the same test and found nothing either. The value on the runner that failed was
+  not seen, because the rehearsal prints no true value: the pair was found by comparing all numbers
+  (below). With this one true value moved by 1.6e-14 on the Mac, the old search reports 4 leaks with
+  the same first one, and the repaired search none.
+- **All pairs.** The 28.7 million numbers with at least 10 digits in all files of the release directory
+  were compared with the 720,000 hidden true values of the suite in both builds. Two pairs are closer
+  than 2e-14: the one above, and `aux_03` = -1.611832612737678 of policy 6555 of L3-H01 against a true
+  claim amount of L2-H01, 1611.8326127376 and further digits. The second has made no run fail so far; a
+  shift of 6.4e-15 is enough for it, and the values of that column differ by up to 7e-15 between the two
+  builds. The next pairs are at 1.8e-13, against the same column of L2-H01, and at 3.3e-13, against the
+  pure premium of L1-H01, whose values differ by 5e-15. They are too far apart to meet. The suite is
+  frozen, so no new number appears.
+- **The repair.** Inside the release directory, and only there, the search leaves out a number that
+  begins like one of these two: minus sign, position of the decimal point and the first 14 digits
+  (`_COINCIDENCES` in `leaderboard/rehearsal.py`). The whole text of the number would be too narrow,
+  because its last digit depends on the machine as well. The 15 digits and every other part of the
+  search stay as they are. The true values themselves are still found, with and without a minus sign,
+  and so is a leak elsewhere in the same line (a test). In the source each number stands in two parts,
+  because the rehearsal searches its own source too.
+- **A review found the second pair.** The first version of this repair compared the open tasks only and
+  left out one number. Two independent reviewers found the published files of the hidden tasks missing
+  in that comparison.
 - **The tag moves to the repair.** By the rule of D-235 every gate runs again on the merge of this
   repair, which becomes the tagged commit of 1.0.1. Nothing in the package changes, only the README
   that PyPI shows. The repair takes two texts along: the changelog of 1.0.1 did not say that
