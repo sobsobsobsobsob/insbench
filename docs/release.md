@@ -11,7 +11,7 @@ longer applies stays as "(void)".
   renamed since. The `gh` command beside a click does the same thing.
 - State of 2026-12-26 (D-244): insbench 1.0.0 and `suite-2027.1` are published. Steps 1-4, 7-13,
   15 and 17-24 are done (5, 6 and 16 are void), and step 14 stays open until an outside person has
-  submitted (D-242). Step 25 is next for you, then 26.
+  submitted (D-242, D-247). Of step 25 the merge and the last command are left for you, then 26.
   Every step is yours; the lead carries one out only when you say so, as you did for steps 2, 4 and
   9-14 and for the fork setting of step 8. No agent ever creates, sees or stores the master key
   (step 17), approves the hidden build of `suite-2027.1` (19), publishes that suite (22) or the tag
@@ -227,8 +227,9 @@ site", open the address that it shows and check that the table page names `suite
 
 ### Step 14. Practice round in public
 
-(under way: the files are published, the pull request "Practice round" is merged, and two reference
-rows were scored; D-241. Open: the outside person, for whom the release does not wait; D-242.)
+(ended with step 25 without an outside person: the files were published, the pull request "Practice
+round" merged and two reference rows scored; D-241, D-242. X10 stays open: the first outside entry for
+`suite-2027.1` that needs no help meets it, and the first two checks below wait for it; D-247.)
 
 The acceptance clause "an external participant submits without help" (X10).
 `gh workflow run suite-hidden.yml --ref main -f mode=build -f suite=suite-practice`.
@@ -461,6 +462,9 @@ another hash for the same content. Merge only if every member is equal.
 
 ### Step 25. Open the leaderboard
 
+(prepared on 2026-12-26 on your yes: the three variables are set, and the seven reference rows are
+scored, runs 52040793819 and 52041359766; D-247. Left for you: the merge and the last command.)
+
 ```bash
 gh variable set LEADERBOARD_ENABLED --body false
 gh variable set LEADERBOARD_SUITE --body suite-2027.1
@@ -471,7 +475,9 @@ The lead opens the reference pull requests (label `leaderboard:reference`); then
 `gh workflow run leaderboard-score.yml --ref main -f mode=reference` (the run creates the
 branch `leaderboard-data` if there is none). Check that the run really started and was not
 cancelled: GitHub keeps one waiting run per group, so a sweep can replace it while it waits;
-then start it again. Read the table on the site. Check that no
+then start it again. Score one row first (`-f pr=NUMBER`), because the ledger keeps every failure.
+Delete the branches of the rows afterwards: they are large, and GitHub keeps the files at
+`refs/pull/<N>/head`. Read the table on the site. Check that no
 cell of `leaderboard/rules/suite-2027.1.json` on `main` has `family_informative`
 `null` (the lead writes the marks once, from the results of W3 and W4, before
 the leaderboard opens; D-170, D-174). Merge the pull request "Open the leaderboard", which the lead

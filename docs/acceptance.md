@@ -13,7 +13,8 @@ measured locally unless it names a run.
 `1.0.0rc1` was accepted locally: X1–X8 and X12 hold. X9 and X11, the gates on the release commit,
 hold since 2026-12-26; the release record `docs/release-records/1.0.0.md` names their runs. insbench
 1.0.0 and `suite-2027.1` were published on that day. X10 needs an outside person, and the release did
-not wait for it (D-242). X13 waits for the leaderboard of `suite-2027.1`.
+not wait for it (D-242). X13 is complete when the owner switches on the leaderboard of
+`suite-2027.1`; its seven reference rows are scored (D-247).
 
 ## Pre-registered worlds
 
@@ -123,10 +124,10 @@ both passes are in spec §14.2. The code is in the history at commit `ff91df2`.
 | X7 | Release rehearsal, including `mkdocs build --strict` and the API snapshot | `1.0.0rc1` | done: checks L4 and L5 pass |
 | X8 | Local reproducibility L1–L3: lower bounds; numpy 2.2, 2.3 and 2.4; x86-64 | `1.0.0rc1` | done: checks L1, L2 and L3 pass |
 | X9 | Gates G1–G4 and G6 green on runners on the release commit | `1.0.0` | done on 2026-12-26: green on `814fdd4`, G4 on `acd0d02` (release record) |
-| X10 | Practice round in public: an outside person submits using only the documentation | nothing since D-242; `1.0.0` before | open: nobody outside has submitted yet. The practice round is open (D-239), and two reference rows were scored on GitHub (D-241) |
+| X10 | Practice round in public: an outside person submits using only the documentation | nothing since D-242; `1.0.0` before | open: nobody outside has submitted yet. The practice round (D-239) ended without an outside person; the first outside entry for `suite-2027.1` that needs no help meets the criterion (D-247) |
 | X11 | Gate G5: the open half reproduced on three systems; the hidden half verified | `1.0.0` | done on 2026-12-26: 48 open tasks on three systems and 72 hidden tasks, 0 mismatches (release record) |
 | X12 | The D-071 criterion run on 1000–1019 and 5000–5019 at 1,000,000 policies and reported | `1.0.0` | done locally: pass (above) |
-| X13 | Tag, PyPI, suite release, reference entries scored, leaderboard switched on | the end of the stage | tag, PyPI and suite release done on 2026-12-26 by the owner; the reference entries and the leaderboard are pending (runbook step 25) |
+| X13 | Tag, PyPI, suite release, reference entries scored, leaderboard switched on | the end of the stage | tag, PyPI and suite release done on 2026-12-26 by the owner; the seven reference entries scored on all 120 tasks on the same day (D-247). The switch is the owner's last command of runbook step 25 |
 | X14 | Preprint read by the owner | none | pending (owner) |
 
 **Evidence for X1–X8** (2026-12-22, commit `43d37a8`, macOS arm64, Python 3.12.15 and numpy 2.5.3

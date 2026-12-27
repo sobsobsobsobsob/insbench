@@ -15,9 +15,8 @@ in the same way, so results can be compared (spec §14.4, D-158).
     The package contains the definition and the manifest of `suite-2027.1`. You can
     [use its 48 open tasks from the package](#read-an-open-task-from-the-package) without a download,
     or [download the files](#download-and-verify) of the open and the hidden tasks. The leaderboard of
-    this suite opens after the release of insbench 1.0.0. Until then a practice round of the
-    leaderboard scores `suite-practice`, one of the [practice suites](#practice-suites).
-    [How to submit](leaderboard/submit.md) says which suite is scored now.
+    this suite is open: [How to submit](leaderboard/submit.md). The [practice suites](#practice-suites)
+    are for trying things out and are not scored.
 
 ## `suite-2027.1`
 
@@ -394,9 +393,9 @@ above say what can be predicted. Three residuals remain:
 ## Practice suites
 
 Two practice suites are defined like `suite-2027.1` and built by the same code, for tests,
-rehearsals and a practice round of the leaderboard. They use the public practice key
-`000102…1f` (the bytes 0 to 31), so their hidden tasks are hidden only in form: anyone can
-rebuild them.
+rehearsals and trying things out. The leaderboard does not score them. They use the public
+practice key `000102…1f` (the bytes 0 to 31), so their hidden tasks are hidden only in form:
+anyone can rebuild them.
 
 | | `suite-practice` | `suite-tiny` |
 | --- | --- | --- |

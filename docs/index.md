@@ -17,8 +17,8 @@ oracle, 0 is the best constant prediction.
     version 1 ([Stability](stability.md)). The 48 open tasks of the [suite](suite.md)
     `suite-2027.1` can be used from the package, and the provisional command
     `insbench suite fetch` downloads the files of these and of the 72 hidden tasks. The
-    leaderboard of this suite is not open: it opens after the release of 1.0.0. Until then a
-    practice round scores `suite-practice`: [how to submit](leaderboard/submit.md).
+    [leaderboard](leaderboard/index.md) of this suite is open:
+    [how to submit](leaderboard/submit.md).
 
 ## Install
 
