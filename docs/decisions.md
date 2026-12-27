@@ -9087,3 +9087,14 @@ evidence.
 - **Alternatives:** all seven rows in the first run (rejected: see above); keeping the branches
   (rejected: the size of a clone); the practice leaderboard beside the real one (rejected: two switches,
   two tables and one ledger, for a suite whose key is public).
+
+## D-248 · 2026-12-26 · The leaderboard is open
+
+- **The owner's word.** The owner merged the pull request "Open the leaderboard" (#29, `main` at
+  `1c646ab`) and then told the lead to open the leaderboard. The lead set `LEADERBOARD_ENABLED` to
+  `true` on 2026-12-27 at 03:29 UTC, the evening of 2026-12-26 for the owner.
+- **First sweep.** Run 52050764723, started by hand, succeeded. No entry was open, so it ran only the
+  jobs "Wheel" and "Validate" and added nothing to the ledger.
+- **What this completes.** X13, and with it the stage by the rule of `docs/acceptance.md`. X10 stays
+  open: the overview's clause on an external participant is met only when an outside person has
+  submitted without help. The preprint is the owner's (runbook step 26).
