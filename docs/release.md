@@ -10,8 +10,8 @@ longer applies stays as "(void)".
 - Menu labels are GitHub's and PyPI's as read on 2026-12-17; a label may have been
   renamed since. The `gh` command beside a click does the same thing.
 - State of 2026-12-26 (D-244): insbench 1.0.0 and `suite-2027.1` are published. Steps 1-4, 7-13,
-  15 and 17-23 are done (5, 6 and 16 are void), and step 14 stays open until an outside person has
-  submitted (D-242). Step 24 is next for you, then 25 and 26.
+  15 and 17-24 are done (5, 6 and 16 are void), and step 14 stays open until an outside person has
+  submitted (D-242). Step 25 is next for you, then 26.
   Every step is yours; the lead carries one out only when you say so, as you did for steps 2, 4 and
   9-14 and for the fork setting of step 8. No agent ever creates, sees or stores the master key
   (step 17), approves the hidden build of `suite-2027.1` (19), publishes that suite (22) or the tag
@@ -100,7 +100,7 @@ X12 with their evidence; X9-X11, X13 and X14 with their state and the step of ea
 Merge it with "Create a merge commit", not with squash or rebase: the decision log cites
 commits of the stage. `main` then carries version `1.0.0rc1`.
 
-- GitHub at times has no free macOS runner and cancels the job after 15 minutes. Start
+- GitHub at times has no free macOS runner and cancels the job after 15 minutes to more than an hour. Start
   the cancelled jobs again (`gh run rerun <run id> --failed`) until the checks of step 9
   are green. The same holds for the gates of step 21.
 - The merge starts the workflow `Site`. Its last job deploys to GitHub Pages and fails,
@@ -115,7 +115,8 @@ The draft preprint in `docs/paper/` and the whole history are visible; no secret
 configured before that. A pending
 publisher does not reserve the name `insbench` on PyPI: until the first upload
 (step 23) anyone can register it, and the pending publisher then lapses. From here
-`ci.yml` runs every job on every pull request without any edit.
+`ci.yml` runs every job on every pull request without any edit, since D-246 except the macOS cells
+of `golden-numpy`.
 
 Then Settings → Actions → General → "Approval for running fork pull request workflows from
 contributors". The choice is yours:
@@ -370,8 +371,8 @@ pull request (it changes only that file; commit X+2, not tagged).
 
 **If a gate is red:**
 
-- A job that is "cancelled" with no step at all got no runner within 15 minutes, which happens with
-  macOS. Nothing was tested: `gh run rerun RUN_ID --failed`, more than once if needed.
+- A job that is "cancelled" with no step at all waited for a runner in vain, for 15 minutes to more
+  than an hour, which happens with macOS. Nothing was tested: `gh run rerun RUN_ID --failed`, more than once if needed.
 - "the key does not match the key commitment" in `Suite (hidden)`: the secret of `suite-2027-1` is
   not the key of the suite. Set it again from your copy (step 17) and start the run again; no commit
   is needed.
@@ -439,6 +440,10 @@ run within 7 days; it asks for your approval again and uploads the files that we
 tried). Once a file is on PyPI, the version 1.0.0 is used up: PyPI never takes a file name twice.
 
 ### Step 24. Start 1.0.1.dev0
+
+(done by the owner on 2026-12-26: merge commit `22f08a4` of pull request #19. Afterwards
+`Suite (hidden)` in mode `verify` ran on `main` with the wheel 1.0.0 from PyPI:
+`verified 72 tasks: 0 mismatches`, run 51941052785)
 
 Merge the pull request "Start 1.0.1.dev0" (it pins the hash of the PyPI wheel in
 `leaderboard/env/suite-2027.1.txt`). From then on this wheel runs beside the key. So build it

@@ -197,13 +197,19 @@ each file that is missing or changed. If you fetched some cells only, name their
 `--tasks`, or verify the archives one by one: `insbench suite verify DIR/ARCHIVE.zip`. Files that
 you did not fetch are reported as missing otherwise.
 
+To add other cells or the open tasks to the same directory, pass `--overwrite`: the postcode table,
+`README.txt` and `manifest.json` are there already. The tasks that you do not name stay as they are.
+
 [The command line](api/cli.md#insbench-suite-provisional) describes every command and option.
 
 ### Read the files
 
 `insbench.suite.load_part(root, task, part)` reads the part `"train"` or `"test"` of a task as a
 `Dataset`, with the types and categories of `task.json`. `root` is the directory or one archive.
-For an open task the result equals the part that `open_task` gives.
+For an open task the result equals the part that `open_task` gives. The published files were written
+on Linux; on another platform the floats can differ in the last digits, so `==` between the two can be
+false. They agree within the relative tolerance of 1e-10 of the [stability page](stability.md), which
+`insbench suite verify DIR --open --full` checks.
 
 With another tool, read the floats with a correctly rounding parser, for example
 `pandas.read_csv` from pandas 3.1 on, or `pandas.read_csv(..., float_precision="round_trip")`

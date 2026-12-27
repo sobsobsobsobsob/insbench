@@ -478,7 +478,8 @@ def load_part(root: str | os.PathLike[str], task: str, part: str) -> Dataset:
         the test part. ``"test"`` of a hidden task: an unlabelled dataset
         (``claim_count is None`` and ``claims is None``). For an open task the
         result equals the corresponding part of
-        ``open_task(task).split(kind, test_size)``.
+        ``open_task(task).split(kind, test_size)``, the floats up to a relative
+        1e-10 if the files were written on another platform.
 
     Raises
     ------

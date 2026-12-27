@@ -838,6 +838,7 @@ CONTEXTS = {
     "concurrency": {"github", "inputs", "vars"},
     "name": {"github", "needs", "strategy", "matrix", "vars", "inputs"},
     "if": {"github", "needs", "vars", "inputs"},
+    "strategy": {"github", "needs", "vars", "inputs"},
     "runs-on": {"github", "needs", "strategy", "matrix", "vars", "inputs"},
     "environment": {"github", "needs", "strategy", "matrix", "vars", "inputs"},
     "outputs": {"github", "needs", "strategy", "matrix", "env", "vars", "steps", "inputs"},
@@ -1096,6 +1097,7 @@ BROKEN = [
      "python -m pytest --showlocals tests/suite; python -m insbench suite verify --suite"),
     ("nothing_talks_beside_the_key", ACTION, "        LOCK: ",
      "        PYTHONFAULTHANDLER: 1\n        LOCK: "),
+    ("contexts", OPEN, "github.event_name == 'pull_request' &&", "env.EVENT == 'pull_request' &&"),
     ("contexts", HIDDEN, "&& inputs.mode == 'build' }}\n    runs-on",
      "&& env.MODE == 'build' }}\n    runs-on"),
     ("contexts", SCORE, "environment: ${{ vars.LEADERBOARD_ENV }}",
@@ -1382,6 +1384,9 @@ def test_the_open_suite_runs_at_both_ends_on_three_systems():
     assert job["strategy"]["matrix"] == {
         "os": ["ubuntu-24.04", "macos-15", "windows-2025"],
         "python": ["3.11", "3.14"],
+        "exclude": [  # no macOS on a pull request (D-246)
+            {"os": "${{ github.event_name == 'pull_request' && 'macos-15' || 'none' }}"}
+        ],
         "include": [
             {"python": "3.11", "resolution": "lowest-direct"},
             {"python": "3.14", "resolution": "highest"},

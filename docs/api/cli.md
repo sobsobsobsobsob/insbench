@@ -93,13 +93,17 @@ holds the public practice key as `practice.key`. The shown output is what they p
   and another key is refused for a practice suite.
 - **No command prints a seed or a key.** When a key was read, a failure names the task and the kind
   of the error only.
+- **A reader that goes away.** If standard output is closed early, as `| head -1` does, a command that
+  has more to print ends with status 1. A command that writes files says `cannot write the output`.
+  `build` and `fetch` leave the directory as it was if a progress line was lost, and `keygen` and
+  `reveal` leave no file. Where only the last line of another command was lost, its files are complete.
 - **Errors** are one line on standard error. A failed command leaves the output directory as it
   was; `truth` and `finalize` are the exceptions (see there).
 
 | Exit status | Meaning |
 | --- | --- |
 | 0 | success |
-| 1 | `verify` found a mismatch; a task, a download or a file operation failed; the output exists |
+| 1 | `verify` found a mismatch; a task, a download or a file operation failed; the output exists; the reader of the output went away (`verify DIR \| head -1`) |
 | 2 | invalid arguments; an unknown suite, task or cell; an invalid submission; a missing or refused key; a refused request |
 | 3 | `score` only: the scoring failed (E900) |
 | 130 | interrupted |
@@ -236,7 +240,7 @@ verified 12 tasks: 2 mismatches
 | `rows` | a file is missing or not in the manifest, or the number of rows or the column names differ |
 | `bytes` | the size or the SHA-256 of a file or an archive differs |
 | `exact` | integers, labels, dates or the structure of a JSON file differ |
-| `float` | decimal numbers differ by more than the tolerance (1e-10 relative) |
+| `float` | decimal numbers differ by more than the tolerance (1e-10 relative; with `--full`, numbers in the JSON files may also differ by 1e-12 absolute) |
 | `descriptor` | the definition of the task does not lead to the recorded task |
 
 - **Some cells only.** Tasks that you did not fetch or build count as missing files. Name the
@@ -286,7 +290,9 @@ insbench suite fetch: error: the manifest of suite-tiny (status complete) record
 ```
 
 A failed download, a file with another size or SHA-256 and files that exist in DIR without
-`--overwrite` give status 1. A practice suite can be built by every version of insbench, and
+`--overwrite` give status 1. A second `fetch` into the same DIR, also of other cells, needs
+`--overwrite` because of the three files that every fetch writes; the tasks that it does not name
+stay. A practice suite can be built by every version of insbench, and
 `task.json` and `card.json` name the version. So a release that another version built never has the
 SHA-256 values of the manifest in the package, and `fetch` stops with `<archive>: bytes`. Download the
 `manifest.json` of that release first and pass it with `--manifest`.

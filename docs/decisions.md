@@ -8966,3 +8966,61 @@ evidence.
   (d) `verify` reports a closed output pipe as a directory that it cannot read.
 - **Alternatives:** the date of 1.0.0 kept in `CITATION.cff` beside the development version (rejected:
   it would date a version that does not exist).
+
+## D-245 · 2026-12-26 · Four small faults of 1.0.0 repaired
+
+- **`verify --full` and rounding.** The full mode compared the floats of `card.json` and `task.json`
+  with a relative tolerance of 1e-10 only. The means and intercepts of centred components are zero up to
+  rounding, so two platforms disagree about them in every digit: 40 of the 48 open cards of
+  `suite-2027.1` failed on macOS. Four of these cards also hold a small fit coefficient that differs by
+  more than the tolerance, by a relative 1.05e-10 to 3.44e-10 and an absolute 6e-15 to 1.6e-13 (tasks
+  L2-O04, L3-O04, L4-O08 and L4T-O07; coefficients of 1.7e-5 to 1.6e-3). The mode accepts an absolute
+  difference of 1e-12 too, which covers both. It is the wider of the two tolerances for every JSON
+  number below 0.01. Why 1e-12: among the 172,121 floats other than zero in these cards there is none
+  between 1e-13 and 1e-6, so no value that carries meaning can pass as zero, and the smallest of them
+  (5.6e-6) still has to agree in six digits. Cards are not data in the sense of `docs/stability.md`. The
+  columns of the tables keep the purely relative tolerance, and the digests of `--regenerate`, which the
+  gates use, are unchanged.
+- **A reader that has gone.** An `insbench suite` command that cannot print a line because its reader
+  has closed the pipe ends with status 1; status 0 would claim a report that nobody got. `list`,
+  `verify` and `check-submission`, which write no files, say nothing. The others name the output, not
+  DIR: `build` and `fetch` leave DIR as it was if a progress line is lost, `keygen` and `reveal` remove
+  their file (no master key without its commitment, spec §14.6.10), and where only the last line of
+  another command is lost, its files are complete. If standard error goes into the same pipe
+  (`2>&1 | head -1`), nobody can be told, and the status stays. Windows can report the closed pipe as
+  EINVAL (python/cpython#79935), which counts as the same. Any other failure of the output, such as a
+  full disk, is one line. Two reviews of the pull request found what the first version of this repair
+  had left out: it handled `verify` without `--quiet` only.
+- **Pages.** `suite fetch` into a used directory needs `--overwrite`; `load_part` equals `open_task`
+  bit for bit only on the platform that wrote the files.
+- **No change** of generated data, of a digest or of the public interface.
+- **Alternatives:** for the first point the rule of the digests on the whole list of numbers (rejected:
+  it would let a changed small number pass beside a large one); `fetch` that accepts equal shared
+  files without the option (later: it changes what the command does).
+
+## D-246 · 2026-12-26 · Four macOS jobs on a pull request instead of nine
+
+- **Problem.** The free plan of GitHub runs five macOS jobs at a time (GitHub's page "Actions limits",
+  read 2026-12-26). A pull request that changes the package started nine, and the merge of another one
+  nine more. Some jobs that got no runner were cancelled without a step, after 15 to 69 minutes in the
+  runs of 2026-12-22 to 2026-12-26, among them the required check `Golden (macos-15, Python 3.14,
+  highest)`; pull request #19 needed three attempts.
+- **What it does not solve.** GitHub itself is short of these machines: "Due to capacity constraints,
+  jobs targeting macOS arm64 runners may experience longer queue times" (annotation of run
+  52007389947). There all four macOS jobs of pull request #21 were cancelled after 15 to 17 minutes,
+  although nothing else was running. Fewer jobs need fewer restarts; they do not make them unnecessary.
+- **Decision** (the owner's yes of 2026-12-26). A pull request keeps `golden` and `test-os` on macOS,
+  each at both ends of the supported range: every golden snapshot and the whole fast suite. The macOS
+  cells of `golden-numpy` (numpy 2.2, 2.3, 2.4) and of `Suite (open)` (both ends) run on pushes to
+  `main`, weekly and by hand. Linux and Windows are unchanged, and so are the required checks.
+- **What it costs.** A fault that only macOS shows, with a middle numpy release or in the digests of
+  the suites, can appear after a merge instead of before it. A merge starts all nine jobs on `main`, but
+  not all of them always run: a job without a runner is cancelled there too, until somebody starts it
+  again, and GitHub replaces a CI run of `main` that is still waiting by the one of the next merge. The
+  gates G2 and G5 of a release need green runs of the tagged commit, so no release passes without all
+  nine. `CONTRIBUTING.md` says when to start the jobs on a branch by hand.
+- **How.** An `exclude` entry in the two matrices whose value depends on the event; a test counts the
+  macOS jobs per event.
+- **Alternatives:** `golden-numpy` without macOS everywhere (rejected: it would take back D-243);
+  `test-os` after the merge instead (rejected: it is the only job that runs the tests of the command
+  line, of the files and of the baselines on macOS); a paid plan (rejected: Pro and Team have the same five macOS jobs).

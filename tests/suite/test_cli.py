@@ -6,9 +6,11 @@ hexadecimal) or an open seed. The build of the suite is the one that `tiny_build
 """
 
 import argparse
+import errno
 import gzip
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
@@ -1508,6 +1510,158 @@ def test_as_a_program(key_file: Path, tmp_path: Path) -> None:
     )
     assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout == f"wrote 1 truth tables to {tmp_path / 't'}\n"
+
+
+class Leaving(io.StringIO):
+    """A standard output whose reader goes after some lines, buffered like a pipe."""
+
+    def __init__(self, lines: int, error: OSError) -> None:
+        super().__init__()
+        self.lines, self.error = lines, error
+
+    def flush(self) -> None:
+        if self.getvalue().count("\n") > self.lines:
+            raise self.error
+
+
+GONE = [
+    BrokenPipeError(errno.EPIPE, "Broken pipe"),
+    OSError(errno.EINVAL, "Invalid argument"),  # Windows
+]
+
+
+@pytest.mark.parametrize("error", GONE, ids=["posix", "windows"])
+@pytest.mark.parametrize(
+    ("argv", "lines"),
+    [
+        (["verify", "DIR"], 0),
+        (["verify", "DIR"], 1),  # head -1
+        (["verify", "DIR"], 13),  # every "ok" is out, the summary is not
+        (["verify", "DIR", "--quiet"], 1),
+        (["verify", "DIR", "--full", "--tasks", "L0-O01"], 1),
+        (["list"], 0),
+        (["list", "--suite", SUITE, "--json"], 0),
+    ],
+)
+def test_a_reader_that_leaves_is_no_fault_of_the_files(
+    tiny: TinyBuild,
+    capfd: pytest.CaptureFixture[str],  # before monkeypatch, which restores its stdout
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    lines: int,
+    error: OSError,
+) -> None:
+    """As in ``insbench suite verify DIR | head -1`` (D-245)."""
+    argv = [str(tiny.root) if part == "DIR" else part for part in argv]
+    if argv[0] == "verify":
+        argv += ["--suite", SUITE]
+    monkeypatch.setattr(sys, "stdout", Leaving(lines, error))
+    assert main(["suite", *argv]) == 1
+    assert capfd.readouterr().err == ""
+
+
+@pytest.mark.parametrize("error", GONE, ids=["posix", "windows"])
+def test_a_command_that_writes_files_says_that_it_stopped(
+    tiny: TinyBuild,
+    key_file: Path,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    error: OSError,
+) -> None:
+    """`build` and `fetch` stop with DIR as it was; at the last line the files are complete."""
+    build = ["build", "--suite", SUITE, "--tasks", "L0-O01"]
+    fetch = ["fetch", "--suite", SUITE, "--manifest", str(tiny.root / "manifest.json")]
+    fetch += ["--base-url", tiny.root.as_uri() + "/", "--cells", "L0", "--open"]
+    truth = ["truth", "--suite", SUITE, "--tasks", "L0-H01", "--key-file", str(key_file)]
+    for command in (build, fetch, truth):
+        out = tmp_path / command[0]
+        for lines in (0, 1):  # the progress line, the last line
+            monkeypatch.setattr(sys, "stdout", Leaving(lines, error))
+            assert main(["suite", *command, "--out", str(out)]) == 1
+            assert capfd.readouterr().err == (
+                f"insbench suite {command[0]}: error: cannot write the output: {error.strerror}\n"
+            )
+            if command is not truth:  # it keeps what it has written, as after any failure
+                assert out.exists() is bool(lines)
+            shutil.rmtree(out, ignore_errors=True)
+
+
+@pytest.mark.parametrize("error", GONE, ids=["posix", "windows"])
+def test_no_master_key_stays_without_its_commitment(
+    capfd: pytest.CaptureFixture[str],  # before `real`, which asks for monkeypatch
+    real: tuple[SuiteDefinition, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    error: OSError,
+) -> None:
+    monkeypatch.setattr(sys, "stdout", Leaving(0, error))
+    out = tmp_path / "new.key"
+    assert main(["suite", "keygen", "--suite", "suite-test", "--out", str(out)]) == 1
+    message = f"insbench suite keygen: error: cannot write the output: {error.strerror}\n"
+    assert capfd.readouterr().err == message
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("error", GONE, ids=["posix", "windows"])
+def test_no_revealed_keys_stay_unreported(
+    tiny: TinyBuild,
+    key_file: Path,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    error: OSError,
+) -> None:
+    manifest, out = tiny.root / "manifest.json", tmp_path / "reveal.json"
+    argv = [*REVEAL, "--all-hidden", "--manifest", str(manifest), "--key-file", str(key_file)]
+    monkeypatch.setattr(sys, "stdout", Leaving(0, error))
+    assert main(["suite", *argv, "--out", str(out)]) == 1
+    message = f"insbench suite reveal: error: cannot write the output: {error.strerror}\n"
+    assert capfd.readouterr().err == message
+    assert not out.exists()
+
+
+def test_an_output_that_cannot_be_written_is_named(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(sys, "stdout", Leaving(0, full))
+    assert main(["suite", "list"]) == 1
+    message = "insbench suite list: error: cannot write the output: No space left on device\n"
+    assert capfd.readouterr().err == message
+
+
+@pytest.mark.parametrize("errors", ["apart", "same pipe"])  # `| head -1` and `2>&1 | head -1`
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (["list"], 1),
+        (["verify", "DIR"], 1),
+        (["verify", "DIR", "--quiet"], 1),
+        (["build", "--out", "NEW", "--tasks", "L0-O01"], 1),
+        (["verify", "--files"], 2),  # a refusal keeps its status
+    ],
+)
+def test_a_real_pipe_without_a_reader(
+    tiny: TinyBuild, tmp_path: Path, command: list[str], expected: int, errors: str
+) -> None:
+    """The interpreter has nothing left to write at exit: no message of its own, no status 120."""
+    places = {"DIR": str(tiny.root), "NEW": str(tmp_path / "new")}
+    argv = [sys.executable, "-m", "insbench", "suite", *(places.get(p, p) for p in command)]
+    if command != ["list"]:
+        argv += ["--suite", SUITE]
+    reading, writing = os.pipe()
+    os.close(reading)
+    try:
+        stderr = subprocess.PIPE if errors == "apart" else writing
+        done = subprocess.run(argv, stdout=writing, stderr=stderr, text=True, check=False)
+    finally:
+        os.close(writing)
+    assert done.returncode == expected
+    if errors == "apart":
+        assert "BrokenPipeError" not in done.stderr
+        assert len(done.stderr.splitlines()) == (command[0] == "build" or expected == 2)
+    assert not (tmp_path / "new").exists()
 
 
 def _options() -> Iterator[tuple[str, str]]:
