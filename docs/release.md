@@ -11,7 +11,7 @@ longer applies stays as "(void)".
   renamed since. The `gh` command beside a click does the same thing.
 - State of 2026-12-26 (D-244): insbench 1.0.0 and `suite-2027.1` are published. Steps 1-4, 7-13,
   15 and 17-24 are done (5, 6 and 16 are void), and step 14 stays open until an outside person has
-  submitted (D-242, D-247). Of step 25 the merge and the last command are left for you, then 26.
+  submitted (D-242, D-247). Step 25 is done too: the leaderboard is open (D-248). Step 26 is left.
   Every step is yours; the lead carries one out only when you say so, as you did for steps 2, 4 and
   9-14 and for the fork setting of step 8. No agent ever creates, sees or stores the master key
   (step 17), approves the hidden build of `suite-2027.1` (19), publishes that suite (22) or the tag
@@ -463,8 +463,9 @@ another hash for the same content. Merge only if every member is equal.
 
 ### Step 25. Open the leaderboard
 
-(prepared on 2026-12-26 on your yes: the three variables are set, and the seven reference rows are
-scored, runs 52040793819 and 52041359766; D-247. Left for you: the merge and the last command.)
+(done on 2026-12-26: the seven reference rows are scored, runs 52040793819 and 52041359766, D-247;
+you merged #29, and the lead switched the leaderboard on at your word, D-248. The commands stay here
+for the next suite.)
 
 ```bash
 gh variable set LEADERBOARD_ENABLED --body false
