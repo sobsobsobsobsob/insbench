@@ -13,12 +13,14 @@ import re
 import shutil
 import zipfile
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from leaderboard import rehearsal
-from leaderboard.ledger import LedgerError, results_directory
+from leaderboard.ledger import BRANCH, LedgerError, file_bytes, read_events, results_directory
+from leaderboard.quotas import stale_event
 from leaderboard.rehearsal import CASES, CHECKS, COMMANDS, RehearsalError, Stage, main, rehearse
 
 pytestmark = [
@@ -75,6 +77,33 @@ def test_the_cases_are_those_of_the_spec() -> None:
     assert max(stale) < first_valid.number
     assert [case.number for case in CASES] == list(range(1, len(CASES) + 1))
     assert sum(case.login == "alice" and case.outcome == "scored" for case in CASES) == 3
+
+
+@pytest.mark.parametrize("days", [30, 75])
+def test_the_past_of_the_rehearsal_is_stale_under_any_limit(tmp_path: Path, days: int) -> None:
+    now = datetime(2027, 2, 1, tzinfo=UTC)
+    stage = Stage(tmp_path, "suite-tiny")
+    rehearsal._found_main(stage)
+    path = stage.root / "main" / "leaderboard" / "rules" / "suite-tiny.json"
+    path.write_bytes(file_bytes({**json.loads(path.read_bytes()), "stale_days": days}))
+    past = [case for case in CASES if case.outcome == "stale"]
+    for case in past:
+        rehearsal._open_pull_request(stage, case, now)
+    rehearsal._write_past(stage, now)
+    stage.checkout(tmp_path / "ledger", f"refs/heads/{BRANCH}")
+    events = read_events(tmp_path / "ledger", stage.suite)
+    assert len(events) == len(past)
+    for case in past:
+        pull = stage.forge.pull_request(case.number)
+        found = stale_event(
+            events,
+            rehearsal._rules(stage),
+            pull_request=case.number,
+            head_sha=pull.head_sha,
+            now=now,
+        )
+        assert found is not None
+        assert pull.created_at < found.at
 
 
 def test_the_key_is_in_the_environment_of_truth_alone(played: Stage) -> None:

@@ -246,6 +246,19 @@ def test_scored_comment_shows_numbers_and_no_text_of_the_submission(record_docum
         assert word not in body
 
 
+def test_the_scored_comment_has_the_decimals_of_its_rules(record_document, later_rules):
+    """The numbers are never cut: what an older version published stays as it was."""
+    version = later_rules(hidden_decimals=3, open_decimals=5)
+    link = "https://example.org/"
+    for rules, row in (
+        ("2027.1-r1", ["frequency", "L0", "0.99", "0.00", "0/1", "0.9871"]),
+        (version, ["frequency", "L0", "0.990", "0.000", "0/1", "0.98710"]),
+    ):
+        record = record_document(scorer={"rules": rules})
+        body = comments.scored(record, record_link=link, site_link=link, max_chars=MAX)
+        assert split(body)[1][1].split() == row
+
+
 def test_the_scored_comment_names_the_entries_with_agreeing_files(record_document):
     """What was found, inside the fence, and no judgement."""
     similar = [{"submission_id": f"entry-{k:02d}", "files": k} for k in range(1, 23)]

@@ -63,6 +63,7 @@ from leaderboard.ledger import (
     iter_results,
     read_amendments,
     read_rules,
+    scoring_of,
     show,
     time_text,
     withdrawn_ids,
@@ -256,7 +257,18 @@ def _rounded(value: Fraction | None, decimals: int) -> float | None:
     return None if value is None else float(round(value, decimals))
 
 
-def _summary(scores: Mapping[str, Any], target: str, n_cells: int) -> dict[str, float | None]:
+def _key_decimals(rules: str) -> int:
+    """Return the decimals of a sort key: one more than those of a hidden cell.
+
+    So two sort keys that differ never look equal, as the mean of up to ten cells changes by
+    at least a tenth of the last decimal of a cell.
+    """
+    return scoring_of(rules).hidden_decimals + 1
+
+
+def _summary(
+    scores: Mapping[str, Any], target: str, n_cells: int, key_decimals: int
+) -> dict[str, float | None]:
     """Return the sort key and the open columns of one target (spec §14.8.3)."""
     hidden, opened = scores["hidden"].get(target, {}), scores["open"].get(target, {})
     pairs = [(opened[label], hidden[label]) for label in hidden if label in opened]
@@ -267,7 +279,7 @@ def _summary(scores: Mapping[str, Any], target: str, n_cells: int) -> dict[str, 
         error = round(math.sqrt(variance) / len(pairs), 2)
     means = [_exact(cell) for cell in hidden.values()]
     return {
-        "sort_key": _rounded(_mean(means), 3) if len(means) == n_cells else None,
+        "sort_key": _rounded(_mean(means), key_decimals) if len(means) == n_cells else None,
         "open": _rounded(_mean([_exact(cell) for cell in opened.values()]), 2),
         "open_minus_hidden": _rounded(_mean([_exact(a) - _exact(b) for a, b in pairs]), 2),
         "open_minus_hidden_se": error,
@@ -348,6 +360,7 @@ def _row(record: Mapping[str, Any], n_cells: int, n_scored: int, withdrawn: Coll
     named = [WITHDRAWN if name in withdrawn else name for name in declared]
     similar = [item for item in record["derived_auto"] if item["submission_id"] not in withdrawn]
     n_files, team = record["source"]["n_files"], submission["team"]
+    decimals = _key_decimals(scorer["rules"])
     return {
         "submission_id": submission["submission_id"],
         "revision": record["revision"],
@@ -366,7 +379,9 @@ def _row(record: Mapping[str, Any], n_cells: int, n_scored: int, withdrawn: Coll
         "derived_auto": similar,
         "n_files": n_files,
         "scores": record["scores"],
-        "summary": {target: _summary(record["scores"], target, n_cells) for target in TARGETS},
+        "summary": {
+            target: _summary(record["scores"], target, n_cells, decimals) for target in TARGETS
+        },
         "pull_request": record["source"]["pull_request"],
         "login": visible(record["submitter"]["login"]),
         "scored_submissions": n_scored,
@@ -425,6 +440,10 @@ def _read_rows(
             for cells in part.values():
                 if not cells.keys() <= set(labels):
                     raise LedgerError(f"{result.stem}: a cell is not in the rules file")
+        try:
+            scoring_of(result.record["scorer"]["rules"])
+        except LedgerError as error:
+            raise LedgerError(f"{result.stem}: {error}") from None
         # The sketches are most of a record; the site does not use them.
         slim = {key: value for key, value in result.record.items() if key != "sketch"}
         records.setdefault(result.submission_id, []).append(slim)
@@ -599,7 +618,10 @@ def _track(row: Row) -> str:
 
 
 def _score(cell: Mapping[str, Any] | None, decimals: int) -> str:
-    """Return ``mean ± sd`` and ``*k`` when k worlds were floored."""
+    """Return ``mean ± sd`` and ``*k`` when k worlds were floored.
+
+    `decimals` are those of the rules under which the row was scored.
+    """
     if cell is None:
         return _EMPTY
     floored = f"&nbsp;*{cell['n_floored']}" if cell["n_floored"] else ""
@@ -647,12 +669,14 @@ def _target_table(page: _Page, rows: Sequence[Row], target: str) -> list[str]:
     for row in _ordered(rows, _target_key(target, len(labels))):
         summary = row["summary"][target]
         cells = row["scores"]["hidden"].get(target, {})
+        decimals = scoring_of(row["rules"]).hidden_decimals
         rank = "ref" if row["reference"] else row["rank"] or _EMPTY
         n_scored = "" if row["reference"] else f" ({row['scored_submissions']}&nbsp;scored)"
         line = [str(rank)] if ranked else []
         line += [page.entry(row, full=True), _track(row)]
-        line += [_score(cells.get(label), 2) for label in labels]
-        line += [_number(summary["sort_key"], 3), _number(summary["open"], 2), _gap(summary)]
+        line += [_score(cells.get(label), decimals) for label in labels]
+        line += [_number(summary["sort_key"], _key_decimals(row["rules"]))]
+        line += [_number(summary["open"], 2), _gap(summary)]
         line += [f"{_text(row['login'])}{n_scored}", row["scored_at"][:10], _versions(row)]
         lines.append(line)
     return _html_table(header, lines)
@@ -665,9 +689,12 @@ def _cell_view(page: _Page, rows: Sequence[Row], target: str, label: str) -> lis
         hidden, opened = (
             row["scores"][part].get(target, {}).get(label) for part in ("hidden", "open")
         )
-        lines.append(
-            [page.entry(row, full=False), _track(row), _score(hidden, 2), _score(opened, 4)]
-        )
+        scoring = scoring_of(row["rules"])
+        numbers = [
+            _score(hidden, scoring.hidden_decimals),
+            _score(opened, scoring.open_decimals),
+        ]
+        lines.append([page.entry(row, full=False), _track(row), *numbers])
     header = ["Method", "Declared track", f"Hidden {page.heading(label)}", "Open"]
     summary = f"<summary>{_TITLES[target]}, cell {label}</summary>"
     return ["<details>", summary, *_html_table(header, lines), "</details>", ""]
@@ -819,11 +846,11 @@ def build(
     ------
     LedgerError
         If a rules, amendment or result file breaks its schema, an amendment
-        names an unknown result, `amendments` is not a directory, or
-        `ledger_commit` or `repository` has another form. The text names the
-        file. Only when `results` is an empty directory and `ledger_commit` is
-        None may an amendment name an unknown result: there is no ledger to
-        compare it with.
+        names an unknown result, a result names an unknown rules version,
+        `amendments` is not a directory, or `ledger_commit` or `repository` has
+        another form. The text names the file. Only when `results` is an empty
+        directory and `ledger_commit` is None may an amendment name an unknown
+        result: there is no ledger to compare it with.
     """
     # Without this a mistyped path would bring back what was withdrawn or redacted.
     if not Path(amendments).is_dir():

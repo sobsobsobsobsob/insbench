@@ -66,6 +66,8 @@ from leaderboard.ledger import (
     VERIFICATION_FAILED,
     Event,
     LedgerError,
+    RulesFile,
+    Scoring,
     append,
     event_file,
     file_bytes,
@@ -73,6 +75,7 @@ from leaderboard.ledger import (
     read_events,
     read_rules,
     results_directory,
+    scoring_of,
     verify_ledger,
 )
 from leaderboard.quotas import NEW_ACCOUNT_LABEL
@@ -204,7 +207,7 @@ CASES: Final = (
     Case(_FIRST + 10, "heidi", "hostile-texts", "scored"),
     Case(_FIRST + 11, "ivan", "near-copy", "scored"),
 )
-"""Every pull request, in the order of their places; the past ones were rejected 40 days ago."""
+"""Every pull request, in the order of their places; `_past` dates the rejections of the past."""
 
 _BY_ID: Final = {case.submission_id: case for case in CASES if case.outcome != "stale"}
 _SCORED: Final = tuple(case for case in CASES if case.outcome == "scored")
@@ -562,6 +565,11 @@ def _found_main(stage: Stage) -> None:
     stage.checkout(stage.root / "fork", _MAIN)
 
 
+def _rules(stage: Stage) -> RulesFile:
+    """Return the rules of the rehearsal, those of its ``main``."""
+    return read_rules(stage.root / "main" / "leaderboard" / "rules", stage.suite)
+
+
 def _push_entry(stage: Stage, case: Case) -> tuple[str, list[ChangedFile]]:
     """Commit ``entries/<id>`` on a branch of the fork and push it as the head of a pull request."""
     fork = stage.root / "fork"
@@ -616,7 +624,7 @@ def _open_pull_request(stage: Stage, case: Case, now: datetime, *, checked: bool
     valid = case.outcome != "rejected"
     if checked:
         _check_pull_request(stage, case, head, valid=valid)
-    created = now - (60 * _DAY if case.outcome == "stale" else _DAY)
+    created = now - _DAY if case.outcome != "stale" else _past(stage, now) - 20 * _DAY
     created += timedelta(minutes=case.number)
     age = 10 * _DAY if case.login in _YOUNG else 3000 * _DAY
     stage.forge.register_account(case.login, created - age)
@@ -644,9 +652,14 @@ def _open_pull_request(stage: Stage, case: Case, now: datetime, *, checked: bool
     )
 
 
+def _past(stage: Stage, now: datetime) -> datetime:
+    """Return when the pull requests of the past were rejected: long enough ago to be stale."""
+    return now - (_rules(stage).stale_days + 10) * _DAY
+
+
 def _write_past(stage: Stage, now: datetime) -> None:
-    """Enter the rejections of the past into the ledger, as a run of 40 days ago would have."""
-    at = now - 40 * _DAY
+    """Enter the rejections of the past into the ledger, as a run of that day would have."""
+    at = _past(stage, now)
     files = []
     for case in CASES:
         if case.outcome == "stale":
@@ -914,6 +927,7 @@ def _referee(stage: Stage) -> None:
     from insbench.suite._truth import write_truth
 
     key = read_key(key_file=KEY_FILE)
+    power = scoring_of(_rules(stage).rules).pure_premium_power
     definition, manifest = get_suite(stage.suite), read_manifest(stage.suite)
     stage.answers.mkdir(mode=0o700)
     scores: dict[str, dict[str, dict[str, dict[str, dict[str, float]]]]] = {}
@@ -936,10 +950,10 @@ def _referee(stage: Stage) -> None:
         if built.published_id is not None:
             ids = built.published_id[ids - 1]
         rows = np.searchsorted(table.policy_id, ids)
-        evaluate = {
+        evaluate: dict[str, Callable[..., Any]] = {
             "frequency": built.task.evaluate,
             "severity": built.task.evaluate_severity,
-            "pure_premium": built.task.evaluate_pure_premium,
+            "pure_premium": functools.partial(built.task.evaluate_pure_premium, power=power),
         }
         for case in _SCORED:
             for target in TARGETS:
@@ -960,16 +974,16 @@ def _referee(stage: Stage) -> None:
     (stage.answers / "answers.json").write_text(json.dumps(document), encoding="ascii")
 
 
-def _published(worlds: Mapping[str, float], part: str) -> dict[str, Any]:
+def _published(worlds: Mapping[str, float], part: str, scoring: Scoring) -> dict[str, Any]:
     """Return what may be published of the Scores of a cell (spec §14.8.2)."""
-    decimals = 2 if part == "hidden" else 4
-    floored = [max(score, 0.0) for score in worlds.values()]
+    decimals = scoring.hidden_decimals if part == "hidden" else scoring.open_decimals
+    floored = [max(score, scoring.floor) for score in worlds.values()]
     spread = statistics.stdev(floored) if len(floored) > 1 else 0.0
     cell: dict[str, Any] = {
         "mean": round(statistics.fmean(floored), decimals),
         "sd": round(spread, decimals),
         "n_worlds": len(floored),
-        "n_floored": sum(score < 0.0 for score in worlds.values()),
+        "n_floored": sum(score < scoring.floor for score in worlds.values()),
     }
     if part == "open":
         cell["per_world"] = {
@@ -1100,11 +1114,12 @@ def _check_decisions(stage: Stage) -> None:
 
 def _check_scores(stage: Stage) -> None:
     """Require the Scores of ``Task.evaluate*``, aggregated, and 1.00 for the true values."""
-    records = _records(stage)
+    records, rules = _records(stage), _rules(stage)
+    scoring = scoring_of(rules.rules)
     expected: dict[str, Any] = {
         name: {
             part: {
-                target: {cell: _published(worlds, part) for cell, worlds in cells.items()}
+                target: {cell: _published(worlds, part, scoring) for cell, worlds in cells.items()}
                 for target, cells in targets.items()
             }
             for part, targets in parts.items()
@@ -1119,7 +1134,7 @@ def _check_scores(stage: Stage) -> None:
         similar = [copied] if name == "near-copy" else []
         _require(record["derived_auto"] == similar, f"derived_auto of {name} is not as expected")
     perfect = records["true-values"]["scores"]["hidden"]
-    n_cells = len(read_rules(stage.root / "main/leaderboard/rules", stage.suite).family_informative)
+    n_cells = len(rules.family_informative)
     for target in TARGETS:
         cells = perfect[target].values()
         _require(len(cells) == n_cells, f"true-values does not enter every cell of {target}")
@@ -1128,7 +1143,8 @@ def _check_scores(stage: Stage) -> None:
             f"the true values do not score 1.00 with sd 0.00 ({target})",
         )
     floored = records["hostile-texts"]["scores"]["hidden"]["frequency"]["L0"]
-    _require((floored["mean"], floored["n_floored"]) == (0.0, 1), "the floor was not reached")
+    found = (floored["mean"], floored["n_floored"])
+    _require(found == (scoring.floor, 1), "the floor was not reached")
 
 
 def _check_last_sweep(stage: Stage) -> None:
@@ -1390,13 +1406,13 @@ def _check_secrets(stage: Stage) -> None:
 _FENCED: Final = re.compile(r"(?P<text>[^`]*)\n\n```text\n(?P<inside>[^`]*)\n```")
 _FIXED: Final[Mapping[str, str]] = MappingProxyType(
     {
-        "scored": "Scored under rules 2027.1-r1 in run {run}. The pull request is closed, not "
+        "scored": "Scored under rules {rules} in run {run}. The pull request is closed, not "
         "merged: that is the success state. Record: <{record}>. Table: <{site}>.",
         "rejected": "This head commit was not scored. Fix the problems below and push a new "
         "commit; nothing was counted against your scored quota.",
         "deferred": "This submission is queued; it is decided by a later run.",
         "stale": "Closed: the last check of this pull request ({date}) rejected it or waited for "
-        "approval, and no new commit followed within 30 days. Push a new commit and open a new "
+        "approval, and no new commit followed within {days} days. Push a new commit and open a new "
         "pull request to try again.",
     }
 )
@@ -1405,11 +1421,13 @@ _FIXED: Final[Mapping[str, str]] = MappingProxyType(
 
 def _check_comments(stage: Stage) -> None:
     """Require the fixed text of the bot, and nothing else, outside the fence of a comment."""
-    events = read_events(stage.ledger, stage.suite)
+    events, rules = read_events(stage.ledger, stage.suite), _rules(stage)
     for case in CASES:
         [body] = stage.forge.comments(case.number)
         [last] = [event for event in events if event.pull_request == case.number][-1:]
         text = _FIXED[case.outcome].format(
+            rules=rules.rules,
+            days=rules.stale_days,
             run=last.run_id,
             record=record_url(REPOSITORY, stage.suite, case.submission_id),
             site=site_url(REPOSITORY),

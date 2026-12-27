@@ -12,6 +12,8 @@ What to know before you open one:
 
 - Your place in the queue is the time of the first "Submission check" run of your current head
   commit. A new commit takes a new place; the time at which you opened the pull request gives none.
+  GitHub deletes that run after about 90 days; "Order of the queue" in the rules says which time
+  counts then.
 - A scoring run takes the oldest pull request of every account first, then the second oldest of
   every account, and so on. If the scoring of your head commit fails on our side (E900), your pull
   request goes behind the others, unless you push a new commit.

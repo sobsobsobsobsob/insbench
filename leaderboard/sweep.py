@@ -70,6 +70,7 @@ from leaderboard.ledger import (
     Result,
     RulesFile,
     append,
+    check_proof,
     derived_auto,
     event_file,
     file_bytes,
@@ -82,6 +83,7 @@ from leaderboard.ledger import (
     read_events,
     read_rules,
     results_directory,
+    scoring_of,
     sign_result,
     sketch,
     sketches_agree,
@@ -100,6 +102,7 @@ from leaderboard.quotas import (
 if TYPE_CHECKING:
     from insbench.suite._definition import SuiteDefinition
     from insbench.suite._manifest import Manifest
+    from insbench.suite._scoring import Rules
     from insbench.suite._submission import SuiteLayout
     from insbench.suite._truth import TruthSource, TruthTable
 
@@ -353,9 +356,10 @@ class Candidate:
         (mode ``rescore``); None if it has to be found.
     place : str or None
         Its place in the queue: when GitHub made the first check run of its
-        head commit; in mode ``reference`` when it was opened, None in mode
-        ``rescore``. Of two candidates with the same files or the same id the
-        one with the earlier place goes first.
+        head commit, or, once GitHub has deleted that run, when the ledger
+        first showed that it had passed (`_queue`); in mode ``reference`` when
+        it was opened, None in mode ``rescore``. Of two candidates with the
+        same files or the same id the one with the earlier place goes first.
     newer : list of str
         The entries that were reserved after this one, when a lost reservation
         is completed: this one is no copy of them.
@@ -643,14 +647,20 @@ def _in_rounds(
 
 @dataclass(frozen=True)
 class _Queued:
-    """A pull request with the check runs of its author, the newest first, and its place."""
+    """A pull request in the queue.
+
+    It holds the check runs of its author, the newest first, its place, and
+    the event of the ledger that shows that its head commit passed E504 (check)
+    before, if there is one.
+    """
 
     pull: PullRequest
     runs: list[CheckRun]
     place: datetime
+    proof: Event | None = None
 
 
-def _queue(forge: Forge, pulls: Iterable[PullRequest], events: Iterable[Event]) -> list[_Queued]:
+def _queue(forge: Forge, pulls: Iterable[PullRequest], events: Sequence[Event]) -> list[_Queued]:
     """Return the pull requests in the order in which mode ``sweep`` looks at them.
 
     The place of a pull request is the time at which GitHub made the first
@@ -659,24 +669,35 @@ def _queue(forge: Forge, pulls: Iterable[PullRequest], events: Iterable[Event]) 
     than its files. The accounts take turns (`_in_rounds`). A head commit that
     was reserved before and ended void comes after all that were not, and one
     without a finished check run, which cannot be scored yet, comes last.
+
+    GitHub deletes a run after 90 days, and an entry can wait longer for a slot
+    (E501). An event that only a checked head commit can have (`check_proof`)
+    then takes the place of the run: it puts the pull request among the checked
+    ones, and its time counts as a time of a run. As it is later than the run
+    that it stands for, it changes nothing while that run exists. If the runs
+    cannot be read, it stands for them too; without it the pull request waits.
     """
     waiting = _in_rounds(pulls, lambda pull: pull.created_at)
     found = forge.check_runs(waiting)
-    runs, places = {}, {}
+    ranked: dict[int, _Queued] = {}
     groups: tuple[list[PullRequest], ...] = ([], [], [])
     void = {(event.pull_request, event.head_sha) for event in events if event.outcome == "void"}
     for pull in waiting:
-        if pull.number not in found:
+        proof = check_proof(events, pull.number, pull.head_sha)
+        if proof is None and pull.number not in found:
             print(f"{pull.number} waits: its check runs could not be read")
             continue
-        own = runs[pull.number] = _own_runs(pull, found[pull.number])
-        places[pull.number] = min((run.created_at for run in own), default=pull.created_at)
+        own = _own_runs(pull, found.get(pull.number, ()))
+        times = [run.created_at for run in own] + ([] if proof is None else [proof.at])
+        place = min(times, default=pull.created_at)
+        ranked[pull.number] = _Queued(pull, own, place, proof)
         failed = (pull.number, pull.head_sha) in void
-        groups[(1 if failed else 0) if any(map(_finished, own)) else 2].append(pull)
+        checked = proof is not None or any(map(_finished, own))
+        groups[(1 if failed else 0) if checked else 2].append(pull)
     return [
-        _Queued(pull, runs[pull.number], places[pull.number])
+        ranked[pull.number]
         for group in groups
-        for pull in _in_rounds(group, lambda pull: places[pull.number])
+        for pull in _in_rounds(group, lambda pull: ranked[pull.number].place)
     ]
 
 
@@ -686,10 +707,11 @@ def _waits(
     """Return what defers a submission in mode ``sweep``: E504, or E501 or E502.
 
     E504 is said once per head commit, so both of its reasons are looked at:
-    the author would never hear of the second one.
+    the author would never hear of the second one. A head commit whose check
+    the ledger proves needs no run any more, so no job is looked up for it.
     """
     pull, reasons = queued.pull, []
-    if not _was_checked(forge, queued.runs):
+    if queued.proof is None and not _was_checked(forge, queued.runs):
         reasons.append(problem("E504 check", sha7=pull.head_sha))
     login = pull.user_login
     known = NEW_ACCOUNT_LABEL in pull.labels
@@ -856,8 +878,9 @@ def plan(
                 late = rejected_quota(known, rules, login=login, user_id=user_id, now=now)
                 if late is not None:
                     # Its files are not listed. That it is a submission at all is known from a
-                    # check run: the workflow runs for changes of leaderboard/submissions only.
-                    if queued.runs:
+                    # check run, because the workflow runs for changes of leaderboard/submissions
+                    # only, or from an event that followed one.
+                    if queued.runs or queued.proof is not None:
                         refuse(subject, [late])
                     continue
             try:
@@ -1010,6 +1033,26 @@ def _load_suite(directory: Path, suite: str) -> "tuple[SuiteDefinition, Manifest
     return definition, manifest
 
 
+def _scoring_rules(version: str) -> "Rules":
+    """Return the constants of a rules version as insbench takes them.
+
+    They come from the table of the leaderboard (`leaderboard.ledger.SCORING`),
+    because the insbench of the scoring environment may be older than the
+    version. If it knows the version too, both must say the same. A failure is
+    a `SweepError`: it is about the rules, and no pull request may be rejected
+    for it.
+    """
+    from insbench.suite._scoring import RULES, Rules
+
+    try:
+        rules = Rules(version=version, **asdict(scoring_of(version)))
+    except (TypeError, ValueError):
+        raise SweepError(f"this insbench cannot score under the rules {version}") from None
+    if RULES.get(version, rules) != rules:
+        raise SweepError(f"this insbench has other scoring constants for the rules {version}")
+    return rules
+
+
 def _open_truth(definition: "SuiteDefinition", manifest: "Manifest") -> "TruthSource":
     """Return the truth tables of the open tasks, each rebuilt once from its public seeds.
 
@@ -1127,12 +1170,15 @@ def validate(
     Raises
     ------
     SweepError
-        If an open task cannot be rebuilt, the runner fails or, in mode
-        ``rescore``, a result cannot be read again as it was.
+        If insbench cannot score under the rules, which is found out before the
+        first candidate is looked at, if an open task cannot be rebuilt, the
+        runner fails or, in mode ``rescore``, a result cannot be read again as
+        it was.
     """
-    from insbench.suite._scoring import RULES, published_scores, score_submission
+    from insbench.suite._scoring import published_scores, score_submission
     from insbench.suite._submission import SubmissionError, read_submission, suite_layout
 
+    scoring = _scoring_rules(rules.rules)
     definition, manifest = _load_suite(suite_data, run.suite)
     layout, open_truth = suite_layout(manifest), _open_truth(definition, manifest)
     decisions: list[dict[str, Any]] = []
@@ -1200,9 +1246,7 @@ def validate(
                 if run.mode != "rescore" and result.files_sha256 == submission.files_sha256:
                     return _refused(item, [problem("E405", id=result.submission_id)])
             derived = derived_auto(sketches, candidate.user_id, older)
-        opened = score_submission(
-            submission, manifest, open_truth, part="open", rules=RULES[rules.rules]
-        )
+        opened = score_submission(submission, manifest, open_truth, part="open", rules=scoring)
         folder = queue / slot(run, item)
         folder.mkdir(parents=True)
         for index, name in enumerate(arrays):
@@ -1595,14 +1639,14 @@ def _scorer(args: argparse.Namespace, run: Run) -> Callable[[Mapping[str, Any]],
     import numpy as np
 
     import insbench
-    from insbench.suite._scoring import RULES, published_scores, score_submission
+    from insbench.suite._scoring import published_scores, score_submission
     from insbench.suite._submission import SCHEMA, read_submission, suite_layout
 
     now = time_text(current_time())
     key = (args.truth / MAC_KEY_FILE).read_bytes()
     _, manifest = _load_suite(args.suite_data, run.suite)
     layout, truth = suite_layout(manifest), _truth_source(args.truth)
-    rules = RULES[read_rules(args.rules, run.suite).rules]
+    rules = _scoring_rules(read_rules(args.rules, run.suite).rules)
     lock = args.lock or ENV_DIRECTORY / f"{run.suite}.txt"
     scorer = {
         "rules": rules.version,
@@ -1769,11 +1813,12 @@ def _check_pr_command(args: argparse.Namespace) -> int:
             [f"{code} {message}" for code, message in problems],
         )
         return 1
+    rules = _scoring_rules(read_rules(args.rules, suite).rules)
     source = _open_truth(definition, manifest)
-    scores = score_submission(submission, manifest, source, part="open")
+    scores = score_submission(submission, manifest, source, part="open", rules=rules)
     lines = [f"{'target':<13} {'cell':<5} {'open mean':>9}"]
     lines += [
-        f"{target:<13} {cell:<5} {score.mean:>9.4f}"
+        f"{target:<13} {cell:<5} {score.mean:>9.{rules.open_decimals}f}"
         for target, cells in scores.items()
         for cell, score in cells.items()
     ]
@@ -1863,6 +1908,7 @@ def _parser() -> argparse.ArgumentParser:
         help="the lock file of the environment (default: leaderboard/env/<suite>.txt)",
     )
     command = add("check-pr", _check_pr_command, "check the pull request that is checked out")
+    rules(command)
     command.add_argument("--summary", type=Path, metavar="FILE", help="the job summary to add to")
     command.add_argument(
         "--root", type=Path, default=Path("."), metavar="DIR", help="the checkout (default: .)"
