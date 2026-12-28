@@ -33,7 +33,7 @@ runs:
         if grep -q '^insbench==' "$LOCK"; then pins=true; else pins=false; fi
         echo "python=$python" >> "$GITHUB_OUTPUT"
         echo "pins=$pins" >> "$GITHUB_OUTPUT"
-    - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       with:
         version: "0.12.23"
         checksum: "9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6"
